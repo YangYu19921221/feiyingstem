@@ -332,7 +332,7 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
-- ✅ 填句学情(2026-11-29 做完,**还没部署**;用户「增加个填句的完成度数据分析之类的 我们教师端需要看到孩子薄弱你看看能加的数据你都加上」):
+- ✅ 填句学情(2026-11-29 做完,**11-30 00:45 已部署生产**,提交 4efeb18;用户「增加个填句的完成度数据分析之类的 我们教师端需要看到孩子薄弱你看看能加的数据你都加上」):
   规则真源 services/sentencefill_report.py 文件头;接口 api/v1/sentencefill_report.py 挂在 content_homework 的 teacher_router / student_router 上(**main.py 没动**);
   新表 sentencefill_retries(models/sentencefill.py,已在 models/__init__ 导入,create_all 建)。
   ①正确率只认每个词第一轮的第一次作答(learning_records mode=sentencefill,10-23 起才有),答满 10 题才下结论
@@ -350,7 +350,14 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   测试 tests/test_sentencefill_report.py(7 例);本班判断 / 防重交 / 改对不存 / 没例句不算 / 词形分类 / 句子里抄的词 / 八成覆盖 / 后来写对了 / 答满 10 题 九处各让对应用例失败(回归锁验证过)。
   本机浏览器(生产库副本,1366 / 390)看过两个页面无横向溢出;学生端「写错 → 提示 → 改对」真走了一遍,库里记下 fixed=1、老师页看到。
   入口: 教师工作台「课堂推进 → 填句学情」/ 顶部「更多 → 填句学情」/ 学生详情页往下。公告一条(teacher / org_admin / admin)。
-  **部署**: 后端 3 个新文件 + models/__init__.py、api/v1/content_homework.py(11-29 核对生产 == HEAD 无 drift,整推);新表先在生产库副本上跑 init_db;两个服务都重启;前端整推
+  **部署**: 后端 3 个新文件 + models/__init__.py、api/v1/content_homework.py(生产 == 4efeb18 之前那版,无 drift,整推);新表先在生产库副本上跑过 init_db
+  (189 → 190 张,连跑两遍);两个服务都重启(重启时 0 个连接),启动日志 0 报错;前端干净 worktree 构建 mx22eaxj 整推(上一版 mwx7i5ov;补了 3 张 .gitignore
+  挡住的 eagle-original-cutout*.png;工作区里另一会话没提交的学生首页改动没带上;非 assets 文件 1655 个和线上一一对上)。
+  备份 /root/eh_db_before_sfreport_20261130_0038.db(quick_check ok)、/root/eh_code_before_sfreport_20261130_0038.tgz(2 个原有文件)、
+  frontend/dist_bak_20261130_0038_sfreport。上线后查过: 生产库有 sentencefill_retries、主进程和工作进程都有 3 个新接口、公网没登录 401、新页面 200、
+  入口脚本里的构建号和 version.json 一致、上线前后 10 分钟 0 个 5xx。⚠️ **没做带登录的线上冒烟**(本机库副本上老师 / 学生两头都真点过)。
+  **回滚**: 前端把 dist_bak_20261130_0038_sfreport 换回 dist;后端从 tgz 解出 2 个文件覆盖、重启两个服务(3 个新文件和新表留着没人引用)。
+  **上线后要看的**: 过几天看 sentencefill_retries 有没有数、提示后改对的比例;老师觉得五种错分得准不准
 - ✅ 学校考试 · 丢分分析(2026-11-26 做完,**11-26 15:05 已部署生产,只开直营**(和试卷库同一个开放范围);用户「有什么办法知道学生的薄弱点呢 学校的成绩」→ 方案「拍学校批改过的卷子 +
   录分项分」→「按你建议」→「没问题就上线」): 只看总分看不出弱在哪,要每道题对不对 + 每道题考什么;我们是课外机构拿不到学校阅卷数据,最细的是孩子带回来的批改卷。
   **部署**(提交 6c6da33): 后端 6 个文件 —— 3 个原有的(api/v1/content_homework.py、models/__init__.py、scripts/gen_student_tool_art.py)生产 == c10d514 无 drift 整推,
