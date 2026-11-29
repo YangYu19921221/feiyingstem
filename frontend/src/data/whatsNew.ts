@@ -27,6 +27,16 @@ export interface WhatsNewEntry {
 
 /** 新到旧排列 */
 export const WHATS_NEW: WhatsNewEntry[] = [
+  // 填句学情(2026-11-29)
+  {
+    id: 'sentencefill-report-teacher-2026-11',
+    date: '2026-11-29',
+    title: '📝 填句学情: 谁做了没做、错在哪、哪几个词全班都不会',
+    desc: '孩子在单元里做「填句」的情况现在能看了。每个学生一份: 第一次写对多少、学过的单元里填句做完了几个、写错分成五种(词形没变对 / 拼错几个字母 / 填成了别的词 / 拼得差很远 / 没写就看答案),词形没变对再细分复数、三单、ing、过去式;每个写错的词带着句子、该填什么、他写成了什么、后来写对没有。全班一页: 最多人写错的词(课上统一讲)、各单元几个人做完了、谁要关注。从今天起还会记下「写错后给了提示,自己改对了还是看了答案」。',
+    where: '教师工作台「课堂推进 → 填句学情」(全班)/ 学生详情页往下「填句学情」',
+    roles: ['teacher', 'org_admin', 'admin'],
+    route: '/teacher/sentencefill-report',
+  },
   // 学校考试 · 丢分分析(2026-11-26)。和试卷库同一个开放范围: gate paper
   {
     id: 'school-exam-staff-2026-11',

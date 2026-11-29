@@ -332,6 +332,25 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
+- ✅ 填句学情(2026-11-29 做完,**还没部署**;用户「增加个填句的完成度数据分析之类的 我们教师端需要看到孩子薄弱你看看能加的数据你都加上」):
+  规则真源 services/sentencefill_report.py 文件头;接口 api/v1/sentencefill_report.py 挂在 content_homework 的 teacher_router / student_router 上(**main.py 没动**);
+  新表 sentencefill_retries(models/sentencefill.py,已在 models/__init__ 导入,create_all 建)。
+  ①正确率只认每个词第一轮的第一次作答(learning_records mode=sentencefill,10-23 起才有),答满 10 题才下结论
+  ②**完成度** = 这段时间在学的单元里填句做完了几个;「在学」= 单元的词学过八成 + **最后一个新词是这段时间学的**(看 word_mastery.created_at,
+  不看 last_practiced_at —— 每日复习碰到老单元会把几个月前学完的单元算进来,生产库副本分母 389 → 923)+ 单元里有例句;「全部」从 FILL_START(10-23)算
+  ③写错分五种(classify_wrong 判第一次写的): 词形没变对(再分复数 / 三单 / ing / 过去式 / be / 不该变的变了)、拼错几个字母(相似度 ≥ 0.6)、
+  填成了别的词(词库里有或句子里抄的)、拼得差很远、没写出来(看答案 / 只敲一两个字母)。生产 640 条写错: 拼错 299 / 词形 130 / 别的词 123 / 差很远 50 / 没写 39
+  ④**提示之后**: 第一轮里第一次写错进了「再写一次」的词,改对了还是看了答案 → POST /student/sentencefill/retry(sentencefill_retries,client_batch_id 防重交,
+  改对了不存第二次写的),**11-29 起才有**,不进正确率 / 掌握度;第一次就点「看答案」的不报(学习记录里已是放弃)
+  ⑤要关注 = 第一次写对 < 70%(答满 10 题)或没写就看答案占写错三成以上(≥3 次);建议规则写、不调 AI
+  老师: 学生详情页「填句学情」(components/teacher/SentenceFillReportPanel,#sentencefill-report);全班页 /teacher/sentencefill-report(pages/TeacherSentenceFillReport,
+  分页 / 搜名字 / 按班 / 按状态,最多人写错的词、各单元做完几人;全班 60 秒进程内缓存)。
+  性能(生产库副本,290 人的老师): 全班约 2 秒、一个学生 0.3 秒。⚠️ word_mastery JOIN unit_words 按 word_id 连接会每行全扫 unit_words(一个孩子 1.9 秒):
+  一个孩子用 IN 一批批查,全班用 MATERIALIZED 子查询(_COVER_SQL,SQLite 3.35+,生产 3.45)。
+  测试 tests/test_sentencefill_report.py(7 例);本班判断 / 防重交 / 改对不存 / 没例句不算 / 词形分类 / 句子里抄的词 / 八成覆盖 / 后来写对了 / 答满 10 题 九处各让对应用例失败(回归锁验证过)。
+  本机浏览器(生产库副本,1366 / 390)看过两个页面无横向溢出;学生端「写错 → 提示 → 改对」真走了一遍,库里记下 fixed=1、老师页看到。
+  入口: 教师工作台「课堂推进 → 填句学情」/ 顶部「更多 → 填句学情」/ 学生详情页往下。公告一条(teacher / org_admin / admin)。
+  **部署**: 后端 3 个新文件 + models/__init__.py、api/v1/content_homework.py(11-29 核对生产 == HEAD 无 drift,整推);新表先在生产库副本上跑 init_db;两个服务都重启;前端整推
 - ✅ 学校考试 · 丢分分析(2026-11-26 做完,**11-26 15:05 已部署生产,只开直营**(和试卷库同一个开放范围);用户「有什么办法知道学生的薄弱点呢 学校的成绩」→ 方案「拍学校批改过的卷子 +
   录分项分」→「按你建议」→「没问题就上线」): 只看总分看不出弱在哪,要每道题对不对 + 每道题考什么;我们是课外机构拿不到学校阅卷数据,最细的是孩子带回来的批改卷。
   **部署**(提交 6c6da33): 后端 6 个文件 —— 3 个原有的(api/v1/content_homework.py、models/__init__.py、scripts/gen_student_tool_art.py)生产 == c10d514 无 drift 整推,

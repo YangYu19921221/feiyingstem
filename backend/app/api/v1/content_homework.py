@@ -519,3 +519,10 @@ from app.api.v1 import school_exam as _school_exam_api  # noqa: E402
 
 teacher_router.include_router(_school_exam_api.teacher_router)
 student_router.include_router(_school_exam_api.student_router)
+
+# 填句学情(api/v1/sentencefill_report.py,2026-11-29)同样挂在这里:
+# 老师 /teacher/sentencefill-report/*、学生 /student/sentencefill/retry
+from app.api.v1 import sentencefill_report as _sentencefill_report_api  # noqa: E402
+
+teacher_router.include_router(_sentencefill_report_api.teacher_router)
+student_router.include_router(_sentencefill_report_api.student_router)

@@ -70,6 +70,7 @@ const PhoneticFillBlank = lazyWithRetry(() => import('./pages/PhoneticFillBlank'
 const PhoneticListening = lazyWithRetry(() => import('./pages/PhoneticListening'));
 const TeacherPhoneticListening = lazyWithRetry(() => import('./pages/TeacherPhoneticListening'));
 const TeacherPhoneticReport = lazyWithRetry(() => import('./pages/TeacherPhoneticReport'));
+const TeacherSentenceFillReport = lazyWithRetry(() => import('./pages/TeacherSentenceFillReport'));
 const PhoneticFlashCards = lazyWithRetry(() => import('./pages/PhoneticFlashCards'));
 const PhoneticLessons = lazyWithRetry(() => import('./pages/PhoneticLessons'));
 const PhoneticReading = lazyWithRetry(() => import('./pages/PhoneticReading'));
@@ -717,6 +718,16 @@ function App() {
           element={
             <ProtectedRoute allowedRoles={['teacher', 'org_admin', 'admin']}>
               <TeacherPhoneticReport />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* 教师端 - 填句学情(全班) */}
+        <Route
+          path="/teacher/sentencefill-report"
+          element={
+            <ProtectedRoute allowedRoles={['teacher', 'org_admin', 'admin']}>
+              <TeacherSentenceFillReport />
             </ProtectedRoute>
           }
         />

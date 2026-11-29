@@ -19,6 +19,9 @@
  *
  * 只把**第一轮每个词的第一次作答**交给 onFirstAnswer(放弃看答案也算一次做错),
  * 页面拿去记学习记录;后面的重试和轮次不记 —— 看过答案再写对不该算会了。
+ *
+ * 第一轮里第一次写错、进了「再写一次」的词,结果交给 onRetryOutcome(2026-11-29,只给老师的「填句学情」):
+ * 看了提示自己改对了(fixed)/ 还是看了答案。第一次就点「看答案」的不报(学习记录里已经是放弃)。
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -45,12 +48,22 @@ export interface FirstAnswer {
   userAnswer: string;
 }
 
+export interface RetryOutcome {
+  wordId: number;
+  /** 看了提示自己改对了 */
+  fixed: boolean;
+  /** 第二次写的(没改对时;直接点「看答案」为空串) */
+  secondAnswer: string;
+}
+
 interface SentenceFillPhaseProps {
   words: WordData[];
   onComplete: (results: FillBlankResult[]) => void;
   playAudio: (text: string, rate?: number, wordId?: number) => void;
   /** 每个词第一轮的第一次作答(放弃也算一次做错) */
   onFirstAnswer?: (answer: FirstAnswer) => void;
+  /** 第一轮里第一次写错之后: 看提示改对了 / 还是看了答案 */
+  onRetryOutcome?: (outcome: RetryOutcome) => void;
 }
 
 type Stage = 'answer' | 'retry' | 'correct' | 'revealed';
@@ -69,6 +82,7 @@ export default function SentenceFillPhase({
   onComplete,
   playAudio,
   onFirstAnswer,
+  onRetryOutcome,
 }: SentenceFillPhaseProps) {
   // 只取能正确挖空的词,避免出现没有横线的坏句
   const items = useMemo<Item[]>(() => words.flatMap((w) => {
@@ -91,6 +105,7 @@ export default function SentenceFillPhase({
 
   // 跨渲染累积的数据放 ref: 轮次结束时要读到最新值,state 会读到旧闭包
   const resultsRef = useRef<FillBlankResult[]>([]);
+  const retryReported = useRef<Set<number>>(new Set());
   const missRef = useRef<Item[]>([]);
   const guardUntil = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -134,6 +149,13 @@ export default function SentenceFillPhase({
     onFirstAnswer?.({ wordId: item.word.id, isCorrect, userAnswer: input });
   }, [round, onFirstAnswer]);
 
+  /** 第一轮、第一次写错之后的结果,一个词只报一次 */
+  const reportRetry = useCallback((item: Item, fixed: boolean, second: string) => {
+    if (round !== 1 || retryReported.current.has(item.word.id)) return;
+    retryReported.current.add(item.word.id);
+    onRetryOutcome?.({ wordId: item.word.id, fixed, secondAnswer: fixed ? '' : second });
+  }, [round, onRetryOutcome]);
+
   const markMissed = (item: Item) => {
     if (!missRef.current.some((m) => m.word.id === item.word.id)) missRef.current = [...missRef.current, item];
   };
@@ -143,6 +165,8 @@ export default function SentenceFillPhase({
     if (stage === 'answer') {
       recordFirst(current, false, wrongInput);   // 第一次就点了看答案 = 一次做错
       markMissed(current);
+    } else if (stage === 'retry') {
+      reportRetry(current, false, wrongInput);   // 给了提示还是不会
     }
     setLastWrong(wrongInput);
     setCopyInput('');
@@ -150,7 +174,7 @@ export default function SentenceFillPhase({
     setStage('revealed');
     guardFor(REVEAL_GUARD_MS);
     if (current.word.example_sentence) playAudio(current.word.example_sentence);
-  }, [current, stage, recordFirst, playAudio]);
+  }, [current, stage, recordFirst, reportRetry, playAudio]);
 
   const handleSubmit = useCallback(() => {
     if (!current || guarded() || !userInput.trim()) return;
@@ -173,13 +197,14 @@ export default function SentenceFillPhase({
     }
     // 第二次
     if (result.correct) {
+      reportRetry(current, true, '');
       setStage('correct');
       guardFor(CORRECT_GUARD_MS);
       playAudio(current.word.word, 1, current.word.id);
       return;
     }
     reveal(userInput);
-  }, [current, stage, userInput, recordFirst, reveal, playAudio]);
+  }, [current, stage, userInput, recordFirst, reportRetry, reveal, playAudio]);
 
   const handleRoundEnd = useCallback(() => {
     const missed = missRef.current;

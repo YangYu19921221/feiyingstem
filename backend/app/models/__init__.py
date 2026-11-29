@@ -72,6 +72,8 @@ from app.models.paper_bank import (  # noqa: F401
 from app.models.school_exam import (  # noqa: F401
     SchoolExam, SchoolExamScore, SchoolExamSheet, SchoolExamAnswer,
 )
+# 填句「提示之后改对了没有」(2026-11-29)。同上
+from app.models.sentencefill import SentenceFillRetry  # noqa: F401
 from app.models.promo import (  # 地推体验卡 + 销售跟单
     PromoSalesProfile, PromoChannel, PromoLead, PromoOrgSettings, PromoFollowUp, PromoCardDesign,
 )

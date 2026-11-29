@@ -5,6 +5,9 @@
  * 2026-10-23 起每个词第一轮的第一次作答记学习记录(learning_mode='sentencefill',此前一条都不记):
  * 错的进错题本和记忆曲线,老师学情/陪跑看板/今日学习报告都看得到。重试、后面的轮次、
  * 结束页「错的再练一遍」都不记 —— 看过答案再写对不算会了。
+ *
+ * 2026-11-29 起第一次写错之后「看提示改对了 / 还是看了答案」另报一条(sentencefill_retries),
+ * 只给老师的「填句学情」用,不进正确率和掌握度。「错的再练一遍」同样不报。
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
@@ -15,7 +18,8 @@ import type { StartLearningResponse } from '../api/progress';
 import { createLearningRecords, reportStudyTime } from '../api/learningRecords';
 import useNetActiveTime from '../hooks/useNetActiveTime';
 import { usePreventCopy } from '../hooks/usePreventCopy';
-import SentenceFillPhase, { type FillBlankResult, type FirstAnswer } from '../components/classify/SentenceFillPhase';
+import SentenceFillPhase, { type FillBlankResult, type FirstAnswer, type RetryOutcome } from '../components/classify/SentenceFillPhase';
+import { reportFillRetry } from '../api/sentenceFillReport';
 import type { WordData } from '../api/progress';
 import { useAudio } from '../hooks/useAudio';
 import { getErrorMessage } from '../utils/errorMessage';
@@ -82,6 +86,16 @@ export default function SentenceFillPractice() {
       session_seconds: delta,
     }).catch(() => {});
   }, [unitId, takeDelta]);
+
+  const handleRetryOutcome = useCallback((o: RetryOutcome) => {
+    if (!unitId) return;
+    reportFillRetry({
+      word_id: o.wordId,
+      unit_id: parseInt(unitId),
+      fixed: o.fixed,
+      second_answer: o.secondAnswer || undefined,
+    }).catch(() => {});
+  }, [unitId]);
 
   const handleComplete = async (fillResults: FillBlankResult[]) => {
     setResults(fillResults);
@@ -204,6 +218,7 @@ export default function SentenceFillPractice() {
             words={redoWords ?? learningData.words}
             onComplete={handleComplete}
             onFirstAnswer={redoWords ? undefined : handleFirstAnswer}
+            onRetryOutcome={redoWords ? undefined : handleRetryOutcome}
             playAudio={(text, rate, wordId) => playAudio(text, rate, wordId)}
           />
         ) : (

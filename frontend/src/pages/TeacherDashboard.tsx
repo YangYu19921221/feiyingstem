@@ -84,6 +84,7 @@ const toolGroups: Array<{ title: string; description: string; items: ActionItem[
     items: [
       { title: '小鹰老师 · 自动布置', description: '每天给每个孩子排任务、复习、点评,你只处理它解决不了的', route: '/teacher/autopilot', icon: Bot, tone: 'orange' },
       { title: '作业管理', description: '布置与追踪作业', route: '/teacher/homework', icon: CheckCircle2, tone: 'green' },
+      { title: '填句学情', description: '谁做了没做、错在哪、全班都不会的词', route: '/teacher/sentencefill-report', icon: BarChart3, tone: 'orange' },
       { title: '专项小卷 · 全班薄弱点', description: '每个孩子每天一份,专补他不会的知识点', route: '/teacher/paper-bank/class', icon: ClipboardList, tone: 'orange' },
       { title: '学校考试 · 丢分分析', description: '孩子拍学校批改过的卷子,看丢分丢在哪个知识点', route: '/teacher/school-exams', icon: GraduationCap, tone: 'orange' },
       { title: '问小鹰老师', description: '备课、出卷带答案、看全班卡在哪', route: '/teacher/tutor', icon: Sparkles, tone: 'orange' },

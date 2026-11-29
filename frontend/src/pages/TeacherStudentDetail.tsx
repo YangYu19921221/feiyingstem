@@ -15,6 +15,7 @@ import TutorLogPanel from '../components/teacher/TutorLogPanel';
 import HomeworkCheckPanel from '../components/teacher/HomeworkCheckPanel';
 import PhoneticWatchPanel from '../components/teacher/PhoneticWatchPanel';
 import PhoneticReportPanel from '../components/teacher/PhoneticReportPanel';
+import SentenceFillReportPanel from '../components/teacher/SentenceFillReportPanel';
 import WordTrendChart from '../components/WordTrendChart';
 import WeeklyReportCard from '../components/WeeklyReportCard';
 import type { StudentMistakeAnalysis } from '../types/exam';
@@ -58,10 +59,12 @@ const TeacherStudentDetail = () => {
   const goBack = useGoBack('/teacher/analytics');
   const [loading, setLoading] = useState(true);
 
-  // 从「音标学习报告」全班页点名字过来带 #phonetic-report: 页面数据到了再滚过去(一开始那块还没渲染)
+  // 从「音标学习报告」「填句学情」全班页点名字过来带 #phonetic-report / #sentencefill-report:
+  // 页面数据到了再滚过去(一开始那块还没渲染)
   useEffect(() => {
-    if (loading || window.location.hash !== '#phonetic-report') return;
-    const t = window.setTimeout(() => document.getElementById('phonetic-report')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
+    const target = window.location.hash.slice(1);
+    if (loading || !['phonetic-report', 'sentencefill-report'].includes(target)) return;
+    const t = window.setTimeout(() => document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
     return () => window.clearTimeout(t);
   }, [loading]);
   const [stats, setStats] = useState<StudentStats | null>(null);
@@ -446,6 +449,7 @@ const TeacherStudentDetail = () => {
           </motion.div>
         )}
 
+        <div id="sentencefill-report">{studentId && <SentenceFillReportPanel studentId={parseInt(studentId)} />}</div>
         {studentId && <ReadAloudPanel studentId={parseInt(studentId)} />}
         <div id="phonetic-report">{studentId && <PhoneticReportPanel studentId={parseInt(studentId)} />}</div>
         {studentId && <PhoneticWatchPanel studentId={parseInt(studentId)} />}
