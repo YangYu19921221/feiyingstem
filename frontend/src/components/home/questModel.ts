@@ -85,7 +85,8 @@ export interface QuestView {
 
 const WORD_MODE: Record<string, { label: string; title: string; icon: string; tone: Tone }> = {
   classify: { label: '分类记忆', title: '分类记忆', icon: '🧠', tone: 'orange' },
-  flashcard: { label: '闪卡', title: '闪卡记单词', icon: '🃏', tone: 'orange' },
+  // flashcard 路由也是分类记忆页(App.tsx),名字跟孩子点进去看到的一致
+  flashcard: { label: '分类记忆', title: '分类记忆', icon: '🧠', tone: 'orange' },
   spelling: { label: '拼写', title: '拼写练习', icon: '✍️', tone: 'sky' },
   dictation: { label: '听写', title: '听写练习', icon: '🎧', tone: 'sky' },
   fillblank: { label: '选词填空', title: '选词填空', icon: '🧩', tone: 'green' },

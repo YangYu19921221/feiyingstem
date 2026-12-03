@@ -389,7 +389,9 @@ export default function TodayQuest({ name, userId, streakDays = 0, tutorStatus, 
     if (c.task_coin_earned) return `金币 +${c.task_reward} 已到账`;
     // 都做完了金币却没到(补做的 / 在家做的不发,见金币规则): 不再许诺 +1
     if (c.tasks_all_done || view.allDone) return '';
-    return `老师布置的 ${c.tasks_total} 件做完,金币 +${c.task_reward}`;
+    // 在家做的不进金币分母,路上又标着「在家做」: 有这种格子时说清是电教室那几件
+    const atHome = view.road.some((t) => t.chips.includes('在家做'));
+    return `${atHome ? '电教室的' : '今天的'} ${c.tasks_total} 件做完,金币 +${c.task_reward}`;
   })();
   const subtitle = !view.checkedIn
     ? (view.waitingCheckin ? '签了到,小鹰老师马上把今天要学的排在路上' : '签到后才能做作业,老师也看得到你来了')
