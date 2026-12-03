@@ -59,6 +59,36 @@ function greeting(d: Date): string {
   return '晚上好';
 }
 
+/** 慢慢滚到 to(先等 delay 毫秒);孩子自己一碰就停下,不跟他抢。返回取消函数 */
+function panScroll(el: HTMLElement, to: number, ms: number, delay: number): () => void {
+  let raf = 0;
+  let stopped = false;
+  const stop = () => { stopped = true; cancelAnimationFrame(raf); };
+  const opts: AddEventListenerOptions = { passive: true, once: true };
+  el.addEventListener('pointerdown', stop, opts);
+  el.addEventListener('wheel', stop, opts);
+  el.addEventListener('touchstart', stop, opts);
+  const timer = window.setTimeout(() => {
+    const from = el.scrollTop;
+    const t0 = performance.now();
+    const step = (now: number) => {
+      if (stopped) return;
+      const k = Math.min(1, (now - t0) / ms);
+      const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+      el.scrollTop = from + (to - from) * e;
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+  }, delay);
+  return () => {
+    stop();
+    window.clearTimeout(timer);
+    el.removeEventListener('pointerdown', stop);
+    el.removeEventListener('wheel', stop);
+    el.removeEventListener('touchstart', stop);
+  };
+}
+
 function useMedia(q: string): boolean {
   const [on, setOn] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches);
   useEffect(() => {
@@ -220,16 +250,46 @@ export default function TodayQuest({ name, userId, streakDays = 0, tutorStatus, 
   const petIndex = petAt !== null ? petAt : (view.nowIndex >= 0 ? view.nowIndex : (chestShown ? -1 : 0));
   const petPt = petIndex < 0 ? chestPt : pts[Math.min(petIndex, pts.length - 1)] || pts[0];
 
-  // 手机: 窗口滚到选中的那一格
+  // 手机: 竖地图比窗口高,窗口滚到选中的那一格。
+  // 每天第一次打开先停在宝箱那头,再慢慢摇到现在这一格: 孩子一眼看到整条路有几格、终点在哪
   const winRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<HTMLDivElement>(null);
+  const panDone = useRef(false);
   useEffect(() => {
-    if (wide || !winRef.current || !mapRef.current) return;
+    const win = winRef.current;
+    if (wide || !win || !mapRef.current || !loaded) return;
     const p = current < 0 ? chestPt : pts[current];
     if (!p) return;
-    const y = (p[1] / 100) * mapRef.current.clientHeight - winRef.current.clientHeight / 2;
-    winRef.current.scrollTo({ top: Math.max(0, y), behavior: userPicked.current && !reduce ? 'smooth' : 'auto' });
-  }, [current, pts, wide, chestPt, reduce, loaded]);
+    const y = Math.max(0, (p[1] / 100) * mapRef.current.clientHeight - win.clientHeight / 2);
+    if (!panDone.current) {
+      panDone.current = true;
+      const key = `hq_pan_${userId}_${dayKey()}`;
+      let first = false;
+      try { first = !localStorage.getItem(key); localStorage.setItem(key, '1'); } catch { first = false; }
+      if (first && !reduce && y > 40) {
+        win.scrollTop = 0;
+        return panScroll(win, y, 1300, 650);
+      }
+    }
+    win.scrollTo({ top: y, behavior: userPicked.current && !reduce ? 'smooth' : 'auto' });
+  }, [current, pts, wide, chestPt, reduce, loaded, userId]);
+
+  // 手机: 上面还有几格没露出来(只有一格露在窗口里时,孩子会以为今天就这一件)
+  const [above, setAbove] = useState<{ count: number; chest: boolean }>({ count: 0, chest: false });
+  const measureAbove = useCallback(() => {
+    const win = winRef.current, map = mapRef.current;
+    if (wide || !win || !map) { setAbove((a) => (a.count || a.chest ? { count: 0, chest: false } : a)); return; }
+    const edge = win.scrollTop + 26;
+    const h = map.clientHeight;
+    const count = view.road.filter((t, i) => !t.done && pts[i] && (pts[i][1] / 100) * h < edge).length;
+    const chest = chestShown && (chestPt[1] / 100) * h < edge;
+    setAbove((a) => (a.count === count && a.chest === chest ? a : { count, chest }));
+  }, [wide, view.road, pts, chestPt, chestShown]);
+  useEffect(() => {
+    measureAbove();
+    window.addEventListener('resize', measureAbove);
+    return () => window.removeEventListener('resize', measureAbove);
+  }, [measureAbove, loaded]);
 
   // ---- 去做 ----
   const doCheckin = useCallback(async (): Promise<boolean> => {
@@ -442,7 +502,8 @@ export default function TodayQuest({ name, userId, streakDays = 0, tutorStatus, 
 
       <div className="hq-layout">
         <div className="hq-main">
-          <div className={`hq-win ${wide ? 'wide' : 'tall'}`} ref={winRef}>
+          <div className="hq-winbox">
+          <div className={`hq-win ${wide ? 'wide' : 'tall'}`} ref={winRef} onScroll={measureAbove}>
             <div className={`hq-map ${wide ? 'wide' : 'tall'}`} ref={mapRef}>
               {wide && (
                 <div className="hq-sky">
@@ -482,6 +543,14 @@ export default function TodayQuest({ name, userId, streakDays = 0, tutorStatus, 
                 </div>
               )}
             </div>
+          </div>
+          {loaded && (above.count > 0 || above.chest) && (
+            <button type="button" className="hq-above"
+              onClick={() => winRef.current?.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' })}>
+              <span aria-hidden>↑</span>
+              {above.count > 0 ? `上面还有 ${above.count} 格${above.chest ? ' · 宝箱' : ''}` : '上面是宝箱'}
+            </button>
+          )}
           </div>
           {wide && <p className="hq-hint">点路上任意一格看看是什么 · 电脑上按 ← → 换,回车开始</p>}
 
