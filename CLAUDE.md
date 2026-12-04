@@ -332,7 +332,12 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
-- ✅ 学生端整体改版「折纸课桌」(2026-12-04 做完;用户 12-03 晚选了原型方案 B →「学生端所有页面按这个做进去,不用问我,做完部署」):
+- ✅ 学生端整体改版「折纸课桌」(2026-12-04 21:27 **已部署生产**,提交 e2bbec0;前端干净 worktree 构建 mx8zsruc 整推(上一版 mx7v9n5y = 闯关地图那版,补了 3 张 .gitignore 挡住的 eagle-original-cutout*.png);
+  后端只推 api/v1/competition.py、api/v1/student/reading.py(生产 == 8d5ea07 无 drift,整推)+ 两份测试,两个服务都重启(重启前 10 分钟只有 1 个访问 IP),启动日志 0 报错;
+  备份 frontend/dist_bak_20261204_redesign、/root/eh_code_before_redesign_20261204.tgz。上线后查过: version.json 和入口脚本一致、新图和字体公网 200、上线后几分钟 0 个 5xx。
+  ⚠️ **没做带登录的线上冒烟**(本机库副本上每页都走过);可以用闯关地图那批测试号 hqkid1204a–d 验收。
+  **回滚**: 前端把 dist_bak_20261204_redesign 换回 dist;后端从 tgz 解出 2 个文件覆盖、重启两个服务。
+  做的时候:用户 12-03 晚选了原型方案 B →「学生端所有页面按这个做进去,不用问我,做完部署」):
   原型 frontend/.impeccable/mocks/student-redesign(不进 git),**改页面的规矩 ds/PORTING.md**: 只换样子和交互,逻辑一行不改、功能一个不少;
   出错写原因 + 再试一次,不准显示成「还没有」;不用淡紫 / 渐变字 / 侧边色条;不写「弱 / 垫底」,不点同学的名字排先后。
   **设计系统**: src/styles/eh.css(类名 eh-*,变量不带前缀 --paper / --orange-deep …,main.tsx 全局引入)+ 每页一份 src/styles/pages/<名>.css(类名 eh-<缩写>-);
