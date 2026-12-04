@@ -332,6 +332,23 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
+- ✅ 学生端第二批小鹰插画 116 张(2026-12-04 晚,提交 fff37b7;用户「哪些地方 UI 图需要 image2.6 画的别吝啬 设计下」→「一次画了」):
+  gpt-image-2.6-sunburst 画(鹰图走 images/edits + 参考图 ref-eagle.png,图标走 generations),图里一个字都没有;
+  鹰图 560 见方 public/eh/art/*.webp,图标 256 见方 public/eh/ico/*.webp。**挑哪张的规则真源 utils/ehArt.ts**。
+  ①结算页按练法 6 套 × 3 档(result-{spell,choice,phonetic,sentence,review,pk}-{great,good,retry}),PracticeResult 多了 art 属性;
+  不传仍是原来那 3 张通用的 ②首页问候小鹰按 节日 > 今天没任务 > 周末白天 > 时段 换(greetArt;春节写死 2027–2031,寒暑假取云南常见日子)
+  ③首页里程碑卡(components/home/MilestoneCard): 连学 7/30/100 天、背过 100/500/1000/3000/5000 个不同词条,一次只出最大的那张,
+  「收下」后本机记住(eh_ms_seen_{uid});**/student/stats 多给 unique_words**(学习记录里不同 word_id 数,同一个词在两本书里算两个)
+  ④EhState 出错图按原因自动挑(errorArtFor: 网络慢 → st-slow、服务器出问题 → st-busy);书没开 / 只能从作业进 / 明天开放 / 场数用完 /
+  学校没开小鹰老师 各一张 ⑤PhotoTips(放平 / 亮一点 / 整页进来 / 摆正)在作业批改、纸笔听写、学校考卷三处拍照前;录不了音 perm-mic、
+  摄像头没权限 perm-cam、读音标页旁边「有耳机就戴上读」⑥入口小格 emoji 换成画的图标(27 个,没对应图标的 emoji 照旧)。
+  **抠图坑**: macOS Vision 只留主体,跟小鹰分开的道具(风筝、小鸟、彩纸屑、发光水晶)会被一起去掉 —— 处理脚本
+  .impeccable/mocks/student-redesign/art2/process.py 另外从白底上把颜色够鲜的那几块补回来(灰色影子不要);算 alpha 要用 int32(int16 溢出过,道具变半透明)。
+  出图记录在同目录 provenance.json(不进 git)。
+  **12-04 22:58 已部署生产**: 后端只推 student/dashboard.py(生产 == 上一版无 drift,备份 /root/dashboard_before_art2_20261204.py),两个服务都重启
+  (重启那几秒有 1 个在线心跳 502,会自己重发);前端干净 worktree 构建 mx93ucpi 整推(上一版 mx8zsruc),备份 frontend/dist_bak_20261204_art2。
+  公网查过: version.json 和入口脚本一致、新图 200。⚠️ 本机只用库副本截了首页 / 我的 / 乐园 / 任务 / 光荣榜 / 小鹰老师 / 宠物几页(390 / 1366 无横向溢出),
+  结算页那几套图没逐个点到(路径都核对过文件在)。**回滚**: 前端把 dist_bak_20261204_art2 换回 dist;后端把备份的 dashboard.py 放回、重启两个服务。
 - ✅ 学生端整体改版「折纸课桌」(2026-12-04 21:27 **已部署生产**,提交 e2bbec0;前端干净 worktree 构建 mx8zsruc 整推(上一版 mx7v9n5y = 闯关地图那版,补了 3 张 .gitignore 挡住的 eagle-original-cutout*.png);
   后端只推 api/v1/competition.py、api/v1/student/reading.py(生产 == 8d5ea07 无 drift,整推)+ 两份测试,两个服务都重启(重启前 10 分钟只有 1 个访问 IP),启动日志 0 报错;
   备份 frontend/dist_bak_20261204_redesign、/root/eh_code_before_redesign_20261204.tgz。上线后查过: version.json 和入口脚本一致、新图和字体公网 200、上线后几分钟 0 个 5xx。
