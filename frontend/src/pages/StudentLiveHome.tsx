@@ -126,6 +126,7 @@ export default function StudentLiveHome() {
           <div className="eh-card eh-mt-16 eh-fade">
             <EhState
               kind="empty"
+              art="/eh/art/em-live.webp"
               title="还没有线上课"
               desc="老师开课或上传课件以后,这里会出现。到上课时间点一下「刷新」就能看到。"
               action={<>

@@ -124,8 +124,9 @@ export default function SpeakStage({ items, unitId, onDone }: { items: LearnSent
         {phase === 'ready' && !micBroken && <div className="eh-t-sm eh-muted eh-mt-12">点话筒,开始说</div>}
         {phase === 'tooShort' && <div className="eh-warnline eh-sn-warn" role="status">没听清,声音大一点,把整句说完</div>}
         {micBroken && (
-          <div className="eh-warnline eh-sn-warn" role="status">
-            {blocker || rec.error}。这一步先在心里默念一遍,再往下。
+          <div className="eh-warnline eh-sn-warn eh-row eh-gap-8" role="status">
+            <img className="eh-permart" src="/eh/art/perm-mic.webp" alt="" />
+            <span>{blocker || rec.error}。这一步先在心里默念一遍,再往下。</span>
           </div>
         )}
       </section>

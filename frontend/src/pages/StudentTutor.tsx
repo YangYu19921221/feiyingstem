@@ -686,7 +686,7 @@ export default function StudentTutor() {
 
               {status && !status.enabled && (closed ? (
                 <section className="eh-card eh-pad-lg eh-tu-blocked eh-fade">
-                  <img className="eh-tu-blocked-art" src="/eh/art/locked.webp" alt="" />
+                  <img className="eh-tu-blocked-art" src="/eh/art/st-tutor-out.webp" alt="" />
                   <h1 className="eh-h1">你们学校还没开放小鹰老师</h1>
                   <p className="eh-muted">{status.reason}。不是你哪里做错了,等学校开了,这里就能用。</p>
                   <div className="eh-inset eh-t-sm">现在有不会的题,先问你的老师;作业照常交给老师批。</div>
@@ -707,7 +707,7 @@ export default function StudentTutor() {
 
               {status?.enabled && messages.length === 0 && (
                 <div className="eh-tu-welcome tutor-in">
-                  <TutorFace big />
+                  <img className="eh-tu-welcome-art" src="/eh/art/tu-empty.webp" alt="" />
                   <h1 className="eh-h1">你好,我是小鹰老师</h1>
                   <p className="eh-muted eh-tu-welcome-p">英语学习上的事都可以问我,作业题我先给你提示,你自己做出来;试过两次还不会,我再讲给你听。</p>
                   {status.review && (
@@ -854,6 +854,7 @@ export default function StudentTutor() {
             <div className="eh-tu-composer-in">
               {outOfQuota ? (
                 <div className="eh-tu-out eh-fade">
+                  <img className="eh-tu-out-art" src="/eh/art/tu-quota.webp" alt="" />
                   <p className="eh-h3">你的 <span className="eh-num">{status!.total}</span> 次都用完了</p>
                   <p className="eh-t-sm eh-muted">请老师给你加次数,加好了就能接着问。</p>
                   <button
@@ -865,7 +866,8 @@ export default function StudentTutor() {
                     {status!.requested ? '已经告诉老师了,等老师加' : asking ? '正在告诉老师…' : '请老师加次数'}
                   </button>
                   {!careOpen ? (
-                    <button type="button" onClick={() => setCareOpen(true)} className="eh-btn eh-btn-text eh-t-sm" style={{ whiteSpace: 'normal' }}>
+                    <button type="button" onClick={() => setCareOpen(true)} className="eh-btn eh-btn-text eh-t-sm eh-tu-carebtn" style={{ whiteSpace: 'normal' }}>
+                      <img src="/eh/art/tu-care.webp" alt="" />
                       心里不开心、被人欺负了?想说说心里话,不用次数 →
                     </button>
                   ) : (

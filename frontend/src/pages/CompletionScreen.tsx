@@ -13,6 +13,7 @@ import { checkAchievements, type UnlockedAchievement } from '../api/achievements
 import { earnFood, feedPet, type EarnFoodResponse } from '../api/pet';
 import AchievementModal from '../components/AchievementModal';
 import PracticeResult, { type ResultAction, type ResultFact } from '../components/practice/PracticeResult';
+import { familyOfMode } from '../utils/ehArt';
 import EhState from '../components/eh/EhState';
 import { useAudio } from '../hooks/useAudio';
 import { getErrorMessage } from '../utils/errorMessage';
@@ -194,7 +195,7 @@ const CompletionScreen = () => {
       )}
 
       <section className="eh-card eh-pad eh-cs-tip" aria-label="接下来怎么练">
-        <h2 className="eh-h3">接下来怎么练</h2>
+        <h2 className="eh-h3 eh-row eh-gap-8"><img src="/eh/ico/bulb.webp" alt="" style={{ width: 26, height: 26, objectFit: 'contain' }} />接下来怎么练</h2>
         {pct >= 90 ? (
           <p>掌握得很好。可以去下一个单元,或者用拼写模式再练一遍,难度更高。</p>
         ) : pct >= 70 ? (
@@ -216,6 +217,7 @@ const CompletionScreen = () => {
   return (
     <>
       <PracticeResult
+        art={familyOfMode(data.mode)}
         where={<>{data.unitName ? `${data.unitName} · ` : ''}{data.modeName}</>}
         score={pct}
         title={title}

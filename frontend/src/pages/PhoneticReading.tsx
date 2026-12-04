@@ -419,6 +419,11 @@ export default function PhoneticReading() {
             <span><i style={{ background: 'var(--coral-soft)' }} />差得多,先听标准音</span>
           </div>
         </section>
+        {/* 外放的标准音会被话筒收回去,判得不准;戴耳机就没这个问题 */}
+        <section className="eh-side-card eh-row eh-gap-8 eh-pp-phones">
+          <img src="/eh/art/headphones.webp" alt="" />
+          <span className="eh-t-sm">有耳机就戴上读,机器听得更准</span>
+        </section>
         <section className="eh-side-card eh-pp-wide-only">
           <h3>键盘就能做</h3>
           <div className="eh-keys">
@@ -437,7 +442,7 @@ export default function PhoneticReading() {
 
         {allDone && (
           <section className="eh-card eh-pad eh-pp-done eh-fade">
-            <img src="/eh/art/result-good.webp" alt="" />
+            <img src="/eh/art/result-phonetic-good.webp" alt="" />
             <div className="eh-grow">
               <h2 className="eh-h2">这节读完了</h2>
               <p className="eh-t-sm eh-muted">

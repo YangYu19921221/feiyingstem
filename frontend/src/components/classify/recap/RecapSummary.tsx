@@ -60,7 +60,7 @@ export default function RecapSummary({
         {isPerfect ? (
           <article className="eh-qcard eh-rs-rsum is-perfect">
             <span className="eh-rs-rsumburst" aria-hidden="true" />
-            <img src="/eh/art/result-great.webp" alt="" width={140} height={140} className="eh-rs-rsumart" draggable={false} />
+            <img src="/eh/art/result-review-great.webp" alt="" width={140} height={140} className="eh-rs-rsumart" draggable={false} />
             <h1 className="eh-h2">单元收官 · 完美</h1>
             <p className="eh-rs-rsumtext">
               {unitName ? `《${unitName}》` : ''}全部 <b className="eh-num">{masteredCount}</b> 个词都被你认领,了不起。

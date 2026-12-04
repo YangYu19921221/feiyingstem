@@ -33,7 +33,7 @@ export default function PkResultBoard({ ranking, meId, teamRanking, onExit, onAg
     .filter((item): item is PkFinalRankItem => Boolean(item));
   const total = ranking.length;
   const myTeamRank = me?.team ? teamRanking?.find((t) => t.team === me.team) : undefined;
-  const heroArt = me && me.rank <= 3 ? '/eh/art/result-great.webp' : '/eh/art/result-good.webp';
+  const heroArt = me && me.rank <= 3 ? '/eh/art/result-pk-great.webp' : '/eh/art/result-pk-good.webp';
   const runnerUp = teamRanking?.find((team) => team.rank === 2);
 
   return (
@@ -87,7 +87,7 @@ export default function PkResultBoard({ ranking, meId, teamRanking, onExit, onAg
 
           {isTeam && winningTeam && (
             <section className="eh-card eh-pad eh-row eh-fade" aria-label="本局优胜队伍">
-              <span className="eh-tile-ico eh-yellow" aria-hidden="true">🏆</span>
+              <span className="eh-tile-ico eh-yellow" aria-hidden="true"><img src="/eh/ico/trophy.webp" alt="" /></span>
               <div className="eh-grow">
                 <div className="eh-h3">{teamLabel(winningTeam.team, undefined, winningTeam.team_name)} 赢了</div>
                 <div className="eh-t-sm eh-muted">

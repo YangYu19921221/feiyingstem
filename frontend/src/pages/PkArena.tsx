@@ -663,7 +663,7 @@ export default function PkArena() {
 
             <aside className="eh-pk-wait-side">
               <section className="eh-card eh-pad eh-pk-waitcard eh-fade" aria-live="polite">
-                <img src="/eh/art/pk.webp" alt="" />
+                <img src="/eh/art/pl-pk.webp" alt="" />
                 {canStart ? (
                   <>
                     <div className="eh-h2">你来开局</div>

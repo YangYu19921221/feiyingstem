@@ -106,6 +106,7 @@ export default function DictationPractice() {
     const wrongResults = results.filter(r => !r.isCorrect);
     return (
       <PracticeResult
+        art="spell"
         where={where}
         score={accuracy}
         title={accuracy >= 100 ? '全部一次拼对!' : accuracy >= 60 ? '听写完成!' : '听写写完了,再来一次会更好'}

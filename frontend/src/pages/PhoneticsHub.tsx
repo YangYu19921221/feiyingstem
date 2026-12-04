@@ -556,7 +556,7 @@ export default function PhoneticsHub() {
               onClick={() => navigate('/student/phonetics/textbook')}
               className="eh-card eh-tap eh-pn-entry"
             >
-              <span className="eh-tile-ico eh-yellow" aria-hidden>📖</span>
+              <span className="eh-tile-ico eh-yellow" aria-hidden><img src="/eh/ico/book.webp" alt="" /></span>
               <span className="eh-grow">
                 <span className="eh-h3 eh-pn-entry-t">音标练习 · 专用教材第1册</span>
                 <span className="eh-t-sm eh-muted eh-pn-entry-d">48 节 · 读音标 · 写音标 · 听力</span>

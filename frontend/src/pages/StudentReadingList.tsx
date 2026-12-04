@@ -291,7 +291,7 @@ const StudentReadingList = () => {
           </section>
         ) : passages.length === 0 ? (
           <section className="eh-card eh-rd-state">
-            <EhState kind="empty" title="老师还没有发布阅读文章"
+            <EhState kind="empty" art="/eh/art/em-reading.webp" title="老师还没有发布阅读文章"
               desc="发布了这里就会出现。先去背今天的单词吧。"
               action={<button type="button" className="eh-btn eh-btn-ghost" onClick={() => navigate('/student/learn')}>回到学习</button>} />
           </section>

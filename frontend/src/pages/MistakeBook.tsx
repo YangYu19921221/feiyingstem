@@ -296,11 +296,11 @@ const MistakeBook = () => {
           ) : mistakeWords.length === 0 ? (
             <div className="eh-card eh-mk-state">
               {showResolved ? (
-                <EhState kind="empty" title="还没有错题记录" desc="开始学习后,答错的单词会自动收录在这里。" />
+                <EhState kind="empty" art="/eh/art/em-mistakes-clear.webp" title="还没有错题记录" desc="开始学习后,答错的单词会自动收录在这里。" />
               ) : (
                 <EhState
                   kind="empty"
-                  art="/eh/art/result-great.webp"
+                  art="/eh/art/em-mistakes-clear.webp"
                   title="没有要攻克的错题了"
                   desc={stats?.resolved_mistakes ? `错过的词你都拿下了,一共攻克了 ${stats.resolved_mistakes} 个。新的错题会自己出现在这里。` : '新的错题会自己出现在这里。'}
                   action={<button type="button" className="eh-btn-text" onClick={() => setShowResolved(true)}>看全部(含已攻克)</button>}

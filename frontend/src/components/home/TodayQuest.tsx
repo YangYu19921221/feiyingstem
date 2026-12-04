@@ -36,6 +36,7 @@ import {
   type QuestNode, type QuestView, type Pt,
 } from './questModel';
 import './todayQuest.css';
+import { greetArt } from '../../utils/ehArt';
 
 interface Props {
   name: string;
@@ -478,7 +479,7 @@ export default function TodayQuest({ name, userId, streakDays = 0, tutorStatus, 
   return (
     <section className="hq-root" aria-label="今天的闯关地图">
       <header className="hq-hello">
-        <img className="hq-avatar" src="/tutor-avatar.jpg" alt="" />
+        <img className="hq-greetart" src={`/eh/art/${greetArt(now, { noTaskToday: loaded && view.checkedIn && !view.hasTasks && !view.waitingCheckin })}.webp`} alt="" />
         <div className="hq-grow">
           <p className="hq-hi">{greeting(now)},{name}</p>
           <p className="hq-meta">

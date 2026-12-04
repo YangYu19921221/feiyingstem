@@ -363,7 +363,7 @@ export default function PetBattleHallPage() {
 
         <div className="eh-card eh-pad">
           <div className="eh-row eh-gap-12">
-            <span className="eh-tile-ico eh-rose" aria-hidden="true">🥊</span>
+            <span className="eh-tile-ico eh-rose" aria-hidden="true"><img src="/eh/ico/glove.webp" alt="" /></span>
             <div className="eh-grow">
               <h2 className="eh-h3">和同学真人对战</h2>
               <div className="eh-t-sm eh-muted">{blockReason || '发出去,对方接受了自动开打'}</div>
@@ -412,6 +412,7 @@ export default function PetBattleHallPage() {
     historyView = (
       <EhState
         kind="empty"
+        art="/eh/art/em-battle.webp"
         title="还没有对战记录"
         desc="去闯一关,或者挑战同学的影子,打完就记在这里。"
         action={<button type="button" className="eh-btn eh-btn-primary" onClick={() => setView('hall')}>回对战大厅</button>}
@@ -542,7 +543,10 @@ export default function PetBattleHallPage() {
         <div className="eh-pt-picklist" role="listbox" aria-label="可以挑战的同学">
           {oppLoading && [0, 1, 2].map((i) => <div key={i} className="eh-pt-pick"><div className="eh-skel" style={{ width: 44, height: 44, borderRadius: 12 }} /><div className="eh-skel" style={{ flex: 1, height: 30 }} /></div>)}
           {!oppLoading && opponents.length === 0 && (
-            <p className="eh-pt-nomatch">{oppQuery ? '没找到这位同学,换个字搜搜' : '暂时没有可挑战的同学(对手要先领养宠物)'}</p>
+            <div className="eh-pt-nomatch">
+              {!oppQuery && <img className="eh-pt-shadowart" src="/eh/art/pg-battlehall.webp" alt="" />}
+              {oppQuery ? '没找到这位同学,换个字搜搜' : '暂时没有可挑战的同学(对手要先领养宠物)'}
+            </div>
           )}
           {!oppLoading && opponents.map((o) => {
             const on = pickedOpp?.user_id === o.user_id;

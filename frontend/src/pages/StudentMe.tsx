@@ -95,7 +95,7 @@ export default function StudentMe() {
 
         {pending > 0 && (
           <div className="eh-card eh-pad eh-row" style={{ background: 'var(--yellow-soft)', borderColor: '#F2DC8C', marginBottom: 12 }}>
-            <div className="eh-tile-ico eh-yellow">☁️</div>
+            <div className="eh-tile-ico eh-yellow"><img src="/eh/ico/cloud.webp" alt="" /></div>
             <div className="eh-grow">
               <div className="eh-h3">有 {pending} 条学习记录还没传上去</div>
               <div className="eh-t-sm" style={{ color: 'var(--yellow-deep)' }}>网不好时先存在这台设备上,别换设备、别关页面,连上网会自动传</div>
@@ -125,16 +125,16 @@ export default function StudentMe() {
             <div className="eh-section-head"><h2 className="eh-h2">我的学习</h2></div>
             <div className="eh-card eh-list">
               <button type="button" className="eh-li" onClick={() => navigate('/student/analytics')}>
-                <div className="eh-tile-ico eh-orange">📈</div><div className="eh-grow"><div className="eh-h3">学习数据</div><div className="eh-meta">每天学了多少、哪种练习对得多</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
+                <div className="eh-tile-ico eh-orange"><img src="/eh/ico/chart.webp" alt="" /></div><div className="eh-grow"><div className="eh-h3">学习数据</div><div className="eh-meta">每天学了多少、哪种练习对得多</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
               </button>
               <button type="button" className="eh-li" onClick={() => navigate('/student/memory-curve')}>
-                <div className="eh-tile-ico eh-green">🗓️</div><div className="eh-grow"><div className="eh-h3">复习计划</div><div className="eh-meta">今天一份,还有哪些词快忘了</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
+                <div className="eh-tile-ico eh-green"><img src="/eh/ico/calendar.webp" alt="" /></div><div className="eh-grow"><div className="eh-h3">复习计划</div><div className="eh-meta">今天一份,还有哪些词快忘了</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
               </button>
               <button type="button" className="eh-li" onClick={() => navigate('/student/achievements')}>
-                <div className="eh-tile-ico eh-yellow">🏅</div><div className="eh-grow"><div className="eh-h3">成就徽章</div><div className="eh-meta">{ach ? `已经拿到 ${ach.got} 个,一共 ${ach.all} 个` : '看看拿到了哪些'}</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
+                <div className="eh-tile-ico eh-yellow"><img src="/eh/ico/medal.webp" alt="" /></div><div className="eh-grow"><div className="eh-h3">成就徽章</div><div className="eh-meta">{ach ? `已经拿到 ${ach.got} 个,一共 ${ach.all} 个` : '看看拿到了哪些'}</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
               </button>
               <button type="button" className="eh-li" onClick={() => navigate('/student/mistake-book')}>
-                <div className="eh-tile-ico eh-coral">🔍</div><div className="eh-grow"><div className="eh-h3">错题本</div><div className="eh-meta">{mistakes ? `${mistakes} 个待攻克` : '没有要攻克的'}</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
+                <div className="eh-tile-ico eh-coral"><img src="/eh/ico/magnifier.webp" alt="" /></div><div className="eh-grow"><div className="eh-h3">错题本</div><div className="eh-meta">{mistakes ? `${mistakes} 个待攻克` : '没有要攻克的'}</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
               </button>
             </div>
           </section>
@@ -143,25 +143,28 @@ export default function StudentMe() {
             <div className="eh-section-head"><h2 className="eh-h2">班级和书</h2></div>
             <div className="eh-card eh-list">
               <button type="button" className="eh-li" onClick={() => navigate('/student/join-class')}>
-                <div className="eh-tile-ico eh-sky">🏫</div><div className="eh-grow"><div className="eh-h3">加入班级</div><div className="eh-meta">输入老师给的邀请码</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
+                <div className="eh-tile-ico eh-sky"><img src="/eh/ico/school.webp" alt="" /></div><div className="eh-grow"><div className="eh-h3">加入班级</div><div className="eh-meta">输入老师给的邀请码</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
               </button>
               <button type="button" className="eh-li" onClick={() => navigate('/subscription/redeem')}>
-                <div className="eh-tile-ico eh-amber">🔑</div><div className="eh-grow"><div className="eh-h3">输入兑换码</div><div className="eh-meta">开通新书或音标视频</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
+                <div className="eh-tile-ico eh-amber"><img src="/eh/ico/key.webp" alt="" /></div><div className="eh-grow"><div className="eh-h3">输入兑换码</div><div className="eh-meta">开通新书或音标视频</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
               </button>
               <button type="button" className="eh-li" onClick={openBind}>
-                <div className="eh-tile-ico eh-rose">👨‍👩‍👧</div><div className="eh-grow"><div className="eh-h3">让爸爸妈妈也能看</div><div className="eh-meta">生成家长绑定码,24 小时有效</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
+                <div className="eh-tile-ico eh-rose"><img src="/eh/ico/family.webp" alt="" /></div><div className="eh-grow"><div className="eh-h3">让爸爸妈妈也能看</div><div className="eh-meta">生成家长绑定码,24 小时有效</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
               </button>
             </div>
 
             <div className="eh-section-head eh-mt-24"><h2 className="eh-h2">账号</h2></div>
             <div className="eh-card eh-list">
               <button type="button" className="eh-li" onClick={() => setShowName(true)}>
+                <div className="eh-tile-ico eh-sky"><img src="/eh/ico/nametag.webp" alt="" /></div>
                 <div className="eh-grow"><div className="eh-h3">改用户名</div></div><span className="eh-t-sm eh-muted">{user?.username}</span><EhIcon name="chevron" className="eh-faint" size={18} />
               </button>
               <button type="button" className="eh-li" onClick={() => setShowPwd(true)}>
+                <div className="eh-tile-ico eh-amber"><img src="/eh/ico/lock.webp" alt="" /></div>
                 <div className="eh-grow"><div className="eh-h3">改密码</div></div><EhIcon name="chevron" className="eh-faint" size={18} />
               </button>
               <button type="button" className="eh-li eh-danger" onClick={logout}>
+                <div className="eh-tile-ico eh-coral"><img src="/eh/ico/door.webp" alt="" /></div>
                 <div className="eh-grow"><div className="eh-h3">退出登录</div></div>
               </button>
             </div>

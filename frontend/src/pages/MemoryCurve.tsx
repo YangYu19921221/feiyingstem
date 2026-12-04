@@ -254,6 +254,7 @@ const MemoryCurve = () => {
     <>
       <header className="eh-rv-head">
         <button type="button" className="eh-icon-btn" onClick={() => goBack()} aria-label="返回"><EhIcon name="back" /></button>
+        <img className="eh-headart" src="/eh/art/pg-memory.webp" alt="" />
         <h1 className="eh-h1 eh-grow">今日复习</h1>
         <button type="button" className="eh-btn eh-btn-ghost eh-sm" onClick={() => setShowRules(true)}>复习规则</button>
       </header>
@@ -313,7 +314,7 @@ const MemoryCurve = () => {
   if (hasDaily && daily) {
     slab = daily.completed ? (
       <section className="eh-slab eh-green eh-rv-slab eh-fade">
-        <img className="eh-mascot eh-rv-mascot" src="/eh/art/result-great.webp" alt="" />
+        <img className="eh-mascot eh-rv-mascot" src="/eh/art/result-review-great.webp" alt="" />
         <h2 className="eh-h1 eh-rv-title">今天这一份做完了</h2>
         <div className="eh-rv-share">
           <span className="eh-rv-big eh-num">{daily.total}</span>
@@ -379,7 +380,7 @@ const MemoryCurve = () => {
   } else if (!neverLearned) {
     slab = (
       <section className="eh-slab eh-green eh-rv-slab eh-fade">
-        <img className="eh-mascot eh-rv-mascot" src="/eh/art/result-great.webp" alt="" />
+        <img className="eh-mascot eh-rv-mascot" src="/eh/art/result-review-great.webp" alt="" />
         <h2 className="eh-h1 eh-rv-title">今天要复习的都做完了</h2>
         <div className="eh-rv-share">
           <span className="eh-rv-big eh-num">{progress?.review_done_today ?? 0}</span>
@@ -417,7 +418,7 @@ const MemoryCurve = () => {
               {/* 背完回来: 刚复习了几个、几个记得更牢 */}
               {recap && (
                 <section className="eh-card eh-rv-recap eh-mt-12 eh-fade" role="status">
-                  <div className="eh-tile-ico eh-green" aria-hidden>✨</div>
+                  <div className="eh-tile-ico eh-green" aria-hidden><img src="/eh/ico/star.webp" alt="" /></div>
                   <div className="eh-grow eh-t-sm">
                     <b>刚才复习了 {recap.done} 个</b>
                     {recap.promoted > 0 && <>,其中 {recap.promoted} 个记得更牢了</>}。
@@ -518,7 +519,7 @@ const MemoryCurve = () => {
                       onClick={() => setShowWordList(!showWordList)}
                       aria-expanded={showWordList}
                     >
-                      <span className="eh-tile-ico eh-sky" aria-hidden>📋</span>
+                      <span className="eh-tile-ico eh-sky" aria-hidden><img src="/eh/ico/clipboard.webp" alt="" /></span>
                       <span className="eh-grow">
                         <span className="eh-h3 eh-rv-block">到了复习时间的词</span>
                         <span className="eh-t-sm eh-muted eh-rv-block">想看看都有哪些,点开一页页翻</span>
@@ -630,9 +631,9 @@ const MemoryCurve = () => {
         <div className="eh-inset eh-mt-16">
           <div className="eh-rv-rule"><span className="eh-tile-ico eh-green" aria-hidden>✓</span><div className="eh-t-sm"><b>答对</b>:往上走一阶,下次隔得更久,越熟越少打扰你。</div></div>
           <div className="eh-rv-rule"><span className="eh-tile-ico eh-coral" aria-hidden>↩</span><div className="eh-t-sm"><b>答错</b>:退两阶,不会一下回到起点。</div></div>
-          <div className="eh-rv-rule"><span className="eh-tile-ico eh-yellow" aria-hidden>🏆</span><div className="eh-t-sm"><b>走完 9 阶就毕业</b>,之后每 30 天回来考一次,确认没忘。</div></div>
-          <div className="eh-rv-rule"><span className="eh-tile-ico eh-sky" aria-hidden>📦</span><div className="eh-t-sm"><b>每天一份 20 个</b>:第一次打开时挑好,当天不变。先挑最近两周学过、快要忘的,再捡回几个以前的。做完这一份就是今天完成。</div></div>
-          <div className="eh-rv-rule"><span className="eh-tile-ico eh-orange" aria-hidden>📅</span><div className="eh-t-sm"><b>没做完也不会丢</b>:剩下的词明天和明天到期的一起再排。</div></div>
+          <div className="eh-rv-rule"><span className="eh-tile-ico eh-yellow" aria-hidden><img src="/eh/ico/trophy.webp" alt="" /></span><div className="eh-t-sm"><b>走完 9 阶就毕业</b>,之后每 30 天回来考一次,确认没忘。</div></div>
+          <div className="eh-rv-rule"><span className="eh-tile-ico eh-sky" aria-hidden><img src="/eh/ico/box.webp" alt="" /></span><div className="eh-t-sm"><b>每天一份 20 个</b>:第一次打开时挑好,当天不变。先挑最近两周学过、快要忘的,再捡回几个以前的。做完这一份就是今天完成。</div></div>
+          <div className="eh-rv-rule"><span className="eh-tile-ico eh-orange" aria-hidden><img src="/eh/ico/calendar.webp" alt="" /></span><div className="eh-t-sm"><b>没做完也不会丢</b>:剩下的词明天和明天到期的一起再排。</div></div>
         </div>
         <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" onClick={() => setShowRules(false)}>知道了</button>
       </EhSheet>

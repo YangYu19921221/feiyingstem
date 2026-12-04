@@ -96,6 +96,13 @@ export default function ClassBossCard({ data, onClaim, error }: Props) {
 
       {error && <p role="alert" className="eh-pt-err eh-mt-8">{error}</p>}
 
+      {defeated && (
+        <div className="eh-row eh-gap-8 eh-mt-8 eh-pt-bosswin">
+          <img src="/eh/art/ms-boss.webp" alt="" />
+          <span className="eh-t-sm">全班一起把它打败了,每个出过力的人都有功劳。</span>
+        </div>
+      )}
+
       {got ? (
         <p className="eh-pt-one eh-ok eh-mt-12" role="status">
           领到了: 粮食 +{got.food}、经验 +{got.xp}{got.leveled_up ? ',宠物升级了!' : ''}

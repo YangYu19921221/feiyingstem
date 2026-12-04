@@ -31,6 +31,9 @@
 .hq-hello { display: flex; align-items: center; gap: 10px; padding: 2px 0 8px; }
 .hq-avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none; background: var(--hq-orange-soft); }
 .hq-avatar.sm { width: 40px; height: 40px; }
+/* 问候那只小鹰: 按时段 / 节日换(utils/ehArt.greetArt),透明底不裁圆 */
+.hq-greetart { width: 64px; height: 64px; margin: -8px -4px -6px -6px; object-fit: contain; flex: none; }
+@media (min-width: 700px) { .hq-greetart { width: 76px; height: 76px; } }
 .hq-hi { margin: 0; font-size: 18px; font-weight: 800; line-height: 1.3; }
 .hq-meta { margin: 0; font-size: 13px; color: var(--hq-ink-2); }
 .hq-meta b { font-family: var(--hq-num); color: var(--hq-orange-deep); }

@@ -299,7 +299,7 @@ export default function ReadAloudPractice() {
       >
         <article className="eh-qcard eh-pr-card eh-col eh-gap-12 eh-fade" role="status">
           <div className="eh-row eh-gap-12 eh-pr-donehead">
-            <img src="/eh/art/result-good.webp" alt="" />
+            <img src="/eh/art/result-sentence-good.webp" alt="" />
             <div>
               <h1 className="eh-h1" style={{ margin: 0 }}>这一轮读完了!</h1>
               <div className="eh-t-sm eh-muted">{head}{skipNote}</div>
@@ -488,7 +488,7 @@ export default function ReadAloudPractice() {
 
         {micBroken && (
           <div className="eh-pr-warn" role="status">
-            <span aria-hidden="true">🎙️</span>
+            <img className="eh-permart" src="/eh/art/perm-mic.webp" alt="" />
             <span>
               录不了音:{recError}。
               <small>

@@ -77,7 +77,7 @@ function PictureCard({ picId, word, wordId, status: initStatus, url: initUrl }: 
     return (
       <div className="eh-tu-icard" style={{ maxWidth: 240 + 24 }}>
         <div className="eh-tu-pic-wait" role="status" aria-live="polite">
-          <span className="eh-tu-pic-brush tutor-scribble" aria-hidden="true">🖌️</span>
+          <img className="eh-tu-pic-art tutor-scribble" src="/eh/art/tu-drawing.webp" alt="" />
           <span className="eh-b">正在画 <span className="eh-word">{word}</span></span>
           <span className="eh-t-xs eh-faint">
             {secs >= 40 ? '这张画得久一点,马上好' : '大约 30 秒,先往下看也行'}

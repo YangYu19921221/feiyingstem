@@ -113,7 +113,7 @@ export default function GrammarHome() {
           </section>
         ) : lessonCount === 0 ? (
           <section className="eh-card eh-gh-state">
-            <EhState kind="empty" title="课还没排好"
+            <EhState kind="empty" art="/eh/art/st-tomorrow.webp" title="课还没排好"
               desc="句子积木的课正在写,写好了会在首页告诉你。"
               action={<button type="button" className="eh-btn eh-btn-ghost" onClick={() => navigate(isStudent ? '/student/learn' : '/dashboard')}>{isStudent ? '回到学习' : '回工作台'}</button>} />
           </section>

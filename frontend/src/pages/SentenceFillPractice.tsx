@@ -218,6 +218,7 @@ export default function SentenceFillPractice() {
 
   return (
     <PracticeResult
+      art="spell"
       where={redoWords ? `${learningData.unit_info.name} · 错词再练` : where}
       score={accuracy}
       title={redoWords ? '错词再练完成' : '句子填空完成'}

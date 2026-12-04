@@ -202,7 +202,7 @@ export default function StudentPaperQuiz() {
             <span className="eh-t-sm eh-b">今日小卷</span>
             <button type="button" className="eh-icon-btn" aria-label="回今天" onClick={() => navigate(HOME)}><EhIcon name="close" /></button>
           </div>
-          <div className="eh-art"><img src={`/eh/art/result-${tone}.webp`} alt="" /></div>
+          <div className="eh-art"><img src={`/eh/art/result-choice-${tone}.webp`} alt="" /></div>
           <div className="eh-score">{quiz.right}<small>/{quiz.total}</small></div>
           <h1 className="eh-h1">今天的小卷做完了</h1>
           <div className="eh-tk-passline">{litCount ? `有 ${litCount} 个点点亮了 · ` : ''}明天还有一份新的</div>
@@ -270,6 +270,7 @@ export default function StudentPaperQuiz() {
             <article className="eh-qcard eh-fade">
               <EhState
                 kind={locked ? 'locked' : empty ? 'empty' : 'error'}
+                art={locked || empty ? '/eh/art/pg-quiz.webp' : undefined}
                 title={locked ? '今日小卷还没开放' : empty ? '今天还没有能做的题' : '小卷没打开'}
                 desc={locked || empty ? error.message : `${error.message.replace(/[。.!!]+$/, '')}。做过的题都记下了,再试一次会接着做。`}
               />

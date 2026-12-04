@@ -232,6 +232,13 @@ function AdoptView({ onAdopted }: { onAdopted: () => void }) {
       <main className="eh-page eh-pt-adopt">
         <div className="eh-split">
           <section className="eh-col eh-gap-12">
+            <div className="eh-card eh-pad eh-row eh-gap-12 eh-pt-egghint">
+              <img src="/eh/art/pl-egg.webp" alt="" />
+              <div className="eh-grow">
+                <div className="eh-h3">先选一只伙伴蛋</div>
+                <div className="eh-t-sm eh-muted">背单词就能喂它长大,学得越多,长得越快。</div>
+              </div>
+            </div>
             <SearchField value={speciesQuery} onChange={setSpeciesQuery} placeholder={`搜索 ${NORMAL_SPECIES.length} 个伙伴家族`} />
             <FilterTabs value={filter} onChange={setFilter} />
             {availableSpecies.length === 0 ? (
@@ -250,7 +257,7 @@ function AdoptView({ onAdopted }: { onAdopted: () => void }) {
             {/* 传说预告：领养页不能领传说，但必须让孩子第一天就知道它们存在、以及门槛是什么 */}
             <div className="eh-card eh-pad eh-pt-legend-card">
               <div className="eh-row eh-gap-12">
-                <span className="eh-tile-ico eh-navy" aria-hidden>✨</span>
+                <img className="eh-pt-legendart" src="/eh/art/pl-legend.webp" alt="" />
                 <div className="eh-grow">
                   <div className="eh-h3">还有 {LEGENDARY_SPECIES.length} 只传说伙伴在等你</div>
                   <div className="eh-t-sm eh-muted">
@@ -844,7 +851,7 @@ function NurtureView({
 
             {pet.is_injured && (
               <div className="eh-card eh-pad eh-row eh-wrap eh-gap-12 eh-pt-hurtcard">
-                <span className="eh-tile-ico eh-coral" aria-hidden>❤</span>
+                <img className="eh-pt-legendart" src="/eh/art/pl-pet-hurt.webp" alt="" />
                 <div className="eh-grow">
                   <div className="eh-h3">{pet.name}在恢复体力</div>
                   <div className="eh-t-sm eh-muted">
@@ -955,6 +962,7 @@ function NurtureView({
       <EhSheet open={!!evolutionReveal} onClose={() => setEvolutionReveal(null)} label="进化成功">
         {evolutionReveal && (
           <div className="eh-pt-evo eh-col eh-gap-12">
+            <img className="eh-pt-evoart" src="/eh/art/ms-evolve.webp" alt="" />
             <h2 className="eh-h1">进化成功</h2>
             <p className="eh-t-sm eh-muted eh-pt-p">{pet.name} 长成了新的样子</p>
             <div className="eh-pt-chain">
@@ -1010,7 +1018,7 @@ function LeaderboardView({ pet, onBack }: { pet: Pet; onBack: () => void }) {
           </section>
         ) : entries.length === 0 ? (
           <section className="eh-card eh-pt-ranklist">
-            <EhState kind="empty" title="还没有宠物上榜" desc="大家领养了伙伴以后,这里就会排出来。" />
+            <EhState kind="empty" art="/eh/art/em-rank.webp" title="还没有宠物上榜" desc="大家领养了伙伴以后,这里就会排出来。" />
           </section>
         ) : (
           <>

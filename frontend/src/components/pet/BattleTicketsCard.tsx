@@ -56,7 +56,11 @@ export default function BattleTicketsCard({
       aria-label={`对战场数: ${headline},今天挣到 ${earned} 场,已经打了 ${used} 场,一天最多 ${cap} 场`}
     >
       <div className="eh-row eh-gap-12">
-        <span className={`eh-tile-ico ${left > 0 ? 'eh-orange' : 'eh-amber'}`} aria-hidden>🎫</span>
+        {left > 0 ? (
+          <span className="eh-tile-ico eh-orange" aria-hidden><img src="/eh/ico/ticket.webp" alt="" /></span>
+        ) : (
+          <img className="eh-pt-ticketart" src="/eh/art/st-tickets-out.webp" alt="" />
+        )}
         <div className="eh-grow">
           <div className="eh-h3">{headline}</div>
           <div className="eh-t-sm eh-muted">{sub}</div>

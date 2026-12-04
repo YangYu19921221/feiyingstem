@@ -592,7 +592,7 @@ const CompetitionLearning: React.FC = () => {
           </div>
         ) : isCompleted ? (
           <article className="eh-qcard eh-col eh-gap-12 eh-cp-done eh-fade">
-            <img src="/eh/art/result-great.webp" alt="" />
+            <img src="/eh/art/pl-competition.webp" alt="" />
             <h2 className="eh-h2">这一轮完成了</h2>
             <p className="eh-t-sm eh-muted" style={{ margin: 0 }}>今天能答的题都答完了,休息一下再继续挑战。</p>
             {today && (

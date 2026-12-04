@@ -248,7 +248,7 @@ export default function SentenceLearning() {
           <>
             <section className="eh-result-hero eh-great eh-sn-hero eh-fade">
               <div className="eh-confetti" />
-              <div className="eh-art"><img src="/eh/art/result-great.webp" alt="" /></div>
+              <div className="eh-art"><img src="/eh/art/result-sentence-great.webp" alt="" /></div>
               <div className="eh-score" style={{ fontSize: 40 }}>背完了</div>
               <div className="eh-sn-hero-t">{data.unit_name}</div>
             </section>
@@ -409,7 +409,7 @@ function ExamResult({ score, wrong, total, groupNo, isLastGroup, onNext, onRetry
     <>
       <section className={`eh-result-hero eh-${tone} eh-sn-hero eh-fade`}>
         {passed && <div className="eh-confetti" />}
-        <div className="eh-art"><img src={`/eh/art/result-${tone}.webp`} alt="" /></div>
+        <div className="eh-art"><img src={`/eh/art/result-sentence-${tone}.webp`} alt="" /></div>
         <div className="eh-score">{score}<small> 分</small></div>
         <div className="eh-sn-hero-t">
           {passed ? `过关了 · 第 ${groupNo} 组背下来了` : `还差一点,${PASS_SCORE} 分过关`}

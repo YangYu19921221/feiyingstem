@@ -250,6 +250,9 @@ async def get_student_dashboard_stats(
         "perfect_sessions": perfect_sessions,
         "total_sessions": total_sessions,
         "first_time_accuracy": round(first_time_accuracy, 1),
+        # 背过的不同单词数(学习记录里出现过的词条,去重): 首页「学满 N 个词」那张卡用它,
+        # 不用 total_words_studied —— 那个是开始学的单元词数加起来,没学到的也算进去了
+        "unique_words": int(total_unique_words),
     }
 
 

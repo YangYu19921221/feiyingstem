@@ -715,7 +715,7 @@ function ResultPanel({ questions, results, onRestart, onBook }: {
   const perfect = total > 0 && correctCount === total;
   const good = !perfect && correctCount / total >= 0.8;
   const tone = perfect ? 'eh-great' : good ? 'eh-good' : 'eh-retry';
-  const art = perfect ? '/eh/art/result-great.webp' : good ? '/eh/art/result-good.webp' : '/eh/art/result-retry.webp';
+  const art = perfect ? '/eh/art/result-review-great.webp' : good ? '/eh/art/result-review-good.webp' : '/eh/art/result-review-retry.webp';
   const title = perfect ? '全对了!练完一轮' : good ? '练完了,做得不错' : '练完了,错的再看一眼';
   const line = perfect
     ? '这些词都从错题本里划掉了'

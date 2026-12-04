@@ -371,3 +371,10 @@ body.student-interface .eh-tu-level select.eh-tu-select { border: 1.5px solid va
   .eh-tu-dots i { opacity: .6; }
   .eh-tu-say, .eh-tu-box, .eh-tu-pic-wait .eh-bar > i, .eh-tu-level-chev { transition: none !important; }
 }
+
+/* 第二批图(12-04): 欢迎 / 次数用完 / 说心里话 / 正在画 */
+.eh-tu-welcome-art { width: 132px; height: 132px; object-fit: contain; }
+.eh-tu-out-art { width: 76px; height: 76px; object-fit: contain; align-self: center; margin-bottom: -4px; }
+.eh-tu-carebtn { gap: 6px; }
+.eh-tu-carebtn img { width: 34px; height: 34px; object-fit: contain; flex: none; }
+.eh-tu-pic-wait .eh-tu-pic-art { width: 96px; height: 96px; object-fit: contain; }

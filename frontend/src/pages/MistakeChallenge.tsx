@@ -304,7 +304,7 @@ const MistakeChallenge = () => {
             <section className="eh-card eh-mk-state">
               <EhState
                 kind="empty"
-                art="/eh/art/result-great.webp"
+                art="/eh/art/em-mistakes-clear.webp"
                 title="没有未解决的错题"
                 desc="错题本里的词都攻克了,继续保持!以后拼错的词会自动排进新的关卡。"
                 action={<button type="button" className="eh-btn eh-btn-primary eh-mk-state-btn" onClick={() => navigate('/student/mistake-book')}>回错题本</button>}
@@ -766,7 +766,7 @@ function ResultPanel({
   const [next] = useState<ChallengeLevel | null>(() => (isPerfect ? nextLevel : null));
   const wrongCount = result.total_count - result.correct_count;
   const tone = isPerfect ? 'eh-great' : score >= 80 ? 'eh-good' : 'eh-retry';
-  const art = isPerfect ? '/eh/art/result-great.webp' : score >= 80 ? '/eh/art/result-good.webp' : '/eh/art/result-retry.webp';
+  const art = isPerfect ? '/eh/art/result-review-great.webp' : score >= 80 ? '/eh/art/result-review-good.webp' : '/eh/art/result-review-retry.webp';
   const isReview = level.status === 'review';
   const title = isPerfect
     ? (isReview ? `第 ${level.level} 关全对,复习过了` : `第 ${level.level} 关全对,通关了!`)

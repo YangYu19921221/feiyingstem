@@ -589,7 +589,7 @@ const StudentHomework = () => {
           <section className="eh-card eh-mt-12">
             <EhState
               kind="empty"
-              art={view.doneToday > 0 ? '/eh/art/result-great.webp' : undefined}
+              art={view.doneToday > 0 ? '/eh/art/result-great.webp' : view.locked.length > 0 ? '/eh/art/st-tomorrow.webp' : '/eh/art/em-rest.webp'}
               title={view.doneToday > 0 ? '今天要做的都做完啦' : '现在没有要做的任务'}
               desc={view.locked.length > 0
                 ? `下面 ${view.locked.length} 件还没开放,到那天再来。想多学一点,可以去「学习」接着背书里的词。`
@@ -692,6 +692,7 @@ const StudentHomework = () => {
           <button type="button" className="eh-icon-btn eh-hw-back" onClick={() => navigate('/student/dashboard')} aria-label="回今天">
             <EhIcon name="back" />
           </button>
+          <img className="eh-headart" src="/eh/art/pg-homework.webp" alt="" />
           <div className="eh-grow">
             <h1 className="eh-h1">全部任务</h1>
             {headLine && <p className="eh-hw-sub" aria-live="polite">{headLine}</p>}

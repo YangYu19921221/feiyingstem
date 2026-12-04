@@ -633,7 +633,7 @@ const UnitSelector = () => {
         {lockInfo && lockUnit && lockKind && (
           <div className="eh-bk-lock">
             <div className="eh-row eh-bk-lock-head">
-              <img src="/eh/art/locked.webp" alt="" />
+              <img src={lockKind === 'homework' ? '/eh/art/st-homework-only.webp' : lockKind === 'assign' ? '/eh/art/st-lock-book.webp' : '/eh/art/locked.webp'} alt="" />
               <div className="eh-grow">
                 <div className="eh-h3">{unitTitle(lockUnit)}</div>
                 <p className="eh-t-sm eh-muted">

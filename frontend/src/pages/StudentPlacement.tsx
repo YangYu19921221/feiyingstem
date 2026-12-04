@@ -402,7 +402,7 @@ function ResultCard({ result }: { result: SubmitResponse }) {
     <article className="eh-qcard eh-tk-res eh-fade">
       <div className="eh-tk-res-l">
         <div className="eh-row eh-tk-res-head">
-          <img src="/eh/art/result-good.webp" alt="" className="eh-tk-art-sm" />
+          <img src="/eh/art/pg-placement.webp" alt="" className="eh-tk-art-sm" />
           <div>
             <div className="eh-t-sm eh-muted">测评完成,推荐起点</div>
             <h1 className="eh-h1">{placement_label}</h1>

@@ -8,6 +8,7 @@ import { getMistakeBookStats } from '../api/mistakeBook';
 import type { StudentHomeworkResponse } from '../api/homework';
 import { getTutorStatus, type TutorStatus } from '../api/tutor';
 import TodayQuest from '../components/home/TodayQuest';
+import MilestoneCard from '../components/home/MilestoneCard';
 import MyCoinsCard from '../components/MyCoinsCard';
 import EhIcon from '../components/eh/EhIcon';
 import { pendingCount, flushQueue } from '../api/submitQueue';
@@ -26,6 +27,8 @@ interface UserData {
 
 interface DashboardStats {
   streak_days: number;
+  /** 背过的不同词条数(12-04 起才有) */
+  unique_words?: number;
 }
 
 const StudentDashboard = () => {
@@ -80,7 +83,7 @@ const StudentDashboard = () => {
       <main className="eh-page eh-home">
         {pendingSync > 0 && (
           <div className="eh-card eh-pad eh-row eh-home-sync" role="status">
-            <div className="eh-tile-ico eh-yellow" aria-hidden="true">☁️</div>
+            <div className="eh-tile-ico eh-yellow" aria-hidden="true"><img src="/eh/ico/cloud.webp" alt="" /></div>
             <div className="eh-grow">
               <div className="eh-h3">还有 {pendingSync} 条学习记录正在上传</div>
               <div className="eh-t-sm">请保持联网,暂时别换设备或关掉页面,不然这部分学习数据会丢</div>
@@ -108,10 +111,18 @@ const StudentDashboard = () => {
           onHomework={onHomeworkLoaded}
         />
 
+        {stats && (
+          <MilestoneCard
+            userId={user?.id ?? null}
+            streakDays={stats.streak_days ?? 0}
+            uniqueWords={typeof stats.unique_words === 'number' ? stats.unique_words : null}
+          />
+        )}
+
         <div className="eh-home-more">
           {/* 所有作业(包括以前没做完的、还没开放的)按天列在「我的作业」页 */}
           <button type="button" className="eh-card eh-tap eh-row eh-home-hw" onClick={() => navigate('/student/homework')}>
-            <div className="eh-tile-ico eh-orange" aria-hidden="true">📋</div>
+            <div className="eh-tile-ico eh-orange" aria-hidden="true"><img src="/eh/ico/clipboard.webp" alt="" /></div>
             <div className="eh-grow">
               <div className="eh-h3">我的作业</div>
               <div className="eh-t-sm eh-muted">

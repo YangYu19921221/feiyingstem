@@ -176,7 +176,7 @@ const StudentJoinClass = () => {
         </div>
       ) : my.length === 0 ? (
         <div className="eh-card eh-jc-klass">
-          <div className="eh-tile-ico eh-jc-ico-empty" aria-hidden>🏫</div>
+          <div className="eh-tile-ico eh-jc-ico-empty" aria-hidden><img src="/eh/ico/school.webp" alt="" /></div>
           <div className="eh-grow">
             <div className="eh-h3">还没有加入任何班级</div>
             <div className="eh-t-sm eh-muted">找老师要一个 6 位邀请码,输进上面的格子就能加入。</div>
@@ -219,7 +219,7 @@ const StudentJoinClass = () => {
           {joined ? (
             <div className="eh-jc-done eh-fade">
               <section className="eh-card eh-jc-won" aria-live="polite">
-                <img src="/eh/art/result-good.webp" alt="" />
+                <img src="/eh/art/pg-join.webp" alt="" />
                 <h1 className="eh-h1" ref={wonRef} tabIndex={-1}>加入「{joined.class_name}」了</h1>
                 <p className="eh-t-sm eh-muted eh-jc-won-p">
                   班主任是{joined.teacher_name || '老师'}。以后老师布置的作业会出现在「今天」里,你以前学过的词和记录都还在。

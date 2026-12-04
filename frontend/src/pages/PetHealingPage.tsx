@@ -209,7 +209,10 @@ export default function PetHealingPage() {
                 {answers.length > 0 && ` · 这次答对 ${correctCount} 题`}
                 {healedTotal > 0 && ` · 回了 ${healedTotal} 体力`}
               </div>
-              <div className="eh-t-sm eh-muted">现在可以接着对战了。</div>
+              <div className="eh-row eh-gap-8 eh-pt-healnote">
+                <img src="/eh/art/pl-pet-healed.webp" alt="" />
+                <span className="eh-t-sm eh-muted">现在可以接着对战了。</span>
+              </div>
             </>
           ) : (
             <>

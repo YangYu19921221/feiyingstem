@@ -138,6 +138,7 @@ export default function CameraCapture({ onCapture, onClose }: Props) {
         {!ready && !error && <p className="absolute text-sm text-white/80">正在打开摄像头…</p>}
         {error && (
           <div className="absolute inset-x-6 rounded-2xl bg-white p-5 text-center text-sm leading-6 text-ink shadow-lg sm:mx-auto sm:max-w-md">
+            <img src="/eh/art/perm-cam.webp" alt="" className="mx-auto mb-2 h-20 w-20 object-contain" />
             <p>{error}</p>
             <button type="button" onClick={onClose} className="btn-glow mt-4 inline-flex min-h-11 items-center rounded-xl px-5 font-semibold text-white">
               知道了

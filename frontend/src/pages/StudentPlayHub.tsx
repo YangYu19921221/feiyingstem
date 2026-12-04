@@ -108,7 +108,7 @@ export default function StudentPlayHub() {
             {pet && trial && area && (
               <section className="eh-section">
                 <div className="eh-section-head">
-                  <h2 className="eh-h2">闯关 · {area.name}</h2>
+                  <h2 className="eh-h2 eh-row eh-gap-8"><img src="/eh/ico/flags.webp" alt="" style={{ width: 28, height: 28, objectFit: 'contain' }} />闯关 · {area.name}</h2>
                   <button type="button" className="eh-btn eh-btn-text eh-lh-link" onClick={() => navigate('/student/pet/battle-hall')}>看地图</button>
                 </div>
                 <button type="button" className="eh-card eh-pad eh-tap" style={{ display: 'block', width: '100%', textAlign: 'left' }}
@@ -152,7 +152,7 @@ export default function StudentPlayHub() {
                   </div>
                   {boss.mine && (
                     <div className="eh-inset eh-mt-12 eh-row">
-                      <span className="eh-tile-ico eh-orange" style={{ width: 36, height: 36, fontSize: 17 }}>⚔️</span>
+                      <img src="/eh/art/pl-boss.webp" alt="" style={{ width: 44, height: 44, objectFit: 'contain', flex: 'none' }} />
                       <div className="eh-grow eh-t-sm"><b>我今天出了 {boss.mine.today}</b>(最多 {boss.mine.today_cap})
                         <div className="eh-muted">做完任务、做完今日复习、多学单词都算 · 打对战不加伤害</div></div>
                     </div>
@@ -168,22 +168,22 @@ export default function StudentPlayHub() {
               <div className="eh-section-head"><h2 className="eh-h2">和同学比一比</h2></div>
               <div className="eh-card eh-list eh-ph-rows">
                 <button type="button" className="eh-li" onClick={() => navigate('/pk/lobby')}>
-                  <img src="/eh/art/pk.webp" alt="" style={{ width: 44, height: 44, objectFit: 'contain' }} />
+                  <img src="/eh/art/pl-pk.webp" alt="" style={{ width: 44, height: 44, objectFit: 'contain' }} />
                   <div className="eh-grow"><div className="eh-h3">PK 竞技场</div><div className="eh-meta">老师建好房间,输 6 位邀请码进去比快</div></div>
                   <EhIcon name="chevron" className="eh-faint" size={18} />
                 </button>
                 <button type="button" className="eh-li" onClick={() => navigate('/student/competition')}>
-                  <div className="eh-tile-ico eh-sky">⚡</div>
+                  <div className="eh-tile-ico eh-sky"><img src="/eh/ico/bolt.webp" alt="" /></div>
                   <div className="eh-grow"><div className="eh-h3">单词竞赛</div><div className="eh-meta">和全校同学比答题,攒段位积分</div></div>
                   <EhIcon name="chevron" className="eh-faint" size={18} />
                 </button>
                 <button type="button" className="eh-li" onClick={() => navigate('/student/leaderboard')}>
-                  <div className="eh-tile-ico eh-yellow">🏆</div>
+                  <div className="eh-tile-ico eh-yellow"><img src="/eh/ico/trophy.webp" alt="" /></div>
                   <div className="eh-grow"><div className="eh-h3">光荣榜</div><div className="eh-meta">看看自己排在哪,再背几个能往前</div></div>
                   <EhIcon name="chevron" className="eh-faint" size={18} />
                 </button>
                 <button type="button" className="eh-li" onClick={() => navigate('/student/achievements')}>
-                  <div className="eh-tile-ico eh-amber">🏅</div>
+                  <div className="eh-tile-ico eh-amber"><img src="/eh/ico/medal.webp" alt="" /></div>
                   <div className="eh-grow"><div className="eh-h3">成就徽章</div><div className="eh-meta">连续学、学满多少词,都有徽章</div></div>
                   <EhIcon name="chevron" className="eh-faint" size={18} />
                 </button>

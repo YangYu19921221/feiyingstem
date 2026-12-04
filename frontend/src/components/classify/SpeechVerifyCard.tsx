@@ -257,7 +257,7 @@ export default function SpeechVerifyCard({
         <article className="eh-qcard eh-cs-card eh-cs-speech">
           {head}
           <div className="eh-cs-fb eh-cs-fb-warn" role="alert">
-            <EhIcon name="mic" />
+            <img className="eh-permart" src="/eh/art/perm-mic.webp" alt="" />
             <div>
               <b>{errorMsg}</b>
               <span>没有麦克风也能往下学,这一步先跳过。</span>

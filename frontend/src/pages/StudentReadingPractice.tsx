@@ -457,7 +457,7 @@ const StudentReadingPractice = () => {
     return (
       <div className="eh-rd-pq eh-fade">
         <section className="eh-card eh-rd-score">
-          <img src={result.is_passed ? '/eh/art/result-good.webp' : '/eh/art/result-retry.webp'} alt="" />
+          <img src={result.is_passed ? '/eh/art/result-sentence-good.webp' : '/eh/art/result-sentence-retry.webp'} alt="" />
           <div className="eh-grow">
             <div className="eh-rd-big">
               <span className="eh-num">{result.score}</span>

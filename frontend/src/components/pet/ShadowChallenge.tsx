@@ -118,6 +118,7 @@ export default function ShadowChallenge({ data, starting, blockReason, error, on
 
       {items.length === 0 ? (
         <div className="eh-card eh-pad eh-t-sm eh-muted eh-center eh-mt-8">
+          <img className="eh-pt-shadowart" src="/eh/art/pl-shadow.webp" alt="" />
           {data.reason || '班里还没有别的同学养宠物,等他们领了伙伴就能挑战了。'}
         </div>
       ) : (

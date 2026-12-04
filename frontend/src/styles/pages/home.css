@@ -12,3 +12,8 @@
   .eh-home-hw { flex-direction: column; align-items: flex-start; justify-content: space-between; }
   .eh-home-hw > svg, .eh-home-hw > .eh-ico:last-child { display: none; }
 }
+
+/* 里程碑小卡片(components/home/MilestoneCard): 小鹰 + 一句话 + 收下 */
+.eh-home-ms { display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 8px; margin-bottom: 12px; background: var(--paper-2); }
+.eh-home-msart { width: 76px; height: 76px; flex: none; object-fit: contain; margin: -6px 0; }
+@media (min-width: 700px) { .eh-home-msart { width: 96px; height: 96px; } }

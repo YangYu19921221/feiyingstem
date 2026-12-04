@@ -354,3 +354,6 @@
   .eh-pp-slot.is-cur, .eh-pp-mic.is-rec, .eh-pp-spin { animation: none !important; }
   .eh-pp-key, .eh-pp-kfn, .eh-pp-card, .eh-pp-row, .eh-pp-cell, .eh-pp-mic, .eh-pp-meter i, .eh-pp-howto-dots i { transition: none !important; }
 }
+/* 戴耳机提示(headphones 那张小鹰) */
+.eh-pp-phones { align-items: center; }
+.eh-pp-phones img { width: 52px; height: 52px; object-fit: contain; flex: none; }

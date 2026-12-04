@@ -27,6 +27,7 @@ import EhTopbar from '../components/eh/EhTopbar';
 import { requestMoreTutor } from '../api/tutor';
 import { homeworkCheckApi, type CheckItem, type CheckStatus, type HomeworkCheck } from '../api/homeworkCheck';
 import '../styles/pages/homework-check.css';
+import PhotoTips from '../components/eh/PhotoTips';
 
 const POLL_MS = 3000;
 /** 状态接口没连上时的那句(页面据此显示「网络没连上」那一屏) */
@@ -425,7 +426,7 @@ export default function StudentHomeworkCheck() {
               </section>
             ) : closed ? (
               <section className="eh-card eh-pad-lg eh-col eh-gap-12 eh-center">
-                <img className="eh-hc-art" src="/eh/art/locked.webp" alt="" />
+                <img className="eh-hc-art" src="/eh/art/st-tutor-out.webp" alt="" />
                 <h1 className="eh-h1">你们学校还没开放作业批改</h1>
                 <p className="eh-muted" style={{ margin: 0 }}>作业批改是小鹰老师帮你批的。{status.reason}。不是你哪里没做好。</p>
                 <div className="eh-inset eh-t-sm">做完的作业照常交给你的老师批。开放以后,「学习」里会有「作业批改」这张卡。</div>
@@ -451,12 +452,13 @@ export default function StudentHomeworkCheck() {
           <div className="eh-split">
             <section className="eh-card eh-pad-lg eh-col eh-gap-16">
               <div className="eh-row-top">
-                <img className="eh-hc-intro-art" src="/eh/art/camera.webp" alt="" />
+                <img className="eh-hc-intro-art" src="/eh/art/tu-check.webp" alt="" />
                 <div>
                   <h1 className="eh-h1">英语作业做完了?拍一页给小鹰老师批</h1>
                   <p className="eh-t-sm eh-muted" style={{ margin: '6px 0 0' }}>一次拍一页,整页放进画面,摆正、光线亮一点。只批英语作业。</p>
                 </div>
               </div>
+              <PhotoTips />
               <ul className="eh-hc-rules">
                 <li><span className="eh-hc-n eh-num">1</span><span><b>做完再拍</b>。这里不是搜答案的地方。</span></li>
                 <li><span className="eh-hc-n eh-num">2</span><span><b>错题先给提示</b>,你自己改。</span></li>
@@ -464,7 +466,7 @@ export default function StudentHomeworkCheck() {
                 <li><span className="eh-hc-n eh-num">4</span><span><b>没写的题不给答案</b>,先自己做一个。</span></li>
               </ul>
               <div className="eh-inset eh-t-sm eh-row">
-                <span className="eh-tile-ico eh-green eh-hc-lock" aria-hidden="true">🔒</span>
+                <span className="eh-tile-ico eh-green eh-hc-lock" aria-hidden="true"><img src="/eh/ico/lock.webp" alt="" /></span>
                 <span>照片批完就删,不保存。批一页用 {cost} 次「问小鹰老师」的次数,照片看不清会退回。</span>
               </div>
               {noTimes ? (

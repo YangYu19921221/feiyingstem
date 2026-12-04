@@ -363,7 +363,7 @@ function Result({ s }: { s: CatchupState }) {
   return (
     <article className="eh-qcard eh-col eh-gap-16 eh-fade">
       <div className="eh-row">
-        <img src={r.gap_units ? '/eh/art/result-good.webp' : '/eh/art/result-great.webp'} alt="" className="eh-tk-art-sm" />
+        <img src="/eh/art/pg-catchup.webp" alt="" className="eh-tk-art-sm" />
         <div>
           <h1 className="eh-h1">摸完底了</h1>
           <p className="eh-t-sm eh-muted" style={{ margin: '4px 0 0' }}>一共答了 <span className="eh-num">{r.questions}</span> 题</p>
@@ -382,7 +382,7 @@ function Result({ s }: { s: CatchupState }) {
                 <div className="eh-mt-8">
                   {gaps.map((g) => (
                     <div key={g.unit_id} className="eh-tk-unit eh-tk-gap">
-                      <span className="eh-tile-ico eh-orange" aria-hidden="true">📘</span>
+                      <span className="eh-tile-ico eh-orange" aria-hidden="true"><img src="/eh/ico/book.webp" alt="" /></span>
                       <div className="eh-grow eh-b">{name(g)}</div>
                     </div>
                   ))}
@@ -393,7 +393,7 @@ function Result({ s }: { s: CatchupState }) {
           </div>
         ) : (
           <div className="eh-inset eh-row">
-            <span className="eh-tile-ico eh-green" aria-hidden="true">🎉</span>
+            <span className="eh-tile-ico eh-green" aria-hidden="true"><img src="/eh/ico/party.webp" alt="" /></span>
             <div className="eh-h3">没有要补的,很棒!</div>
           </div>
         )}
@@ -404,7 +404,7 @@ function Result({ s }: { s: CatchupState }) {
           <div className="eh-mt-8">
             {blocked.map((g) => (
               <div key={g.unit_id} className="eh-tk-unit eh-tk-wait">
-                <span className="eh-tile-ico" style={{ background: 'var(--paper-2)' }} aria-hidden="true">🔒</span>
+                <span className="eh-tile-ico" style={{ background: 'var(--paper-2)' }} aria-hidden="true"><img src="/eh/ico/lock.webp" alt="" /></span>
                 <div className="eh-grow">{name(g)}</div>
                 <span className="eh-chip">等老师开</span>
               </div>

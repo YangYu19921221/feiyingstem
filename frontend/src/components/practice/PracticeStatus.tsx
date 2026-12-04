@@ -6,6 +6,7 @@
 import { useState, type ReactNode } from 'react';
 import PracticeStage from './PracticeStage';
 import EhState from '../eh/EhState';
+import { errorArtFor } from '../../utils/ehArt';
 import { checkInToday } from '../../utils/checkin';
 import { getErrorMessage } from '../../utils/errorMessage';
 import { toast } from '../Toast';
@@ -104,6 +105,7 @@ export default function PracticeStatus({
     body = (
       <EhState
         kind="error"
+        art={errorArtFor(typeof message === 'string' ? message : '')}
         title={title || '题目暂时没准备好'}
         desc={<>{message || '网络好像不太顺。'} 你的学习记录不会丢。</>}
         action={(

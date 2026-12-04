@@ -20,10 +20,10 @@ import '../styles/pages/exam.css';
  */
 
 const GRADE_CONFIG: Record<string, { art: string; text: string }> = {
-  A: { art: '/eh/art/result-great.webp', text: '太棒了' },
-  B: { art: '/eh/art/result-good.webp',  text: '很不错' },
-  C: { art: '/eh/art/result-good.webp',  text: '继续加油' },
-  D: { art: '/eh/art/result-retry.webp', text: '需要多练习' },
+  A: { art: '/eh/art/result-choice-great.webp', text: '太棒了' },
+  B: { art: '/eh/art/result-choice-good.webp',  text: '很不错' },
+  C: { art: '/eh/art/result-choice-good.webp',  text: '继续加油' },
+  D: { art: '/eh/art/result-choice-retry.webp', text: '需要多练习' },
 };
 
 /** 下一级要的正确率(和后端 submit_exam 判等级同一组数: A ≥90 / B ≥80 / C ≥60): 用来写「再对 N 题就是 X 级」 */

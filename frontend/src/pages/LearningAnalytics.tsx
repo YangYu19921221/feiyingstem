@@ -625,7 +625,7 @@ function TrendCard({ dailyStats, selectedDays, setSelectedDays, daysLoading, onS
         <div className="eh-skel eh-mt-16" style={{ height: 210 }} aria-busy="true" aria-label="正在取走势" />
       ) : !hasData ? (
         <div className={`eh-an-chart-msg ${loadingNow ? 'eh-an-dim' : ''}`}>
-          <img src="/eh/art/empty.webp" alt="" />
+          <img src="/eh/art/pg-analytics.webp" alt="" />
           <div className="eh-grow">
             <div className="eh-h3">这段时间还没有学习记录</div>
             <div className="eh-t-sm eh-muted">完成一次练习后,柱子就会长出来。</div>

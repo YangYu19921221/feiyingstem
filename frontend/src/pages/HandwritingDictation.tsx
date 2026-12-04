@@ -31,6 +31,7 @@ import { toast } from '../components/Toast';
 import { getErrorMessage } from '../utils/errorMessage';
 import { getGroupSize, splitIntoGroups } from '../utils/groupSize';
 import { compressImage } from '../utils/compressImage';
+import PhotoTips from '../components/eh/PhotoTips';
 
 type Phase = 'intro' | 'dictate' | 'photo' | 'grading' | 'result' | 'saved';
 
@@ -474,11 +475,7 @@ export default function HandwritingDictation() {
             ) : (
               <>
                 <h2 className="eh-h2">{photoUrl ? '照片清楚吗?' : '拍下你的答题纸'}</h2>
-                <div className="eh-hw-tips">
-                  <span className="eh-chip eh-sky">整页都拍进去</span>
-                  <span className="eh-chip eh-sky">光线亮一点</span>
-                  <span className="eh-chip eh-sky">字朝上不歪</span>
-                </div>
+                {!photoUrl && <PhotoTips />}
                 <p className="eh-t-sm eh-muted" style={{ margin: 0 }}>看不清的字会被当成没写。照片只用来批改,不会保存。</p>
               </>
             )}
@@ -558,7 +555,7 @@ export default function HandwritingDictation() {
     body = (
       <>
         <article className={`eh-hw-saved eh-${tone}`}>
-          <img src={`/eh/art/result-${tone}.webp`} alt="" />
+          <img src={`/eh/art/result-spell-${tone}.webp`} alt="" />
           <div className="eh-grow">
             <div className="eh-hw-saved-t">成绩记下了</div>
             <div className="eh-hw-saved-s eh-num">{accuracy}<small>分</small></div>

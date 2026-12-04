@@ -176,7 +176,7 @@ export default function StudentLearnHub() {
           ) : books === null ? (
             <div className="eh-lh-shelf">{Array.from({ length: 6 }, (_, i) => <div key={i} className="eh-skel eh-lh-skel" />)}</div>
           ) : owned.length === 0 ? (
-            <EhState kind="empty" title="书架上还没有书" desc="老师给你开了书就会出现在这里;有兑换码的话,输入就能开通。"
+            <EhState kind="empty" art="/eh/art/em-shelf.webp" title="书架上还没有书" desc="老师给你开了书就会出现在这里;有兑换码的话,输入就能开通。"
               action={<>
                 <button type="button" className="eh-btn eh-btn-primary eh-sm" onClick={() => navigate('/subscription/redeem')}>输入兑换码</button>
                 <button type="button" className="eh-btn eh-btn-ghost eh-sm" onClick={() => navigate('/student/join-class')}>加入班级</button>

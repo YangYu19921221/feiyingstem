@@ -261,7 +261,7 @@ const RedeemSubscription = () => {
             <div className="eh-rd-grid">
               <section className="eh-card eh-rd-code" aria-labelledby="eh-rd-title">
                 <div className="eh-row eh-rd-head">
-                  <img className="eh-rd-art" src="/eh/art/locked.webp" alt="" />
+                  <img className="eh-rd-art" src="/eh/art/pg-redeem.webp" alt="" />
                   <div className="eh-grow">
                     <h1 className="eh-h2" id="eh-rd-title">输入 16 位兑换码</h1>
                     <p className="eh-t-sm eh-muted eh-rd-sub">
@@ -322,12 +322,12 @@ const RedeemSubscription = () => {
                 <section className="eh-section">
                   <div className="eh-card eh-list">
                     {forPhonetic ? (
-                      <div className="eh-li"><div className="eh-tile-ico eh-amber" aria-hidden>🎬</div><div className="eh-grow"><div className="eh-h3">开通后回音标页就能看</div><div className="eh-meta">有的卡开整个音标视频库,有的只开几节,成功后会写清楚</div></div></div>
+                      <div className="eh-li"><div className="eh-tile-ico eh-amber" aria-hidden><img src="/eh/ico/clapper.webp" alt="" /></div><div className="eh-grow"><div className="eh-h3">开通后回音标页就能看</div><div className="eh-meta">有的卡开整个音标视频库,有的只开几节,成功后会写清楚</div></div></div>
                     ) : (
-                      <div className="eh-li"><div className="eh-tile-ico eh-amber" aria-hidden>🎁</div><div className="eh-grow"><div className="eh-h3">兑换后自动放进书架</div><div className="eh-meta">一张卡可能开好几本书,成功后会列出来;已有的书和进度不受影响</div></div></div>
+                      <div className="eh-li"><div className="eh-tile-ico eh-amber" aria-hidden><img src="/eh/ico/gift.webp" alt="" /></div><div className="eh-grow"><div className="eh-h3">兑换后自动放进书架</div><div className="eh-meta">一张卡可能开好几本书,成功后会列出来;已有的书和进度不受影响</div></div></div>
                     )}
-                    <div className="eh-li"><div className="eh-tile-ico eh-sky" aria-hidden>🙋</div><div className="eh-grow"><div className="eh-h3">一人一码,别发给同学</div><div className="eh-meta">提示用过了或者无效,找发码的老师</div></div></div>
-                    <div className="eh-li eh-hide-m"><div className="eh-tile-ico eh-green" aria-hidden>📅</div><div className="eh-grow"><div className="eh-h3">天数从兑换那天开始算</div><div className="eh-meta">{forPhonetic ? '永久卡不算天数;再兑一张同样的卡会接着往后加' : '永久卡不算天数;同一本书再兑一张会接着往后加'}</div></div></div>
+                    <div className="eh-li"><div className="eh-tile-ico eh-sky" aria-hidden><img src="/eh/ico/hand.webp" alt="" /></div><div className="eh-grow"><div className="eh-h3">一人一码,别发给同学</div><div className="eh-meta">提示用过了或者无效,找发码的老师</div></div></div>
+                    <div className="eh-li eh-hide-m"><div className="eh-tile-ico eh-green" aria-hidden><img src="/eh/ico/calendar.webp" alt="" /></div><div className="eh-grow"><div className="eh-h3">天数从兑换那天开始算</div><div className="eh-meta">{forPhonetic ? '永久卡不算天数;再兑一张同样的卡会接着往后加' : '永久卡不算天数;同一本书再兑一张会接着往后加'}</div></div></div>
                   </div>
                 </section>
                 <section className="eh-section eh-hide-m">

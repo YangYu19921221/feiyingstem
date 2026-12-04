@@ -150,6 +150,7 @@ const StudentLeaderboard = () => {
           <button type="button" className="eh-icon-btn eh-lb-back" onClick={() => goBack()} aria-label="返回">
             <EhIcon name="back" />
           </button>
+          <img className="eh-headart" src="/eh/art/pg-leaderboard.webp" alt="" />
           <h1 className="eh-h1 eh-grow">光荣榜</h1>
           <button type="button" onClick={togglePrivacy} aria-pressed={privacy}
             title="直播打码: 姓名显示为「杨同学」,镜头拍屏幕前开启"
@@ -272,7 +273,7 @@ function MyPosition({ data, kind, periodLabel, periodSay, onLearn, onThisWeek }:
     return (
       <section className="eh-card eh-lb-mypos" aria-label="我的位置">
         <div className="eh-row">
-          <div className="eh-tile-ico eh-orange">🚀</div>
+          <div className="eh-tile-ico eh-orange"><img src="/eh/ico/rocket.webp" alt="" /></div>
           <div className="eh-grow">
             <div className="eh-h3">{kind === 'accuracy' ? '答够 20 题就能上榜' : lastWeek ? '上周没人上榜' : '学一小段,你就是第一名'}</div>
             <div className="eh-t-xs eh-muted">{periodSay}还没人上榜</div>
@@ -287,7 +288,7 @@ function MyPosition({ data, kind, periodLabel, periodSay, onLearn, onThisWeek }:
     return (
       <section className="eh-card eh-lb-mypos" aria-label="我的位置">
         <div className="eh-row">
-          <div className="eh-tile-ico eh-orange">🚀</div>
+          <div className="eh-tile-ico eh-orange"><img src="/eh/ico/rocket.webp" alt="" /></div>
           <div className="eh-grow">
             <div className="eh-h3">你{periodSay}还没上榜</div>
             <div className="eh-lb-hook eh-lb-hook-tight">

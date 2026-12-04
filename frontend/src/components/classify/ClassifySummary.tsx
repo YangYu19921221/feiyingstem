@@ -53,9 +53,9 @@ function toneOf(rate: number): Tone {
 }
 
 const ART: Record<Tone, string> = {
-  great: '/eh/art/result-great.webp',
-  good: '/eh/art/result-good.webp',
-  retry: '/eh/art/result-retry.webp',
+  great: '/eh/art/result-spell-great.webp',
+  good: '/eh/art/result-spell-good.webp',
+  retry: '/eh/art/result-spell-retry.webp',
 };
 
 interface Rank { emoji: string; label: string; subtitle: string }
@@ -117,7 +117,7 @@ function ReportRow({ onShowReport, reportLocked }: { onShowReport?: () => void; 
   if (!reportLocked) return null;
   return (
     <div className="eh-card eh-rs-rowcard eh-rs-rowlocked" role="status">
-      <span className="eh-tile-ico eh-rs-tile-paper" aria-hidden="true">📋</span>
+      <span className="eh-tile-ico eh-rs-tile-paper" aria-hidden="true"><img src="/eh/ico/clipboard.webp" alt="" /></span>
       <span className="eh-grow">
         <span className="eh-h3 eh-rs-rowtitle">学习报告还不能生成</span>
         <span className="eh-rs-rowsub">{reportLocked.text}</span>
@@ -316,7 +316,7 @@ export default function ClassifySummary({
           {/* 最后一份任务就是这个单元时,在这里就能拿到一天的总报告,不用回首页找 */}
           {onShowTodayReport && (
             <button type="button" className="eh-card eh-rs-rowcard eh-rs-rowbtn" onClick={onShowTodayReport}>
-              <span className="eh-tile-ico eh-green" aria-hidden="true">🎉</span>
+              <span className="eh-tile-ico eh-green" aria-hidden="true"><img src="/eh/ico/party.webp" alt="" /></span>
               <span className="eh-grow">
                 <span className="eh-h3 eh-rs-rowtitle">今天的任务全部完成,生成今日学习报告</span>
                 <span className="eh-rs-rowsub">今天做了哪些任务、学了多少词,一张图发给家长</span>

@@ -1,4 +1,5 @@
 import { type ReactNode } from 'react';
+import { errorArtFor } from '../../utils/ehArt';
 
 /**
  * 空 / 出错 / 锁着 / 加载。规则(原型 DESIGN.md「状态」):
@@ -24,7 +25,7 @@ export default function EhState({ kind, title, desc, action, art }: {
   }
   return (
     <div className="eh-state" role={kind === 'error' ? 'alert' : undefined}>
-      <img src={art || ART[kind]} alt="" />
+      <img src={art || (kind === 'error' ? errorArtFor(`${typeof title === 'string' ? title : ''} ${typeof desc === 'string' ? desc : ''}`) : ART[kind])} alt="" />
       {title && <div className="eh-h2">{title}</div>}
       {desc && <p>{desc}</p>}
       {action && <div className="eh-row eh-gap-8 eh-wrap" style={{ justifyContent: 'center', marginTop: 8 }}>{action}</div>}

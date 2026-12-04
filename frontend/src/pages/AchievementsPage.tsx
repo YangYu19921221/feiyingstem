@@ -193,7 +193,7 @@ const AchievementsPage = () => {
 
         {achievements.length === 0 ? (
           <section className="eh-card">
-            <EhState kind="empty" title="这里还没有徽章"
+            <EhState kind="empty" art="/eh/art/em-achieve.webp" title="这里还没有徽章"
               desc="徽章还没放进来,先去学今天的,有了新徽章会在这里点亮。"
               action={<button type="button" className="eh-btn eh-btn-primary eh-ac-wide" onClick={() => navigate('/student/dashboard')}>去学习</button>} />
           </section>
@@ -289,7 +289,7 @@ const AchievementsPage = () => {
                   </div>
                 ) : (
                   <div className="eh-card eh-ac-none eh-ac-all">
-                    <img src="/eh/art/result-great.webp" alt="" />
+                    <img src="/eh/art/pg-achievements.webp" alt="" />
                     <div className="eh-grow">
                       <div className="eh-h3">全部拿到了!</div>
                       <p className="eh-t-sm eh-muted">一共 {achievements.length} 个徽章都点亮了,有新的会出现在这里。</p>

@@ -503,6 +503,7 @@ export default function PhoneticListening() {
           {empty ? (
             <EhState
               kind="empty"
+              art="/eh/art/pg-listening.webp"
               title="这套听力还没有题目"
               desc="老师还没往这一套里放词,先回目录练别的。"
               action={<button type="button" className="eh-btn eh-btn-primary" onClick={goBack}>回目录</button>}
@@ -543,7 +544,7 @@ export default function PhoneticListening() {
       <div className="eh-root eh-result eh-pp-sum eh-pn-lsum">
         <section className={`eh-result-hero eh-${tone}`}>
           {tone !== 'retry' && <div className="eh-confetti" />}
-          <div className="eh-art"><img src={`/eh/art/result-${tone}.webp`} alt="" /></div>
+          <div className="eh-art"><img src={`/eh/art/result-phonetic-${tone}.webp`} alt="" /></div>
           <div className="eh-score" aria-label={`对了 ${right} 个,共 ${total} 个`}>{right}<small> / {total}</small></div>
           <h1 className="eh-h2 eh-mt-8">{data?.title} {wrong.length ? '做完了' : '全对了'}</h1>
           <p className="eh-t-sm eh-pn-lsum-sub">单词和音标都对才算对</p>

@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import EhIcon from '../eh/EhIcon';
 import useAccidentalTapGuard from '../../hooks/useAccidentalTapGuard';
+import { resultArt, type ArtFamily } from '../../utils/ehArt';
 import { isControlTarget, isFieldTarget, keyName, modalOpen } from './stageKeys';
 import '../../styles/pages/practice.css';
 
@@ -53,6 +54,8 @@ interface PracticeResultProps {
   onClose: () => void;
   /** 要多练的词下面再放的几块(/student/completion 的宠物粮、学习建议);不传就没有 */
   extra?: ReactNode;
+  /** 哪一套小鹰(拼写 / 选择 / 音标 / 句子 / 复习 / PK);不传用通用那 3 张 */
+  art?: ArtFamily;
 }
 
 function tierOf(score: number): 'great' | 'good' | 'retry' {
@@ -66,7 +69,7 @@ function reducedMotion(): boolean {
 }
 
 export default function PracticeResult({
-  where, score, title, sub, facts, words = [], wordsTitle, actions, onClose, extra,
+  where, score, title, sub, facts, words = [], wordsTitle, actions, onClose, extra, art,
 }: PracticeResultProps) {
   const tier = tierOf(score);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -130,7 +133,7 @@ export default function PracticeResult({
           <span className="eh-trunc">{where}</span>
         </div>
         <div className="eh-art eh-fade">
-          <img src={`/eh/art/result-${tier}.webp`} alt="" />
+          <img src={resultArt(tier, art)} alt="" />
         </div>
         <div className="eh-score eh-num" aria-label={`得分 ${score}`}>
           {shown}<small>分</small>

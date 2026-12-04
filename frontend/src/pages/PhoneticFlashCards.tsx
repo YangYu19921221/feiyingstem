@@ -372,7 +372,7 @@ export default function PhoneticFlashCards() {
       <div className="eh-root eh-result eh-pp-sum">
         <section className={`eh-result-hero eh-${tone}`}>
           {tone !== 'retry' && <div className="eh-confetti" />}
-          <div className="eh-art"><img src={`/eh/art/result-${tone}.webp`} alt="" /></div>
+          <div className="eh-art"><img src={`/eh/art/result-phonetic-${tone}.webp`} alt="" /></div>
           <div className="eh-score" aria-label={`写对 ${right} 个,共 ${total} 个`}>{right}<small> / {total}</small></div>
           <h1 className="eh-h2 eh-mt-8">{wrongItems.length === 0 ? '这一节全写对了' : `还有 ${wrongItems.length} 个要再写`}</h1>
           <p className="eh-t-sm eh-mt-4" style={{ margin: '4px 0 0', opacity: 0.92 }}>

@@ -578,3 +578,17 @@ body.student-interface .eh-app { background: var(--ground); }
 
 /* 两栏都很长的页面(学习数据等): 右栏不钉住,跟着页面一起滚 */
 @media (min-width: 900px) { .eh-split > .eh-side.eh-static { position: static; } }
+/* 入口小格里画的图标(public/eh/ico,2026-12-04 第二批图);没换成图的照旧是 emoji */
+.eh-tile-ico img { width: 80%; height: 80%; object-fit: contain; display: block; pointer-events: none; }
+/* 页面标题旁边那只小鹰(public/eh/art/pg-*.webp): 只在电脑 / 平板上露,手机上标题那一行地方小,不放 */
+.eh-headart { display: none; width: 56px; height: 56px; object-fit: contain; flex: none; margin: -8px -2px -8px 0; }
+@media (min-width: 700px) { .eh-headart { display: block; } }
+/* 拍照前的四条小提示(components/eh/PhotoTips) */
+.eh-phototips { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.eh-phototips li { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 8px 6px 10px; border-radius: 14px; background: var(--paper-2); }
+.eh-phototips img { width: 72px; height: 72px; object-fit: contain; }
+.eh-phototips b { font-size: 14px; margin-top: 2px; }
+.eh-phototips span { font-size: 12px; color: var(--ink-2, #6b5a48); }
+@media (min-width: 700px) { .eh-phototips { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* 录不了音的提示条前面那只小鹰(perm-mic) */
+.eh-permart { width: 44px; height: 44px; object-fit: contain; flex: none; }

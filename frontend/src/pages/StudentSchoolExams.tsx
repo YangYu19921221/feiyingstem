@@ -21,6 +21,7 @@ import { getMyReport, listMyExams, uploadMySheet, type MyExam, type StudentRepor
 import { compressImage } from '../utils/compressImage';
 import { getErrorMessage } from '../utils/errorMessage';
 import '../styles/pages/tasks.css';
+import PhotoTips from '../components/eh/PhotoTips';
 
 const LETTERS = 'ABCDEF';
 const SHOW_WRONG = 3;
@@ -171,7 +172,7 @@ function KidSheetPicker({ maxPages, sending, onSend }: { maxPages: number; sendi
       )}
 
       <div className="eh-inset eh-tk-lock">
-        <span className="eh-tile-ico eh-green" aria-hidden="true">🔒</span>
+        <span className="eh-tile-ico eh-green" aria-hidden="true"><img src="/eh/ico/lock.webp" alt="" /></span>
         <span>照片读完就删,不存。卷子上你的名字也会去掉。</span>
       </div>
 
@@ -269,7 +270,7 @@ function KidReport({ report, side }: { report: StudentReport; side?: ReactNode }
 
         {report.recorded > 0 && report.wrong_items.length === 0 && (
           <section className="eh-card eh-pad eh-row eh-tk-o4">
-            <span className="eh-tile-ico eh-green" aria-hidden="true">🎉</span>
+            <span className="eh-tile-ico eh-green" aria-hidden="true"><img src="/eh/ico/party.webp" alt="" /></span>
             <p className="eh-t-md" style={{ margin: 0 }}>拆出来的 <span className="eh-num">{report.recorded}</span> 道题都做对了。</p>
           </section>
         )}
@@ -400,12 +401,12 @@ export default function StudentSchoolExams() {
             </div>
           ) : !list.enabled ? (
             <section className="eh-card eh-tk-card-state eh-fade">
-              <EhState kind="locked" title="学校考卷还没开放" desc={list.reason}
+              <EhState kind="locked" art="/eh/art/pg-schoolexam.webp" title="学校考卷还没开放" desc={list.reason}
                 action={<button type="button" className="eh-btn eh-btn-primary" style={{ minWidth: 200 }} onClick={() => navigate('/student/learn')}>回学习</button>} />
             </section>
           ) : list.items.length === 0 ? (
             <section className="eh-card eh-tk-card-state eh-fade">
-              <EhState kind="empty" title="老师还没建考试"
+              <EhState kind="empty" art="/eh/art/pg-schoolexam.webp" title="老师还没建考试"
                 desc="在学校考完,老师把这次考试建好了,这里就会出现。到时候把批改过的卷子拍下来传上来。"
                 action={<button type="button" className="eh-btn eh-btn-primary" style={{ minWidth: 200 }} onClick={() => navigate('/student/learn')}>回学习</button>} />
             </section>
@@ -460,6 +461,7 @@ export default function StudentSchoolExams() {
         <h2 className="eh-h2">{sheet ? '再拍一次' : '拍老师批改过的那份'}</h2>
         <p className="eh-t-sm eh-muted" style={{ margin: '4px 0 0' }}>一页一张,整页摆平、开灯、离近一点。</p>
       </div>
+      {!sheet && <PhotoTips />}
       <KidSheetPicker maxPages={rep.max_pages || 8} sending={sending} onSend={upload} />
     </section>
   ) : null;
