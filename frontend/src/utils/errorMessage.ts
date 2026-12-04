@@ -34,9 +34,30 @@ export function getErrorMessage(error: unknown, fallback = '操作失败'): stri
     if (typeof d.msg === 'string') return d.msg;
   }
 
-  if (typeof (error as any)?.message === 'string') return (error as any).message;
+  if (typeof (error as any)?.message === 'string') return plainAxiosMessage((error as any).message);
 
   return fallback;
+}
+
+/** 没拿到后端原因时 axios 只给一句英文,换成看得懂的中文(用户要求出错写明原因,不把英文报错给孩子) */
+export const NET_DOWN_MSG = '网络连不上,检查一下网络';
+export const NOT_FOUND_MSG = '没找到要的内容';
+export const NO_PERMISSION_MSG = '没有权限打开';
+
+export function plainAxiosMessage(message: string): string {
+  const m = /^Request failed with status code (\d{3})$/.exec(message);
+  if (m) {
+    const code = Number(m[1]);
+    if (code >= 500) return `服务器出了点问题(${code}),过一会儿再试`;
+    if (code === 401) return '登录过期了,重新登录一下';
+    if (code === 403) return NO_PERMISSION_MSG;
+    if (code === 404) return NOT_FOUND_MSG;
+    if (code === 429) return '点得太快了,稍等一下再试';
+    return `请求没成功(${code})`;
+  }
+  if (/^Network Error$/i.test(message)) return NET_DOWN_MSG;
+  if (/^timeout of \d+ms exceeded$/i.test(message)) return '网络太慢,没等到回应';
+  return message;
 }
 
 /**

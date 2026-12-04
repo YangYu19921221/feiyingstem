@@ -1,21 +1,23 @@
 /**
- * 喇叭按钮(2026-11-08 重画,用户「喇叭图片你也从新设计下…有质感看着舒服」)
+ * 喇叭按钮(2026-11-08 重画;2026-12-04 换成「折纸课桌」的厚卡纸圆钮,天蓝,按下去往下沉)
  *
- * 一枚暖橙色的圆形「按钮章」: 径向渐变 + 内高光 + 带偏移的软阴影,按下去有压感;
  * 喇叭和声波是自己画的 SVG(不用 emoji,各平台 🔊 长得不一样)。
  * 正在发音时声波一圈圈往外亮、外面扩一道波纹;减少动态效果时不动。
- * 「在不在响」读 useAudioPlaying(全局同一时刻只有一个发音)。
+ * 「在不在响」读 useAudioPlaying(全局同一时刻只有一个发音)。样式在 styles/pages/classify-steps.css(.eh-cs-speak)。
  */
 import { useAudioPlaying } from '../../hooks/useAudio';
+import '../../styles/pages/classify-steps.css';
 
 interface SpeakerButtonProps {
   onClick: () => void;
-  /** lg 76px(听写主按钮)/ xl 92px(没有配图时放在声音台中间)/ sm 36px(小按钮里的图标) */
+  /** lg 56px(挂在听写配图上)/ xl 84px(没有配图时放在声音台中间、过关检测听音题)/ sm 40px */
   size?: 'sm' | 'lg' | 'xl';
   label?: string;
   className?: string;
   /** 点的时候不抢输入框的焦点(听写时手机键盘不会收起再弹出来) */
   keepFocus?: boolean;
+  /** 不能再点(比如听音题三次都听完了) */
+  disabled?: boolean;
 }
 
 /** 只要图标(小按钮里用),颜色跟着文字走 */
@@ -38,19 +40,27 @@ export function SpeakerGlyph({ playing = false, className = '' }: { playing?: bo
   );
 }
 
-export default function SpeakerButton({ onClick, size = 'lg', label = '再听一遍发音', className = '', keepFocus = false }: SpeakerButtonProps) {
-  const playing = useAudioPlaying();
+export default function SpeakerButton({
+  onClick,
+  size = 'lg',
+  label = '再听一遍发音',
+  className = '',
+  keepFocus = false,
+  disabled = false,
+}: SpeakerButtonProps) {
+  const playing = useAudioPlaying() && !disabled;
   return (
     <button
       type="button"
       onClick={onClick}
       onMouseDown={keepFocus ? (e) => e.preventDefault() : undefined}
       aria-label={label}
-      title="再听一遍"
-      className={`speaker-medal speaker-${size}${playing ? ' is-playing' : ''} ${className}`}
+      title={disabled ? label : '再听一遍'}
+      disabled={disabled}
+      className={`eh-cs-speak is-${size}${playing ? ' is-playing' : ''} ${className}`}
     >
-      <span className="speaker-ripple" aria-hidden="true" />
-      <SpeakerGlyph playing={playing} className="speaker-medal-glyph" />
+      <span className="eh-cs-ripple" aria-hidden="true" />
+      <SpeakerGlyph playing={playing} />
     </button>
   );
 }

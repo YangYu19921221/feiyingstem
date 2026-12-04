@@ -1,14 +1,16 @@
 import { motion } from 'framer-motion'
 import type { WordData } from '../../../api/progress'
-import { CARD_H, cardWidthFor, wordFontSizeFor } from './cardSize'
 
 export interface FlyingCard {
   id: number              // 自增 key
   word: WordData
-  from: { x: number; y: number }   // 松手点（视口坐标，px）
-  to: { x: number; y: number }     // 篮子中心（视口坐标，px）
+  from: { x: number; y: number }   // 起点(卡片中心 / 松手点,视口坐标 px)
+  to: { x: number; y: number }     // 筐的中心(视口坐标 px)
   verdict: 'mastered' | 'practice'
   rotation: number
+  /** 飞出去那张卡的大小(和桌上那张一样大,松手瞬间视觉连续) */
+  w: number
+  h: number
 }
 
 interface Props {
@@ -16,49 +18,42 @@ interface Props {
   onDone: (id: number) => void
 }
 
-const EASE = [0.16, 1, 0.3, 1] as const  // ease-out-expo，丝滑收束
+const EASE = [0.16, 1, 0.3, 1] as const  // ease-out-expo,丝滑收束
 
 /**
- * 卡片放进篮子后的「飞入并收窄」过场。
- * 从松手点出发飞向篮子中心，过程中宽度快速收窄(scaleX→很小)、
- * 高度只略缩(scaleY 收一半)，像一张卡被竖着塞进篮子的投币口，最后淡出。
- * 用 transform(x/y/scale) 而非 left/top，GPU 友好、符合 motion 规范。
- * 尊重 prefers-reduced-motion：直接快速淡出。
+ * 卡片放进筐里的「飞入并收窄」过场。
+ * 从起点飞向筐的中心,过程中宽度快速收窄、高度只略缩,像一张卡被竖着塞进投币口,最后淡出。
+ * 只动 transform / opacity;系统开了「减少动态效果」直接快速淡出。
  */
 export default function FlyingCardLayer({ fly, onDone }: Props) {
   const reduce =
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
-  const tint = fly.verdict === 'mastered'
-    ? 'oklch(0.97 0.03 80)'   // 暖金，对应「我会了」
-    : 'oklch(0.96 0.03 20)'   // 暖珊瑚，对应「再练」
-  const edge = fly.verdict === 'mastered'
-    ? 'oklch(0.8 0.12 80)'
-    : 'oklch(0.78 0.13 22)'
-
-  // 卡片左上角定位到松手点(减去半卡尺寸即居中)，之后用 transform 位移到篮子
-  const cardW = cardWidthFor(fly.word.word)
   const baseStyle: React.CSSProperties = {
     position: 'fixed',
-    left: fly.from.x - cardW / 2,
-    top: fly.from.y - CARD_H / 2,
+    left: fly.from.x - fly.w / 2,
+    top: fly.from.y - fly.h / 2,
+    width: fly.w,
+    height: fly.h,
     zIndex: 1000,
     pointerEvents: 'none',
   }
   const dx = fly.to.x - fly.from.x
   const dy = fly.to.y - fly.from.y
+  const cls = `eh-root eh-rs-flycard ${fly.verdict === 'mastered' ? 'is-know' : 'is-again'}`
 
   if (reduce) {
     return (
       <motion.div
-        initial={{ x: 0, y: 0, opacity: 0.9 }}
-        animate={{ x: dx, y: dy, opacity: 0 }}
-        transition={{ duration: 0.28, ease: EASE }}
+        initial={{ opacity: 0.9 }}
+        animate={{ opacity: 0 }}
+        transition={{ duration: 0.2 }}
         onAnimationComplete={() => onDone(fly.id)}
-        style={baseStyle}
+        style={{ ...baseStyle, transform: `translate(${dx}px, ${dy}px) scale(.4)` }}
+        className={cls}
       >
-        <Card word={fly.word} tint={tint} edge={edge} />
+        <span className="eh-word">{fly.word.word}</span>
       </motion.div>
     )
   }
@@ -69,36 +64,18 @@ export default function FlyingCardLayer({ fly, onDone }: Props) {
       animate={{
         x: dx,
         y: dy,
-        // 宽变窄：宽度从 1 → 略撑 → 收到很窄(0.06)；高度只收一半，呈竖条被吸入
+        // 宽变窄: 1 → 略撑 → 收到很窄;高度只收一半,像竖条被吸进去
         scaleX: [1, 1.05, 0.06],
         scaleY: [1, 1.05, 0.4],
         opacity: [1, 1, 0],
         rotate: 0,
       }}
-      transition={{ duration: 0.7, ease: EASE, times: [0, 0.22, 1] }}
+      transition={{ duration: 0.6, ease: EASE, times: [0, 0.22, 1] }}
       onAnimationComplete={() => onDone(fly.id)}
       style={{ ...baseStyle, transformOrigin: 'center center' }}
+      className={cls}
     >
-      <Card word={fly.word} tint={tint} edge={edge} />
+      <span className="eh-word">{fly.word.word}</span>
     </motion.div>
-  )
-}
-
-function Card({ word, tint, edge }: { word: WordData; tint: string; edge: string }) {
-  return (
-    <div
-      className="rounded-lg shadow-lg flex flex-col items-center justify-center p-3"
-      style={{ width: cardWidthFor(word.word), height: CARD_H, background: tint, border: `1.5px solid ${edge}` }}
-    >
-      <div
-        className="text-center font-display text-xl font-bold text-ink leading-tight whitespace-nowrap"
-        style={{ fontSize: wordFontSizeFor(word.word) }}
-      >
-        {word.word}
-      </div>
-      {word.phonetic && (
-        <div className="mt-2 text-xs text-ink-soft whitespace-nowrap">{word.phonetic}</div>
-      )}
-    </div>
   )
 }

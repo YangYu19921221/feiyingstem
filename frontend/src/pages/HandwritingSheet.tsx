@@ -7,10 +7,14 @@
  *
  * 纯前端 window.print(),不产生任何服务端文件。
  * 词序与「纸笔听写」页同源(startLearning 按 order_index),写完拍照即可回 App 批改。
+ *
+ * 2026-12 新设计「折纸课桌」(原型 screens/learn/handwriting-sheet.html)只改纸外面的工具栏:
+ * 原来顶上一行五个按钮,手机上挤成好几行。现在分三层 —— 版本切换、组(横着滑)、下载和打印放底部两个大按钮;电脑上合成一行。
+ * **纸面本身一点没动**(四线三格是 2026-08-07 用户定稿的样式,打印出来要和原来一样),
+ * 所以纸放在 .eh-root 外面,不吃新设计的字体和颜色。
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Download, LoaderCircle, Printer } from 'lucide-react';
 import { downloadElementAsPdf } from '../utils/downloadPdf';
 import useGoBack from '../hooks/useGoBack';
 import { startLearning } from '../api/progress';
@@ -20,8 +24,14 @@ import type { Pet } from '../api/pet';
 import { getPetImage } from '../config/petSpecies';
 import { getErrorMessage } from '../utils/errorMessage';
 import { getGroupSize, splitIntoGroups } from '../utils/groupSize';
+import EhTopbar from '../components/eh/EhTopbar';
+import PracticeStatus from '../components/practice/PracticeStatus';
+import PracticeLoadError from '../components/practice/PracticeLoadError';
+import '../styles/pages/handwriting.css';
 
 type Template = 'blank' | 'cn';
+
+const EMPTY_UNIT = '该单元暂时没有单词';
 
 /** 英语四线三格:上下实线、中间两线虚线(2026-08-07 用户定稿样式) */
 const FourLineGrid = () => (
@@ -35,7 +45,7 @@ const FourLineGrid = () => (
 
 export default function HandwritingSheet() {
   const { unitId } = useParams<{ unitId: string }>();
-  const goBack = useGoBack('/student/dashboard');
+  const goBack = useGoBack('/student/handwriting');
   const [searchParams, setSearchParams] = useSearchParams();
   const template: Template = searchParams.get('t') === 'cn' ? 'cn' : 'blank';
   // 打印哪一组(?g=1 起);与听写页的分组、题号完全同源
@@ -44,12 +54,14 @@ export default function HandwritingSheet() {
   const [learningData, setLearningData] = useState<StartLearningResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
   // 学生自己的宠物印在页眉右上角(像作业本上的奖励贴纸)。
   // 拉取失败(未领养/401/网络)一律静默不渲染——宠物是点缀,绝不能挡打印
   const [pet, setPet] = useState<Pet | null>(null);
   // 导出 PDF:手机浏览器普遍没有"打印→另存为PDF",存下来才能发给家长打印
   const sheetRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
+  const groupsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     getMyPet().then(setPet).catch(() => {});
@@ -57,39 +69,43 @@ export default function HandwritingSheet() {
 
   useEffect(() => {
     if (!unitId) return;
+    let alive = true;
+    setLoading(true);
+    setError('');
     (async () => {
       try {
         const data = await startLearning({ unit_id: parseInt(unitId), learning_mode: 'handwriting' });
-        if (!data.words.length) setError(data.message || '该单元暂时没有单词');
+        if (!alive) return;
+        if (!data.words.length) setError(data.message || EMPTY_UNIT);
         else setLearningData(data);
       } catch (e: unknown) {
-        setError(getErrorMessage(e, '加载失败'));
+        if (alive) setError(getErrorMessage(e, '加载失败'));
       } finally {
-        setLoading(false);
+        if (alive) setLoading(false);
       }
     })();
-  }, [unitId]);
+    return () => { alive = false; };
+  }, [unitId, reloadKey]);
+
+  // 选中的组滑进视野(组多时横着滑,第 5 组以后一打开看不到)
+  const groupIdx = learningData ? Math.max(0, groupParam - 1) : 0;
+  useEffect(() => {
+    const el = groupsRef.current?.querySelector<HTMLElement>('.eh-on');
+    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [groupIdx, learningData]);
+
+  const reload = useCallback(() => setReloadKey((k) => k + 1), []);
+  const where = learningData?.unit_info.name ? `${learningData.unit_info.name} · 默写纸` : '默写纸';
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-paper flex items-center justify-center">
-        <p className="text-gray-500">加载默写纸...</p>
-      </div>
-    );
+    return <PracticeStatus kind="loading" where={where} loadingText="正在排默写纸…" />;
   }
 
   if (error || !learningData) {
-    return (
-      <div className="min-h-screen bg-paper flex items-center justify-center">
-        <div className="text-center px-6">
-          <span className="text-6xl mb-4 block">😞</span>
-          <p className="text-gray-500">{error || '加载失败'}</p>
-          <button onClick={() => goBack()} className="mt-4 min-h-11 rounded-xl bg-primary px-5 font-semibold text-white">
-            返回
-          </button>
-        </div>
-      </div>
-    );
+    if (error === EMPTY_UNIT) {
+      return <PracticeStatus kind="empty" where={where} title="这个单元还没有词" message="老师往单元里加了词以后,这里就能打印默写纸了。" />;
+    }
+    return <PracticeLoadError where={where} title="默写纸没排出来" message={error || '加载失败'} onRetry={reload} />;
   }
 
   // 与听写页同源分组:生产单元最大 147 词,整单元打一张纸没人写得完,
@@ -101,7 +117,7 @@ export default function HandwritingSheet() {
   const startNo = groups.slice(0, groupIndex).reduce((n, g) => n + g.length, 0);
 
   const handleDownload = async () => {
-    if (!sheetRef.current) return;
+    if (!sheetRef.current || downloading) return;
     setDownloading(true);
     try {
       const groupTag = groups.length > 1 ? `-第${groupIndex + 1}组` : '';
@@ -115,101 +131,62 @@ export default function HandwritingSheet() {
     }
   };
 
+  // 切模板时必须带上 g,否则会跳回第 1 组
+  const setTemplate = (t: Template) => setSearchParams({ t, g: String(groupIndex + 1) }, { replace: true });
+  const setGroup = (i: number) => setSearchParams({ t: template, g: String(i + 1) }, { replace: true });
+
+  const actions = (
+    <>
+      {/* 下载 PDF 和打印一样大:手机上没有「打印 → 另存为 PDF」,存成文件才能发给家长 */}
+      <button type="button" className="eh-btn eh-btn-ghost" onClick={handleDownload} disabled={downloading} aria-busy={downloading}>
+        {downloading ? '正在生成 PDF…' : '下载 PDF'}
+      </button>
+      <button type="button" className="eh-btn eh-btn-primary" onClick={() => window.print()}>打印</button>
+    </>
+  );
+
   return (
-    <div className="min-h-screen bg-paper print:bg-white">
-      {/* 屏幕控制条,打印时隐藏 */}
-      <nav className="bg-white/95 border-b border-slate-200/80 sticky top-0 z-10 print:hidden">
-        <div className="max-w-4xl mx-auto px-4 py-3 flex items-center gap-3">
-          <button
-            onClick={() => goBack()}
-            className="flex h-11 w-11 items-center justify-center rounded-xl transition hover:bg-orange-50"
-            aria-label="返回"
-          >
-            <ArrowLeft className="w-5 h-5 text-gray-600" />
-          </button>
-          <div className="flex-1 min-w-0">
-            <h1 className="text-lg font-bold text-gray-800 truncate">🖨️ 默写纸</h1>
-            <p className="text-xs text-gray-500 truncate">
-              {learningData.unit_info.name}
-              {groups.length > 1 && ` · 第 ${groupIndex + 1}/${groups.length} 组`}
-              {' · '}{words.length} 个单词
-            </p>
+    <div className="eh-hw-sheetpage print:bg-white">
+      <div className="eh-root print:hidden">
+        <EhTopbar
+          title="默写纸"
+          sub={<>{learningData.unit_info.name}{groups.length > 1 ? ` · 第 ${groupIndex + 1}/${groups.length} 组` : ''} · {words.length} 个词</>}
+          back={() => goBack()}
+          lined
+        />
+        <div className="eh-hw-sheettools">
+          <div className="eh-pill-tabs eh-hw-sheettabs" role="tablist" aria-label="选版本">
+            <button type="button" role="tab" aria-selected={template === 'blank'} className={template === 'blank' ? 'eh-on' : ''} onClick={() => setTemplate('blank')}>听写版</button>
+            <button type="button" role="tab" aria-selected={template === 'cn'} className={template === 'cn' ? 'eh-on' : ''} onClick={() => setTemplate('cn')}>自默版</button>
           </div>
-          {/* 切模板时必须带上 g,否则会跳回第 1 组 */}
-          <div className="flex rounded-lg border border-slate-200 overflow-hidden text-sm shrink-0">
-            <button
-              onClick={() => setSearchParams({ t: 'blank', g: String(groupIndex + 1) }, { replace: true })}
-              className={`min-h-11 px-3 font-medium transition ${template === 'blank' ? 'bg-primary text-white' : 'text-gray-600 hover:bg-slate-50'}`}
-            >
-              听写版
-            </button>
-            <button
-              onClick={() => setSearchParams({ t: 'cn', g: String(groupIndex + 1) }, { replace: true })}
-              className={`min-h-11 px-3 font-medium transition ${template === 'cn' ? 'bg-primary text-white' : 'text-gray-600 hover:bg-slate-50'}`}
-            >
-              自默版
-            </button>
-          </div>
-          {/* 下载 PDF 放主位:手机上没有"打印→另存为PDF",存成文件才能发给家长 */}
-          <button
-            onClick={handleDownload}
-            disabled={downloading}
-            aria-label={downloading ? '正在生成 PDF' : '下载 PDF'}
-            className="shrink-0 min-h-11 rounded-xl bg-primary px-4 font-semibold text-white flex items-center gap-2 hover:opacity-90 transition disabled:opacity-60"
-          >
-            {downloading ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-            <span className="hidden sm:inline">{downloading ? '生成中' : '下载 PDF'}</span>
-          </button>
-          <button
-            onClick={() => window.print()}
-            className="shrink-0 min-h-11 rounded-xl border border-slate-200 px-3 font-semibold text-gray-600 flex items-center gap-2 hover:bg-slate-50 transition"
-            aria-label="打印"
-          >
-            <Printer className="w-4 h-4" />
-            <span className="hidden sm:inline">打印</span>
-          </button>
-        </div>
-      </nav>
-
-      <div className="max-w-4xl mx-auto px-4 py-4 print:hidden">
-        <p className="text-xs text-gray-500 bg-white rounded-xl border border-slate-200 px-4 py-3 leading-6">
-          {template === 'blank'
-            ? '听写版:打印后回到「纸笔听写」,App 按同样顺序报词,写完拍照 AI 批改。'
-            : '自默版:看中文默写英文,写完在「纸笔听写」里拍照批改(App 报词顺序与本纸一致)。'}
-          <br />
-          <span className="text-gray-400">手机上点「下载 PDF」存成文件,发给家长或去打印店都方便。</span>
-        </p>
-
-        {/* 组切换:单元词多时分组打印,题号与听写页一一对应 */}
-        {groups.length > 1 && (
-          <div className="mt-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
-            <p className="mb-2 text-xs text-gray-500">
-              这个单元共 {learningData.words.length} 个词，分 {groups.length} 组。选择要打印的一组:
-            </p>
-            <div className="flex flex-wrap gap-2">
+          {/* 组切换:单元词多时分组打印,题号与听写页一一对应 */}
+          {groups.length > 1 && (
+            <div className="eh-hw-sheetgrps" ref={groupsRef} role="group" aria-label={`选要打印的组(共 ${groups.length} 组)`}>
               {groups.map((g, i) => {
                 const from = groups.slice(0, i).reduce((n, x) => n + x.length, 0) + 1;
+                const to = from + g.length - 1;
                 return (
                   <button
                     key={i}
                     type="button"
-                    onClick={() => setSearchParams({ t: template, g: String(i + 1) }, { replace: true })}
-                    className={`min-h-11 rounded-lg px-3 text-sm font-medium transition ${
-                      i === groupIndex
-                        ? 'bg-primary text-white'
-                        : 'border border-slate-200 text-gray-600 hover:bg-slate-50'
-                    }`}
+                    className={`eh-chip ${i === groupIndex ? 'eh-on' : ''}`}
+                    aria-pressed={i === groupIndex}
+                    onClick={() => setGroup(i)}
                   >
-                    第 {i + 1} 组
-                    <span className={`ml-1 text-xs ${i === groupIndex ? 'text-white/80' : 'text-gray-400'}`}>
-                      {from}~{from + g.length - 1}
-                    </span>
+                    第 {i + 1} 组 <span className="eh-num">{from === to ? from : `${from}–${to}`}</span>
                   </button>
                 );
               })}
             </div>
-          </div>
-        )}
+          )}
+          <div className="eh-hw-sheetacts eh-hide-m">{actions}</div>
+        </div>
+        <p className="eh-hw-sheetinfo">
+          {template === 'blank'
+            ? '听写版只印题号:打印好以后打开「纸笔听写」,App 按同样的顺序报词,写完拍照批改。'
+            : '自默版印着中文:看中文写英文,写完在「纸笔听写」里拍照批改(顺序和这张纸一样)。'}
+          <span className="eh-hide-d"> 手机上点「下载 PDF」,发给家长或去打印店打。</span>
+        </p>
       </div>
 
       {/* 打印区。屏上 max-w-4xl≈A4 宽,PC 预览所见即打印所得 */}
@@ -299,6 +276,8 @@ export default function HandwritingSheet() {
           </p>
         </div>
       </div>
+
+      <div className="eh-root eh-hw-sheetdock print:hidden">{actions}</div>
     </div>
   );
 }

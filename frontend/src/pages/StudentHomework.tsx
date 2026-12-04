@@ -1,21 +1,18 @@
-import { useState, useEffect } from 'react';
+/**
+ * 学生端「全部任务」(/student/homework,2026-12-04 换成新设计「折纸课桌」,原型 screens/home/tasks.html)。
+ *
+ * 原来的「我的作业」+ 上面那块「句子 / 音标 / 复习 / 跟读作业」+「教材任务」入口放进一页:
+ * 单词作业和句子 / 音标 / 复习这类作业排进同一张清单(排法见 components/studentTasks/taskModel.ts),
+ * 右边(手机上在下面)是教材任务的前几本。叫法和颜色跟首页闯关地图一致。
+ *
+ * 照旧的硬规矩:
+ * - 签到才能做作业(2026-10-31): 没签到顶上一张签到卡,每件的按钮写「签到并开始」,点了先签到再开。
+ * - 还没开放的当日任务看得见、做不了: 按钮故意不 disabled,点了提示哪天开放(死按钮孩子会反复戳以为卡了)。
+ * - 开始作业带的 navigate state、句子 / 视频作业的 state(openVideoId / fromContentHomework)和原来一字不差。
+ * - 句子 / 音标那一块没取到时不整块消失,留一行「没加载出来 · 再试一次」;单词作业照常能看。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import {
-  AlarmClock,
-  ArrowLeft,
-  BookOpenText,
-  CalendarClock,
-  ChevronDown,
-  ClipboardCheck,
-  ClipboardList,
-  Clock3,
-  Lock,
-  LogOut,
-  RotateCcw,
-  Target,
-  UserRound,
-} from 'lucide-react';
 import {
   getMyHomework,
   startHomework,
@@ -23,49 +20,55 @@ import {
   type StudentHomeworkResponse,
   type HomeworkAttemptResponse,
 } from '../api/homework';
+import { getMyContentHomework, type StudentContentHomework } from '../api/contentHomework';
+import { getMyAssignments, type StudentBookAssignmentResponse } from '../api/assignments';
+import { getDailyReview, type DailyReview } from '../api/dailyReview';
 import { toast } from '../components/Toast';
 import { formatOpenDay } from '../utils/openDay';
 import { getErrorMessage } from '../utils/errorMessage';
 import { checkInToday, getTodayCheckin, isNeedCheckin, NEED_CHECKIN_TIP, type CheckinState } from '../utils/checkin';
-import ContentHomeworkList from '../components/student/ContentHomeworkList';
+import EhIcon from '../components/eh/EhIcon';
+import EhState from '../components/eh/EhState';
+import {
+  buildTasks, CONTENT_KIND, GROUP_TITLE, leftText, parseLocal, parseUtc, dayDiff, timeParts, timeText, whenText,
+  type TaskItem,
+} from '../components/studentTasks/taskModel';
+import { BookTaskRow } from '../components/studentTasks/BookTask';
+import { groupAssignments, assignmentPath } from '../components/studentTasks/bookTaskModel';
+import '../styles/pages/homework.css';
 
-// 学习模式中文映射
-const LEARNING_MODE_MAP: Record<string, string> = {
-  flashcard: '闪卡记忆',
-  spelling: '拼写练习',
-  fillblank: '填空练习',
-  quiz: '选择题测试',
-};
+type Tab = 'todo' | 'done' | 'missed';
+const DONE_PAGE = 8;
 
-// 状态中文映射
-const STATUS_MAP: Record<string, string> = {
-  pending: '待开始',
-  in_progress: '进行中',
-  completed: '已完成',
-  overdue: '已过期',
-  failed: '未达标结束',
-};
+interface AttemptsBox {
+  loading: boolean;
+  error: boolean;
+  list?: HomeworkAttemptResponse[];
+}
 
-// 状态颜色配置
-const STATUS_COLORS: Record<string, { bg: string; text: string }> = {
-  pending: { bg: 'bg-slate-100', text: 'text-slate-700' },
-  in_progress: { bg: 'bg-orange-50', text: 'text-orange-700' },
-  completed: { bg: 'bg-emerald-50', text: 'text-emerald-700' },
-  overdue: { bg: 'bg-rose-50', text: 'text-rose-700' },
-  failed: { bg: 'bg-slate-100', text: 'text-slate-700' },
-};
+function Time({ seconds }: { seconds: number }) {
+  return (
+    <>
+      {timeParts(seconds).map(([n, u]) => <span key={u}>{n}<small>{u}</small></span>)}
+    </>
+  );
+}
 
 const StudentHomework = () => {
   const navigate = useNavigate();
-  const reduceMotion = useReducedMotion();
-  const [user, setUser] = useState<any>(null);
   const [homeworks, setHomeworks] = useState<StudentHomeworkResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [activeTab, setActiveTab] = useState<string>('all');
+  const [content, setContent] = useState<StudentContentHomework[] | null>(null);
+  const [contentError, setContentError] = useState(false);
+  const [books, setBooks] = useState<StudentBookAssignmentResponse[] | null>(null);
+  const [booksError, setBooksError] = useState(false);
+  const [dailyReview, setDailyReview] = useState<DailyReview | null>(null);
+  const [activeTab, setActiveTab] = useState<Tab>('todo');
+  const [showAllDone, setShowAllDone] = useState(false);
   const [expandedHomework, setExpandedHomework] = useState<number | null>(null);
-  const [attempts, setAttempts] = useState<Record<number, HomeworkAttemptResponse[]>>({});
-  const [loadingAttempts, setLoadingAttempts] = useState<Record<number, boolean>>({});
+  const [attempts, setAttempts] = useState<Record<number, AttemptsBox>>({});
+  const [starting, setStarting] = useState<number | null>(null);
   // 签到才能做作业(2026-10-31): 没签到顶上说清楚,按钮写「签到并开始」
   const [checkin, setCheckin] = useState<CheckinState | null>(null);
   const [checkinBusy, setCheckinBusy] = useState(false);
@@ -90,15 +93,6 @@ const StudentHomework = () => {
     }
   };
 
-  useEffect(() => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      setUser(JSON.parse(userStr));
-    }
-    loadHomeworks();
-    loadCheckin();
-  }, []);
-
   const loadHomeworks = async () => {
     try {
       setLoading(true);
@@ -113,623 +107,644 @@ const StudentHomework = () => {
     }
   };
 
+  // 句子 / 音标视频作业(2026-10-21): 学完自动算完成。没取到不挡单词作业,只在清单顶上留一行能重试的
+  const loadContent = () => {
+    setContentError(false);
+    getMyContentHomework()
+      .then((list) => { setContent(list); })
+      .catch(() => { setContent((c) => c ?? []); setContentError(true); });
+  };
+
+  const loadBooks = () => {
+    setBooksError(false);
+    getMyAssignments()
+      .then(setBooks)
+      .catch((e) => { console.error('加载教材任务失败:', e); setBooksError(true); });
+  };
+
+  useEffect(() => {
+    void loadHomeworks();
+    loadContent();
+    loadBooks();
+    loadCheckin();
+  }, []);
+
+  // 今天的「每日复习」作业还没做完: 顺手取一下今天这一份做到第几个(和首页地图同一个接口)
+  const reviewPending = useMemo(() => (content || []).some((c) => {
+    if (c.kind !== 'daily_review' || c.status !== 'pending') return false;
+    const from = parseLocal(c.available_from);
+    return !!from && dayDiff(from, new Date()) === 0;
+  }), [content]);
+  useEffect(() => {
+    if (reviewPending) getDailyReview().then(setDailyReview).catch(() => setDailyReview(null));
+  }, [reviewPending]);
+
   const handleStartHomework = async (assignmentId: number) => {
+    if (starting !== null) return;
     if (needCheckin && !(await doCheckin())) return;
+    setStarting(assignmentId);
     try {
       const result = await startHomework(assignmentId);
       // 跳转到学习页面
       navigate(`/student/units/${result.unit_id}/${result.learning_mode}`, {
         state: { fromHomework: true, assignmentId, groupIndex: result.group_index ?? null },
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
       if (isNeedCheckin(error)) {
         toast.info(NEED_CHECKIN_TIP);
         loadCheckin();
       } else {
         toast.error(getErrorMessage(error, '开始作业失败'));
       }
+    } finally {
+      setStarting(null);
     }
   };
 
-  const toggleAttempts = async (assignmentId: number) => {
+  // 句子 / 音标 / 复习 / 跟读 / 小卷作业: 视频进音标页并直接打开那一节,别的带 fromContentHomework
+  const goContent = async (h: StudentContentHomework) => {
+    if (needCheckin && !(await doCheckin())) return;
+    if (h.kind === 'phonetic_video') {
+      navigate(h.route, { state: { openVideoId: h.target_id } });
+    } else {
+      navigate(h.route, { state: { fromContentHomework: h.homework_id } });
+    }
+  };
+
+  const loadAttempts = async (assignmentId: number) => {
+    setAttempts((m) => ({ ...m, [assignmentId]: { loading: true, error: false, list: m[assignmentId]?.list } }));
+    try {
+      const list = await getMyHomeworkAttempts(assignmentId);
+      setAttempts((m) => ({ ...m, [assignmentId]: { loading: false, error: false, list } }));
+    } catch (error) {
+      console.error('加载尝试记录失败:', error);
+      setAttempts((m) => ({ ...m, [assignmentId]: { loading: false, error: true, list: m[assignmentId]?.list } }));
+    }
+  };
+
+  const toggleAttempts = (assignmentId: number) => {
     if (expandedHomework === assignmentId) {
       setExpandedHomework(null);
-    } else {
-      setExpandedHomework(assignmentId);
+      return;
+    }
+    setExpandedHomework(assignmentId);
+    // 还没取过(或上次没取到)就取
+    const box = attempts[assignmentId];
+    if (!box || (!box.list && !box.loading)) void loadAttempts(assignmentId);
+  };
 
-      // 如果还没加载过尝试记录,就加载
-      if (!attempts[assignmentId]) {
-        setLoadingAttempts({ ...loadingAttempts, [assignmentId]: true });
-        try {
-          const attemptsData = await getMyHomeworkAttempts(assignmentId);
-          setAttempts({ ...attempts, [assignmentId]: attemptsData });
-        } catch (error) {
-          console.error('加载尝试记录失败:', error);
-        } finally {
-          setLoadingAttempts({ ...loadingAttempts, [assignmentId]: false });
-        }
-      }
+  const lockedTip = (openDay: string) => toast.info(`这是${openDay}的任务，${openDay}才能开始做哦`);
+
+  const reloadAll = () => {
+    void loadHomeworks();
+    loadContent();
+    if (booksError) loadBooks();
+  };
+
+  const now = new Date();
+  const view = useMemo(
+    () => buildTasks(homeworks, content, new Date(), formatOpenDay),
+    [homeworks, content],
+  );
+  const listReady = !loading && !error;
+  const firstTodo = view.groups[0]?.items[0] ?? null;
+
+  // ---- 回车 = 这一屏的主按钮(出错 = 重新加载;没签到 = 签到;签了 = 清单第一件;待完成是空的 = 去学习)。焦点在按钮 / 输入框上时让它们自己处理,按住不连发 ----
+  const primaryRef = useRef<() => void>(() => {});
+  primaryRef.current = () => {
+    if (!loading && error) { reloadAll(); return; }
+    if (!listReady || activeTab !== 'todo') return;
+    if (needCheckin) { void doCheckin(); return; }
+    if (!firstTodo) { navigate('/student/learn'); return; }
+    if (firstTodo.type === 'word' && firstTodo.hw) {
+      const h = firstTodo.hw;
+      if (h.attempts_count < h.max_attempts) void handleStartHomework(h.id);
+    } else if (firstTodo.ct) {
+      void goContent(firstTodo.ct);
     }
   };
+  const onKey = useCallback((e: KeyboardEvent) => {
+    if (e.key !== 'Enter' || e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    const t = e.target as HTMLElement | null;
+    if (t && t !== document.body && t.closest('input, textarea, select, button, a, [contenteditable="true"], [role="tab"]')) return;
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+    e.preventDefault();
+    primaryRef.current();
+  }, []);
+  useEffect(() => {
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onKey]);
 
-  const handleLogout = () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('user');
-    navigate('/login');
-  };
+  const kbd = <kbd className="eh-kbd eh-hw-kbd" aria-hidden>↵</kbd>;
 
-  // 计算倒计时
-  const getDeadlineInfo = (deadline?: string) => {
-    if (!deadline) return null;
+  // ---- 头上一句话 ----
+  const headLine = (() => {
+    if (loading) return '正在取任务…';
+    if (error) return '';
+    if (view.todoCount === 0) return view.doneToday > 0 ? '今天要做的都做完了' : '现在没有要做的任务';
+    const parts = [`还有 ${view.todoCount} 件没做完`];
+    if (view.todayCount > 0) parts.push(`今天要做完 ${view.todayCount} 件`);
+    return parts.join(',') + (view.oldCount > 0 ? ` · ${view.oldCount} 件是之前布置的` : '');
+  })();
 
-    const now = new Date();
-    const deadlineDate = new Date(deadline);
-    const diff = deadlineDate.getTime() - now.getTime();
-
-    if (diff < 0) {
-      return { text: '已过期', isUrgent: true, days: 0 };
+  // ---- 一件任务的按钮 ----
+  const wordAction = (item: TaskItem, primary: boolean) => {
+    const h = item.hw!;
+    if (h.status === 'completed' || h.status === 'overdue' || h.attempts_count >= h.max_attempts) return null;
+    if (h.is_locked) {
+      const openDay = item.openDay || formatOpenDay(h.available_from);
+      // 故意保持可点击(不用 disabled):点了要给提示,死按钮会让孩子反复戳以为卡了
+      return (
+        <button
+          type="button"
+          className="eh-btn eh-sm eh-hw-btn-locked"
+          onClick={() => lockedTip(openDay)}
+          aria-label={`${h.title}，${openDay}才能开始`}
+        >
+          {openDay}才能做
+        </button>
+      );
     }
+    const label = needCheckin ? '签到并开始' : h.status === 'pending' ? '开始做' : '继续做';
+    return (
+      <button
+        type="button"
+        className={`eh-btn eh-sm ${primary ? 'eh-btn-primary' : 'eh-btn-ghost'}`}
+        onClick={() => { void handleStartHomework(h.id); }}
+        disabled={starting !== null}
+        aria-label={`${label}「${h.title}」`}
+      >
+        {starting === h.id ? '打开中…' : label}
+        {primary && starting !== h.id && <kbd className="eh-kbd eh-hw-kbd" aria-hidden>↵</kbd>}
+      </button>
+    );
+  };
 
-    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-    const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-
-    const isUrgent = days < 3;
-
-    let text = '';
-    if (days > 0) {
-      text = `${days}天${hours}小时`;
-    } else {
-      text = `${hours}小时`;
+  const contentAction = (item: TaskItem, primary: boolean) => {
+    const c = item.ct!;
+    const k = CONTENT_KIND[c.kind];
+    if (c.status === 'completed' || c.status === 'overdue') return null;
+    if (c.status === 'locked') {
+      const openDay = item.openDay || formatOpenDay(c.available_from);
+      return (
+        <button type="button" className="eh-btn eh-sm eh-hw-btn-locked" onClick={() => lockedTip(openDay)}
+          aria-label={`${c.title}，${openDay}才能开始`}>
+          {openDay}才能做
+        </button>
+      );
     }
-
-    return { text, isUrgent, days };
+    const label = needCheckin ? '签到并开始' : (k?.verb || '去完成');
+    return (
+      <button
+        type="button"
+        className={`eh-btn eh-sm ${primary ? 'eh-btn-primary' : 'eh-btn-ghost'}`}
+        onClick={() => { void goContent(c); }}
+        aria-label={`去完成「${c.title}」`}
+      >
+        {label}
+        {primary && <kbd className="eh-kbd eh-hw-kbd" aria-hidden>↵</kbd>}
+      </button>
+    );
   };
 
-  // 格式化耗时
-  const formatTime = (seconds: number) => {
-    const minutes = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${minutes}分${secs}秒`;
-  };
-
-  // 格式化日期时间
-  const formatDateTime = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleString('zh-CN', {
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  };
-
-  // 根据tab过滤作业，并按优先级排序
-  const filteredHomeworks = homeworks
-    .filter((hw) => {
-      if (activeTab === 'all') return true;
-      return hw.status === activeTab;
-    })
-    .sort((a, b) => {
-      // 1. 当天布置的任务优先（available_from 是今天或更晚）
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const aDate = a.available_from ? new Date(a.available_from) : new Date(a.created_at);
-      const bDate = b.available_from ? new Date(b.available_from) : new Date(b.created_at);
-      aDate.setHours(0, 0, 0, 0);
-      bDate.setHours(0, 0, 0, 0);
-
-      const aIsToday = aDate.getTime() === today.getTime();
-      const bIsToday = bDate.getTime() === today.getTime();
-
-      if (aIsToday && !bIsToday) return -1;
-      if (!aIsToday && bIsToday) return 1;
-
-      // 2. 待开始和进行中的任务优先于已完成/过期
-      const statusPriority: Record<string, number> = {
-        in_progress: 1,
-        pending: 2,
-        overdue: 3,
-        completed: 4,
-        failed: 5,
-      };
-      const aPriority = statusPriority[a.status] || 999;
-      const bPriority = statusPriority[b.status] || 999;
-
-      if (aPriority !== bPriority) {
-        return aPriority - bPriority;
-      }
-
-      // 3. 按截止时间排序（有截止时间的优先，越紧急越靠前）
-      if (a.deadline && b.deadline) {
-        return new Date(a.deadline).getTime() - new Date(b.deadline).getTime();
-      }
-      if (a.deadline && !b.deadline) return -1;
-      if (!a.deadline && b.deadline) return 1;
-
-      // 4. 最后按创建时间倒序（新的在前）
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-    });
-
-  // 统计各状态数量。「待开始」只算现在真能做的:未开放任务的 status 也是 pending,
-  // 计进去会让"待开始 5 项"里混着今天根本做不了的,孩子会以为自己漏做了
-  const statusCounts = {
-    all: homeworks.length,
-    pending: homeworks.filter((hw) => hw.status === 'pending' && !hw.is_locked).length,
-    in_progress: homeworks.filter((hw) => hw.status === 'in_progress').length,
-    completed: homeworks.filter((hw) => hw.status === 'completed').length,
-    overdue: homeworks.filter((hw) => hw.status === 'overdue').length,
-  };
-
-  // 统计之前布置的未完成任务
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const oldUnfinishedCount = homeworks.filter((hw) => {
-    const assignDate = hw.available_from ? new Date(hw.available_from) : new Date(hw.created_at);
-    assignDate.setHours(0, 0, 0, 0);
-    return assignDate.getTime() < today.getTime() &&
-           (hw.status === 'pending' || hw.status === 'in_progress') &&
-           !hw.is_locked;
-  }).length;
-
-  const tabs = [
-    { key: 'all', label: '全部' },
-    { key: 'pending', label: '待开始' },
-    { key: 'in_progress', label: '进行中' },
-    { key: 'completed', label: '已完成' },
-    { key: 'overdue', label: '已过期' },
-  ];
-
-  return (
-    <div className="min-h-screen bg-paper page-warm-glow">
-      {/* 顶部导航栏 */}
-      <nav className="border-b border-slate-200/80 bg-white/85 shadow-sm backdrop-blur sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex justify-between items-center">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => navigate('/student/dashboard')}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-orange-50 hover:text-orange-600"
-              aria-label="返回学生首页"
-            >
-              <ArrowLeft className="h-5 w-5" />
-            </button>
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-100 text-orange-600">
-              <ClipboardList className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="font-display text-xl font-bold text-slate-800">我的作业</h1>
-              <p className="hidden text-xs text-slate-500 sm:block">按截止时间安排今天的任务</p>
-            </div>
+  // ---- 尝试记录 ----
+  const history = (h: StudentHomeworkResponse, tutorLine: boolean) => {
+    const box = attempts[h.id];
+    const left = Math.max(0, h.max_attempts - h.attempts_count);
+    const line = tutorLine ? '过关线' : '目标分';
+    const lineScore = `${line} ${h.target_score} 分`;
+    return (
+      <div className="eh-hw-hist eh-fade" id={`eh-hw-hist-${h.id}`}>
+        {(!box || box.loading) && !box?.list ? (
+          <div className="eh-hw-hist-msg" aria-live="polite"><span className="eh-skel eh-hw-skel-line" />正在取记录…</div>
+        ) : box?.error && !box.list ? (
+          <div className="eh-hw-hist-msg" role="alert">
+            记录没取到(网络慢或服务器忙)。
+            <button type="button" className="eh-hw-link" onClick={() => { void loadAttempts(h.id); }}>再试一次</button>
           </div>
-          <div className="flex items-center gap-2 sm:gap-4">
-            <button
-              type="button"
-              onClick={() => navigate('/student/assignments')}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-orange-50 px-3 text-sm font-semibold text-orange-700 transition hover:bg-orange-100"
-              title="查看老师指定的教材任务"
-              aria-label="查看教材任务"
-            >
-              <BookOpenText className="h-4 w-4" />
-              <span className="sm:hidden">教材</span>
-              <span className="hidden sm:inline">教材任务</span>
-            </button>
-            <span className="hidden text-sm text-slate-500 sm:inline">
-              {user?.full_name || user?.username || '同学'}
-            </span>
-            <button
-              onClick={handleLogout}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-              aria-label="退出登录"
-              title="退出登录"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      </nav>
+        ) : box?.list && box.list.length > 0 ? (
+          box.list.map((a) => (
+            <div className="eh-hw-hr" key={a.id}>
+              <span className="eh-sb eh-t-sm">第 {a.attempt_number} 次</span>
+              <span className="eh-t-xs eh-muted eh-hw-hrtext">
+                <span>{whenText(parseUtc(a.completed_at))}</span>
+                <span>对 {a.correct_count} 错 {a.wrong_count}</span>
+                <span>共 {a.total_words} 题</span>
+                <span>{timeText(a.time_spent)}</span>
+              </span>
+              <b className={`eh-num eh-hw-sc ${a.score >= h.target_score ? 'eh-c-green' : 'eh-c-orange'}`}>{a.score}</b>
+            </div>
+          ))
+        ) : (
+          <div className="eh-hw-hist-msg">还没有记录</div>
+        )}
+        {h.status === 'completed' || h.status === 'graded' ? (
+          <p className="eh-hw-hist-note">用了 {h.attempts_count}/{h.max_attempts} 次,最好 {h.best_score} 分。</p>
+        ) : h.status === 'pending' || h.status === 'in_progress' ? (
+          <p className="eh-hw-hist-note">
+            {left > 0 ? `还能做 ${left} 次。` : '次数用完了。'}到{lineScore}就算完成
+            {h.max_attempts > 1 ? `,${h.max_attempts} 次都没到会算「没达标」` : ''}。
+          </p>
+        ) : null}
+      </div>
+    );
+  };
 
-      <div className="max-w-6xl mx-auto px-4 py-7 sm:py-8">
-        <section className="student-colorful-surface mb-6 overflow-hidden rounded-2xl border border-orange-100 px-5 py-5 shadow-md sm:px-7">
-          <div className="flex items-center justify-between gap-5">
-            <div>
-              <h2 className="font-display text-2xl font-bold text-slate-800">先完成最紧急的一项</h2>
-              <p className="mt-2 text-sm text-slate-600">
-                待开始 {statusCounts.pending} 项，进行中 {statusCounts.in_progress} 项
-              </p>
-              {oldUnfinishedCount > 0 && (
-                <div className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-3 py-1.5 text-sm font-semibold text-amber-700 ring-1 ring-amber-200">
-                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                  </svg>
-                  有 {oldUnfinishedCount} 项之前布置的任务还没完成
+  // ---- 一张任务卡 ----
+  const taskCard = (item: TaskItem, primary: boolean, index: number) => {
+    const delay = { animationDelay: `${Math.min(index * 35, 200)}ms` };
+    if (item.type === 'word' && item.hw) {
+      const h = item.hw;
+      const expanded = expandedHomework === h.id;
+      const action = wordAction(item, primary);
+      const footText = item.bucket === 'locked' ? '先看一眼,到时候再来'
+        : h.status === 'overdue' ? '过了截止时间就不能再做了。想补做,跟老师说一声。'
+          : h.status === 'failed' ? `次数用完了,没到${item.tutor ? '过关线' : '目标分'}。想再做,找老师再开一次。`
+            : (h.status === 'completed' && h.attempts_count >= h.max_attempts) ? '已经用完了所有次数'
+              : h.location_type === 'home' ? (h.attempts_count === 0 ? '还没开始 · 成绩照常记给老师' : '在家做的成绩照常记给老师')
+                : h.attempts_count === 0 ? `还没开始 · 能做 ${h.max_attempts} 次` : '';
+      return (
+        <article key={item.key} className={`eh-card eh-hw-task eh-fade ${item.bucket === 'locked' ? 'eh-hw-locked' : ''}`} style={delay}>
+          <div className="eh-row-top eh-hw-top">
+            <div className={`eh-tile-ico ${item.bucket === 'locked' ? 'eh-hw-ico-locked' : `eh-${item.tone}`}`} aria-hidden>{item.icon}</div>
+            <div className="eh-grow">
+              <h3 className="eh-h3 eh-hw-title">{item.title}</h3>
+              <div className="eh-hw-meta">{item.meta}</div>
+              {item.chips.length > 0 && (
+                <div className="eh-hw-tags">
+                  {item.chips.map((c) => <span key={c.text} className={`eh-chip ${c.tone && c.tone !== 'gray' ? `eh-${c.tone}` : ''}`}>{c.text}</span>)}
                 </div>
               )}
+              {item.note && <p className="eh-hw-note"><b>{item.note.who}说:</b>{item.note.text}</p>}
             </div>
-            <img src="/eagle-homework.jpeg" alt="" className="hidden h-24 w-32 rounded-xl object-cover shadow-sm sm:block" />
           </div>
+          {(h.attempts_count > 0 || item.bucket === 'missed') && <div className="eh-hw-facts">
+            <div><b className="eh-num">{h.target_score}</b><span>{item.tutor ? '过关线' : '目标分'}</span></div>
+            <div><b className={`eh-num ${h.attempts_count > 0 && h.best_score >= h.target_score ? 'eh-c-green' : ''}`}>{h.attempts_count > 0 ? h.best_score : '—'}</b><span>最好</span></div>
+            <div><b className="eh-num">{h.attempts_count}<small>/{h.max_attempts}</small></b><span>尝试</span></div>
+            <div><b className="eh-num"><Time seconds={h.total_time_spent} /></b><span>累计用时</span></div>
+          </div>}
+          <div className="eh-hw-foot">
+            {h.attempts_count > 0 ? (
+              <button
+                type="button"
+                className="eh-btn-text eh-hw-histbtn"
+                onClick={() => toggleAttempts(h.id)}
+                aria-expanded={expanded}
+                aria-controls={`eh-hw-hist-${h.id}`}
+              >
+                {expanded ? '收起尝试记录' : `尝试记录 ${h.attempts_count} 次`}
+                <span className={`eh-hw-chev ${expanded ? 'up' : ''}`} aria-hidden><EhIcon name="chevron" /></span>
+              </button>
+            ) : (
+              <span className="eh-t-xs eh-muted eh-hw-foottext">{footText}</span>
+            )}
+            {action}
+          </div>
+          {h.attempts_count > 0 && footText && (
+            <p className="eh-t-xs eh-muted eh-hw-footnote">{footText}</p>
+          )}
+          {expanded && history(h, item.tutor)}
+        </article>
+      );
+    }
+    const c = item.ct!;
+    const k = CONTENT_KIND[c.kind];
+    const action = contentAction(item, primary);
+    const showReview = c.kind === 'daily_review' && item.bucket === 'todo' && dailyReview && dailyReview.total > 0;
+    return (
+      <article key={item.key} className={`eh-card eh-hw-task eh-fade ${item.bucket === 'locked' ? 'eh-hw-locked' : ''}`} style={delay}>
+        <div className="eh-row-top eh-hw-top">
+          <div className={`eh-tile-ico ${item.bucket === 'locked' ? 'eh-hw-ico-locked' : `eh-${item.tone}`}`} aria-hidden>{item.icon}</div>
+          <div className="eh-grow">
+            <h3 className="eh-h3 eh-hw-title">{item.title}</h3>
+            <div className="eh-hw-meta">{item.meta}{item.bucket === 'todo' && k ? ` · ${k.auto}` : ''}</div>
+            {item.chips.length > 0 && (
+              <div className="eh-hw-tags">
+                {item.chips.map((ch) => <span key={ch.text} className={`eh-chip ${ch.tone && ch.tone !== 'gray' ? `eh-${ch.tone}` : ''}`}>{ch.text}</span>)}
+              </div>
+            )}
+            {item.note && <p className="eh-hw-note"><b>{item.note.who}说:</b>{item.note.text}</p>}
+          </div>
+        </div>
+        <div className="eh-hw-foot">
+          {showReview ? (
+            <div className="eh-grow eh-hw-mini-progress">
+              <div className="eh-bar eh-thin eh-green"><i style={{ width: `${Math.round((dailyReview!.done / dailyReview!.total) * 100)}%` }} /></div>
+              <div className="eh-t-xs eh-muted eh-mt-4">
+                {dailyReview!.done > 0 ? `做了 ${dailyReview!.done} 个,还剩 ${dailyReview!.remaining}` : `今天这一份 ${dailyReview!.total} 个词`}
+              </div>
+            </div>
+          ) : (
+            <span className="eh-t-xs eh-muted eh-hw-foottext">
+              {item.bucket === 'locked' ? '先看一眼,到时候再来'
+                : item.bucket === 'missed' ? '过了截止时间就不能再做了。想补做,跟老师说一声。'
+                  : '还没开始'}
+            </span>
+          )}
+          {action}
+        </div>
+      </article>
+    );
+  };
+
+  // ---- 已完成的一行 ----
+  const doneRow = (item: TaskItem) => {
+    if (item.type === 'word' && item.hw) {
+      const h = item.hw;
+      const expanded = expandedHomework === h.id;
+      const when = item.doneAt ? whenText(item.doneAt, now) : '';
+      const metaParts = [
+        item.chips[0]?.text,
+        when ? `${when} 做完` : '',
+        `${item.tutor ? '过关线' : '目标'} ${h.target_score}`,
+      ].filter(Boolean);
+      const inner = (
+        <>
+          <div className={`eh-tile-ico eh-${item.tone}`} aria-hidden>{item.icon}</div>
+          <div className="eh-grow">
+            <div className="eh-h3 eh-hw-title">{item.title}</div>
+            <div className="eh-hw-meta eh-hw-hrtext">{metaParts.map((t, i) => <span key={i}>{t}</span>)}</div>
+          </div>
+          <div className={`eh-hw-donesc ${h.best_score >= h.target_score ? 'eh-c-green' : ''}`}>
+            <b className="eh-num">{h.best_score}</b>
+            <small>做了 {h.attempts_count} 次</small>
+          </div>
+          {h.attempts_count > 0 && <span className={`eh-hw-chev ${expanded ? 'up' : 'down'}`} aria-hidden><EhIcon name="chevron" /></span>}
+        </>
+      );
+      return (
+        <div key={item.key} className="eh-hw-doneitem">
+          {h.attempts_count > 0 ? (
+            <button type="button" className="eh-li eh-hw-doneli eh-hw-donebtn" onClick={() => toggleAttempts(h.id)}
+              aria-expanded={expanded} aria-controls={`eh-hw-hist-${h.id}`} aria-label={`${item.title},${h.best_score} 分,看尝试记录`}>
+              {inner}
+            </button>
+          ) : (
+            <div className="eh-li eh-hw-doneli">{inner}</div>
+          )}
+          {expanded && <div className="eh-hw-donehist">{history(h, item.tutor)}</div>}
+        </div>
+      );
+    }
+    const c = item.ct!;
+    const k = CONTENT_KIND[c.kind];
+    const when = item.doneAt ? whenText(item.doneAt, now) : '';
+    return (
+      <div key={item.key} className="eh-hw-doneitem">
+        <div className="eh-li eh-hw-doneli">
+          <div className={`eh-tile-ico eh-${item.tone}`} aria-hidden>{item.icon}</div>
+          <div className="eh-grow">
+            <div className="eh-h3 eh-hw-title">{item.title}</div>
+            <div className="eh-hw-meta eh-hw-hrtext">
+              {[item.chips[0]?.text, when ? `${when} 做完` : ''].filter(Boolean).map((t, i) => <span key={i}>{t}</span>)}
+            </div>
+          </div>
+          <span className="eh-chip eh-green">{k?.doneText || '做完了'}</span>
+        </div>
+      </div>
+    );
+  };
+
+  const tabs: { key: Tab; label: string; n: number }[] = [
+    { key: 'todo', label: '待完成', n: view.todoCount },
+    { key: 'done', label: '已完成', n: view.done.length },
+    { key: 'missed', label: '没做完的', n: view.missed.length },
+  ];
+
+  const switchTab = (t: Tab) => {
+    setActiveTab(t);
+    setExpandedHomework(null);
+    if (t !== 'done') setShowAllDone(false);
+  };
+
+  // ---- 清单本体 ----
+  const listBody = () => {
+    if (loading) {
+      return (
+        <div className="eh-hw-tasks" aria-live="polite" aria-busy="true">
+          {[0, 1, 2].map((i) => <div key={i} className="eh-skel eh-hw-skel-card" />)}
+          <p className="eh-hw-loading">正在取任务…</p>
+        </div>
+      );
+    }
+    if (error) {
+      return (
+        <section className="eh-card eh-mt-12">
+          <EhState
+            kind="error"
+            title="任务清单没加载出来"
+            desc={<>不是没有任务,是这一次没取到({error})。你做过的记录都在,再试一次。</>}
+            action={<button type="button" className="eh-btn eh-btn-primary eh-hw-statebtn" onClick={reloadAll}>重新加载{kbd}</button>}
+          />
         </section>
+      );
+    }
+
+    if (activeTab === 'done') {
+      if (view.done.length === 0) {
+        return (
+          <section className="eh-card eh-mt-12">
+            <EhState kind="empty" title="还没有做完的任务" desc="做完一件,它就会出现在这里。" />
+          </section>
+        );
+      }
+      const shown = showAllDone ? view.done : view.done.slice(0, DONE_PAGE);
+      return (
+        <>
+          <div className="eh-hw-grp"><span>做完的</span><span className="eh-t-xs eh-muted">最近的在上面</span></div>
+          <div className="eh-card eh-list eh-hw-donelist eh-fade">{shown.map(doneRow)}</div>
+          {view.done.length > DONE_PAGE && (
+            <button type="button" className="eh-btn eh-btn-ghost eh-block eh-mt-12" onClick={() => setShowAllDone((v) => !v)} aria-expanded={showAllDone}>
+              {showAllDone ? '收起' : `再看以前的 ${view.done.length - DONE_PAGE} 件`}
+            </button>
+          )}
+        </>
+      );
+    }
+
+    if (activeTab === 'missed') {
+      if (view.missed.length === 0) {
+        return (
+          <section className="eh-card eh-mt-12">
+            <EhState kind="empty" art="/eh/art/result-good.webp" title="没有过期或没达标的任务" desc="每一件都按时做完了,真棒。" />
+          </section>
+        );
+      }
+      return (
+        <>
+          <p className="eh-hw-explain">放在这里的有两种: 过了截止时间的,和几次都没到目标分的。</p>
+          <div className="eh-hw-tasks">{view.missed.map((t, i) => taskCard(t, false, i))}</div>
+        </>
+      );
+    }
+
+    // 待完成
+    const empty = view.groups.length === 0;
+    let n = 0;
+    return (
+      <>
+        {empty && (
+          <section className="eh-card eh-mt-12">
+            <EhState
+              kind="empty"
+              art={view.doneToday > 0 ? '/eh/art/result-great.webp' : undefined}
+              title={view.doneToday > 0 ? '今天要做的都做完啦' : '现在没有要做的任务'}
+              desc={view.locked.length > 0
+                ? `下面 ${view.locked.length} 件还没开放,到那天再来。想多学一点,可以去「学习」接着背书里的词。`
+                : view.doneToday > 0
+                  ? '老师再布置会马上出现在这里。想多学一点,可以去「学习」接着背书里的词。'
+                  : '老师布置了会马上出现在这里。想多学一点,可以去「学习」接着背书里的词。'}
+              action={(
+                <>
+                  <button type="button" className="eh-btn eh-btn-primary eh-hw-statebtn" onClick={() => navigate('/student/learn')}>去学习{kbd}</button>
+                  {view.done.length > 0 && (
+                    <button type="button" className="eh-btn-text" onClick={() => switchTab('done')}>看已经完成的 {view.done.length} 件</button>
+                  )}
+                </>
+              )}
+            />
+          </section>
+        )}
+        {view.groups.map((g) => (
+          <section key={g.key} aria-labelledby={`eh-hw-g-${g.key}`}>
+            <div className="eh-hw-grp">
+              <span id={`eh-hw-g-${g.key}`}>{GROUP_TITLE[g.key]}</span>
+              {g.key === 'today' && view.todayDeadline && (
+                <span className="eh-t-xs eh-hw-countdown">{leftText(view.todayDeadline, now)}</span>
+              )}
+              <span className="eh-t-xs eh-muted eh-hw-grp-n">{g.items.length} 件</span>
+            </div>
+            <div className="eh-hw-tasks">
+              {g.items.map((t) => {
+                const i = n++;
+                return taskCard(t, !needCheckin && i === 0, i);
+              })}
+            </div>
+          </section>
+        ))}
+        {view.locked.length > 0 && (
+          <section aria-labelledby="eh-hw-g-locked">
+            <div className="eh-hw-grp">
+              <span id="eh-hw-g-locked">还没开放</span>
+              <span className="eh-t-xs eh-muted eh-hw-grp-n">{view.locked.length} 件</span>
+            </div>
+            <div className="eh-hw-tasks">{view.locked.map((t, i) => taskCard(t, false, n + i))}</div>
+          </section>
+        )}
+      </>
+    );
+  };
+
+  // ---- 教材任务(右边一栏 / 手机在下面) ----
+  const bookPanel = () => {
+    const g = books ? groupAssignments(books) : null;
+    const active = g ? [...g.priority, ...g.other] : [];
+    const shown = active.slice(0, 3);
+    const rest = active.length - shown.length;
+    const doneN = g?.completed.length ?? 0;
+    return (
+      <section className="eh-section eh-hw-books" aria-labelledby="eh-hw-books-h">
+        <div className="eh-section-head">
+          <h2 className="eh-h2" id="eh-hw-books-h">教材任务</h2>
+          {books && books.length > 0 && (
+            <button type="button" className="eh-link eh-hw-headlink" onClick={() => navigate('/student/assignments')}>
+              全部 {books.length} 本 <EhIcon name="chevron" />
+            </button>
+          )}
+        </div>
+        {booksError && !books ? (
+          <div className="eh-card eh-pad eh-hw-inline-err" role="alert">
+            教材任务没加载出来(网络慢或服务器忙)。
+            <button type="button" className="eh-hw-link" onClick={loadBooks}>再试一次</button>
+          </div>
+        ) : !books ? (
+          <div className="eh-card eh-list">
+            {[0, 1].map((i) => <div key={i} className="eh-li"><div className="eh-skel eh-hw-skel-book" /></div>)}
+          </div>
+        ) : books.length === 0 ? (
+          <div className="eh-card eh-pad eh-t-sm eh-muted">老师还没给你分配要学的书。书架上的书照样能自己学。</div>
+        ) : (
+          <div className="eh-card eh-list">
+            {shown.map((a) => <BookTaskRow key={a.id} a={a} onOpen={(x) => navigate(assignmentPath(x))} />)}
+            {shown.length === 0 && (
+              <div className="eh-li eh-t-sm eh-muted">分配给你的 {doneN} 本都学完了</div>
+            )}
+            {(rest > 0 || doneN > 0) && (
+              <button type="button" className="eh-li eh-hw-morerow" onClick={() => navigate('/student/assignments')}>
+                <span className="eh-grow eh-t-sm eh-sb eh-muted">
+                  {[rest > 0 ? `还有 ${rest} 本不急的` : '', doneN > 0 && shown.length > 0 ? `已经学完的 ${doneN} 本` : ''].filter(Boolean).join(',') || '看全部教材任务'}
+                </span>
+                <EhIcon name="chevron" className="eh-faint" />
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  return (
+    <div className="eh-root eh-app eh-hw-root">
+      <main className="eh-page eh-hw">
+        <header className="eh-hw-head">
+          <button type="button" className="eh-icon-btn eh-hw-back" onClick={() => navigate('/student/dashboard')} aria-label="回今天">
+            <EhIcon name="back" />
+          </button>
+          <div className="eh-grow">
+            <h1 className="eh-h1">全部任务</h1>
+            {headLine && <p className="eh-hw-sub" aria-live="polite">{headLine}</p>}
+          </div>
+        </header>
 
         {needCheckin && (
-          <section className="mb-6 flex flex-col gap-3 rounded-2xl border-2 border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center sm:p-5">
-            <div className="min-w-0 flex-1">
-              <h2 className="font-display text-lg font-semibold text-ink">今天还没签到</h2>
-              <p className="mt-1 text-sm text-ink-soft">签到后才能做作业,老师也能看到你的记录。</p>
+          <section className="eh-card eh-hw-checkin eh-fade" aria-labelledby="eh-hw-checkin-h">
+            <img src="/eh/art/checkin.webp" alt="" />
+            <div className="eh-grow">
+              <h2 className="eh-h3" id="eh-hw-checkin-h">今天还没签到</h2>
+              <p className="eh-t-sm eh-muted">签到后才能做作业,老师也能看到你来了。下面点任何一件都会先帮你签到。</p>
             </div>
-            <button
-              type="button"
-              onClick={() => { void doCheckin(); }}
-              disabled={checkinBusy}
-              className="btn-glow inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl px-5 text-sm font-semibold text-white disabled:opacity-60"
-            >
-              {checkinBusy ? '签到中…' : '立即签到'}
+            <button type="button" className="eh-btn eh-btn-primary eh-sm" onClick={() => { void doCheckin(); }} disabled={checkinBusy}>
+              {checkinBusy ? '签到中…' : '签到'}
+              {!checkinBusy && <kbd className="eh-kbd eh-hw-kbd" aria-hidden>↵</kbd>}
             </button>
           </section>
         )}
 
-        {/* 句子 / 音标视频作业(2026-10-21): 学完自动算完成,没有就不显示 */}
-        <ContentHomeworkList needCheckin={needCheckin} onCheckin={doCheckin} />
+        <div className="eh-split eh-hw-split">
+          <div className="eh-hw-main">
+            <div className="eh-pill-tabs eh-hw-seg" role="tablist" aria-label="按状态看任务">
+              {tabs.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === t.key}
+                  className={activeTab === t.key ? 'eh-on' : ''}
+                  onClick={() => switchTab(t.key)}
+                >
+                  {t.label}
+                  {listReady && <span className="eh-num eh-hw-segn">{t.n}</span>}
+                </button>
+              ))}
+            </div>
 
-        {/* 状态筛选标签 */}
-        <div className="card-soft mb-6 rounded-xl p-2">
-          <div className="flex gap-2 overflow-x-auto">
-            {tabs.map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => setActiveTab(tab.key)}
-                aria-pressed={activeTab === tab.key}
-                className={`
-                  min-h-11 flex-shrink-0 px-4 py-2 rounded-lg font-medium transition-all
-                  ${
-                    activeTab === tab.key
-                      ? 'bg-accent-warm text-white'
-                      : 'text-gray-600 hover:bg-gray-100'
-                  }
-                `}
-              >
-                {tab.label}
-                <span className="ml-2 text-sm opacity-80">
-                  ({statusCounts[tab.key as keyof typeof statusCounts]})
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* 作业列表 */}
-        {loading ? (
-          <div className="flex justify-center items-center py-20">
-            <div className="text-center">
-              <div className="mx-auto mb-4 flex h-16 w-16 animate-pulse items-center justify-center rounded-2xl bg-orange-50 text-orange-500">
-                <ClipboardList className="h-8 w-8" />
+            {listReady && contentError && (
+              <div className="eh-warnline eh-hw-warn eh-mt-12" role="alert">
+                <span className="eh-grow">句子 / 音标 / 复习这类作业没加载出来,单词作业照常能做。</span>
+                <button type="button" className="eh-hw-link" onClick={loadContent}>再试一次</button>
               </div>
-              <p className="text-gray-600">加载作业中...</p>
+            )}
+
+            <div role="tabpanel" aria-label={tabs.find((t) => t.key === activeTab)?.label}>
+              {listBody()}
             </div>
           </div>
-        ) : error ? (
-          <div className="card-soft rounded-2xl px-5 py-12 text-center" role="alert">
-            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-orange-50 text-accent-warm">
-              <RotateCcw className="h-8 w-8" aria-hidden="true" />
-            </div>
-            <h2 className="font-display text-xl font-semibold text-ink">作业列表暂时没打开</h2>
-            <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-ink-soft">{error}。学习记录不会丢失，可以重试一次。</p>
-            <button
-              type="button"
-              onClick={() => void loadHomeworks()}
-              className="mt-5 inline-flex min-h-11 items-center justify-center rounded-xl bg-accent-warm px-5 text-sm font-semibold text-white transition hover:opacity-90"
-            >
-              重新加载
-            </button>
-          </div>
-        ) : filteredHomeworks.length === 0 ? (
-          <motion.div
-            initial={reduceMotion ? false : { opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="card-soft rounded-2xl p-12 text-center"
-          >
-            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-orange-50 text-orange-500">
-              <ClipboardCheck className="h-8 w-8" />
-            </div>
-            <h3 className="text-xl font-bold text-slate-700 mb-2">暂无作业</h3>
-            <p className="text-gray-500">
-              {activeTab === 'all' ? '老师还没有布置作业' : `暂无${tabs.find((t) => t.key === activeTab)?.label}的作业`}
-            </p>
-          </motion.div>
-        ) : (
-          <div className="grid gap-4">
-            <AnimatePresence mode="popLayout">
-              {filteredHomeworks.map((homework, index) => {
-                const deadlineInfo = getDeadlineInfo(homework.deadline);
-                const statusColor = STATUS_COLORS[homework.status];
-                const isPassed = homework.best_score >= homework.target_score;
-                const isExpanded = expandedHomework === homework.id;
-                // 明天(或更晚)才开放的任务:能看见但做不了
-                const isLocked = !!homework.is_locked;
-                const openDayText = formatOpenDay(homework.available_from);
 
-                // 判断是否是之前布置的未完成任务
-                const today = new Date();
-                today.setHours(0, 0, 0, 0);
-                const assignDate = homework.available_from ? new Date(homework.available_from) : new Date(homework.created_at);
-                assignDate.setHours(0, 0, 0, 0);
-                const isOldUnfinished = assignDate.getTime() < today.getTime() &&
-                                       (homework.status === 'pending' || homework.status === 'in_progress') &&
-                                       !isLocked;
-
-                return (
-                  <motion.div
-                    key={homework.id}
-                    layout
-                    initial={reduceMotion ? false : { opacity: 0, y: 16 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={reduceMotion ? undefined : { opacity: 0, y: -12 }}
-                    transition={{ duration: 0.32, delay: reduceMotion ? 0 : Math.min(index * 0.035, 0.2), ease: [0.16, 1, 0.3, 1] }}
-                    className="card-soft overflow-hidden rounded-2xl"
-                  >
-                    <div className="p-5 sm:p-6">
-                      {/* 作业标题和状态 */}
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between mb-4">
-                        <div className="flex-1">
-                          <div className="mb-2 flex flex-wrap items-center gap-2">
-                            <h3 className="font-display text-lg font-semibold text-ink">
-                              {homework.title}
-                            </h3>
-                            {isOldUnfinished && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700 ring-1 ring-amber-200">
-                                <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                                </svg>
-                                之前布置的未完成任务
-                              </span>
-                            )}
-                            <span
-                              className={`px-3 py-1 rounded-full text-xs font-medium ${statusColor.bg} ${statusColor.text}`}
-                            >
-                              {STATUS_MAP[homework.status]}
-                            </span>
-                            {isLocked && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
-                                <Lock className="h-3 w-3" aria-hidden="true" />
-                                {openDayText}开放
-                              </span>
-                            )}
-                            {isPassed && homework.status === 'completed' && (
-                              <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
-                                已达标
-                              </span>
-                            )}
-                            {homework.location_type === 'home' && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-purple-50 px-3 py-1 text-xs font-semibold text-purple-700 ring-1 ring-purple-200">
-                                🏠 在家做·不发金币
-                              </span>
-                            )}
-                            {homework.is_contest && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 ring-1 ring-amber-200">
-                                🏆 比赛:只算这里的单词
-                              </span>
-                            )}
-                            {homework.entry_mode === 'homework_only' && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-700 ring-1 ring-sky-200">
-                                🔒 只能从这里进入
-                              </span>
-                            )}
-                          </div>
-                          {homework.description && (
-                            <p className="mb-3 max-w-2xl text-sm leading-6 text-ink-soft">{homework.description}</p>
-                          )}
-                        </div>
-
-                        {/* 未开放:显示"哪天能做",不显示倒计时(否则"剩余1天X小时"
-                            看着像现在就能做) */}
-                        {isLocked ? (
-                          <div className="inline-flex items-center gap-2 self-start whitespace-nowrap rounded-xl bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-700">
-                            <CalendarClock className="h-4 w-4" aria-hidden="true" />
-                            <span>{openDayText}才能做</span>
-                          </div>
-                        ) : (
-                          deadlineInfo && (
-                            <div
-                              className={`inline-flex items-center gap-2 self-start rounded-xl px-3 py-2 text-sm font-semibold whitespace-nowrap ${
-                                deadlineInfo.isUrgent
-                                  ? 'bg-rose-50 text-rose-700'
-                                  : 'bg-slate-100 text-slate-700'
-                              }`}
-                            >
-                              <AlarmClock className="h-4 w-4" aria-hidden="true" />
-                              <span>
-                                {homework.status === 'overdue' || deadlineInfo.text === '已过期'
-                                  ? '已过期'
-                                  : deadlineInfo.days === 0
-                                    ? '即将到期'
-                                    : `剩余 ${deadlineInfo.text}`}
-                              </span>
-                            </div>
-                          )
-                        )}
-                      </div>
-
-                      {/* 教材范围紧凑展示，避免每个作业堆叠四张彩色卡。 */}
-                      <div className="mb-4 grid gap-2 rounded-xl bg-black/[0.025] p-3 text-sm text-ink-soft sm:grid-cols-2">
-                        <span className="inline-flex min-w-0 items-center gap-2">
-                          <BookOpenText className="h-4 w-4 shrink-0 text-accent-warm" aria-hidden="true" />
-                          <span className="truncate">{homework.book_name} / {homework.unit_name}</span>
-                        </span>
-                        <span className="inline-flex min-w-0 items-center gap-2">
-                          <Target className="h-4 w-4 shrink-0 text-accent-warm" aria-hidden="true" />
-                          <span className="truncate">{LEARNING_MODE_MAP[homework.learning_mode] || homework.learning_mode}</span>
-                        </span>
-                        <span className="inline-flex min-w-0 items-center gap-2 sm:col-span-2">
-                          <UserRound className="h-4 w-4 shrink-0 text-accent-warm" aria-hidden="true" />
-                          <span className="truncate">布置老师：{homework.teacher_name}</span>
-                        </span>
-                      </div>
-
-                      {/* 成绩放在一个连续表面，手机上两列，桌面四列。 */}
-                      <div className="mb-4 grid grid-cols-2 overflow-hidden rounded-xl bg-white ring-1 ring-black/[0.06] md:grid-cols-4 md:divide-x md:divide-black/[0.06]">
-                        {[
-                          { label: '目标分数', value: homework.target_score },
-                          { label: '最佳成绩', value: homework.best_score },
-                          { label: '尝试次数', value: `${homework.attempts_count}/${homework.max_attempts}` },
-                          { label: '累计用时', value: formatTime(homework.total_time_spent) },
-                        ].map((item, itemIndex) => (
-                          <div
-                            key={item.label}
-                            className={`px-3 py-3 ${itemIndex < 2 ? 'border-b border-black/[0.06] md:border-b-0' : ''} ${itemIndex % 2 === 0 ? 'border-r border-black/[0.06] md:border-r-0' : ''}`}
-                          >
-                            <p className="font-numeric text-lg font-semibold text-ink sm:text-xl">{item.value}</p>
-                            <p className="mt-0.5 text-xs text-ink-mute">{item.label}</p>
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* 操作按钮 */}
-                      <div className="flex flex-col gap-2 sm:flex-row">
-                        {homework.status !== 'completed' &&
-                          homework.status !== 'overdue' &&
-                          homework.attempts_count < homework.max_attempts && (
-                            isLocked ? (
-                              // 故意保持可点击(不用 disabled):点了要给提示,
-                              // 死按钮会让孩子反复戳以为卡了
-                              <button
-                                onClick={() =>
-                                  toast.info(`这是${openDayText}的任务，${openDayText}才能开始做哦`)
-                                }
-                                aria-label={`${homework.title}，${openDayText}才能开始`}
-                                className="inline-flex min-h-11 flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-xl bg-black/[0.05] px-6 py-3 font-semibold text-ink-mute transition hover:bg-black/[0.08]"
-                              >
-                                <Lock className="h-4 w-4" aria-hidden="true" />
-                                {openDayText}才能开始
-                              </button>
-                            ) : (
-                              <button
-                                onClick={() => handleStartHomework(homework.id)}
-                                className="min-h-11 flex-1 rounded-xl bg-accent-warm px-6 py-3 font-semibold text-white transition hover:opacity-90"
-                              >
-                                {needCheckin ? '签到并开始' : homework.status === 'pending' ? '开始作业' : '继续作业'}
-                              </button>
-                            )
-                          )}
-
-                        {homework.attempts_count > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => toggleAttempts(homework.id)}
-                            aria-expanded={isExpanded}
-                            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-black/[0.05] px-5 py-3 font-semibold text-ink-soft transition hover:bg-black/[0.08]"
-                          >
-                            <span>{isExpanded ? '收起记录' : `尝试记录 (${homework.attempts_count})`}</span>
-                            <ChevronDown className={`h-4 w-4 transition-transform ${isExpanded ? 'rotate-180' : ''}`} aria-hidden="true" />
-                          </button>
-                        )}
-
-                        {homework.status === 'overdue' && (
-                          <div className="flex min-h-11 flex-1 items-center justify-center rounded-xl bg-rose-50 px-6 py-3 font-semibold text-rose-700">
-                            作业已过期
-                          </div>
-                        )}
-
-                        {homework.status === 'completed' &&
-                          homework.attempts_count >= homework.max_attempts && (
-                            <div className="flex min-h-11 flex-1 items-center justify-center rounded-xl bg-black/[0.05] px-6 py-3 font-semibold text-ink-soft">
-                              已达到最大尝试次数
-                            </div>
-                          )}
-                      </div>
-                    </div>
-
-                    {/* 尝试记录展开区域 */}
-                    <AnimatePresence>
-                      {isExpanded && (
-                        <motion.div
-                          initial={reduceMotion ? false : { height: 0, opacity: 0 }}
-                          animate={{ height: 'auto', opacity: 1 }}
-                          exit={reduceMotion ? undefined : { height: 0, opacity: 0 }}
-                          transition={{ duration: reduceMotion ? 0 : 0.3, ease: [0.16, 1, 0.3, 1] }}
-                          className="border-t border-gray-200 bg-gray-50"
-                        >
-                          <div className="p-6">
-                            <h4 className="mb-4 flex items-center gap-2 font-semibold text-ink">
-                              <Clock3 className="h-4 w-4 text-accent-warm" aria-hidden="true" />
-                              尝试历史记录
-                            </h4>
-
-                            {loadingAttempts[homework.id] ? (
-                              <div className="text-center py-8 text-gray-500">
-                                加载中...
-                              </div>
-                            ) : attempts[homework.id]?.length > 0 ? (
-                              <div className="space-y-3">
-                                {attempts[homework.id].map((attempt) => (
-                                  <motion.div
-                                    key={attempt.id}
-                                    initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    className="rounded-xl bg-white p-4"
-                                  >
-                                    <div className="flex items-center justify-between mb-3">
-                                      <div className="flex items-center gap-3">
-                                        <div className="rounded-lg bg-orange-50 px-3 py-1 text-sm font-semibold text-orange-700">
-                                          第 {attempt.attempt_number} 次
-                                        </div>
-                                        <div className="text-sm text-gray-500">
-                                          {formatDateTime(attempt.completed_at)}
-                                        </div>
-                                      </div>
-                                      <div
-                                        className={`text-2xl font-bold ${
-                                          attempt.score >= homework.target_score
-                                            ? 'text-green-600'
-                                            : 'text-orange-600'
-                                        }`}
-                                      >
-                                        {attempt.score} 分
-                                      </div>
-                                    </div>
-
-                                    <div className="grid grid-cols-2 overflow-hidden rounded-xl bg-black/[0.025] sm:grid-cols-4 sm:divide-x sm:divide-black/[0.06]">
-                                      <div className="border-b border-r border-black/[0.06] p-2 text-center sm:border-b-0 sm:border-r-0">
-                                        <div className="text-lg font-semibold text-emerald-700">
-                                          {attempt.correct_count}
-                                        </div>
-                                        <div className="text-xs text-ink-mute">正确</div>
-                                      </div>
-                                      <div className="border-b border-black/[0.06] p-2 text-center sm:border-b-0">
-                                        <div className="text-lg font-semibold text-rose-700">
-                                          {attempt.wrong_count}
-                                        </div>
-                                        <div className="text-xs text-ink-mute">错误</div>
-                                      </div>
-                                      <div className="border-r border-black/[0.06] p-2 text-center sm:border-r-0">
-                                        <div className="text-lg font-semibold text-ink">
-                                          {attempt.total_words}
-                                        </div>
-                                        <div className="text-xs text-ink-mute">总题数</div>
-                                      </div>
-                                      <div className="p-2 text-center">
-                                        <div className="text-lg font-semibold text-ink">
-                                          {formatTime(attempt.time_spent)}
-                                        </div>
-                                        <div className="text-xs text-ink-mute">耗时</div>
-                                      </div>
-                                    </div>
-                                  </motion.div>
-                                ))}
-                              </div>
-                            ) : (
-                              <div className="text-center py-8 text-gray-500">
-                                暂无尝试记录
-                              </div>
-                            )}
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </motion.div>
-                );
-              })}
-            </AnimatePresence>
-          </div>
-        )}
-      </div>
+          <aside className="eh-side">{bookPanel()}</aside>
+        </div>
+      </main>
     </div>
   );
 };

@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import useGoBack from '../hooks/useGoBack';
-import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft } from 'lucide-react';
 import {
   getLeaderboard,
   type LeaderboardKind,
@@ -9,41 +8,56 @@ import {
   type LeaderboardScope,
   type LeaderboardResponse,
 } from '../api/leaderboard';
-import { generateParentBindCode } from '../api/parent';
-import { toast } from '../components/Toast';
 import Podium from '../components/leaderboard/Podium';
 import RankList from '../components/leaderboard/RankList';
 import {
-  KIND_TABS, PERIOD_TABS, RANK_TIER, TIER_THEME,
+  KIND_TABS, PERIOD_TABS,
   formatValue, unitOf, encourage,
 } from '../components/leaderboard/shared';
-import BindCodeDialog from '../components/leaderboard/BindCodeDialog';
 import { maskName, isLivePrivacyOn, setLivePrivacy } from '../utils/livePrivacy';
+import { getErrorMessage } from '../utils/errorMessage';
+import EhIcon from '../components/eh/EhIcon';
+import EhSheet from '../components/eh/EhSheet';
+import EhState from '../components/eh/EhState';
+import '../styles/pages/leaderboard.css';
 
-const EASE = [0.16, 1, 0.3, 1] as const;
+/**
+ * 光荣榜(2026-12 新设计「折纸课桌」,原型 screens/play/leaderboard.html)。
+ * 规矩: 不公开点名、不出现「垫底」「倒数」;「我的位置」只说下一步能做到的(再背几个词追上前一名)。
+ * 榜单口径(机构内、比赛作业那套)全在后端,这里只换样子。家长绑定码 2026-12 挪到了「我的」。
+ */
 
 const myUserId = (): number => {
   try { return JSON.parse(localStorage.getItem('user') || '{}').id ?? -1; }
   catch { return -1; }
 };
 
+/** 句子里说的时间: 这周 / 上周 / 这个月 */
+const PERIOD_SAY: Record<string, string> = { this_week: '这周', last_week: '上周', this_month: '这个月', today: '今天' };
+const KIND_SAY: Record<LeaderboardKind, (p: string) => string> = {
+  vocabulary: (p) => `${p}学会了多少个新词`,
+  diligence: (p) => `${p}一共学了多久`,
+  accuracy: (p) => `${p}答题的正确率,答够 20 题才上榜`,
+};
+
 const StudentLeaderboard = () => {
   const goBack = useGoBack('/student/dashboard');
+  const navigate = useNavigate();
   const [kind, setKind] = useState<LeaderboardKind>('vocabulary');
   const [period, setPeriod] = useState<LeaderboardPeriod>('this_week');
   const [scope, setScope] = useState<LeaderboardScope>('class');
   const [data, setData] = useState<LeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [loadErrorMsg, setLoadErrorMsg] = useState('');
   const [retryCount, setRetryCount] = useState(0);
-  const [bindCode, setBindCode] = useState<{ code: string; expiresAt: string } | null>(null);
-  const [genLoading, setGenLoading] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   // 直播打码: 镜头对着排行榜时开启,全名 → "杨同学"(未成年人隐私红线)
   const [privacy, setPrivacy] = useState(isLivePrivacyOn());
   const togglePrivacy = () => setPrivacy(v => { setLivePrivacy(!v); return !v; });
   const uid = myUserId();
 
-  // 在页面数据边界统一打码——下游(Podium/RankList/encourage 派生文案)全部
+  // 在页面数据边界统一打码——下游(Podium/RankList/「我的位置」的文案)全部
   // 从 view 取数,姓名不可能绕过掩码(逐渲染点包裹会漏掉拼进字符串的名字)
   const view = useMemo(() => {
     if (!data || !privacy) return data;
@@ -54,6 +68,8 @@ const StudentLeaderboard = () => {
 
   useEffect(() => {
     let cancelled = false;
+    // 原逻辑照旧: 换榜 / 重试时先进加载态(改版前这段一样,只是那时 React 编译器在这个组件上没跑起来、没报)
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoading(true);
     setLoadError(false);
     getLeaderboard(kind, period, scope)
@@ -63,211 +79,300 @@ const StudentLeaderboard = () => {
         if (!cancelled) {
           setData(null);
           setLoadError(true);
+          setLoadErrorMsg(getErrorMessage(e, '网络没连上'));
         }
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [kind, period, scope, retryCount]);
 
-  const handleGenerateBindCode = async () => {
-    setGenLoading(true);
-    try {
-      const res = await generateParentBindCode();
-      setBindCode({ code: res.code, expiresAt: res.expires_at });
-    } catch (e: any) {
-      toast.error(e?.response?.data?.detail || '生成失败');
-    } finally {
-      setGenLoading(false);
-    }
-  };
-
   const tab = KIND_TABS.find(t => t.id === kind)!;
-  const enc = view ? encourage(view) : null;  // 用打码后的 view,鼓励文案里的人名一并掩码
-  const periodWord = period === 'this_month' ? '月' : '周';
+  const periodTab = PERIOD_TABS.find(p => p.id === period);
+  const periodLabel = periodTab?.label ?? '本周';
+  const periodSay = PERIOD_SAY[period] ?? '这周';
+  const scopeLabel = scope === 'class' && data?.has_class ? (data.class_name || '本班') : '全机构';
+  const top = view?.top ?? [];
 
-  return (
-    <div className="min-h-screen bg-paper page-warm-glow">
-      <nav className="border-b border-slate-200/80 bg-white/95 backdrop-blur sticky top-0 z-20">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-2 sm:px-5">
-          <button onClick={() => goBack()}
-            className="flex min-h-11 items-center gap-2 rounded-xl px-2 text-sm font-medium text-ink-soft transition hover:bg-orange-50 hover:text-ink">
-            <ArrowLeft className="w-4 h-4" />返回
-          </button>
-          <h1 className="font-display text-base font-semibold text-ink">🏆 光荣榜</h1>
-          <button onClick={togglePrivacy}
-            title="直播打码: 姓名显示为「杨同学」,镜头拍屏幕前开启"
-            aria-pressed={privacy}
-            className={`min-h-11 min-w-12 rounded-xl px-2 text-center text-xs font-semibold transition ${
-              privacy ? 'bg-accent-warm text-white font-semibold' : 'text-ink-mute hover:text-ink'}`}>
-            {privacy ? '已打码' : '打码'}
-          </button>
-        </div>
-      </nav>
+  const desc = `${tab.label}:${KIND_SAY[kind](periodSay)}`
+    + (view && view.total_participants > 0
+      ? ` · ${view.scope === 'class' ? '本班' : '全机构'} ${view.total_participants} 名同学参加`
+      : '');
 
-      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-5 md:py-9">
-        {/* Hero */}
-        <section className="mb-6 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-ink-mute text-sm mb-1.5">向同学看齐，也跟自己比 {tab.emoji}</p>
-            <h2 className="font-display text-3xl md:text-4xl font-semibold text-ink leading-[1.1] tracking-tight">
-              {tab.label}争霸
-            </h2>
-            <p className="text-ink-soft text-sm mt-1.5">{tab.sub}</p>
+  // 三组切换: 电脑上一行三组按钮;手机上一行三个下拉,点任意一个弹一张弹层一起换
+  const scopeTabs = data?.has_class
+    ? ([['class', data.class_name || '本班'], ['global', '全机构']] as const)
+    : null;
+
+  const pills = (compact: boolean) => (
+    <>
+      {scopeTabs && (
+        <div className="eh-lb-grp-in">
+          {!compact && <span className="eh-lb-sr">范围</span>}
+          {compact && <div className="eh-t-sm eh-sb">范围</div>}
+          <div className={`eh-pill-tabs ${compact ? 'eh-mt-8' : ''}`} role="group" aria-label="范围">
+            {scopeTabs.map(([s, label]) => (
+              <button key={s} type="button" aria-pressed={scope === s} className={`eh-lb-pill ${scope === s ? 'eh-on' : ''}`} onClick={() => setScope(s)}>
+                <span className="eh-trunc">{label}</span>
+              </button>
+            ))}
           </div>
-          {/* 范围切换：仅当学生在班级里才出现 */}
-          {data?.has_class && (
-            <div className="card-soft flex w-full rounded-xl p-1 sm:w-auto sm:rounded-full">
-              {([['class', data.class_name || '本班'], ['global', '全机构']] as const).map(([s, label]) => (
-                <button key={s} onClick={() => setScope(s)}
-                  className={`min-h-11 min-w-0 flex-1 truncate rounded-lg px-4 text-xs font-semibold transition sm:max-w-[8rem] sm:rounded-full ${
-                    scope === s ? 'bg-accent-warm text-white' : 'text-ink-soft hover:text-ink'}`}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {bindCode && (
-          <BindCodeDialog code={bindCode.code} expiresAt={bindCode.expiresAt}
-            onClose={() => setBindCode(null)} />
-        )}
-
-        {/* 榜种切换 */}
-        <div className="grid grid-cols-3 gap-2 mb-5">
+        </div>
+      )}
+      <div className="eh-lb-grp-in">
+        {compact && <div className={`eh-t-sm eh-sb ${scopeTabs ? 'eh-mt-16' : ''}`}>比什么</div>}
+        <div className={`eh-pill-tabs ${compact ? 'eh-mt-8' : ''}`} role="group" aria-label="比什么">
           {KIND_TABS.map(t => (
-            <button key={t.id} onClick={() => setKind(t.id)}
-              className={`min-h-12 rounded-xl px-1 py-2 text-sm font-semibold transition-all ${
-                kind === t.id ? 'btn-glow text-white' : 'card-soft text-ink hover:text-accent-warm'}`}>
-              <span className="mr-1 text-base sm:mr-1.5 sm:text-lg">{t.emoji}</span>{t.label}
+            <button key={t.id} type="button" aria-pressed={kind === t.id} className={`eh-lb-pill ${kind === t.id ? 'eh-on' : ''}`} onClick={() => setKind(t.id)}>
+              {t.label}
             </button>
           ))}
         </div>
+      </div>
+      <div className="eh-lb-grp-in">
+        {compact && <div className="eh-t-sm eh-sb eh-mt-16">时间</div>}
+        <div className={`eh-pill-tabs ${compact ? 'eh-mt-8' : ''}`} role="group" aria-label="时间">
+          {PERIOD_TABS.map(p => (
+            <button key={p.id} type="button" aria-pressed={period === p.id} className={`eh-lb-pill ${period === p.id ? 'eh-on' : ''}`} onClick={() => setPeriod(p.id)}>
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+
+  const goLearn = () => navigate('/student/dashboard');
+
+  return (
+    <div className="eh-root eh-app">
+      <main className="eh-page eh-lb-page">
+        <header className="eh-lb-head">
+          <button type="button" className="eh-icon-btn eh-lb-back" onClick={() => goBack()} aria-label="返回">
+            <EhIcon name="back" />
+          </button>
+          <h1 className="eh-h1 eh-grow">光荣榜</h1>
+          <button type="button" onClick={togglePrivacy} aria-pressed={privacy}
+            title="直播打码: 姓名显示为「杨同学」,镜头拍屏幕前开启"
+            className={`eh-lb-mask ${privacy ? 'eh-on' : ''}`}>
+            {privacy ? '已打码' : '打码'}
+          </button>
+        </header>
+
+        {/* 手机: 一行三个下拉 */}
+        <div className="eh-lb-filters eh-hide-d">
+          {scopeTabs && (
+            <button type="button" className="eh-lb-fsel" onClick={() => setFilterOpen(true)} aria-label={`范围:${scopeLabel},点开可以换`}>
+              <span className="eh-trunc">{scopeLabel}</span><EhIcon name="chevron" className="eh-lb-down" />
+            </button>
+          )}
+          <button type="button" className="eh-lb-fsel" onClick={() => setFilterOpen(true)} aria-label={`榜:${tab.label},点开可以换`}>
+            <span className="eh-trunc">{tab.label}</span><EhIcon name="chevron" className="eh-lb-down" />
+          </button>
+          <button type="button" className="eh-lb-fsel" onClick={() => setFilterOpen(true)} aria-label={`时间:${periodLabel},点开可以换`}>
+            <span className="eh-trunc">{periodLabel}</span><EhIcon name="chevron" className="eh-lb-down" />
+          </button>
+        </div>
+        {/* 电脑: 一行三组按钮 */}
+        <div className="eh-lb-filters eh-lb-filters-d eh-hide-m">{pills(false)}</div>
+
+        <p className="eh-lb-desc">{desc}</p>
 
         {loading ? (
-          <div className="py-24 text-center text-sm text-ink-mute" role="status">正在加载光荣榜…</div>
+          <LeaderboardSkeleton />
         ) : loadError || !view ? (
-          <div className="card-soft rounded-2xl p-8 text-center sm:p-12" role="alert">
-            <p className="font-semibold text-ink">光荣榜暂时没有加载出来</p>
-            <p className="mt-1 text-sm text-ink-soft">检查网络后再试一次，你的学习记录不会受影响。</p>
-            <button
-              type="button"
-              onClick={() => setRetryCount((count) => count + 1)}
-              className="btn-glow mt-5 min-h-11 rounded-xl px-5 text-sm font-semibold text-white"
-            >
-              再试一次
-            </button>
-          </div>
+          <section className="eh-card eh-mt-12">
+            <EhState kind="error" title="光荣榜没加载出来"
+              desc={<>检查一下网络再试一次,你的学习记录不受影响。<br /><span className="eh-t-xs eh-faint">原因:{loadErrorMsg || '网络没连上'}</span></>}
+              action={<button type="button" className="eh-btn eh-btn-primary eh-lb-wide" onClick={() => setRetryCount((count) => count + 1)}>再试一次</button>} />
+          </section>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
-            {/* 左：领奖台 + 名单 */}
-            <div className="lg:col-span-7 space-y-6">
-              <AnimatePresence mode="wait">
-                <motion.div key={`${kind}-${period}-${scope}-podium`}
-                  initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                  transition={{ duration: 0.35, ease: EASE }}>
-                  <Podium top={view.top ?? []} kind={kind} myUserId={uid} />
-                </motion.div>
-              </AnimatePresence>
-              <RankList top={view.top ?? []} neighbors={view.neighbors ?? []} kind={kind}
+          <div className="eh-split eh-mt-12 eh-lb-split" key={`${kind}-${period}-${scope}`}>
+            <div className="eh-lb-main">
+              <Podium top={top} kind={kind} myUserId={uid} firstLabel={`${periodLabel}第一`} />
+              {top.length === 0 && (
+                <section className="eh-card eh-pad eh-center eh-mt-12 eh-fade">
+                  <div className="eh-h3">这一榜还没人上来,先抢个位置?</div>
+                  <p className="eh-t-sm eh-muted eh-lb-p0">
+                    {kind === 'accuracy' ? '答够 20 道题、正确率达标就能入榜。' : period === 'last_week' ? '上周已经过去了,看看这周的榜吧。' : '今天学起来,几分钟就能上榜。'}
+                  </p>
+                  {period === 'last_week' ? (
+                    <button type="button" className="eh-btn eh-btn-primary eh-mt-12 eh-lb-wide" onClick={() => setPeriod('this_week')}>看本周的榜</button>
+                  ) : (
+                    <button type="button" className="eh-btn eh-btn-primary eh-mt-12 eh-lb-wide" onClick={goLearn}>去背词</button>
+                  )}
+                </section>
+              )}
+              <RankList top={top} neighbors={view.neighbors ?? []} kind={kind}
                 myUserId={uid} myRank={view.my_rank} />
             </div>
 
-            {/* 右：周期 + 我的位置 + 邀请家长 */}
-            <aside className="lg:col-span-5 space-y-5 lg:sticky lg:top-20 self-start">
-              <div className="card-soft flex w-full rounded-xl p-1 sm:w-auto sm:rounded-full">
-                {PERIOD_TABS.map(p => (
-                  <button key={p.id} onClick={() => setPeriod(p.id)}
-                    className={`min-h-11 flex-1 rounded-lg px-4 text-xs font-semibold transition sm:flex-none sm:rounded-full ${
-                      period === p.id ? 'bg-accent-warm text-white' : 'text-ink-soft hover:text-ink'}`}>
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-
-              {enc && (
-                <MyPosition data={view} enc={enc} kind={kind} periodWord={periodWord} />
+            <aside className="eh-side eh-lb-side">
+              <MyPosition data={view} kind={kind} periodLabel={periodLabel} periodSay={periodSay}
+                onLearn={goLearn} onThisWeek={() => setPeriod('this_week')} />
+              {period === 'this_week' && view.my_rank != null && (
+                <p className="eh-t-xs eh-muted eh-hide-m eh-lb-selfnote">只跟自己比也行:这周比上周多了多少,会写在上面。</p>
               )}
-
-              <button onClick={handleGenerateBindCode} disabled={genLoading || !!bindCode}
-                className="card-soft flex min-h-14 w-full items-center justify-between gap-3 rounded-xl px-4 py-3.5 text-left hover:border-accent-warm/30 disabled:cursor-not-allowed sm:px-5">
-                <div className="min-w-0">
-                  <p className="font-medium text-ink text-sm">让家长看到你的进步</p>
-                  <p className="text-xs text-ink-soft mt-0.5">生成绑定码，24 小时内告诉家长去注册</p>
-                </div>
-                <span className="text-accent-warm text-sm font-medium ml-3 shrink-0">
-                  {genLoading ? '生成中…' : bindCode ? '已生成' : '生成 →'}
-                </span>
+              <button type="button" className="eh-btn-text eh-lb-parent" onClick={() => navigate('/student/me')}>
+                想让爸爸妈妈看到你的进步?家长绑定码在「我的」里
+                <EhIcon name="chevron" size={14} />
               </button>
             </aside>
           </div>
         )}
-      </div>
+      </main>
+
+      <EhSheet open={filterOpen} onClose={() => setFilterOpen(false)} title="看哪个榜">
+        <div className="eh-lb-sheet">{pills(true)}</div>
+        <p className="eh-t-xs eh-muted eh-mt-12">{tab.label}:{KIND_SAY[kind](periodSay)}</p>
+        <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" onClick={() => setFilterOpen(false)}>好了</button>
+      </EhSheet>
     </div>
   );
 };
 
-// 「我的位置」：以成长和下一步目标为主，名次为辅，绝不打击靠后的孩子
-function MyPosition({ data, enc, kind, periodWord }: {
-  data: LeaderboardResponse;
-  enc: { headline: string; hook: string | null; beat: number };
-  kind: LeaderboardKind;
-  periodWord: string;
-}) {
-  const onPodium = data.my_rank != null && data.my_rank <= 3;
-  const tierText = onPodium ? TIER_THEME[RANK_TIER[data.my_rank!]].text : undefined;
-  return (
-    <div className="relative overflow-hidden rounded-2xl bg-white p-5"
-      style={{
-        border: '1px solid oklch(0.68 0.185 40 / 0.16)',
-        boxShadow: '0 10px 30px -16px oklch(0.6 0.16 60 / 0.32)',
-      }}>
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-accent-warm/30" />
-      <p className="text-ink-mute text-xs mb-3 relative">你本{periodWord}的战绩</p>
-      <div className="flex items-baseline justify-between gap-4 relative">
-        <div className="min-w-0">
-          <p className="font-display text-3xl font-semibold text-ink font-numeric leading-none">
-            {formatValue(kind, data.my_value)}
-            {unitOf(kind) && <span className="text-base text-ink-soft ml-1 font-normal">{unitOf(kind)}</span>}
-          </p>
-          <p className="text-xs text-ink-soft mt-1.5">
-            {kind === 'accuracy' ? '本期正确率' : `本期累计`}
-          </p>
-        </div>
-        <div className="text-right shrink-0">
-          {data.my_rank ? (
-            <p className="font-display text-2xl font-semibold font-numeric"
-               style={tierText ? { color: tierText } : { color: 'oklch(0.62 0.19 40)' }}>
-              {onPodium ? TIER_THEME[RANK_TIER[data.my_rank]].label : `第 ${data.my_rank} 名`}
-            </p>
-          ) : (
-            <p className="font-display text-sm font-medium text-ink-mute">尚未上榜</p>
-          )}
-          {period_delta(data)}
-        </div>
-      </div>
+/** 前一名是谁、差多少(用打码后的 view,名字一并掩码) */
+function nextStep(d: LeaderboardResponse): { text: string; ratio: number | null } | null {
+  const { kind, my_rank, my_value } = d;
+  if (!my_rank) return null;
+  if (my_rank === 1) {
+    return { text: d.total_participants > 1 ? '你是第一名,守住它' : '你是第一名,继续保持', ratio: null };
+  }
+  const neighbors = Array.isArray(d.neighbors) ? d.neighbors : [];
+  const ahead = neighbors.find(n => n.rank === my_rank - 1);
+  if (!ahead) return null;
+  const name = ahead.full_name || ahead.username;
+  const gap = ahead.value - my_value;
+  let text: string;
+  if (kind === 'accuracy') {
+    text = gap > 0 ? `正确率再高 ${gap} 个点就追上前一名${name}` : `和前一名${name}一样,再多对几道就超过 ta`;
+  } else if (kind === 'diligence') {
+    text = gap > 0 ? `再学 ${gap} 分钟就追上前一名${name}` : `和前一名${name}一样久,再学 1 分钟就超过 ta`;
+  } else {
+    text = gap > 0 ? `再背 ${gap} 个词就追上前一名${name}` : `和前一名${name}一样多,再背 1 个就超过 ta`;
+  }
+  const ratio = ahead.value > 0 ? Math.max(0.04, Math.min(1, my_value / ahead.value)) : null;
+  return { text, ratio };
+}
 
-      {/* 鼓励钩子 */}
-      <div className="mt-4 pt-4 border-t border-black/[0.05] relative">
-        <p className="text-sm font-semibold text-ink">{enc.headline}</p>
-        {enc.hook && <p className="text-xs text-accent-warm mt-1 font-medium">🎯 {enc.hook}</p>}
-        {data.total_participants > 0 && (
-          <p className="mt-2 text-xs text-ink-mute">
-            {data.scope === 'class' ? '本班' : '全机构'}共 {data.total_participants} 名同学参与
-          </p>
-        )}
+// 「我的位置」: 以成长和下一步目标为主，名次为辅，绝不打击靠后的孩子。手机上钉在底部导航上面。
+function MyPosition({ data, kind, periodLabel, periodSay, onLearn, onThisWeek }: {
+  data: LeaderboardResponse;
+  kind: LeaderboardKind;
+  periodLabel: string;
+  periodSay: string;
+  onLearn: () => void;
+  onThisWeek: () => void;
+}) {
+  const enc = encourage(data);
+  const unit = unitOf(kind);
+  const lastWeek = data.period === 'last_week';
+
+  // 整个榜还没人
+  if (!data.top || data.top.length === 0) {
+    return (
+      <section className="eh-card eh-lb-mypos" aria-label="我的位置">
+        <div className="eh-row">
+          <div className="eh-tile-ico eh-orange">🚀</div>
+          <div className="eh-grow">
+            <div className="eh-h3">{kind === 'accuracy' ? '答够 20 题就能上榜' : lastWeek ? '上周没人上榜' : '学一小段,你就是第一名'}</div>
+            <div className="eh-t-xs eh-muted">{periodSay}还没人上榜</div>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  // 我还没上榜
+  if (!data.my_rank) {
+    return (
+      <section className="eh-card eh-lb-mypos" aria-label="我的位置">
+        <div className="eh-row">
+          <div className="eh-tile-ico eh-orange">🚀</div>
+          <div className="eh-grow">
+            <div className="eh-h3">你{periodSay}还没上榜</div>
+            <div className="eh-lb-hook eh-lb-hook-tight">
+              {lastWeek ? '上周过去了,这周学起来' : kind === 'accuracy' ? '答够 20 题、正确率达标就能上榜' : '今天学一小段就能上榜'}
+            </div>
+          </div>
+          {lastWeek ? (
+            <button type="button" className="eh-btn eh-btn-primary eh-sm" onClick={onThisWeek}>看本周</button>
+          ) : (
+            <button type="button" className="eh-btn eh-btn-primary eh-sm" onClick={onLearn}>去背</button>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  const step = nextStep(data);
+  const showDelta = data.period === 'this_week' && data.my_value > 0 && data.my_delta !== 0;
+  const up = data.my_delta > 0;
+  return (
+    <section className="eh-card eh-lb-mypos" aria-label="我的位置">
+      <div className="eh-row">
+        <div className="eh-grow">
+          <span className="eh-lb-rank eh-num">第 {data.my_rank} 名</span>
+          <span className="eh-t-sm eh-muted eh-b eh-lb-plabel">{periodLabel}</span>
+        </div>
+        <div className="eh-lb-mine">
+          <div className="eh-lb-val">
+            <span className="eh-num">{formatValue(kind, data.my_value)}</span>
+            {unit && <span className="eh-t-sm eh-muted"> {unit}</span>}
+          </div>
+          {showDelta && (
+            <div className={`eh-lb-delta ${up ? 'eh-lb-up' : ''}`}>
+              比上周{up ? '多' : '少'} {Math.abs(data.my_delta)}{kind === 'accuracy' ? ' 个点' : ''}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+      {step && <div className="eh-lb-hook">{step.text}</div>}
+      {step?.ratio != null && (
+        <div className="eh-bar eh-thin eh-mt-8" role="img" aria-label={`离前一名还有 ${Math.round((1 - step.ratio) * 100)}%`}>
+          <i style={{ width: `${Math.round(step.ratio * 100)}%` }} />
+        </div>
+      )}
+      {data.my_rank > 3 && enc.beat > 0 && (
+        <div className="eh-t-xs eh-muted eh-mt-4">你已经超过了 {enc.beat} 位同学</div>
+      )}
+    </section>
   );
 }
 
-function period_delta(data: LeaderboardResponse) {
-  if (data.period !== 'this_week' || data.my_value <= 0 || data.my_delta === 0) return null;
-  const up = data.my_delta > 0;
+function LeaderboardSkeleton() {
   return (
-    <p className={`text-xs mt-1 font-numeric font-semibold ${up ? 'text-accent-warm' : 'text-ink-soft'}`}>
-      比上周 {up ? '↑' : '↓'} {Math.abs(data.my_delta)}{data.kind === 'accuracy' ? ' 点' : ''}
-    </p>
+    <div className="eh-split eh-mt-12 eh-lb-split" aria-busy="true" aria-label="正在加载光荣榜">
+      <div className="eh-lb-main">
+        <div className="eh-card eh-lb-podium eh-lb-podium-sk">
+          <div className="eh-lb-pod">
+            {[58, 76, 58].map((s, i) => (
+              <div key={i} className="eh-lb-col">
+                <span className="eh-lb-crown" />
+                <span className="eh-skel" style={{ width: s, height: s, borderRadius: '50%' }} />
+                <span className="eh-skel eh-mt-8" style={{ width: 56, height: 14 }} />
+                <span className="eh-skel eh-lb-ped-sk" style={{ height: [84, 112, 64][i] }} />
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="eh-lb-grp">第 4 名起</div>
+        <div className="eh-card eh-list eh-lb-rk">
+          {[0, 1, 2].map(i => (
+            <div key={i} className="eh-li eh-lb-row">
+              <span className="eh-skel" style={{ width: 26, height: 16 }} />
+              <span className="eh-skel" style={{ width: 34, height: 34, borderRadius: '50%' }} />
+              <span className="eh-skel eh-grow" style={{ height: 16 }} />
+            </div>
+          ))}
+        </div>
+      </div>
+      <aside className="eh-side eh-lb-side">
+        <section className="eh-card eh-lb-mypos" aria-hidden>
+          <div className="eh-row"><span className="eh-skel eh-grow" style={{ height: 26 }} /><span className="eh-skel" style={{ width: 70, height: 26 }} /></div>
+          <div className="eh-skel eh-mt-8" style={{ height: 16, width: '70%' }} />
+        </section>
+      </aside>
+    </div>
   );
 }
 

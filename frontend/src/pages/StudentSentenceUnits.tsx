@@ -1,84 +1,110 @@
-import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import useGoBack from '../hooks/useGoBack';
-import { ArrowLeft, ChevronRight } from 'lucide-react';
-import { listSentenceUnits, type SentenceUnit } from '../api/sentences';
-import { toast } from '../components/Toast';
+import { listSentenceUnits, type SentenceBook, type SentenceUnit } from '../api/sentences';
 import { parseError } from '../utils/errorMessage';
+import EhIcon from '../components/eh/EhIcon';
+import EhJacket from '../components/eh/EhJacket';
+import EhState from '../components/eh/EhState';
+import EhTopbar from '../components/eh/EhTopbar';
+import { SentenceFlow } from '../components/sentence/ui';
+import '../styles/pages/sentences.css';
 
+/**
+ * 句子背诵 · 选单元(2026-12 新设计,原型 sentence-books.html 的 units 状态)。
+ * 没有句子的单元照旧灰掉不能点,写明「还没有句子」。电脑上书在左、单元在右。
+ * 书名 / 封面从选书页带过来(navigate state);直接打开链接没有时只写「选单元」,不另调接口。
+ */
 export default function StudentSentenceUnits() {
   const navigate = useNavigate();
   const goBack = useGoBack('/student/dashboard');
+  const location = useLocation();
+  const book = ((location.state as { book?: SentenceBook } | null)?.book) ?? null;
   const { bookId } = useParams<{ bookId: string }>();
   const bid = parseInt(bookId || '0', 10);
   const [units, setUnits] = useState<SentenceUnit[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!bid) return;
-    (async () => {
-      try { setUnits(await listSentenceUnits(bid)); }
-      catch (err: any) { toast.error(parseError(err, '加载失败').message); }
-      finally { setLoading(false); }
-    })();
+    setLoading(true);
+    setError('');
+    try { setUnits(await listSentenceUnits(bid)); }
+    catch (err) { setError(parseError(err, '加载失败').message); }
+    finally { setLoading(false); }
   }, [bid]);
+  useEffect(() => { void load(); }, [load]);
+
+  const ready = units.filter((u) => u.sentence_count > 0);
+  const total = units.reduce((n, u) => n + u.sentence_count, 0);
 
   return (
-    <div className="min-h-screen bg-paper page-warm-glow">
-      <nav className="border-b border-black/[0.06] bg-paper/80 backdrop-blur sticky top-0 z-20">
-        <div className="max-w-3xl mx-auto px-5 py-3.5 flex items-center justify-between">
-          <button type="button" onClick={() => goBack()} className="flex min-h-11 items-center gap-2 text-ink-soft hover:text-ink text-sm">
-            <ArrowLeft className="w-4 h-4" /> 返回
-          </button>
-          <h1 className="font-display text-base font-semibold text-ink">选择单元</h1>
-          <div className="w-12" />
-        </div>
-      </nav>
+    <div className="eh-root eh-sn-upage">
+      <EhTopbar title={book?.name || '选单元'} sub="选一个单元,从没背完的那组接着来" back={goBack} lined />
+      <main className="eh-page">
+        <div className="eh-sn-ulay">
+          <aside className="eh-sn-uside">
+            <section className="eh-card eh-sn-bookhead">
+              {book && <EhJacket book={{ name: book.name, grade_level: book.grade_level, volume: book.volume }} />}
+              <div className="eh-grow">
+                <h2 className="eh-h3">{book?.name || '这本书的单元'}</h2>
+                <div className="eh-t-sm eh-muted">
+                  {loading || error
+                    ? ' '
+                    : <><span className="eh-num">{units.length}</span> 单元 · <span className="eh-num">{total}</span> 句{ready.length < units.length ? ` · ${units.length - ready.length} 个单元还没有句子` : ''}</>}
+                </div>
+                <SentenceFlow />
+              </div>
+            </section>
+          </aside>
 
-      <div className="max-w-3xl mx-auto px-5 py-8">
-        <section className="student-colorful-surface mb-6 overflow-hidden rounded-2xl border border-slate-200/80 p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-5">
-            <div>
-              <p className="mb-1 text-xs font-semibold text-orange-700">学习单元</p>
-              <h2 className="font-display text-2xl font-bold text-slate-800">选一个单元，开始开口练习</h2>
-              <p className="mt-2 text-sm text-slate-600">完成每个单元后，你会看到自己的进度变化。</p>
-            </div>
-            <img src="/eagle-studying.jpeg" alt="" className="hidden h-24 w-32 rounded-xl object-cover shadow-sm sm:block" />
-          </div>
-        </section>
-        {loading ? (
-          <div className="py-16 text-center text-sm text-ink-mute">加载中…</div>
-        ) : units.length === 0 ? (
-          <div className="py-16 text-center border border-dashed border-black/10 rounded-2xl">
-            <p className="text-ink-soft">该句子集还没有单元</p>
-          </div>
-        ) : (
-          <div className="card-soft rounded-2xl divide-y divide-black/[0.05] overflow-hidden">
-            {units.map(u => (
-              <button
-                type="button"
-                key={u.id}
-                disabled={u.sentence_count === 0}
-                onClick={() => u.sentence_count > 0 && navigate(`/student/sentences/${bid}/${u.id}/learn`)}
-                className={`flex min-h-20 w-full items-center gap-3 border-0 bg-transparent px-5 py-4 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-warm/50 ${
-                  u.sentence_count > 0 ? 'hover:bg-black/[0.02]' : 'cursor-not-allowed opacity-60'
-                }`}
-              >
-                <div className="w-7 h-7 rounded-full bg-black/[0.04] flex items-center justify-center text-xs font-semibold font-numeric text-ink-soft">
-                  {u.unit_number}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="font-medium text-ink truncate">{u.name}</p>
-                  <p className="text-xs text-ink-mute mt-0.5">
-                    {u.sentence_count} 句{u.sentence_count === 0 ? ' · 还没有句子' : ''}
-                  </p>
-                </div>
-                <ChevronRight className="w-4 h-4 text-ink-mute" />
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+          {loading ? (
+            <section className="eh-card eh-sn-units" aria-busy="true">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="eh-li"><div className="eh-skel" style={{ width: 40, height: 40 }} /><div className="eh-grow"><div className="eh-skel" style={{ height: 16, width: '60%' }} /></div></div>
+              ))}
+            </section>
+          ) : error ? (
+            <section className="eh-card">
+              <EhState kind="error" title="单元列表没打开"
+                desc={<>{error}。不是没有内容,背过的进度都记着。</>}
+                action={<button type="button" className="eh-btn eh-btn-primary" onClick={() => void load()}>再试一次</button>} />
+            </section>
+          ) : units.length === 0 ? (
+            <section className="eh-card">
+              <EhState kind="empty" title="这本书还没有单元"
+                desc="老师在后台加好单元和句子以后,这里就会出现。"
+                action={<button type="button" className="eh-btn eh-btn-ghost" onClick={() => goBack()}>换一本书</button>} />
+            </section>
+          ) : (
+            <section className="eh-card eh-sn-units eh-fade" aria-label="单元">
+              {units.map((u) => {
+                const off = u.sentence_count === 0;
+                return (
+                  <button
+                    type="button"
+                    key={u.id}
+                    disabled={off}
+                    aria-disabled={off || undefined}
+                    onClick={() => u.sentence_count > 0 && navigate(`/student/sentences/${bid}/${u.id}/learn`)}
+                    className={`eh-li ${off ? 'eh-sn-off' : ''}`}
+                  >
+                    <span className="eh-sn-un">{u.unit_number}</span>
+                    <div className="eh-grow">
+                      <div className="eh-h3">{u.name}</div>
+                      <div className="eh-meta">
+                        <span className="eh-num">{u.sentence_count}</span> 句{off ? ' · 这个单元还没有句子' : ''}
+                      </div>
+                    </div>
+                    {!off && <EhIcon name="chevron" className="eh-sn-chev" />}
+                  </button>
+                );
+              })}
+            </section>
+          )}
+        </div>
+      </main>
     </div>
   );
 }

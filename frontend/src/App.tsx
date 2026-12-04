@@ -35,6 +35,10 @@ const Register = lazyWithRetry(() => import('./pages/Register'));
 const ForgotPassword = lazyWithRetry(() => import('./pages/ForgotPassword'));
 const Assessment = lazyWithRetry(() => import('./pages/Assessment'));
 const StudentDashboard = lazyWithRetry(() => import('./pages/StudentDashboard_New'));
+// 学生端新设计的三个 tab 页(2026-12): 学习 / 乐园 / 我的
+const StudentLearnHub = lazyWithRetry(() => import('./pages/StudentLearnHub'));
+const StudentPlayHub = lazyWithRetry(() => import('./pages/StudentPlayHub'));
+const StudentMe = lazyWithRetry(() => import('./pages/StudentMe'));
 const TeacherDashboard = lazyWithRetry(() => import('./pages/TeacherDashboard'));
 const AdminDashboard = lazyWithRetry(() => import('./pages/AdminDashboard'));
 const UnitSelector = lazyWithRetry(() => import('./pages/UnitSelector'));
@@ -327,6 +331,11 @@ function App() {
             </ProtectedRoute>
           }
         />
+
+        {/* 学生端 tab 页(2026-12 新设计): 学习 / 乐园 / 我的 */}
+        <Route path="/student/learn" element={<ProtectedRoute allowedRoles={['student']}><StudentLearnHub /></ProtectedRoute>} />
+        <Route path="/student/play" element={<ProtectedRoute allowedRoles={['student']}><StudentPlayHub /></ProtectedRoute>} />
+        <Route path="/student/me" element={<ProtectedRoute allowedRoles={['student']}><StudentMe /></ProtectedRoute>} />
 
         {/* 教师端路由 */}
         <Route

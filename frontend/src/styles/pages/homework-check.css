@@ -1,0 +1,113 @@
+/* 作业批改 /student/homework-check(pages/StudentHomeworkCheck.tsx)。
+ * 2026-12 新设计「折纸课桌」,原型 .impeccable/mocks/student-redesign/screens/ai/homework-check.html。
+ * 类名 eh-hc- 开头;颜色 / 阴影 / 圆角只用 eh.css 的变量。网页摄像头是共用组件 components/homework/CameraCapture,样子不在这里改。 */
+
+.eh-hc { min-height: 100dvh; background: var(--ground); padding-bottom: env(safe-area-inset-bottom); }
+.eh-hc-page { max-width: 1080px; margin: 0 auto; padding: 14px 16px 40px; }
+@media (min-width: 900px) { .eh-hc-page { padding: 28px 36px 56px; } }
+/* 手机上两栏叠起来: 右栏落到主卡下面 */
+@media (max-width: 899px) { .eh-hc .eh-split > .eh-side { margin-top: 18px; } }
+.eh-hc-narrow { max-width: 560px; margin: 0 auto; }
+.eh-hc-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+.eh-hc-quota { font-size: 12px; font-weight: 700; color: var(--ink-2); white-space: nowrap; padding-right: 6px; }
+.eh-hc-quota b { font-size: 15px; color: var(--orange-deep); }
+.eh-hc-quota.eh-hc-none b { color: var(--coral-deep); }
+
+/* ---------- 第一次进来 ---------- */
+.eh-hc-intro-art { width: 104px; flex: none; height: auto; }
+@media (max-width: 420px) { .eh-hc-intro-art { width: 78px; } }
+.eh-hc-rules { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.eh-hc-rules li { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.55; }
+.eh-hc-rules .eh-hc-n { width: 26px; height: 26px; border-radius: 9px; background: var(--orange-soft); color: var(--orange-deep);
+  display: grid; place-items: center; flex: none; font-size: 13px; }
+.eh-hc-lock { width: 34px; height: 34px; font-size: 16px; border-radius: 11px; }
+.eh-hc-ico { display: block; width: 22px; height: 22px; }
+
+/* ---------- 批过的作业 ---------- */
+.eh-hc-hist { overflow: hidden; }
+.eh-hc-hrow { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; text-align: left; min-height: 64px;
+  transition: background-color .15s var(--ease); }
+.eh-hc-hrow + .eh-hc-hrow { border-top: 1px solid var(--line); }
+.eh-hc-hrow:hover { background: var(--paper-2); }
+.eh-hc-hrow.eh-on { background: var(--orange-soft); }
+.eh-hc-hrow .eh-tile-ico { width: 40px; height: 40px; font-size: 19px; border-radius: 12px; }
+.eh-hc-hrow .eh-tile-ico.eh-hc-plain { background: var(--paper-2); }
+.eh-hc-hrow .eh-h3 { font-size: 15px; font-weight: 800; }
+.eh-hc-go { font-size: 13px; font-weight: 800; color: var(--orange-deep); flex: none; }
+
+/* ---------- 预览 ---------- */
+.eh-hc-photo { display: block; max-width: 100%; max-height: 56dvh; width: auto; margin: 0 auto; border-radius: 14px;
+  border: 1px solid var(--edge); background: var(--paper-2); box-shadow: var(--shadow-card); object-fit: contain; }
+@media (min-width: 900px) { .eh-hc-photo { max-height: 60dvh; } }
+
+/* ---------- 在批 ---------- */
+.eh-hc-av { width: 72px; height: 72px; border-radius: 50%; margin: 0 auto; object-fit: cover; box-shadow: 0 0 0 4px var(--orange-soft); }
+.eh-hc-bar { max-width: 280px; width: 100%; margin: 4px auto 0; }
+.eh-hc-bar > i { transition: width 1s linear; }
+
+/* ---------- 出错 / 没开放 ---------- */
+.eh-hc-art { width: 140px; height: auto; margin: 0 auto; }
+
+/* ---------- 批完 ---------- */
+.eh-hc-sum { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 8px; }
+.eh-hc-great { display: flex; gap: 12px; align-items: center; }
+.eh-hc-great img { width: 64px; height: 64px; object-fit: contain; flex: none; }
+
+.eh-hc-items { overflow: hidden; }
+.eh-hc-item { padding: 14px; list-style: none; }
+.eh-hc-item + .eh-hc-item { border-top: 1px solid var(--line); }
+@media (min-width: 900px) { .eh-hc-item { padding: 16px 18px; } }
+.eh-hc-items > ul { margin: 0; padding: 0; }
+.eh-hc-q { font-size: 15px; font-weight: 600; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.eh-hc-q .eh-hc-no { font-family: var(--font-num); font-weight: 800; color: var(--ink-3); margin-right: 6px; }
+.eh-hc-mine { font-size: 14px; margin-top: 6px; color: var(--ink-2); overflow-wrap: anywhere; }
+.eh-hc-mine b { font-family: var(--font-word); font-size: 16px; color: var(--ink); }
+.eh-hc-mine b.eh-hc-ok { color: var(--green-deep); }
+.eh-hc-mine .eh-strike b, .eh-hc-mine b.eh-strike { color: var(--ink-2); }
+
+.eh-hc-badge { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 800; flex: none; white-space: nowrap; }
+.eh-hc-badge.eh-ok { background: var(--green-soft); color: var(--green-deep); }
+.eh-hc-badge.eh-no { background: var(--coral-soft); color: var(--coral-deep); }
+.eh-hc-badge.eh-unclear { background: var(--amber-soft); color: var(--yellow-deep); }
+.eh-hc-badge.eh-blank { background: var(--paper-2); color: var(--ink-2); }
+.eh-hc-badge.eh-fixed { background: var(--sky-soft); color: var(--sky-deep); }
+
+.eh-hc-hint { margin-top: 10px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--yellow-soft); color: var(--yellow-deep);
+  font-size: 14px; line-height: 1.6; display: flex; gap: 8px; align-items: flex-start; }
+.eh-hc-hint > span:first-child { flex: none; }
+
+.eh-hc-fix { margin-top: 10px; }
+.eh-hc-fix label { font-size: 13px; font-weight: 700; color: var(--ink-2); display: block; margin-bottom: 6px; }
+.eh-hc-fix .eh-row { gap: 8px; }
+/* 全站学生端给 input 铺了白底和聚焦阴影,这里用 eh-field 的样子 */
+body.student-interface .eh-hc input.eh-field.eh-hc-in { min-height: 48px; font-size: 17px; flex: 1 1 auto; min-width: 0; }
+.eh-hc-fix .eh-btn { flex: none; min-height: 48px; }
+@media (max-width: 360px) { .eh-hc-fix .eh-btn { padding: 0 12px; font-size: 14px; } }
+
+.eh-hc-msg { margin: 8px 0 0; font-size: 14px; font-weight: 700; }
+.eh-hc-msg.eh-ok { color: var(--green-deep); }
+.eh-hc-msg.eh-no { color: var(--coral-deep); }
+
+.eh-hc-answer { margin-top: 10px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--green-soft); font-size: 14px; line-height: 1.6; color: var(--ink); }
+.eh-hc-answer b { color: var(--green-deep); }
+.eh-hc-answer .eh-word { font-size: 16px; }
+
+.eh-hc-ask { margin-top: 10px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--paper-2); font-size: 14px;
+  display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+
+.eh-hc-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 4px; }
+.eh-hc-flag { font-size: 12px; font-weight: 700; color: var(--ink-3); min-height: 36px; padding: 0 8px; border-radius: 10px; display: inline-flex; align-items: center; gap: 4px; }
+.eh-hc-flag:hover { background: var(--paper-2); color: var(--ink-2); }
+.eh-hc-flag svg { width: 14px; height: 14px; }
+.eh-hc-flagged { font-size: 12px; color: var(--ink-3); min-height: 36px; display: inline-flex; align-items: center; }
+
+/* 全对的题收起来 */
+.eh-hc-rest { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.eh-hc-rest-list { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.eh-hc-rest-list li { font-size: 14px; color: var(--ink-2); display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; }
+.eh-hc-rest-list li b { color: var(--green-deep); flex: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-hc-bar > i, .eh-hc-hrow { transition: none; }
+}

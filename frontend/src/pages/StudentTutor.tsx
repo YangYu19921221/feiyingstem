@@ -19,10 +19,17 @@
  *   助手按规则先提示、试过两次还不会就讲答案和理由并出同类题。次数用完了也能接着追问这道题
  * - 首页「考考你」(10-29,后端 services/tutor_notes): 首页卡片点了带 location.state.review 进来,这里自动发
  *   (孩子自己点的,而且一天第一次不扣次数);考哪个点由服务器从笔记里拼,前端只传 note_id
+ *
+ * 2026-12「折纸课桌」改版(样式 styles/pages/tutor.css,类名 eh-tu-;原型 .impeccable/mocks/student-redesign/screens/ai/tutor.html):
+ *   上面这些逻辑一行没动,只换样子。有意改的交互:
+ *   - 欢迎页的四个建议问题点了**只填进输入框**,孩子看一眼再自己发(原来点了直接发、直接扣次数);「考考你」照旧直接发(不算次数)
+ *   - 电脑宽度(≥1100)「以前的对话」常驻左栏(TutorHistoryEh panel),手机上照旧从右上角抽屉打开
+ *   - 没开放 / 用不了 / 打不开分开写原因和「再试一次」,这时输入框整块收起(打了字也发不出去)
+ *   - 交了聊天里的练习、自动请点评的那句显示成中间一行小字;回答写着的时候在输入框里按 Esc = 停下
+ *   - 气泡里的浮层(看大图)照旧 portal 到 body
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowDown, ArrowLeft, Brain, Camera, History, Loader2, Paperclip, Plus, RotateCcw, Send, Square, Volume2, X, Zap } from 'lucide-react';
 import useGoBack from '../hooks/useGoBack';
 import { useAudio } from '../hooks/useAudio';
 import {
@@ -34,15 +41,18 @@ import PictureCard from '../components/tutor/PictureCard';
 import PracticeCard, { type QuizSubmitted } from '../components/tutor/PracticeCard';
 import QuizCard from '../components/tutor/QuizCard';
 import SpeakableText from '../components/tutor/SpeakableText';
-import TutorWaiting, { TutorAvatar, type WaitKind } from '../components/tutor/TutorWaiting';
-import TutorHistoryDrawer from '../components/tutor/TutorHistoryDrawer';
-import FileChip from '../components/tutor/FileChip';
+import type { WaitKind } from '../components/tutor/TutorWaiting';
+import { FileTag, TutorFace, TutorWait } from '../components/tutor/student/TutorChatBits';
+import TutorHistoryEh from '../components/tutor/student/TutorHistoryEh';
+import EhIcon from '../components/eh/EhIcon';
+import EhTopbar from '../components/eh/EhTopbar';
 import { DOC_HINT, fileKindOf } from '../utils/tutorFile';
 import { englishToRead } from '../utils/speakable';
 import VoiceInputButton from '../components/tutor/VoiceInputButton';
 import { compressImage } from '../utils/compressImage';
 import { getErrorMessage } from '../utils/errorMessage';
 import { toast } from '../components/Toast';
+import '../styles/pages/tutor.css';
 
 type Img = { blob: Blob; url: string };
 
@@ -116,6 +126,10 @@ export default function StudentTutor() {
   const [now, setNow] = useState(() => Date.now());
   const [historyOpen, setHistoryOpen] = useState(false);
   const [levelOpen, setLevelOpen] = useState(false);
+  // 「按你的年级讲」: 每点一次加一,列表(抽屉 / 左栏)看到变化就展开讲解方式
+  const [levelSignal, setLevelSignal] = useState(0);
+  // 电脑宽度: 「以前的对话」常驻左栏
+  const [wide, setWide] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 1100px)').matches);
   const [asking, setAsking] = useState(false);
   // 次数用完了也能「说说心里话」(后端 services/tutor_safety,care=1,不扣次数、不讲题)
   const [careOpen, setCareOpen] = useState(false);
@@ -456,7 +470,7 @@ export default function StudentTutor() {
 
   const openHistory = () => { setLevelOpen(false); setHistoryOpen(true); };
   // 欢迎卡「按你的年级讲」: 打开抽屉并直接展开讲解方式(services/tutor_level)
-  const openLevel = () => { setLevelOpen(true); setHistoryOpen(true); };
+  const openLevel = () => { setLevelOpen(true); if (!wide) setHistoryOpen(true); setLevelSignal((n) => n + 1); };
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
 
   /** 回答还在写就要换对话: 让这次回答停下,界面上的「正在回答」状态全部清掉。
@@ -547,432 +561,467 @@ export default function StudentTutor() {
     return { kind: 'think', label: '小鹰老师在想' };
   };
 
+  // 屏幕宽度跨过 1100 时换摆法(老 iOS Safari 只有 addListener)
+  useEffect(() => {
+    const mq = window.matchMedia?.('(min-width: 1100px)');
+    if (!mq) return;
+    const f = () => setWide(mq.matches);
+    f();
+    if (mq.addEventListener) mq.addEventListener('change', f);
+    else mq.addListener(f);
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', f);
+      else mq.removeListener(f);
+    };
+  }, []);
+
+  /** 欢迎页的建议问题: 只填进输入框,孩子看一眼再自己点发送(省次数) */
+  const fillInput = (q: string) => {
+    setInput(q.slice(0, status?.max_text ?? 500));
+    window.setTimeout(() => {
+      const el = textRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }, 30);
+  };
+
+  const retryStatus = () => {
+    setStatusError('');
+    refreshStatus();
+  };
+
+  const tutorOn = !!status?.enabled;
+  const showSide = tutorOn && wide;
+  const closed = !!status && !status.enabled && /没开放/.test(status.reason || '');
+  const low = tutorOn && status!.left > 0 && status!.left <= 3;
+  const topSub = !status ? (statusError ? '打不开' : '')
+    : !status.enabled ? (closed ? '你们学校还没开放' : '暂时用不了')
+      : status.left <= 0 ? <span className="eh-tu-low">次数用完了</span>
+        : low ? <span className="eh-tu-low">还能问 {status.left} 次</span>
+          : `还能问 ${status.left} 次`;
+  // 回答下面那行的提示: 次数快用完时换成橙色那句
+  const modeHint = !deepUsable && status?.deep_enabled
+    ? `深度思考一次要 ${deepCost} 次,剩的不够了`
+    : effMode === 'deep'
+      ? `更强的模型先想再答,慢几秒,一次算 ${deepCost} 次`
+      : low && !freeNext ? `还剩 ${status!.left} 次,问完可以请老师加`
+        : freeNext ? '几秒就回答' : '几秒就回答,一次算 1 次';
+  // 列表常驻(电脑)时: 换了对话 / 开始问 / 问完一句,在原地刷新一次
+  const histReloadKey = `${convId ?? 'new'}|${sending ? 'busy' : messages.length}`;
+  const showComposer = !statusError && (!status || status.enabled);
+
+  const history = (
+    <TutorHistoryEh
+      variant={showSide ? 'panel' : 'drawer'}
+      open={showSide ? true : historyOpen}
+      currentId={convId}
+      onClose={closeHistory}
+      onPick={(id) => { void loadConversation(id); }}
+      onNew={newConversation}
+      onDeletedCurrent={resetToEmpty}
+      levelSignal={levelOpen ? levelSignal : 0}
+      reloadKey={showSide ? histReloadKey : undefined}
+    />
+  );
+
   return (
-    <div className="flex h-[100dvh] flex-col bg-paper">
-      <nav className="sticky top-0 z-20 border-b border-black/[0.06] bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-3 py-2 sm:px-5">
-          <button type="button" onClick={() => goBack()} className="flex min-h-11 items-center gap-1.5 px-1 text-sm text-ink-soft hover:text-ink">
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" /> 返回
-          </button>
-          <div className="text-center">
-            <h1 className="font-display text-base font-semibold text-ink">小鹰老师</h1>
-            {status?.enabled && (
-              <p className={`text-xs ${status.left <= 3 ? 'font-semibold text-orange-600' : 'text-ink-mute'}`}>
-                还能问 {status.left} 次
-              </p>
-            )}
-          </div>
-          <div className="flex items-center">
-            <button type="button" onClick={newConversation} className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-soft hover:bg-black/5 disabled:opacity-40" aria-label="新对话" title="新对话">
-              <Plus className="h-5 w-5" aria-hidden="true" />
-            </button>
-            <button type="button" onClick={openHistory} className="flex h-11 w-11 items-center justify-center rounded-xl text-ink-soft hover:bg-black/5" aria-label="以前的对话" title="以前的对话">
-              <History className="h-5 w-5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </nav>
+    <div className={`eh-root eh-tu ${showSide ? 'eh-tu-has-side' : ''}`}>
+      {showSide && <aside className="eh-tu-side" aria-label="以前的对话">{history}</aside>}
 
-      <div className="relative min-h-0 flex-1">
-      <div
-        ref={listRef}
-        className="h-full overflow-y-auto overscroll-contain"
-        onScroll={(e) => {
-          if (Date.now() < quietScrollUntil.current) return;
-          const el = e.currentTarget;
-          const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-          nearBottom.current = near;
-          setAwayFromEnd((v) => (v === !near ? v : !near));
-        }}
-      >
-        <div ref={contentRef} className="mx-auto max-w-3xl space-y-4 px-3 py-4 sm:px-5">
-          {statusError && <p className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{statusError}</p>}
-          {status && !status.enabled && (
-            <div className="rounded-2xl bg-white p-6 text-center shadow-sm">
-              <p className="text-base font-semibold text-ink">学习助手暂时用不了</p>
-              <p className="mt-1 text-sm text-ink-soft">{status.reason}</p>
-            </div>
-          )}
-
-          {status?.enabled && messages.length === 0 && (
-            <div className="tutor-in rounded-3xl bg-white p-5 shadow-sm ring-1 ring-black/[0.04]">
-              <div className="flex items-center gap-3">
-                <TutorAvatar size="lg" />
-                <div>
-                  <p className="text-base font-semibold text-ink">你好,我是小鹰老师</p>
-                  <p className="text-xs text-ink-mute">英语学习上的事都可以问我</p>
-                </div>
-              </div>
-              <p className="mt-3 text-sm leading-relaxed text-ink-soft">
-                单词怎么记、哪里拼错了、语法不懂、题目没思路,都可以问我。也可以点左下角的相机拍一道题,或者点回形针发一份 PDF / Word 文件{status?.voice_enabled ? ',懒得打字就点麦克风说一句' : ''}。
-                作业和考试题我先给提示,你自己再想想;试过两次还不会,我就把答案和理由讲给你听,再出一道类似的让你练。回答里的英文点一下就能听发音。
-              </p>
-              <p className="mt-2 text-xs text-ink-mute">
-                你一共可以问 {status.total} 次,现在还剩 {status.left} 次;同一道题接着追问,{status.followup_minutes} 分钟内最多 {status.followup_free} 次不另算。
-                {status.deep_enabled && ` 难的题可以选「深度思考」,想得更透,一次算 ${deepCost} 次。`}
-              </p>
-              <button
-                type="button"
-                onClick={openLevel}
-                className="mt-2 inline-flex min-h-10 items-center text-left text-sm font-medium text-sky-700 underline-offset-2 hover:underline"
-              >
-                我会按你的年级讲,觉得太难或太简单都能改 →
-              </button>
-              {status.review && (
-                <button
-                  type="button"
-                  disabled={disabled || sending}
-                  onClick={() => send({ text: `考考我: ${status.review!.topic}`, image: null, mode: 'fast', reviewNoteId: status.review!.note_id })}
-                  className="mt-4 flex min-h-12 w-full items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-left text-sm text-sky-900 hover:bg-sky-100 disabled:opacity-50"
-                >
-                  <span className="min-w-0 flex-1">
-                    {status.review.since}讲过的「{status.review.topic}」,10 秒考考你
-                    <span className="block text-xs text-sky-700/80">这一次不算次数</span>
-                  </span>
-                  <Zap className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <div className="eh-tu-col">
+        <EhTopbar
+          lined
+          back={() => goBack()}
+          title="小鹰老师"
+          sub={topSub || undefined}
+          right={status ? (
+            <>
+              {tutorOn && (
+                <button type="button" onClick={newConversation} className="eh-icon-btn" aria-label="新对话" title="新对话">
+                  <EhIcon name="plus" />
                 </button>
               )}
-              <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                {[...SUGGESTIONS, status.picture_enabled ? SUGGESTION_PICTURE : SUGGESTION_GRAMMAR].map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    disabled={disabled || sending}
-                    onClick={() => send({ text: s, image: null, mode: 'fast' })}
-                    className="min-h-11 rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-left text-sm text-orange-800 hover:bg-orange-100 disabled:opacity-50"
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+              {!showSide && (
+                <button type="button" onClick={openHistory} className="eh-icon-btn" aria-label="以前的对话" title="以前的对话">
+                  <EhIcon name="history" />
+                </button>
+              )}
+            </>
+          ) : null}
+        />
 
-          {messages.map((m) => {
-            if (m.role === 'user') {
-              const onlyImage = !!m.imageUrl && !m.text && !m.file;
-              return (
-                <div key={m.key} className={`flex justify-end ${m.fresh ? 'tutor-in tutor-in-right' : ''}`}>
-                  {/* 气泡跟着字数走: 一两个字就是小气泡,长了最多占到 80%(电脑上 70%) */}
-                  {/* 只发照片: 不套橙色气泡,直接一张圆角图(套了像个粗边相框) */}
-                  <div className={`w-fit max-w-[80%] sm:max-w-[70%] ${onlyImage ? '' : 'rounded-2xl rounded-tr-md bg-accent-warm px-4 py-2.5 text-white shadow-sm'}`}>
-                    {m.imageUrl && (
-                      <img
-                        src={m.imageUrl}
-                        alt="我发的题目照片"
-                        className={`max-h-48 rounded-2xl object-contain sm:max-h-56 ${m.text ? 'mb-2 rounded-xl' : 'shadow-sm ring-1 ring-black/10'}`}
-                      />
-                    )}
-                    {m.hasImage && !m.imageUrl && <p className="mb-1 text-xs text-white/85">[发了一张题目照片]</p>}
-                    {m.file && (
-                      <div className={m.text ? 'mb-2' : ''}>
-                        <FileChip name={m.file.name} kind={m.file.kind} pages={m.file.pages} size={m.file.size} tone="onWarm" />
-                      </div>
-                    )}
-                    {m.text && <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{m.text}</p>}
-                  </div>
+        <div className="eh-tu-threadwrap">
+          <div
+            ref={listRef}
+            className="eh-tu-thread"
+            onScroll={(e) => {
+              if (Date.now() < quietScrollUntil.current) return;
+              const el = e.currentTarget;
+              const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+              nearBottom.current = near;
+              setAwayFromEnd((v) => (v === !near ? v : !near));
+            }}
+          >
+            <div ref={contentRef} className="eh-tu-thread-in">
+              {statusError && (
+                <section className="eh-card eh-pad-lg eh-tu-blocked eh-fade" role="alert">
+                  <img className="eh-tu-blocked-art" src="/eh/art/error.webp" alt="" />
+                  <h1 className="eh-h1">小鹰老师这会儿打不开</h1>
+                  <p className="eh-muted">{statusError.replace(/[。.!\uFF01]+$/, '')}。连上网再点一次「再试一次」。</p>
+                  <div className="eh-inset eh-t-sm">次数一次都没扣,以前问过的对话也都还在。</div>
+                  <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={retryStatus}>再试一次</button>
+                  <button type="button" className="eh-btn eh-btn-text" onClick={() => goBack()}>先回去</button>
+                </section>
+              )}
+
+              {!status && !statusError && (
+                <div className="eh-tu-loading" aria-live="polite">
+                  <TutorFace big busy />
+                  <div className="eh-skel" style={{ width: '62%', height: 26 }} />
+                  <div className="eh-skel" style={{ width: '80%', height: 16 }} />
+                  <span className="eh-tu-sr">正在打开小鹰老师</span>
                 </div>
-              );
-            }
-            const live = m.key === liveKey;
-            const wide = m.cards.some((c) => c.type === 'practice' || c.type === 'quiz'); // 练习卡要地方放输入框,撑满
-            const waiting = !m.text && !m.stopped && !m.failed;
-            const w = waitView(m);
-            return (
-              <div key={m.key} className={`flex items-start gap-2 ${m.fresh ? 'tutor-in' : ''}`}>
-                <TutorAvatar busy={live && waiting} deep={m.mode === 'deep'} />
-                <div className={`min-w-0 ${wide ? 'w-full max-w-xl flex-1' : 'max-w-[min(100%,36rem)]'}`}>
-                  <div className={`rounded-2xl rounded-tl-md px-4 py-3 shadow-sm ring-1 ${wide ? 'w-full' : 'w-fit max-w-full'} ${
-                    m.failed ? 'bg-rose-50 text-rose-700 ring-rose-100' : 'bg-white text-ink ring-black/[0.04]'
-                  }`}>
-                    {m.mode === 'deep' && !m.failed && !waiting && (
-                      <p className="mb-1.5 inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
-                        <Brain className="h-3 w-3" aria-hidden="true" /> 深度思考
-                      </p>
-                    )}
-                    {m.text ? (
-                      <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
-                        {m.failed ? m.text : <SpeakableText text={clean(m.text)} onSpeak={(s) => { void playAudio(s); }} hint={m.key === lastBot?.key && !live} />}
-                        {live && !toolStatus && !stopping && <span className="tutor-caret" aria-hidden="true" />}
-                      </p>
-                    ) : m.stopped ? (
-                      <p className="text-sm text-ink-mute">停下了,这次不算次数</p>
-                    ) : live ? (
-                      <TutorWaiting kind={w.kind} label={w.label} secs={thinkSecs} waited={waitSecs} />
-                    ) : null}
-                    {/* 说了半句又去查东西(比如「好,来给你画一张」→ 在准备画图): 字下面挂一小行 */}
-                    {live && m.text && (toolStatus || stopping) && <TutorWaiting kind={w.kind} label={w.label} compact />}
-                    {m.cards.map((c, i) => (
-                      c.type === 'practice' ? (
-                        <PracticeCard key={`q${c.quiz_id ?? i}`} mode={c.mode} items={c.items} quizId={c.quiz_id}
-                          result={c.result} onSubmitted={onQuizSubmitted} />
-                      ) : c.type === 'quiz' ? (
-                        <QuizCard key={`q${c.quiz_id}`} quizId={c.quiz_id} topic={c.topic} items={c.items}
-                          result={c.result} onSubmitted={onQuizSubmitted} />
-                      ) : c.type === 'picture' ? (
-                        <PictureCard key={`p${c.pic_id}`} picId={c.pic_id} word={c.word} wordId={c.word_id} status={c.status} url={c.url} />
-                      ) : c.type === 'link' ? (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => navigate(c.route)}
-                          className="mt-3 flex min-h-11 items-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white hover:bg-orange-600"
-                        >
-                          {c.label}
-                        </button>
-                      ) : null
-                    ))}
-                    {m.stopped && m.text && <p className="mt-1.5 text-xs text-ink-mute">(停下了)</p>}
-                    {/* 最新一条回答里英文有两段以上: 一键连着听(同一个 Edge TTS 声音) */}
-                    {!live && !m.failed && m.key === lastBot?.key && englishToRead(clean(m.text)).length >= 2 && (
-                      <button type="button" onClick={() => { void playAudio(englishToRead(clean(m.text)).join('. ')); }}
-                        className="mt-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-sky-700 hover:bg-sky-50"
-                        aria-label="把这条回答里的英文连着读一遍">
-                        <Volume2 className="h-4 w-4" aria-hidden="true" /> 听全部英文
+              )}
+
+              {status && !status.enabled && (closed ? (
+                <section className="eh-card eh-pad-lg eh-tu-blocked eh-fade">
+                  <img className="eh-tu-blocked-art" src="/eh/art/locked.webp" alt="" />
+                  <h1 className="eh-h1">你们学校还没开放小鹰老师</h1>
+                  <p className="eh-muted">{status.reason}。不是你哪里做错了,等学校开了,这里就能用。</p>
+                  <div className="eh-inset eh-t-sm">现在有不会的题,先问你的老师;作业照常交给老师批。</div>
+                  <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={() => navigate('/student/dashboard')}>回今天</button>
+                </section>
+              ) : (
+                <section className="eh-card eh-pad-lg eh-tu-blocked eh-fade" role="alert">
+                  <img className="eh-tu-blocked-art" src="/eh/art/error.webp" alt="" />
+                  <h1 className="eh-h1">学习助手暂时用不了</h1>
+                  <p className="eh-muted">
+                    {status.reason || '小鹰老师这边还没准备好'}。{/老师/.test(status.reason || '') ? '不是你弄错了什么。' : '不是你弄错了什么,跟你的老师说一声。'}
+                  </p>
+                  <div className="eh-inset eh-t-sm">你的次数一次都没扣,还是 <b className="eh-num">{status.left}</b> 次;以前问过的对话也都还在(右上角能翻)。</div>
+                  <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={retryStatus}>再试一次</button>
+                  <button type="button" className="eh-btn eh-btn-text" onClick={() => navigate('/student/dashboard')}>先回今天</button>
+                </section>
+              ))}
+
+              {status?.enabled && messages.length === 0 && (
+                <div className="eh-tu-welcome tutor-in">
+                  <TutorFace big />
+                  <h1 className="eh-h1">你好,我是小鹰老师</h1>
+                  <p className="eh-muted eh-tu-welcome-p">英语学习上的事都可以问我,作业题我先给你提示,你自己做出来;试过两次还不会,我再讲给你听。</p>
+                  {status.review && (
+                    <button
+                      type="button"
+                      disabled={disabled || sending}
+                      onClick={() => send({ text: `考考我: ${status.review!.topic}`, image: null, mode: 'fast', reviewNoteId: status.review!.note_id })}
+                      className="eh-card eh-tap eh-tu-review"
+                    >
+                      <span className="eh-tile-ico eh-yellow" aria-hidden="true">🧠</span>
+                      <span className="eh-grow">
+                        <span className="eh-h3 eh-tu-review-t">{status.review.since}讲过的「{status.review.topic}」,10 秒考考你</span>
+                        <span className="eh-t-sm eh-c-green eh-b">这一次不算次数</span>
+                      </span>
+                      <EhIcon name="chevron" />
+                    </button>
+                  )}
+                  {/* 次数用完了(输入框换成「请老师加次数」)就不摆这几个: 点了也填不进去 */}
+                  {!disabled && (
+                    <>
+                      <div className="eh-tu-sugs">
+                        {[...SUGGESTIONS, status.picture_enabled ? SUGGESTION_PICTURE : SUGGESTION_GRAMMAR].map((q) => (
+                          <button key={q} type="button" onClick={() => fillInput(q)}>{q}</button>
+                        ))}
+                      </div>
+                      <p className="eh-t-xs eh-faint">点了只填进下面的输入框,看一眼再发</p>
+                    </>
+                  )}
+                  <button type="button" onClick={openLevel} className="eh-btn eh-btn-text eh-t-sm eh-tu-levellink">
+                    我会按你的年级讲,觉得太难或太简单都能改 →
+                  </button>
+                </div>
+              )}
+
+              {messages.map((m) => {
+                if (m.role === 'user') {
+                  // 交了聊天里的练习、自动请小鹰老师点评的那句: 中间一行小字(点评不算次数,见 onQuizSubmitted)
+                  const fb = !m.imageUrl && !m.hasImage && !m.file && /^我做完了,对了 (\d+)\/(\d+)$/.exec(m.text);
+                  if (fb) {
+                    return (
+                      <div key={m.key} className={`eh-tu-sys ${m.fresh ? 'tutor-in' : ''}`}>
+                        交了练习,对了 <b className="eh-num">{fb[1]}/{fb[2]}</b> · 请小鹰老师看看(不算次数)
+                      </div>
+                    );
+                  }
+                  const onlyImage = !!m.imageUrl && !m.text && !m.file;
+                  return (
+                    <div key={m.key} className={`eh-tu-msg eh-tu-me ${m.fresh ? 'tutor-in tutor-in-right' : ''}`}>
+                      {/* 气泡跟着字数走: 一两个字就是小气泡,长了最多占到 82%;只发照片不套橙色气泡 */}
+                      <div className={`eh-tu-bub ${onlyImage ? 'eh-tu-bub-photo' : ''}`}>
+                        {m.imageUrl && <img src={m.imageUrl} alt="我发的题目照片" className="eh-tu-photo" />}
+                        {m.hasImage && !m.imageUrl && <p className="eh-tu-photo-note" style={{ margin: 0 }}>[发了一张题目照片]</p>}
+                        {m.file && <FileTag name={m.file.name} kind={m.file.kind} pages={m.file.pages} size={m.file.size} onWarm />}
+                        {m.text && <p className="eh-tu-text">{m.text}</p>}
+                      </div>
+                    </div>
+                  );
+                }
+                const live = m.key === liveKey;
+                const wideBub = m.cards.some((c) => c.type === 'practice' || c.type === 'quiz'); // 练习卡要地方放输入框,撑满
+                const waiting = !m.text && !m.stopped && !m.failed;
+                const w = waitView(m);
+                const readAll = !live && !m.failed && m.key === lastBot?.key ? englishToRead(clean(m.text)) : [];
+                return (
+                  <div key={m.key} className={`eh-tu-msg eh-tu-ai ${m.fresh ? 'tutor-in' : ''}`}>
+                    <TutorFace busy={live && waiting} deep={m.mode === 'deep'} />
+                    <div className={`eh-tu-bub ${wideBub ? 'eh-tu-bub-wide' : ''} ${m.failed ? 'eh-tu-bub-failed' : ''}`}>
+                      {m.mode === 'deep' && !m.failed && !waiting && <span className="eh-tu-deep">深度思考</span>}
+                      {m.text ? (
+                        <p className="eh-tu-text">
+                          {m.failed ? m.text : <SpeakableText text={clean(m.text)} onSpeak={(t) => { void playAudio(t); }} hint={m.key === lastBot?.key && !live} />}
+                          {live && !toolStatus && !stopping && <span className="eh-tu-caret" aria-hidden="true" />}
+                        </p>
+                      ) : m.stopped ? (
+                        <p className="eh-tu-text eh-t-sm eh-faint">停下了,这次不算次数</p>
+                      ) : live ? (
+                        <TutorWait kind={w.kind} label={w.label} secs={thinkSecs} waited={waitSecs} />
+                      ) : null}
+                      {/* 说了半句又去查东西(比如「好,来给你画一张」→ 在准备画图): 字下面挂一小行 */}
+                      {live && m.text && (toolStatus || stopping) && <TutorWait kind={w.kind} label={w.label} compact />}
+                      {m.cards.map((c, i) => (
+                        c.type === 'practice' ? (
+                          <PracticeCard key={`q${c.quiz_id ?? i}`} mode={c.mode} items={c.items} quizId={c.quiz_id}
+                            result={c.result} onSubmitted={onQuizSubmitted} />
+                        ) : c.type === 'quiz' ? (
+                          <QuizCard key={`q${c.quiz_id}`} quizId={c.quiz_id} topic={c.topic} items={c.items}
+                            result={c.result} onSubmitted={onQuizSubmitted} />
+                        ) : c.type === 'picture' ? (
+                          <PictureCard key={`p${c.pic_id}`} picId={c.pic_id} word={c.word} wordId={c.word_id} status={c.status} url={c.url} />
+                        ) : c.type === 'link' ? (
+                          <div key={i} className="eh-tu-after">
+                            <button type="button" onClick={() => navigate(c.route)} className="eh-btn eh-btn-primary eh-sm">
+                              {c.label}<EhIcon name="chevron" size={18} />
+                            </button>
+                          </div>
+                        ) : null
+                      ))}
+                      {m.stopped && m.text && <p className="eh-tu-stopnote">(停下了)</p>}
+                      {(readAll.length >= 2 || (m.failed && m.retry && !sending && !disabled)) && (
+                        <div className="eh-tu-after">
+                          {/* 最新一条回答里英文有两段以上: 一键连着听(同一个 Edge TTS 声音) */}
+                          {readAll.length >= 2 && (
+                            <button type="button" onClick={() => { void playAudio(readAll.join('. ')); }}
+                              className="eh-btn eh-btn-ghost eh-sm" aria-label="把这条回答里的英文连着读一遍">
+                              <EhIcon name="speaker" size={18} /> 听全部英文
+                            </button>
+                          )}
+                          {m.failed && m.retry && !sending && !disabled && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const r = m.retry!;
+                                void send({ text: r.text, image: r.image, file: r.file, mode: r.mode, replace: [m.key, r.userKey], quizId: r.quizId, care: r.care, reviewNoteId: r.reviewNoteId });
+                              }}
+                              className="eh-btn eh-btn-ghost eh-sm"
+                            >
+                              再问一次
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              {showQuick && (
+                <div className="eh-tu-quick tutor-in" aria-label="快捷回复">
+                  {QUICK_REPLIES.map((q) => (
+                    <button key={q} type="button" onClick={() => send({ text: q, image: null, mode: 'fast' })}>{q}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          {awayFromEnd && messages.length > 0 && (
+            <button type="button" onClick={() => scrollToEnd(true, true)} className="eh-tu-jump tutor-in">
+              {sending ? '看新回答' : '回到最新'} <EhIcon name="chevron" />
+            </button>
+          )}
+        </div>
+
+        {showComposer && (
+          <footer className="eh-tu-composer">
+            <div className="eh-tu-composer-in">
+              {outOfQuota ? (
+                <div className="eh-tu-out eh-fade">
+                  <p className="eh-h3">你的 <span className="eh-num">{status!.total}</span> 次都用完了</p>
+                  <p className="eh-t-sm eh-muted">请老师给你加次数,加好了就能接着问。</p>
+                  <button
+                    type="button"
+                    onClick={askTeacher}
+                    disabled={status!.requested || asking}
+                    className="eh-btn eh-btn-primary eh-block"
+                  >
+                    {status!.requested ? '已经告诉老师了,等老师加' : asking ? '正在告诉老师…' : '请老师加次数'}
+                  </button>
+                  {!careOpen ? (
+                    <button type="button" onClick={() => setCareOpen(true)} className="eh-btn eh-btn-text eh-t-sm" style={{ whiteSpace: 'normal' }}>
+                      心里不开心、被人欺负了?想说说心里话,不用次数 →
+                    </button>
+                  ) : (
+                    <div className="eh-tu-care eh-fade">
+                      <textarea value={careText} onChange={(e) => setCareText(e.target.value.slice(0, 300))} rows={2} autoFocus
+                        placeholder="想说什么就写下来,小鹰老师在听" aria-label="想说的话" className="eh-tu-care-in" />
+                      <button type="button" disabled={!careText.trim() || sending}
+                        onClick={() => { const t = careText; setCareText(''); void send({ text: t, mode: 'fast', care: true }); }}
+                        className="eh-tu-send"
+                        aria-label="发送">
+                        <EhIcon name="send" />
                       </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {image && (
+                    <div className="eh-tu-pend tutor-in">
+                      <span className="eh-tu-thumb">
+                        <img src={image.url} alt="要发的题目照片" />
+                        <button type="button" onClick={() => setImage(null)} className="eh-tu-x" aria-label="不发这张照片">
+                          <EhIcon name="close" />
+                        </button>
+                      </span>
+                      <span className="eh-tu-pend-t">写一句想问什么,或者直接发</span>
+                    </div>
+                  )}
+                  {doc && (
+                    <div className="eh-tu-pend tutor-in">
+                      <FileTag name={doc.name} kind={fileKindOf(doc.name)} size={doc.size} onRemove={() => setDoc(null)} />
+                      <span className="eh-tu-pend-t">写一句想问哪里,或者直接发</span>
+                    </div>
+                  )}
+                  {freeNext && (
+                    <div className="eh-tu-free">
+                      接着问这道题不算次数(还能免费问 {followLeft} 次){onlyFollowup ? ',次数用完了也能问' : ''}
+                    </div>
+                  )}
+                  {status?.enabled && status.deep_enabled && !onlyFollowup ? (
+                    <div className="eh-tu-modes">
+                      <div role="radiogroup" aria-label="回答方式" className="eh-tu-seg">
+                        <button type="button" role="radio" aria-checked={effMode === 'fast'} disabled={sending} onClick={() => pickMode('fast')}>
+                          快速
+                        </button>
+                        <button type="button" role="radio" aria-checked={effMode === 'deep'} disabled={sending || !deepUsable}
+                          onClick={() => pickMode('deep')} className="eh-tu-seg-deep">
+                          深度思考
+                        </button>
+                      </div>
+                      <span className={`eh-tu-hint ${low && effMode === 'fast' && !freeNext && deepUsable ? 'eh-tu-low' : ''}`}>{modeHint}</span>
+                    </div>
+                  ) : low && !freeNext ? (
+                    <span className="eh-tu-hint eh-tu-low">还剩 {status!.left} 次,问完可以请老师加</span>
+                  ) : null}
+                  {/* 输入条: 相机 / 文件 / 说一句 / 文字 / 发送 放在同一个圆角框里 */}
+                  <div className={`eh-tu-box ${effMode === 'deep' ? 'eh-tu-box-deep' : ''} ${disabled ? 'eh-tu-box-off' : ''}`}>
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      onChange={(e) => { void onPickImage(e.target.files?.[0]); e.target.value = ''; }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileRef.current?.click()}
+                      disabled={disabled || sending || onlyFollowup}
+                      className="eh-tu-tool"
+                      aria-label="拍一道题"
+                      title="拍一道题"
+                    >
+                      <EhIcon name="camera" />
+                    </button>
+                    <input
+                      ref={docRef}
+                      type="file"
+                      accept={TUTOR_FILE_ACCEPT}
+                      hidden
+                      onChange={(e) => { onPickDoc(e.target.files?.[0]); e.target.value = ''; }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => docRef.current?.click()}
+                      disabled={disabled || sending || onlyFollowup}
+                      className="eh-tu-tool"
+                      aria-label="发一份文件(PDF、Word、txt)"
+                      title="发一份文件(PDF、Word、txt)"
+                    >
+                      <EhIcon name="clip" />
+                    </button>
+                    {status?.voice_enabled && (
+                      <span className="eh-tu-voice">
+                        <VoiceInputButton
+                          disabled={disabled || sending}
+                          beforeRecord={stopAudio}
+                          onText={(t) => {
+                            setInput((v) => (v.trim() ? `${v.trim()} ${t}` : t).slice(0, status?.max_text ?? 500));
+                            textRef.current?.focus();
+                          }}
+                        />
+                      </span>
                     )}
-                    {m.failed && m.retry && !sending && !disabled && (
+                    <textarea
+                      ref={textRef}
+                      value={input}
+                      onChange={(e) => setInput(e.target.value.slice(0, status?.max_text ?? 500))}
+                      onKeyDown={(e) => {
+                        // 回答写着的时候按 Esc = 停下(和点「停下」键一样,还没出字不算次数)
+                        if (e.key === 'Escape' && sending && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          onStop();
+                          return;
+                        }
+                        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          void send();
+                        }
+                      }}
+                      rows={1}
+                      disabled={disabled}
+                      placeholder={disabled ? '' : '想问什么就写下来'}
+                      aria-label="你的问题"
+                      className="eh-tu-input"
+                    />
+                    {sending ? (
                       <button
                         type="button"
-                        onClick={() => {
-                          const r = m.retry!;
-                          void send({ text: r.text, image: r.image, file: r.file, mode: r.mode, replace: [m.key, r.userKey], quizId: r.quizId, care: r.care, reviewNoteId: r.reviewNoteId });
-                        }}
-                        className="mt-2 inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-medium text-rose-700 ring-1 ring-rose-200 hover:bg-rose-100"
+                        onClick={onStop}
+                        disabled={stopping}
+                        className="eh-tu-send eh-tu-stop"
+                        aria-label="停下"
+                        title="停下(还没出字就停,不算次数)"
                       >
-                        <RotateCcw className="h-4 w-4" aria-hidden="true" /> 再问一次
+                        {stopping ? <span className="eh-tu-spin" aria-hidden="true" /> : <b aria-hidden="true" />}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => { void send(); }}
+                        disabled={disabled || (!input.trim() && !image && !doc)}
+                        className={`eh-tu-send ${effMode === 'deep' ? 'eh-tu-send-deep' : ''}`}
+                        aria-label={effMode === 'deep' ? '深度思考,发送' : '发送'}
+                      >
+                        <EhIcon name="send" />
                       </button>
                     )}
                   </div>
-                </div>
-              </div>
-            );
-          })}
-          {showQuick && (
-            <div className="tutor-in flex flex-wrap gap-2 pl-11" aria-label="快捷回复">
-              {QUICK_REPLIES.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  onClick={() => send({ text: q, image: null, mode: 'fast' })}
-                  className="min-h-10 rounded-full border border-orange-200 bg-white px-3.5 text-sm text-orange-800 hover:bg-orange-50"
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-      {awayFromEnd && messages.length > 0 && (
-        <button
-          type="button"
-          onClick={() => scrollToEnd(true, true)}
-          className="tutor-in absolute bottom-3 left-1/2 flex min-h-10 -translate-x-1/2 items-center gap-1.5 rounded-full bg-white px-4 text-sm font-medium text-orange-700 shadow-md ring-1 ring-orange-100 hover:bg-orange-50"
-        >
-          <ArrowDown className="h-4 w-4" aria-hidden="true" /> {sending ? '看新回答' : '回到最新'}
-        </button>
-      )}
-      </div>
-
-      <div className="border-t border-black/[0.06] bg-white pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        <div className="mx-auto max-w-3xl px-3 pt-2 sm:px-5">
-          {outOfQuota ? (
-            <div className="mb-1 rounded-2xl bg-orange-50 p-4 text-center">
-              <p className="text-sm font-semibold text-orange-900">你的 {status!.total} 次都用完了</p>
-              <p className="mt-1 text-xs text-orange-800/80">请老师给你加次数,加好了就能接着问。</p>
-              <button
-                type="button"
-                onClick={askTeacher}
-                disabled={status!.requested || asking}
-                className="mt-3 min-h-11 rounded-xl bg-orange-500 px-5 text-sm font-semibold text-white hover:bg-orange-600 disabled:bg-orange-200 disabled:text-orange-800"
-              >
-                {status!.requested ? '已经告诉老师了,等老师加' : asking ? '正在告诉老师…' : '请老师加次数'}
-              </button>
-              {!careOpen ? (
-                <button type="button" onClick={() => setCareOpen(true)}
-                  className="mt-2 block w-full text-xs text-orange-800/80 underline-offset-2 hover:underline">
-                  心里不开心、被人欺负了?想说说心里话,不用次数
-                </button>
-              ) : (
-                <div className="mt-3 flex items-end gap-2 text-left">
-                  <textarea value={careText} onChange={(e) => setCareText(e.target.value.slice(0, 300))} rows={2} autoFocus
-                    placeholder="想说什么就写下来,小鹰老师在听" aria-label="想说的话"
-                    className="min-h-11 flex-1 resize-none rounded-xl border border-orange-200 bg-white px-3 py-2 text-sm outline-none focus:border-orange-400" />
-                  <button type="button" disabled={!careText.trim() || sending}
-                    onClick={() => { const t = careText; setCareText(''); void send({ text: t, mode: 'fast', care: true }); }}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-orange-500 text-white disabled:bg-slate-300"
-                    aria-label="发送">
-                    <Send className="h-5 w-5" aria-hidden="true" />
-                  </button>
-                </div>
+                </>
               )}
             </div>
-          ) : (
-            <>
-              {image && (
-                <div className="tutor-in mb-2 flex items-end gap-2">
-                  <span className="relative">
-                    <img src={image.url} alt="要发的题目照片" className="h-20 rounded-xl border border-black/10 object-cover shadow-sm" />
-                    <button
-                      type="button"
-                      onClick={() => setImage(null)}
-                      className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full bg-slate-700 text-white shadow ring-2 ring-white hover:bg-slate-800"
-                      aria-label="不发这张照片"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </span>
-                  <span className="pb-1 text-xs text-ink-mute">写一句想问什么,或者直接发</span>
-                </div>
-              )}
-              {doc && (
-                <div className="tutor-in mb-2 flex items-end gap-2">
-                  <FileChip name={doc.name} kind={fileKindOf(doc.name)} size={doc.size} onRemove={() => setDoc(null)} />
-                  <span className="pb-1 text-xs text-ink-mute">写一句想问哪里,或者直接发</span>
-                </div>
-              )}
-              {freeNext && (
-                <p className="mb-1.5 text-xs text-emerald-700">
-                  接着问这道题不算次数(还能免费问 {followLeft} 次){onlyFollowup ? ',次数用完了也能问' : ''}
-                </p>
-              )}
-              {status?.enabled && status.deep_enabled && !onlyFollowup && (
-                <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <div role="radiogroup" aria-label="回答方式" className="inline-flex rounded-xl bg-slate-100 p-1">
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={effMode === 'fast'}
-                      disabled={sending}
-                      onClick={() => pickMode('fast')}
-                      className={`inline-flex min-h-9 items-center gap-1 rounded-lg px-3 text-sm transition ${effMode === 'fast' ? 'bg-white font-semibold text-orange-700 shadow-sm' : 'text-ink-soft hover:text-ink'}`}
-                    >
-                      <Zap className="h-4 w-4" aria-hidden="true" /> 快速
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={effMode === 'deep'}
-                      disabled={sending || !deepUsable}
-                      onClick={() => pickMode('deep')}
-                      className={`inline-flex min-h-9 items-center gap-1 rounded-lg px-3 text-sm transition disabled:opacity-40 ${effMode === 'deep' ? 'bg-white font-semibold text-sky-700 shadow-sm' : 'text-ink-soft hover:text-ink'}`}
-                    >
-                      <Brain className="h-4 w-4" aria-hidden="true" /> 深度思考
-                    </button>
-                  </div>
-                  <span className="text-xs text-ink-mute">
-                    {!deepUsable
-                      ? `深度思考一次要 ${deepCost} 次,剩的不够了`
-                      : effMode === 'deep'
-                        ? `更强的模型先想再答,慢几秒,一次算 ${deepCost} 次`
-                        : freeNext ? '几秒就回答' : '几秒就回答,一次算 1 次'}
-                  </span>
-                </div>
-              )}
-              {/* 输入条: 相机 / 文字 / 发送 放在同一个圆角框里,点到框里哪都能打字 */}
-              <div
-                className={`flex items-end gap-1 rounded-3xl border bg-paper p-1 transition focus-within:bg-white focus-within:ring-2 ${
-                  effMode === 'deep' ? 'border-sky-200 focus-within:border-sky-300 focus-within:ring-sky-100' : 'border-black/10 focus-within:border-orange-300 focus-within:ring-orange-100'
-                } ${disabled ? 'opacity-60' : ''}`}
-              >
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => { void onPickImage(e.target.files?.[0]); e.target.value = ''; }}
-                />
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  disabled={disabled || sending || onlyFollowup}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-orange-600 hover:bg-orange-100 disabled:opacity-40"
-                  aria-label="拍一道题"
-                  title="拍一道题"
-                >
-                  <Camera className="h-5 w-5" aria-hidden="true" />
-                </button>
-                <input
-                  ref={docRef}
-                  type="file"
-                  accept={TUTOR_FILE_ACCEPT}
-                  className="hidden"
-                  onChange={(e) => { onPickDoc(e.target.files?.[0]); e.target.value = ''; }}
-                />
-                <button
-                  type="button"
-                  onClick={() => docRef.current?.click()}
-                  disabled={disabled || sending || onlyFollowup}
-                  className="-ml-1 flex h-11 w-9 shrink-0 items-center justify-center rounded-full text-orange-600 hover:bg-orange-100 disabled:opacity-40"
-                  aria-label="发一份文件(PDF、Word、txt)"
-                  title="发一份文件(PDF、Word、txt)"
-                >
-                  <Paperclip className="h-5 w-5" aria-hidden="true" />
-                </button>
-                {status?.voice_enabled && (
-                  <VoiceInputButton
-                    disabled={disabled || sending}
-                    beforeRecord={stopAudio}
-                    onText={(t) => {
-                      setInput((v) => (v.trim() ? `${v.trim()} ${t}` : t).slice(0, status?.max_text ?? 500));
-                      textRef.current?.focus();
-                    }}
-                  />
-                )}
-                <textarea
-                  ref={textRef}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value.slice(0, status?.max_text ?? 500))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      void send();
-                    }
-                  }}
-                  rows={1}
-                  disabled={disabled}
-                  placeholder={disabled ? '' : '想问什么就写下来'}
-                  aria-label="你的问题"
-                  className="tutor-composer-input max-h-32 min-h-11 min-w-0 flex-1 resize-none bg-transparent px-1 py-2.5 text-base leading-6 text-ink placeholder:text-ink-mute focus:outline-none"
-                />
-                {sending ? (
-                  <button
-                    type="button"
-                    onClick={onStop}
-                    disabled={stopping}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-700 text-white hover:bg-slate-800 disabled:opacity-60"
-                    aria-label="停下"
-                    title="停下(还没出字就停,不算次数)"
-                  >
-                    {stopping ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <Square className="h-4 w-4 fill-current" aria-hidden="true" />}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => { void send(); }}
-                    disabled={disabled || (!input.trim() && !image && !doc)}
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition active:scale-95 disabled:bg-slate-300 ${effMode === 'deep' ? 'bg-sky-600 hover:bg-sky-700' : 'bg-orange-500 hover:bg-orange-600'}`}
-                    aria-label={effMode === 'deep' ? '深度思考,发送' : '发送'}
-                  >
-                    <Send className="h-5 w-5" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-        </div>
+          </footer>
+        )}
       </div>
 
-      <TutorHistoryDrawer
-        open={historyOpen}
-        currentId={convId}
-        onClose={closeHistory}
-        onPick={(id) => { void loadConversation(id); }}
-        onNew={newConversation}
-        onDeletedCurrent={resetToEmpty}
-        levelOpen={levelOpen}
-      />
+      {!showSide && history}
     </div>
   );
 }

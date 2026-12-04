@@ -1,50 +1,48 @@
 /**
- * 纸笔听写入口页:选书 → 选单元 → 手写听写 / 打印默写纸
+ * 纸笔听写入口页: 选书 → 选单元 → 手写听写 / 打印默写纸
+ * (2026-12 新设计「折纸课桌」,原型 screens/learn/handwriting.html)
  *
- * 布局:书本 = 封面色卡片网格(桌面 3 列/平板 2 列/手机 1 列),
- * 点选后单元同样以网格铺开——桌面不再是撑不满的手机窄条。
- * 未分配的单元按严格模式锁定(与 UnitSelector 同口径:is_allowed === false)。
+ * - 只列分到自己名下的书(owned),口径与首页书架一致;超过 6 本给搜索、先放 6 本
+ * - 选了书: 电脑上左边一列书(换书不用退回去)、右边单元;手机上顶上一行「换一本」
+ * - 单元超过 12 个给搜索、先放 12 个;没开的单元写原因(没分配 / 只能从作业进),不放按钮
+ *   (与 UnitSelector 同口径: is_allowed === false 是锁着)
+ * - 书本 / 单元没取到单独一屏写原因 + 再试一次,不显示成「还没有分配单词本」(原来出错只弹一下提示,孩子以为老师没给书)
+ * - 选的哪本书记在这一页的 history state 里: 做完听写返回,还停在这本书的单元上
+ * - 原型里每个单元的「上次 18/20」没有接口给,先不写
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Camera, LockKeyhole, Printer, Search, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import useGoBack from '../hooks/useGoBack';
 import { getStudentBooks, getBookProgress } from '../api/progress';
 import type { StudentBook, BookProgress } from '../api/progress';
-import { toast } from '../components/Toast';
-import BookJacket from '../components/book/BookJacket';
+import EhTopbar from '../components/eh/EhTopbar';
+import EhJacket from '../components/eh/EhJacket';
+import EhState from '../components/eh/EhState';
+import EhIcon from '../components/eh/EhIcon';
 import { getErrorMessage } from '../utils/errorMessage';
+import '../styles/pages/handwriting.css';
 
-// 折叠阈值都取网格列数(lg 3 列)的整倍数,折叠态收在两行/四行整
-// 书 >6 折叠+搜索:生产实测有学生被分配 40 本
-// 单元 >12 折叠+搜索:生产有 98 单元的书
+// 书 >6 折叠+搜索: 生产实测有学生被分配 40 本;单元 >12 折叠+搜索: 生产有 98 单元的书
 const BOOK_COLLAPSE_LIMIT = 6;
 const UNIT_COLLAPSE_LIMIT = 12;
 
-/** 搜索框(书/单元两处共用同一形态) */
-function SearchBox({ value, onChange, placeholder, label }: {
+function SearchField({ value, onChange, placeholder, label }: {
   value: string; onChange: (v: string) => void; placeholder: string; label: string;
 }) {
   return (
-    <div className="relative">
-      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-mute" aria-hidden="true" />
+    <div className="eh-search eh-hw-srch">
       <input
         type="text"
         inputMode="search"
+        className="eh-field"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={label}
-        className="w-full min-h-11 rounded-xl border border-black/[0.08] bg-white pl-9 pr-10 text-base text-ink placeholder:text-ink-mute focus:border-accent-warm focus:outline-none focus:ring-2 focus:ring-accent-warm/20"
       />
       {value && (
-        <button
-          type="button"
-          onClick={() => onChange('')}
-          aria-label="清除搜索"
-          className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-ink-mute transition hover:bg-black/5 hover:text-ink"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
+        <button type="button" className="eh-icon-btn eh-hw-clear" onClick={() => onChange('')} aria-label="清除搜索">
+          <EhIcon name="close" />
         </button>
       )}
     </div>
@@ -53,59 +51,90 @@ function SearchBox({ value, onChange, placeholder, label }: {
 
 export default function HandwritingHub() {
   const navigate = useNavigate();
-  const goBack = useGoBack('/student/dashboard');
+  const location = useLocation();
+  const goBack = useGoBack('/student/learn');
+
   const [books, setBooks] = useState<StudentBook[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [bookSearch, setBookSearch] = useState('');
+  const [showAllBooks, setShowAllBooks] = useState(false);
+
   const [openBookId, setOpenBookId] = useState<number | null>(null);
   const [bookProgress, setBookProgress] = useState<BookProgress | null>(null);
   const [unitsLoading, setUnitsLoading] = useState(false);
+  const [unitsError, setUnitsError] = useState('');
   const [unitSearch, setUnitSearch] = useState('');
   const [showAllUnits, setShowAllUnits] = useState(false);
-  const [bookSearch, setBookSearch] = useState('');
-  const [showAllBooks, setShowAllBooks] = useState(false);
-  const unitsSectionRef = useRef<HTMLElement>(null);
+  const unitsSeq = useRef(0);
+  // 返回这一页时要接着打开的那本书(只在第一次取到书时用一次)
+  const restoreBookId = useRef<number | null>(
+    (location.state as { hwBook?: number } | null)?.hwBook ?? null,
+  );
 
-  useEffect(() => {
-    (async () => {
-      try {
-        setBooks(await getStudentBooks());
-      } catch (err: unknown) {
-        toast.error(getErrorMessage(err, '加载单词本失败'));
-      } finally {
-        setLoading(false);
-      }
-    })();
+  const loadBooks = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      setBooks(await getStudentBooks());
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, '没连上服务器'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { void loadBooks(); }, [loadBooks]);
+
+  const loadUnits = useCallback(async (bookId: number) => {
+    const seq = ++unitsSeq.current;
+    setUnitsLoading(true);
+    setUnitsError('');
+    setBookProgress(null);
+    try {
+      const p = await getBookProgress(bookId);
+      if (seq === unitsSeq.current) setBookProgress(p);
+    } catch (err: unknown) {
+      if (seq === unitsSeq.current) setUnitsError(getErrorMessage(err, '没连上服务器'));
+    } finally {
+      if (seq === unitsSeq.current) setUnitsLoading(false);
+    }
   }, []);
 
-  const handleOpenBook = async (bookId: number) => {
-    if (openBookId === bookId) {
-      setOpenBookId(null);
-      return;
-    }
+  const rememberBook = useCallback((bookId: number | null) => {
+    navigate(location.pathname, { replace: true, state: bookId == null ? null : { hwBook: bookId } });
+  }, [navigate, location.pathname]);
+
+  const openBook = useCallback((bookId: number) => {
+    if (bookId === openBookId && !unitsError) return;
     setOpenBookId(bookId);
-    setUnitsLoading(true);
-    setBookProgress(null);
-    // 换书时清掉上一本的搜索词和展开态,否则搜索残留会让新书"看起来没单元"
+    // 换书时清掉上一本的搜索词和展开态,否则搜索残留会让新书「看起来没单元」
     setUnitSearch('');
     setShowAllUnits(false);
-    try {
-      setBookProgress(await getBookProgress(bookId));
-      // 桌面上书网格可能有两三行,选中后把单元区带进视野
-      requestAnimationFrame(() => {
-        unitsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      });
-    } catch (err: unknown) {
-      toast.error(getErrorMessage(err, '加载单元失败'));
-      setOpenBookId(null);
-    } finally {
-      setUnitsLoading(false);
-    }
-  };
+    rememberBook(bookId);
+    void loadUnits(bookId);
+    window.scrollTo({ top: 0 });
+  }, [openBookId, unitsError, rememberBook, loadUnits]);
 
-  // ⚠️ /student/books 返回的是全部单词本(owned 只是标记,生产 50 本全回来),
-  // 这里只显示分配给我的——没分配的书点进去单元全是锁,列出来纯噪音。
-  // 口径与学生首页书架一致(StudentDashboard 同样 filter(owned))。
+  const closeBook = useCallback(() => {
+    unitsSeq.current += 1; // 还没回来的单元请求作废
+    setOpenBookId(null);
+    setBookProgress(null);
+    setUnitsError('');
+    setUnitsLoading(false);
+    rememberBook(null);
+    window.scrollTo({ top: 0 });
+  }, [rememberBook]);
+
+  // ⚠️ /student/books 返回的是全部单词本(owned 只是标记),这里只显示分配给我的 —— 没分配的书点进去单元全是锁
   const ownedBooks = useMemo(() => books.filter((b) => b.owned), [books]);
+
+  // 返回这一页: 接着打开上次那本(书已经不在名下了就停在选书)
+  useEffect(() => {
+    const id = restoreBookId.current;
+    if (id == null || loading) return;
+    restoreBookId.current = null;
+    if (ownedBooks.some((b) => b.id === id)) openBook(id);
+  }, [loading, ownedBooks, openBook]);
 
   const bookTerm = bookSearch.trim().toLowerCase();
   const matchedBooks = useMemo(
@@ -115,234 +144,229 @@ export default function HandwritingHub() {
   const booksCollapsed = !bookTerm && !showAllBooks && matchedBooks.length > BOOK_COLLAPSE_LIMIT;
   const visibleBooks = booksCollapsed ? matchedBooks.slice(0, BOOK_COLLAPSE_LIMIT) : matchedBooks;
 
-  const openBook = openBookId != null ? ownedBooks.find((b) => b.id === openBookId) ?? null : null;
+  const book = openBookId != null ? ownedBooks.find((b) => b.id === openBookId) ?? null : null;
 
   const units = useMemo(
-    () => (bookProgress
-      ? [...bookProgress.units].sort((a, b) => (a.unit_number || 0) - (b.unit_number || 0))
-      : []),
+    () => (bookProgress ? [...bookProgress.units].sort((a, b) => (a.unit_number || 0) - (b.unit_number || 0)) : []),
     [bookProgress],
   );
-
-  // 搜索按单元名匹配;有搜索词时不折叠(搜出来的就该全给看)
+  const openCount = units.filter((u) => u.is_allowed !== false).length;
   const term = unitSearch.trim().toLowerCase();
   const matchedUnits = useMemo(
     () => (term ? units.filter((u) => u.unit_name.toLowerCase().includes(term)) : units),
     [units, term],
   );
-  const collapsed = !term && !showAllUnits && matchedUnits.length > UNIT_COLLAPSE_LIMIT;
-  const visibleUnits = collapsed ? matchedUnits.slice(0, UNIT_COLLAPSE_LIMIT) : matchedUnits;
+  const unitsCollapsed = !term && !showAllUnits && matchedUnits.length > UNIT_COLLAPSE_LIMIT;
+  const visibleUnits = unitsCollapsed ? matchedUnits.slice(0, UNIT_COLLAPSE_LIMIT) : matchedUnits;
+  // 单元编号: 用在整本书里的顺序(搜索时也不变);starter 这类没编号的单元也有个号
+  const unitNo = useMemo(() => new Map(units.map((u, i) => [u.unit_id, u.unit_number > 0 ? u.unit_number : i + 1])), [units]);
+
+  const bookMeta = (b: StudentBook) => (
+    <><span className="eh-num">{b.unit_count}</span> 单元 · <span className="eh-num">{b.word_count}</span> 词</>
+  );
+
+  let content: React.ReactNode;
+  if (loading) {
+    content = (
+      <section className="eh-section" aria-busy="true" aria-label="正在取单词本">
+        <div className="eh-section-head"><h2 className="eh-h2">选一本书</h2></div>
+        <div className="eh-hw-books">
+          {[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="eh-skel eh-hw-skel-bk" />)}
+        </div>
+      </section>
+    );
+  } else if (error) {
+    content = (
+      <section className="eh-card eh-hw-state">
+        <EhState
+          kind="error"
+          title="书本没加载出来"
+          desc={<>{error}。你的书都还在,再试一次就好。</>}
+          action={<>
+            <button type="button" className="eh-btn eh-btn-ghost" onClick={() => goBack()}>返回</button>
+            <button type="button" className="eh-btn eh-btn-primary" onClick={() => void loadBooks()}>再试一次</button>
+          </>}
+        />
+      </section>
+    );
+  } else if (ownedBooks.length === 0) {
+    content = (
+      <section className="eh-card eh-hw-state">
+        <EhState
+          kind="empty"
+          title="还没有可以听写的书"
+          desc="老师给你分配单词本以后,这里就能选单元听写了。"
+          action={<button type="button" className="eh-btn eh-btn-primary" onClick={() => navigate('/student/dashboard')}>回首页</button>}
+        />
+      </section>
+    );
+  } else if (!book) {
+    content = (
+      <section className="eh-section eh-fade eh-col eh-gap-12">
+        <div className="eh-section-head">
+          <h2 className="eh-h2">选一本书</h2>
+          <span className="eh-t-sm eh-muted"><span className="eh-num">{ownedBooks.length}</span> 本</span>
+        </div>
+        {ownedBooks.length > BOOK_COLLAPSE_LIMIT && (
+          <SearchField value={bookSearch} onChange={setBookSearch} placeholder="找书名,比如 七上" label="搜索单词本" />
+        )}
+        {matchedBooks.length === 0 ? (
+          <p className="eh-hw-nomatch">没有找到「{bookSearch.trim()}」,换个词试试</p>
+        ) : (
+          <div className="eh-hw-books">
+            {visibleBooks.map((b) => (
+              <button key={b.id} type="button" className="eh-hw-bk" onClick={() => openBook(b.id)}>
+                <EhJacket book={b} progress={b.progress_percentage} />
+                <span className="eh-hw-bk-t">{b.name}</span>
+                <span className="eh-hw-bk-m">{bookMeta(b)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {booksCollapsed && (
+          <button type="button" className="eh-btn eh-btn-ghost eh-sm eh-hw-more-btn" onClick={() => setShowAllBooks(true)}>
+            显示全部 {matchedBooks.length} 本
+          </button>
+        )}
+      </section>
+    );
+  } else {
+    let unitsBody: React.ReactNode;
+    if (unitsLoading) {
+      unitsBody = (
+        <section className="eh-card eh-list eh-hw-ulist" aria-busy="true" aria-label="正在取单元">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="eh-li"><div className="eh-skel eh-hw-skel-li" /></div>)}
+        </section>
+      );
+    } else if (unitsError) {
+      unitsBody = (
+        <section className="eh-card eh-hw-state">
+          <EhState
+            kind="error"
+            title="单元没加载出来"
+            desc={<>{unitsError}。书还在,再试一次就好。</>}
+            action={<button type="button" className="eh-btn eh-btn-primary" onClick={() => void loadUnits(book.id)}>再试一次</button>}
+          />
+        </section>
+      );
+    } else if (units.length === 0) {
+      unitsBody = (
+        <section className="eh-card eh-hw-state">
+          <EhState kind="empty" title="这本书还没有单元" desc="老师往书里加了单元以后,这里就能听写了。先换一本试试。" />
+        </section>
+      );
+    } else {
+      unitsBody = (
+        <>
+          {units.length > UNIT_COLLAPSE_LIMIT && (
+            <SearchField value={unitSearch} onChange={setUnitSearch} placeholder={`找单元(共 ${units.length} 个)`} label="搜索单元" />
+          )}
+          {matchedUnits.length === 0 ? (
+            <p className="eh-hw-nomatch">没有找到「{unitSearch.trim()}」,换个词试试</p>
+          ) : (
+            <section className="eh-card eh-list eh-hw-ulist" aria-label="单元">
+              {visibleUnits.map((u) => {
+                const locked = u.is_allowed === false;
+                return (
+                  <div key={u.unit_id} className={`eh-li ${locked ? 'is-lock' : ''}`}>
+                    <span className={`eh-hw-uno ${locked ? 'is-lock' : ''}`} aria-hidden>{locked ? '🔒' : unitNo.get(u.unit_id)}</span>
+                    <div className="eh-grow">
+                      <div className="eh-h3 eh-trunc">{u.unit_name}</div>
+                      <div className="eh-meta">
+                        {locked
+                          ? (u.homework_only ? '这个单元要从老师布置的作业里进' : '老师还没给你开这个单元')
+                          : <><span className="eh-num">{u.word_count}</span> 个词</>}
+                      </div>
+                    </div>
+                    {!locked && (
+                      <div className="eh-hw-acts">
+                        <button type="button" className="eh-btn eh-btn-ghost" onClick={() => navigate(`/student/units/${u.unit_id}/handwriting-sheet`)}>
+                          打印默写纸
+                        </button>
+                        <button type="button" className="eh-btn eh-btn-primary" onClick={() => navigate(`/student/units/${u.unit_id}/handwriting`)}>
+                          <EhIcon name="camera" />手写听写
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </section>
+          )}
+          {unitsCollapsed && (
+            <button type="button" className="eh-btn eh-btn-ghost eh-sm eh-hw-more-btn" onClick={() => setShowAllUnits(true)}>
+              显示全部 {matchedUnits.length} 个单元
+            </button>
+          )}
+        </>
+      );
+    }
+
+    content = (
+      <section className="eh-hw-two eh-fade">
+        <aside className="eh-card eh-list eh-hw-sidebooks" aria-label="换一本书">
+          {ownedBooks.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              className={`eh-li ${b.id === book.id ? 'eh-on' : ''}`}
+              aria-current={b.id === book.id ? 'true' : undefined}
+              onClick={() => openBook(b.id)}
+            >
+              <EhJacket book={b} />
+              <div className="eh-grow">
+                <div className="eh-h3 eh-trunc eh-hw-side-t">{b.name}</div>
+                <div className="eh-meta">{bookMeta(b)}</div>
+              </div>
+            </button>
+          ))}
+        </aside>
+        <div className="eh-col eh-gap-12">
+          <div className="eh-card eh-hw-picked">
+            <EhJacket book={book} progress={book.progress_percentage} />
+            <div className="eh-grow">
+              <div className="eh-h3 eh-trunc">{book.name}</div>
+              <div className="eh-t-xs eh-muted">{bookMeta(book)}</div>
+            </div>
+            <button type="button" className="eh-btn eh-btn-ghost eh-sm" onClick={closeBook}>换一本</button>
+          </div>
+          <div className="eh-section-head eh-hw-uhead">
+            <h2 className="eh-h2">选一个单元</h2>
+            {!unitsLoading && !unitsError && units.length > 0 && (
+              <span className="eh-t-sm eh-muted">
+                {openCount === units.length ? <>共 <span className="eh-num">{units.length}</span> 个</> : <>开了 <span className="eh-num">{openCount}</span> 个</>}
+              </span>
+            )}
+          </div>
+          {unitsBody}
+        </div>
+      </section>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-paper page-warm-glow">
-      <nav className="border-b border-black/[0.06] bg-paper/80 backdrop-blur sticky top-0 z-20">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-5 py-3.5">
-          <button
-            type="button"
-            onClick={() => goBack()}
-            className="flex min-h-11 items-center gap-2 text-ink-soft hover:text-ink text-sm"
-          >
-            <ArrowLeft className="w-4 h-4" /> 返回
-          </button>
-          <h1 className="font-display text-base font-semibold text-ink">纸笔听写</h1>
-          <div className="w-12" />
-        </div>
-      </nav>
-
-      <div className="mx-auto max-w-5xl px-5 py-8">
-        <section className="student-colorful-surface mb-8 overflow-hidden rounded-2xl border border-slate-200/80 p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-5">
-            <div>
-              <p className="mb-1 text-xs font-semibold text-orange-700">纸笔听写</p>
-              <h2 className="font-display text-2xl font-bold text-slate-800">在纸上手写，拍照自动批改</h2>
-              <p className="mt-2 max-w-xl text-sm text-slate-600">
-                考试考的是手写拼写。App 报词，你写在纸上，拍一张照 AI 逐词批改，错词自动进薄弱词。
-              </p>
+    <div className="eh-root eh-app">
+      <EhTopbar
+        title="纸笔听写"
+        sub="在纸上写,拍照批改"
+        // 选了书时先回到选书(手机上书和单元不在同一屏)
+        back={book ? closeBook : () => goBack()}
+        lined
+      />
+      <main className="eh-page eh-hw-hub eh-col eh-gap-16">
+        <section className="eh-card eh-hw-hero">
+          <img src="/eh/art/camera.webp" alt="" />
+          <div className="eh-grow">
+            <div className="eh-h3">听 App 报词,在纸上写,拍一张照片自动批改</div>
+            <div className="eh-hw-steps3">
+              <span className="eh-chip">① 听词写在纸上</span>
+              <span className="eh-chip">② 拍照</span>
+              <span className="eh-chip">③ 看批改再保存</span>
             </div>
-            <img src="/hero-memory.jpeg" alt="" className="hidden h-24 w-32 rounded-xl object-cover shadow-sm sm:block" />
           </div>
         </section>
-
-        <section aria-label="选择单词本">
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <p className="text-ink-mute text-sm mb-1">先选一本单词本</p>
-              <h2 className="font-display text-2xl md:text-3xl font-semibold text-ink tracking-tight">
-                我的单词本
-              </h2>
-            </div>
-            {ownedBooks.length > BOOK_COLLAPSE_LIMIT && (
-              <div className="w-full sm:w-72">
-                <SearchBox
-                  value={bookSearch}
-                  onChange={setBookSearch}
-                  placeholder={`搜索单词本(共 ${ownedBooks.length} 本)`}
-                  label="搜索单词本"
-                />
-              </div>
-            )}
-          </div>
-
-          {loading ? (
-            <div className="py-16 text-center text-sm text-ink-mute">加载中…</div>
-          ) : ownedBooks.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-black/10 py-16 text-center">
-              <p className="text-ink-soft mb-1">还没有分配单词本</p>
-              <p className="text-xs text-ink-mute">等老师分配后就能看到</p>
-            </div>
-          ) : matchedBooks.length === 0 ? (
-            <p className="rounded-2xl border border-dashed border-black/10 py-10 text-center text-sm text-ink-mute">
-              没有找到「{bookSearch.trim()}」,换个词试试
-            </p>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {visibleBooks.map((book) => {
-                  const selected = openBookId === book.id;
-                  return (
-                    <button
-                      key={book.id}
-                      type="button"
-                      onClick={() => handleOpenBook(book.id)}
-                      aria-pressed={selected}
-                      className={`group relative flex flex-col overflow-hidden rounded-2xl border bg-white text-left transition hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 ${
-                        selected
-                          ? 'border-accent-warm ring-2 ring-accent-warm/30'
-                          : 'border-black/[0.06] hover:border-black/[0.14]'
-                      }`}
-                    >
-                      {/* 小书封: 和首页书架同一套(components/book/BookJacket),孩子按封面认书。
-                          外层必须 flex-col:button 默认把内容垂直居中,同行卡片被 grid 拉成等高后矮内容会浮到中间 */}
-                      <div className="flex items-start gap-3 p-4">
-                        <BookJacket book={book} variant="mini" className="w-10 shrink-0" />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-medium text-ink">{book.name}</span>
-                          <span className="mt-0.5 block text-xs text-ink-mute">
-                            {book.unit_count} 单元 · {book.word_count} 词
-                          </span>
-                          {book.progress_percentage > 0 && (
-                            <span className="mt-2 block">
-                              <span className="block h-1 overflow-hidden rounded-full bg-black/[0.06]">
-                                <span
-                                  className="block h-full rounded-full bg-accent-warm"
-                                  style={{ width: `${Math.min(100, book.progress_percentage)}%` }}
-                                />
-                              </span>
-                              <span className="mt-1 block font-numeric text-[10px] text-ink-mute">
-                                已学 {book.progress_percentage.toFixed(0)}%
-                              </span>
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {booksCollapsed && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllBooks(true)}
-                  className="mt-3 min-h-11 w-full rounded-xl border border-dashed border-black/[0.12] text-sm font-medium text-ink-soft transition hover:border-black/25 hover:bg-black/[0.02]"
-                >
-                  显示全部 {matchedBooks.length} 本(还有 {matchedBooks.length - BOOK_COLLAPSE_LIMIT} 本)
-                </button>
-              )}
-            </>
-          )}
-        </section>
-
-        {/* 单元区:选中书后出现 */}
-        {openBookId != null && (
-          <section ref={unitsSectionRef} aria-label="选择单元" className="mt-10 scroll-mt-20">
-            <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-ink-mute text-sm mb-1 truncate">{openBook?.name ?? '单词本'}</p>
-                <h2 className="font-display text-2xl md:text-3xl font-semibold text-ink tracking-tight">
-                  选一个单元开始
-                </h2>
-              </div>
-              {units.length > UNIT_COLLAPSE_LIMIT && (
-                <div className="w-full sm:w-72">
-                  <SearchBox
-                    value={unitSearch}
-                    onChange={setUnitSearch}
-                    placeholder={`搜索单元(共 ${units.length} 个)`}
-                    label="搜索单元"
-                  />
-                </div>
-              )}
-            </div>
-
-            {unitsLoading ? (
-              <p className="py-10 text-center text-sm text-ink-mute">加载单元…</p>
-            ) : units.length === 0 ? (
-              <p className="rounded-2xl border border-dashed border-black/10 py-10 text-center text-sm text-ink-mute">
-                该单词本还没有单元
-              </p>
-            ) : matchedUnits.length === 0 ? (
-              <p className="rounded-2xl border border-dashed border-black/10 py-10 text-center text-sm text-ink-mute">
-                没有找到「{unitSearch.trim()}」,换个词试试
-              </p>
-            ) : (
-              <>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {visibleUnits.map((unit) => {
-                    const locked = unit.is_allowed === false;
-                    return (
-                      <div
-                        key={unit.unit_id}
-                        className={`rounded-2xl border border-black/[0.06] bg-white p-4 ${locked ? 'opacity-55' : ''}`}
-                      >
-                        <div className="mb-3 flex items-baseline justify-between gap-2">
-                          <span className="truncate font-medium text-ink">{unit.unit_name}</span>
-                          <span className="shrink-0 font-numeric text-xs text-ink-mute">{unit.word_count} 词</span>
-                        </div>
-                        {locked ? (
-                          <p className="flex min-h-11 items-center gap-1.5 text-xs text-ink-mute">
-                            <LockKeyhole className="h-3.5 w-3.5" aria-hidden="true" />
-                            待老师分配
-                          </p>
-                        ) : (
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => navigate(`/student/units/${unit.unit_id}/handwriting`)}
-                              className="flex min-h-11 flex-[2] items-center justify-center gap-1.5 rounded-lg bg-accent-warm text-sm font-semibold text-white transition hover:opacity-90 active:scale-95"
-                            >
-                              <Camera className="h-4 w-4" aria-hidden="true" />
-                              手写听写
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => navigate(`/student/units/${unit.unit_id}/handwriting-sheet`)}
-                              className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-black/[0.08] text-sm font-medium text-ink transition hover:bg-black/[0.02] active:scale-95"
-                            >
-                              <Printer className="h-4 w-4" aria-hidden="true" />
-                              打印
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {collapsed && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllUnits(true)}
-                    className="mt-3 min-h-11 w-full rounded-xl border border-dashed border-black/[0.12] text-sm font-medium text-ink-soft transition hover:border-black/25 hover:bg-black/[0.02]"
-                  >
-                    显示全部 {matchedUnits.length} 个单元(还有 {matchedUnits.length - UNIT_COLLAPSE_LIMIT} 个)
-                  </button>
-                )}
-              </>
-            )}
-          </section>
-        )}
-      </div>
+        {content}
+      </main>
     </div>
   );
 }

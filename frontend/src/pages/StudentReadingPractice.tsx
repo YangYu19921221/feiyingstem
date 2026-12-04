@@ -1,20 +1,79 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { ArrowLeft, BookOpenText, Languages, RefreshCw, Send } from 'lucide-react';
+import { useReducedMotion } from 'framer-motion';
 import { getPassageDetail, submitReadingAttempt } from '../api/reading';
-import type { ReadingPassageDetail, AnswerSubmission, ReadingAttemptResult } from '../api/reading';
-import ColoredPhonetic from '../components/ColoredPhonetic';
+import type { ReadingPassageDetail, AnswerSubmission, ReadingAttemptResult, ReadingQuestion } from '../api/reading';
 import { toast } from '../components/Toast';
 import { getErrorMessage } from '../utils/errorMessage';
 import { usePreventCopy } from '../hooks/usePreventCopy';
 import useStudyTimeReporter from '../hooks/useStudyTimeReporter';
+import { useAudio } from '../hooks/useAudio';
+import EhIcon from '../components/eh/EhIcon';
+import EhState from '../components/eh/EhState';
+import EhSheet from '../components/eh/EhSheet';
+import '../styles/pages/reading.css';
+
+/**
+ * 阅读理解 · 读文章答题(2026-12 新设计「折纸课桌」,原型 screens/modules/reading-practice.html)。
+ * 学习舞台: 顶上 ✕ / 文章名 / 答了几题;手机上「读文章 | 答题」一键切换(原来文章在上题目在下,答一题要往上翻半天找原文),
+ * 电脑上左边文章右边题目,两边各自滚,右栏顶上一直摆着题号。
+ * 逻辑照旧: 取文章、作答、交卷接口和参数、用时、学习时长上报、防复制都没动;
+ * 没答完交卷和中途退出原来是浏览器确认框,改成底部弹层,文案和走向一样。
+ * 「再做一次」照旧整页重新打开(用时从头算)。
+ */
+
+const TYPE_LABEL: Record<string, string> = {
+  multiple_choice: '选择题',
+  true_false: '判断题',
+  fill_blank: '填空题',
+  short_answer: '简答题',
+};
+
+const DIFF_LABEL = ['', '简单', '一般', '中等', '困难', '挑战'];
+
+const isTextTarget = (el: EventTarget | null) => {
+  const t = el as HTMLElement | null;
+  if (!t) return false;
+  if (t.isContentEditable) return true;
+  const tag = t.tagName;
+  if (tag === 'TEXTAREA') return true;
+  if (tag === 'INPUT') {
+    const type = (t as HTMLInputElement).type;
+    return type !== 'radio' && type !== 'checkbox' && type !== 'button';
+  }
+  return false;
+};
+
+/** 文章里的重点词标橙色(按词表,整词、不分大小写) */
+function buildHighlighter(words: string[]) {
+  {
+    const list = words.map((w) => w.trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+    if (list.length === 0) return (text: string): ReactNode => text;
+    const esc = list.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const re = new RegExp(`(?<![A-Za-z])(${esc.join('|')})(?![A-Za-z])`, 'gi');
+    return (text: string): ReactNode => {
+      const out: ReactNode[] = [];
+      let last = 0;
+      for (const m of text.matchAll(re)) {
+        const i = m.index ?? 0;
+        if (i > last) out.push(text.slice(last, i));
+        out.push(<span key={i} className="eh-rd-kw">{m[0]}</span>);
+        last = i + m[0].length;
+      }
+      if (last < text.length) out.push(text.slice(last));
+      return out;
+    };
+  }
+}
+
+const splitParas = (s: string) => s.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
 
 const StudentReadingPractice = () => {
   usePreventCopy();  // 防划走答案:禁右键/复制/选中(输入框内放行)
   const { passageId } = useParams<{ passageId: string }>();
   const navigate = useNavigate();
   const reduceMotion = useReducedMotion();
+  const { playAudio } = useAudio();
 
   const [passage, setPassage] = useState<ReadingPassageDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -27,10 +86,19 @@ const StudentReadingPractice = () => {
   // 阅读理解此前一秒都不进学习日历(读+答十几分钟,教师端显示 0 分钟)
   useStudyTimeReporter(!!result);
 
+  // 只是摆法: 手机上看文章还是看题目、没答完交卷 / 退出的弹层、标黄还没答的题、右栏「现在」那一题
+  const [pane, setPane] = useState<'a' | 'q'>('a');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [exitOpen, setExitOpen] = useState(false);
+  const [showMiss, setShowMiss] = useState(false);
+  const [curQ, setCurQ] = useState<number | null>(null);
+  const qRefs = useRef<Record<number, HTMLElement | null>>({});
+
   useEffect(() => {
     if (passageId) {
       loadPassage();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [passageId]);
 
   const loadPassage = async () => {
@@ -41,7 +109,7 @@ const StudentReadingPractice = () => {
       if (!Number.isFinite(id)) throw new Error('invalid passage id');
       const data = await getPassageDetail(id);
       setPassage(data);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('加载文章失败:', error);
       setPassage(null);
       setLoadError(getErrorMessage(error, '阅读文章暂时没有加载出来'));
@@ -52,20 +120,14 @@ const StudentReadingPractice = () => {
 
   const handleAnswerChange = (questionId: number, answer: string) => {
     setAnswers((prev) => ({ ...prev, [questionId]: answer }));
+    setCurQ(questionId);
   };
 
-  const handleSubmit = async () => {
+  const isAnswered = useCallback((qid: number) => Boolean(answers[qid] && answers[qid].trim() !== ''), [answers]);
+
+  const doSubmit = async () => {
     if (!passage) return;
-
-    // 检查是否所有题目都已作答
-    const unanswered = passage.questions.filter((q) => !answers[q.id] || answers[q.id].trim() === '');
-    if (unanswered.length > 0) {
-      const confirm = window.confirm(
-        `还有 ${unanswered.length} 道题未作答，确定要提交吗？`
-      );
-      if (!confirm) return;
-    }
-
+    setConfirmOpen(false);
     try {
       setSubmitting(true);
 
@@ -83,8 +145,9 @@ const StudentReadingPractice = () => {
       });
 
       setResult(result);
+      setPane('q');
       window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error('提交失败:', error);
       toast.error(getErrorMessage(error, '提交失败'));
     } finally {
@@ -92,349 +155,397 @@ const StudentReadingPractice = () => {
     }
   };
 
-  const getQuestionTypeLabel = (type: string) => {
-    const labels: Record<string, string> = {
-      multiple_choice: '选择题',
-      true_false: '判断题',
-      fill_blank: '填空题',
-      short_answer: '简答题',
-    };
-    return labels[type] || type;
+  const handleSubmit = () => {
+    if (!passage || submitting) return;
+    // 检查是否所有题目都已作答: 没答完先问一句(原来是浏览器确认框)
+    const unanswered = passage.questions.filter((q) => !isAnswered(q.id));
+    if (unanswered.length > 0) {
+      setShowMiss(true);
+      setConfirmOpen(true);
+      return;
+    }
+    void doSubmit();
   };
+
+  const jumpTo = (qid: number) => {
+    setPane('q');
+    setCurQ(qid);
+    window.requestAnimationFrame(() => {
+      const el = qRefs.current[qid];
+      if (!el) return;
+      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+      el.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
+    });
+  };
+
+  const backToAnswer = () => {
+    setConfirmOpen(false);
+    const first = passage?.questions.find((q) => !isAnswered(q.id));
+    if (first) jumpTo(first.id);
+  };
+
+  const switchPane = (p: 'a' | 'q') => {
+    setPane(p);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const exitNow = () => navigate('/student/reading');
+
+  // 电脑键盘: 回车交卷(在输入框里打字时不算,按住不连发,输入法选字的回车不算);Esc 退出
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyRef.current = (e: KeyboardEvent) => {
+    if (!passage || confirmOpen || exitOpen) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (result) exitNow(); else setExitOpen(true);
+      return;
+    }
+    if (e.key !== 'Enter' || e.repeat || e.isComposing || result) return;
+    if (isTextTarget(e.target)) return;
+    const t = e.target as HTMLElement | null;
+    if (t && t.closest('button, a') ) return;
+    e.preventDefault();
+    handleSubmit();
+  };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, []);
+
+  const highlight = buildHighlighter((passage?.vocabularies || []).map((v) => v.word));
 
   if (loading) {
     return (
-      <div className="page-warm-glow flex min-h-screen items-center justify-center bg-paper px-4">
-        <div className="text-center">
-          <div className="inline-block h-12 w-12 animate-spin rounded-full border-2 border-orange-100 border-t-accent-warm" />
-          <p className="mt-4 text-ink-soft">正在打开阅读文章...</p>
+      <div className="eh-root eh-stage eh-rd-stage">
+        <header className="eh-stage-top">
+          <div className="eh-line1">
+            <button type="button" className="eh-icon-btn" aria-label="退出" onClick={exitNow}><EhIcon name="close" /></button>
+            <div className="eh-where">阅读理解</div>
+            <div className="eh-count" />
+          </div>
+        </header>
+        <div className="eh-rd-rp" aria-busy="true">
+          <div className="eh-rd-pa">
+            <div className="eh-skel eh-rd-skel-art" />
+          </div>
+          <div className="eh-rd-pq eh-hide-m">
+            <div className="eh-skel eh-rd-skel-q" />
+            <div className="eh-skel eh-rd-skel-q" />
+          </div>
         </div>
+        <p className="eh-rd-loading">正在打开阅读文章…</p>
       </div>
     );
   }
 
   if (loadError || !passage) {
     return (
-      <main className="page-warm-glow flex min-h-screen items-center justify-center bg-paper px-4 py-10">
-        <section className="card-soft w-full max-w-md rounded-2xl p-6 text-center sm:p-8" role="alert">
-          <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-orange-50 text-accent-warm">
-            <BookOpenText className="h-8 w-8" aria-hidden="true" />
+      <div className="eh-root eh-stage eh-rd-stage">
+        <header className="eh-stage-top">
+          <div className="eh-line1">
+            <button type="button" className="eh-icon-btn" aria-label="退出" onClick={exitNow}><EhIcon name="close" /></button>
+            <div className="eh-where">阅读理解</div>
+            <div className="eh-count" />
           </div>
-          <h1 className="font-display text-xl font-semibold text-ink">阅读文章暂时没打开</h1>
-          <p className="mt-2 text-sm leading-6 text-ink-soft">{loadError || '没有找到这篇阅读文章。'} 已有答题记录不会受影响。</p>
-          <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
-            <button type="button" onClick={() => void loadPassage()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-accent-warm px-5 text-sm font-semibold text-white transition hover:opacity-90">
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              再试一次
-            </button>
-            <button type="button" onClick={() => navigate('/student/reading')} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-black/[0.05] px-5 text-sm font-semibold text-ink transition hover:bg-black/[0.08]">
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              返回阅读列表
-            </button>
-          </div>
-        </section>
-      </main>
-    );
-  }
-
-  // 显示结果页面
-  if (result) {
-    return (
-      <div className="min-h-screen bg-paper page-warm-glow">
-        <nav className="border-b border-slate-200/80 bg-white/85 shadow-sm backdrop-blur">
-          <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3">
-            <button type="button" onClick={() => navigate('/student/reading')} className="flex h-11 w-11 items-center justify-center rounded-lg text-ink-soft transition hover:bg-orange-50 hover:text-ink" aria-label="返回阅读列表">
-              <ArrowLeft className="h-5 w-5" />
-            </button>
-            <h1 className="font-display text-xl font-bold text-ink">答题结果</h1>
-          </div>
-        </nav>
-
-        {/* Hero 横幅 */}
-        <div className="relative overflow-hidden" style={{ height: 140 }}>
-          <img src="/hero-reading.jpeg" alt="" className="absolute inset-0 w-full h-full object-cover object-center" />
-          <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-black/30 to-transparent" />
-          <div className="relative z-10 h-full flex items-center px-6 max-w-5xl mx-auto">
-            <div className="text-white">
-              <h2 className="text-2xl font-bold drop-shadow">📖 阅读完成</h2>
-              <p className="text-sm opacity-80 mt-1 drop-shadow">查看你的答题成绩</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="max-w-5xl mx-auto px-4 pb-12 mt-6">
-          {/* 成绩卡片 */}
-          <motion.div
-            initial={reduceMotion ? false : { opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: reduceMotion ? 0 : 0.38, ease: [0.16, 1, 0.3, 1] }}
-            className="card-soft mb-6 rounded-2xl p-6 text-center sm:p-8"
-          >
-            <div className="text-6xl mb-4">
-              {result.is_passed ? '🎉' : '💪'}
-            </div>
-            <h2 className="text-3xl font-bold mb-2">
-              {result.is_passed ? '恭喜通过！' : '继续加油！'}
-            </h2>
-            <div className="font-numeric mb-4 text-5xl font-bold text-accent-warm">
-              {result.score} / {result.total_points}
-            </div>
-            <div className="text-xl text-gray-600 mb-6">
-              正确率: {result.percentage.toFixed(1)}%
-            </div>
-
-            <div className="flex flex-col justify-center gap-2 sm:flex-row">
-              <button
-                type="button"
-                onClick={() => navigate('/student/reading')}
-                className="min-h-11 rounded-xl bg-black/[0.05] px-6 font-semibold text-ink transition hover:bg-black/[0.08]"
-              >
-                返回列表
-              </button>
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="btn-glow min-h-11 rounded-xl px-6 font-semibold text-white"
-              >
-                再做一次
-              </button>
-            </div>
-          </motion.div>
-
-          {/* 题目详解 */}
-          <div className="space-y-4">
-            {result.question_results.map((qr, index) => (
-              <motion.div
-                key={qr.question_id}
-                initial={reduceMotion ? false : { opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: reduceMotion ? 0 : 0.34, delay: reduceMotion ? 0 : Math.min(index * 0.04, 0.24), ease: [0.16, 1, 0.3, 1] }}
-                className={`rounded-xl border p-5 sm:p-6 ${
-                  qr.is_correct ? 'border-emerald-200 bg-emerald-50/60' : 'border-rose-200 bg-rose-50/60'
-                }`}
-              >
-                <div className="flex items-start gap-3">
-                  <span className="text-2xl">{qr.is_correct ? '✅' : '❌'}</span>
-                  <div className="flex-1">
-                    <h3 className="font-medium text-gray-800 mb-2">
-                      第 {index + 1} 题 ({qr.points} 分)
-                    </h3>
-                    <div className="space-y-2 text-sm">
-                      <p>
-                        <span className="font-medium text-gray-700">你的答案: </span>
-                        <span className={qr.is_correct ? 'text-green-600' : 'text-red-600'}>
-                          {qr.user_answer || '(未作答)'}
-                        </span>
-                      </p>
-                      {!qr.is_correct && (
-                        <p>
-                          <span className="font-medium text-gray-700">正确答案: </span>
-                          <span className="text-green-600">{qr.correct_answer}</span>
-                        </p>
-                      )}
-                      {qr.explanation && (
-                        <p className="text-gray-600 bg-gray-50 p-3 rounded">
-                          💡 {qr.explanation}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <span className="font-numeric text-lg font-bold text-accent-warm">
-                      {qr.earned_points}/{qr.points}
-                    </span>
-                  </div>
-                </div>
-              </motion.div>
-            ))}
-          </div>
+        </header>
+        <div className="eh-stage-body">
+          <section className="eh-card eh-rd-state">
+            <EhState kind="error" title="阅读文章暂时没打开"
+              desc={<>{loadError || '没有找到这篇阅读文章。'} 已有答题记录不会受影响。</>}
+              action={<>
+                <button type="button" className="eh-btn eh-btn-primary" onClick={() => void loadPassage()}>再试一次</button>
+                <button type="button" className="eh-btn eh-btn-ghost" onClick={exitNow}>回阅读列表</button>
+              </>} />
+          </section>
         </div>
       </div>
     );
   }
 
-  // 答题页面
-  return (
-    <div className="min-h-screen bg-paper page-warm-glow">
-      {/* 顶部导航 */}
-      <nav className="bg-white/85 shadow-sm mb-6 sticky top-0 z-10 border-b border-slate-200/80 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (window.confirm('确定要退出吗？当前进度不会保存。')) {
-                  navigate('/student/reading');
-                }
-              }}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-soft transition hover:bg-orange-50 hover:text-ink"
-              aria-label="退出阅读练习"
-            >
-              <ArrowLeft className="h-5 w-5" />
-            </button>
-            <h1 className="truncate font-display text-lg font-bold text-ink sm:text-xl">{passage.title}</h1>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="font-numeric whitespace-nowrap text-sm text-ink-soft">
-              {passage.questions.filter((q) => answers[q.id]).length} / {passage.questions.length} 题
-            </span>
-          </div>
-        </div>
-      </nav>
+  const total = passage.questions.length;
+  const answeredCount = passage.questions.filter((q) => isAnswered(q.id)).length;
+  const unanswered = passage.questions.map((q, i) => ({ q, n: i + 1 })).filter(({ q }) => !isAnswered(q.id));
+  const paras = splitParas(passage.content);
+  const trParas = passage.content_translation ? splitParas(passage.content_translation) : [];
+  const interleave = showTranslation && trParas.length > 1 && trParas.length === paras.length;
+  const metaLine = [passage.topic, DIFF_LABEL[passage.difficulty], passage.grade_level].filter(Boolean);
 
-      <div className="max-w-5xl mx-auto px-4 pb-12">
-        {/* 文章内容 */}
-        <motion.div
-          initial={reduceMotion ? false : { opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: reduceMotion ? 0 : 0.38, ease: [0.16, 1, 0.3, 1] }}
-          className="card-soft mb-6 rounded-2xl p-5 sm:p-8"
-        >
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="flex items-center gap-2 font-display text-xl font-bold text-ink sm:text-2xl"><BookOpenText className="h-5 w-5 text-accent-warm" />阅读文章</h2>
-            <button
-              type="button"
-              onClick={() => setShowTranslation(!showTranslation)}
-              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-orange-50 px-3 text-sm font-semibold text-accent-warm transition hover:bg-orange-100 sm:px-4"
-            >
-              <Languages className="h-4 w-4" aria-hidden="true" />
-              {showTranslation ? '隐藏' : '显示'}翻译
-            </button>
-          </div>
+  const optionText = (q: ReadingQuestion | undefined, ans: string) => {
+    if (!q || !ans) return ans;
+    if (q.question_type !== 'multiple_choice' && q.question_type !== 'true_false') return ans;
+    const opt = q.options.find((o) => o.option_label === ans);
+    if (!opt) return ans;
+    return q.question_type === 'true_false' ? opt.option_text : `${opt.option_label}. ${opt.option_text}`;
+  };
 
-          <div className="prose prose-lg max-w-none">
-            <p className="whitespace-pre-wrap text-gray-700 leading-relaxed">{passage.content}</p>
-          </div>
-
-          <AnimatePresence>
-            {showTranslation && passage.content_translation && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-                className="mt-6 pt-6 border-t border-gray-200"
-              >
-                <h3 className="text-lg font-bold text-gray-700 mb-3">🇨🇳 中文翻译</h3>
-                <p className="text-gray-600 whitespace-pre-wrap leading-relaxed">
-                  {passage.content_translation}
-                </p>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* 重点词汇 */}
-          {passage.vocabularies.length > 0 && (
-            <div className="mt-6 pt-6 border-t border-gray-200">
-              <h3 className="text-lg font-bold text-gray-700 mb-3">📝 重点词汇</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {passage.vocabularies.map((vocab) => (
-                  <div key={vocab.id} className="rounded-xl border border-orange-100 bg-orange-50/60 p-3">
-                    <div className="font-bold text-accent-warm">{vocab.word}</div>
-                    {vocab.phonetic && <ColoredPhonetic phonetic={vocab.phonetic} className="text-sm" />}
-                    {vocab.meaning && <div className="text-sm text-gray-700">{vocab.meaning}</div>}
-                  </div>
-                ))}
-              </div>
+  const article = (
+    <div className="eh-rd-pa">
+      <section className="eh-card eh-rd-artcard">
+        <div className="eh-rd-arthead">
+          <div className="eh-grow">
+            <h1 className="eh-rd-h1">{passage.title}</h1>
+            <div className="eh-rd-meta">
+              {metaLine.join(' · ')}{metaLine.length > 0 ? ' · ' : ''}<span className="eh-num">{passage.word_count}</span> 词
             </div>
-          )}
-        </motion.div>
-
-        {/* 题目列表 */}
-        <div className="space-y-6">
-          {passage.questions.map((question, index) => (
-            <motion.div
-              key={question.id}
-              initial={reduceMotion ? false : { opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: reduceMotion ? 0 : 0.34, delay: reduceMotion ? 0 : Math.min(index * 0.04, 0.24), ease: [0.16, 1, 0.3, 1] }}
-              className="card-soft rounded-xl p-5 sm:p-6"
+          </div>
+          {passage.content_translation && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showTranslation}
+              className={`eh-rd-toggle${showTranslation ? ' eh-rd-on' : ''}`}
+              onClick={() => setShowTranslation(!showTranslation)}
             >
-              <div className="flex items-start gap-3 mb-4">
-                <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-accent-warm font-bold text-white">
-                  {index + 1}
-                </span>
-                <div className="flex-1">
-                  <div className="flex items-center gap-2 mb-2">
-                    <span className="rounded bg-orange-50 px-2 py-1 text-xs font-medium text-orange-700">
-                      {getQuestionTypeLabel(question.question_type)}
-                    </span>
-                    <span className="text-sm text-gray-500">{question.points} 分</span>
-                  </div>
-                  <p className="text-gray-800 text-lg">{question.question_text}</p>
-                </div>
-              </div>
+              <span className="eh-rd-sw" aria-hidden="true" />中文翻译
+            </button>
+          )}
+        </div>
+        {paras.map((p, i) => (
+          <div key={i}>
+            <p className="eh-rd-para">{highlight(p)}</p>
+            {interleave && <div className="eh-rd-tr">{trParas[i]}</div>}
+          </div>
+        ))}
+        {showTranslation && passage.content_translation && !interleave && (
+          <div className="eh-rd-trblock">
+            <h3 className="eh-h3">中文翻译</h3>
+            <p>{passage.content_translation}</p>
+          </div>
+        )}
+      </section>
 
-              {/* 选择题/判断题 */}
-              {(question.question_type === 'multiple_choice' || question.question_type === 'true_false') && (
-                <div className="space-y-2 sm:ml-11">
-                  {question.options.map((option) => (
-                    <label
-                      key={option.id}
-                      className={`flex items-center gap-3 p-4 rounded-lg border-2 cursor-pointer transition ${
-                        answers[question.id] === option.option_label
-                          ? 'border-accent-warm bg-orange-50/70'
-                          : 'border-gray-200 hover:border-orange-200 hover:bg-orange-50/40'
-                      }`}
-                    >
+      {/* 重点词汇 */}
+      {passage.vocabularies.length > 0 && (
+        <section className="eh-card eh-rd-vocab">
+          <div className="eh-rd-vocab-h"><h2 className="eh-h3">重点词汇</h2></div>
+          {passage.vocabularies.map((vocab) => (
+            <div key={vocab.id} className="eh-li">
+              <div className="eh-grow">
+                <span className="eh-word eh-rd-vw">{vocab.word}</span>
+                {vocab.phonetic && <> <span className="eh-ipa eh-rd-vipa">{/^[/[]/.test(vocab.phonetic.trim()) ? vocab.phonetic : `/${vocab.phonetic}/`}</span></>}
+                {vocab.meaning && <div className="eh-meta">{vocab.meaning}</div>}
+              </div>
+              <button type="button" className="eh-speak eh-sm" aria-label={`听 ${vocab.word}`} onClick={() => void playAudio(vocab.word)}>
+                <EhIcon name="speaker" />
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {!result && (
+        <div className="eh-rd-dock eh-hide-d">
+          <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={() => switchPane('q')}>读完了,去答题</button>
+        </div>
+      )}
+    </div>
+  );
+
+  const questionsPane = (
+    <div className="eh-rd-pq">
+      <div className="eh-side-card eh-hide-m eh-rd-qmap">
+        <h3><span>答了 <span className="eh-num">{answeredCount}</span> 题</span><small>共 <span className="eh-num">{total}</span> 题</small></h3>
+        <div className="eh-wordmap eh-rd-wordmap">
+          {passage.questions.map((q, i) => {
+            const done = isAnswered(q.id);
+            const cls = done ? 'eh-a' : showMiss ? 'eh-no' : curQ === q.id ? 'eh-cur' : '';
+            return (
+              <button key={q.id} type="button" className={cls} onClick={() => jumpTo(q.id)}
+                aria-label={`第 ${i + 1} 题,${done ? '答了' : '没答'}`}>
+                {i + 1}
+              </button>
+            );
+          })}
+        </div>
+        <div className="eh-legend">
+          <span><i style={{ background: 'var(--orange-soft)' }} />答了</span>
+          <span><i style={{ background: 'var(--paper-2)' }} />没答</span>
+          <span><span className="eh-kbd">↵</span> 交卷</span>
+          <span><span className="eh-kbd">Esc</span> 退出</span>
+        </div>
+      </div>
+
+      {passage.questions.map((question, index) => {
+        const miss = showMiss && !isAnswered(question.id);
+        const choice = question.question_type === 'multiple_choice' || question.question_type === 'true_false';
+        const text = question.question_type === 'fill_blank' || question.question_type === 'short_answer';
+        return (
+          <section
+            key={question.id}
+            ref={(el) => { qRefs.current[question.id] = el; }}
+            className={`eh-card eh-rd-q${miss ? ' eh-rd-miss' : ''}`}
+            onFocusCapture={() => setCurQ(question.id)}
+            aria-label={`第 ${index + 1} 题`}
+          >
+            <div className="eh-rd-qh">
+              <span className="eh-rd-qn">{index + 1}</span>
+              <span className="eh-chip eh-rd-type">{TYPE_LABEL[question.question_type] || question.question_type}</span>
+              {miss && <span className="eh-chip eh-yellow">还没答</span>}
+              <span className="eh-rd-pts"><span className="eh-num">{question.points}</span> 分</span>
+            </div>
+            <div className="eh-rd-stem">{question.question_text}</div>
+
+            {/* 选择题/判断题 */}
+            {choice && (
+              <div
+                className={question.question_type === 'true_false' ? 'eh-rd-tf' : 'eh-opts eh-rd-opts'}
+                role="radiogroup"
+                aria-label={`第 ${index + 1} 题选项`}
+              >
+                {question.options.map((option) => {
+                  const picked = answers[question.id] === option.option_label;
+                  return (
+                    <label key={option.id} className={`eh-opt eh-rd-choice${picked ? ' eh-pick' : ''}`}>
                       <input
                         type="radio"
+                        className="eh-rd-radio"
                         name={`question-${question.id}`}
                         value={option.option_label}
-                        checked={answers[question.id] === option.option_label}
+                        checked={picked}
                         onChange={(e) => handleAnswerChange(question.id, e.target.value)}
-                        className="h-5 w-5 text-accent-warm focus:ring-accent-warm"
                       />
-                      <span className="font-medium text-gray-700">{option.option_label}.</span>
-                      <span className="text-gray-800">{option.option_text}</span>
+                      {question.question_type === 'multiple_choice' && <span className="eh-letter">{option.option_label}</span>}
+                      <span className="eh-rd-otext">{option.option_text}</span>
                     </label>
-                  ))}
-                </div>
-              )}
-
-              {/* 填空题/简答题 */}
-              {(question.question_type === 'fill_blank' || question.question_type === 'short_answer') && (
-                <div className="sm:ml-11">
-                  <textarea
-                    value={answers[question.id] || ''}
-                    onChange={(e) => handleAnswerChange(question.id, e.target.value)}
-                    placeholder="请输入你的答案..."
-                    rows={question.question_type === 'short_answer' ? 4 : 2}
-                    className="w-full resize-none rounded-xl border-2 border-gray-200 px-4 py-3 outline-none transition focus:border-accent-warm focus:ring-2 focus:ring-accent-warm/20"
-                  />
-                </div>
-              )}
-            </motion.div>
-          ))}
-        </div>
-
-        {/* 提交按钮 */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.3 }}
-          className="mt-8 text-center"
-        >
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={submitting}
-            className={`inline-flex min-h-12 items-center justify-center gap-2 rounded-xl px-10 text-lg font-bold text-white transition ${
-              submitting
-                ? 'bg-gray-400 cursor-not-allowed'
-                : 'btn-glow'
-            }`}
-          >
-            {submitting ? (
-              <span className="flex items-center gap-2">
-                <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                提交中...
-              </span>
-            ) : (
-              <><Send className="h-5 w-5" aria-hidden="true" />提交答案</>
+                  );
+                })}
+              </div>
             )}
-          </button>
-        </motion.div>
+
+            {/* 填空题/简答题 */}
+            {text && question.question_type === 'fill_blank' && (
+              <input
+                className="eh-field eh-rd-fill"
+                value={answers[question.id] || ''}
+                onChange={(e) => handleAnswerChange(question.id, e.target.value)}
+                placeholder="填在这里…"
+                aria-label={`第 ${index + 1} 题答案`}
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+              />
+            )}
+            {text && question.question_type === 'short_answer' && (
+              <textarea
+                className="eh-rd-ta"
+                value={answers[question.id] || ''}
+                onChange={(e) => handleAnswerChange(question.id, e.target.value)}
+                placeholder="用英文写一两句就行"
+                rows={4}
+                aria-label={`第 ${index + 1} 题答案`}
+                spellCheck={false}
+              />
+            )}
+          </section>
+        );
+      })}
+
+      <div className="eh-rd-dock">
+        <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={handleSubmit} disabled={submitting}>
+          {submitting ? '正在交卷…' : <>交卷<span className="eh-kbd eh-hide-m">↵</span></>}
+        </button>
+        <span className="eh-rd-docknote">
+          {unanswered.length > 0 ? <>还有 <span className="eh-num">{unanswered.length}</span> 题没答</> : '都答完了,可以交卷'}
+        </span>
       </div>
+    </div>
+  );
+
+  const resultPane = result && (() => {
+    const right = result.question_results.filter((r) => r.is_correct).length;
+    return (
+      <div className="eh-rd-pq eh-fade">
+        <section className="eh-card eh-rd-score">
+          <img src={result.is_passed ? '/eh/art/result-good.webp' : '/eh/art/result-retry.webp'} alt="" />
+          <div className="eh-grow">
+            <div className="eh-rd-big">
+              <span className="eh-num">{result.score}</span>
+              <small> / <span className="eh-num">{result.total_points}</span> 分</small>
+            </div>
+            <div className="eh-b eh-mt-4">
+              {result.is_passed ? '过关了' : '还差一点'} · <span className="eh-num">{result.question_results.length}</span> 题对了 <span className="eh-num">{right}</span> 题
+            </div>
+            <div className="eh-t-sm eh-muted">正确率 <span className="eh-num">{result.percentage.toFixed(1)}</span>%{!result.is_passed && ',对照下面的解析再读一遍'}</div>
+          </div>
+        </section>
+
+        {/* 题目详解 */}
+        {result.question_results.map((qr, index) => {
+          const q = passage.questions.find((x) => x.id === qr.question_id);
+          return (
+            <section key={qr.question_id} className="eh-card eh-rd-res">
+              <div className="eh-row-top">
+                <span className={`eh-rd-mark ${qr.is_correct ? 'eh-rd-ok' : 'eh-rd-no'}`} aria-label={qr.is_correct ? '对' : '错'}>
+                  {qr.is_correct ? '✓' : '✗'}
+                </span>
+                <div className="eh-grow">
+                  <div className="eh-rd-res-q">
+                    <span className="eh-num">{index + 1}</span> · {q?.question_text || `第 ${index + 1} 题`}
+                  </div>
+                  <div className="eh-rd-kv">
+                    你的答案 {qr.user_answer
+                      ? <b className={qr.is_correct ? undefined : 'eh-strike'}>{optionText(q, qr.user_answer)}</b>
+                      : <span className="eh-muted">(没答)</span>}
+                  </div>
+                  {!qr.is_correct && (
+                    <div className="eh-rd-kv eh-c-green">正确答案 <b>{optionText(q, qr.correct_answer)}</b></div>
+                  )}
+                  {qr.explanation && <div className="eh-rd-why"><b>为什么:</b>{qr.explanation}</div>}
+                </div>
+                <span className="eh-rd-earn"><span className="eh-num">{qr.earned_points}</span>/<span className="eh-num">{qr.points}</span></span>
+              </div>
+            </section>
+          );
+        })}
+
+        <div className="eh-rd-dock">
+          <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={() => window.location.reload()}>再做一次</button>
+          <button type="button" className="eh-btn eh-btn-ghost eh-block" onClick={exitNow}>回阅读列表</button>
+        </div>
+      </div>
+    );
+  })();
+
+  return (
+    <div className="eh-root eh-stage eh-rd-stage">
+      <header className="eh-stage-top">
+        <div className="eh-line1">
+          <button type="button" className="eh-icon-btn" aria-label={result ? '回阅读列表' : '退出'}
+            onClick={() => (result ? exitNow() : setExitOpen(true))}>
+            <EhIcon name="close" />
+          </button>
+          <div className="eh-where">阅读理解 · {passage.title}</div>
+          <div className="eh-count eh-num">{result ? '' : `${answeredCount}/${total}`}</div>
+        </div>
+        <div className="eh-rd-seg eh-hide-d">
+          <div className="eh-pill-tabs" role="tablist" aria-label="看文章还是答题">
+            <button type="button" role="tab" aria-selected={pane === 'a'} className={pane === 'a' ? 'eh-on' : ''} onClick={() => switchPane('a')}>读文章</button>
+            <button type="button" role="tab" aria-selected={pane === 'q'} className={pane === 'q' ? 'eh-on' : ''} onClick={() => switchPane('q')}>
+              {result ? '看成绩' : <>答题 <span className="eh-num">{answeredCount}/{total}</span></>}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className={`eh-rd-rp ${pane === 'q' ? 'eh-rd-show-q' : 'eh-rd-show-a'}`}>
+        {article}
+        {result ? resultPane : questionsPane}
+      </div>
+
+      <EhSheet open={confirmOpen} onClose={backToAnswer} title={`还有 ${unanswered.length} 题没答`} dismissible>
+        <p className="eh-t-sm eh-muted">
+          第 {unanswered.map((u) => u.n).join('、')} 题还空着,空着交算错。
+        </p>
+        <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" data-autofocus onClick={backToAnswer}>回去答完</button>
+        <button type="button" className="eh-btn eh-btn-text eh-block" onClick={() => void doSubmit()}>就这样交卷</button>
+      </EhSheet>
+
+      <EhSheet open={exitOpen} onClose={() => setExitOpen(false)} title="先退出吗?" dismissible>
+        <p className="eh-t-sm eh-muted">还没交卷,这次答的不会保存。</p>
+        <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" data-autofocus onClick={() => setExitOpen(false)}>接着做</button>
+        <button type="button" className="eh-btn eh-btn-text eh-block" onClick={exitNow}>先退出</button>
+      </EhSheet>
     </div>
   );
 };

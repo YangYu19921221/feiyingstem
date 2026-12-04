@@ -1,0 +1,221 @@
+/* 今日小卷 / 学校考卷 / 小鹰老师摸摸底 / 入学测评(pages/StudentPaperQuiz、StudentSchoolExams、StudentCatchup、StudentPlacement)。
+ * 原型 .impeccable/mocks/student-redesign/screens/tasks/{paper-quiz,school-exams,catchup,placement}.html。
+ * 只放这几页自己的布局;颜色、阴影、圆角一律用 eh.css 的变量。类名 eh-tk- 开头。 */
+
+/* ---------- 学习舞台公用 ---------- */
+/* 今日小卷在全局导航的名单里(手机底部有导航): 底部主按钮要浮在导航上面,不然被盖住 */
+@media (max-width: 899px) {
+  body.student-mobile-nav-visible .eh-tk-stage { min-height: calc(100dvh - 80px - env(safe-area-inset-bottom)); }
+  body.student-mobile-nav-visible .eh-tk-stage > .eh-stage-dock { bottom: calc(80px + env(safe-area-inset-bottom)); }
+}
+.eh-tk-qno { font-size: 13px; font-weight: 700; color: var(--ink-3); }
+.eh-tk-ask { font-size: 13px; font-weight: 700; color: var(--ink-3); text-align: center; }
+.eh-tk-prompt { text-align: center; padding: 14px 0 6px; }
+.eh-tk-prompt .eh-bigword { overflow-wrap: anywhere; }
+.eh-tk-prompt .eh-bigword.eh-tk-long { font-size: 34px; }
+.eh-tk-cn { font-size: 28px; line-height: 1.25; font-weight: 800; overflow-wrap: anywhere; text-wrap: balance; }
+.eh-tk-hint { font-size: 14px; color: var(--ink-2); margin-top: 8px; }
+.eh-tk-hint b { font-family: var(--font-word); color: var(--orange-deep); font-size: 16px; }
+.eh-tk-opt-text { overflow-wrap: anywhere; line-height: 1.35; }
+.eh-tk-opt-tag { margin-left: auto; flex: none; font-size: 12px; font-weight: 800; }
+.eh-opt.eh-right .eh-tk-opt-tag { color: var(--green-deep); }
+.eh-opt.eh-wrong .eh-tk-opt-tag { color: var(--coral-deep); }
+.eh-opt.eh-pick .eh-letter { background: var(--orange-btn); color: #fff; }
+.eh-tk-opt-kbd { margin-left: auto; flex: none; }
+@media (max-width: 899px) { .eh-tk-opt-kbd, .eh-tk-kbd-d { display: none !important; } }
+.eh-opt:disabled { cursor: default; }
+/* 写英文的输入框: eh.css 给 .eh-root input 上了 font: inherit,这里要比它具体;字号不小于 18(规矩) */
+.eh-root input.eh-tk-input { font-family: var(--font-word); font-weight: 700; font-size: 24px; min-height: 58px; letter-spacing: .04em; text-align: center; }
+body.student-interface .eh-root input.eh-tk-input { min-height: 58px; }
+.eh-root input.eh-tk-input:disabled { background: var(--paper-2); color: var(--ink-2); }
+.eh-tk-dunno { background: var(--paper); color: var(--ink-2); border: 2px dashed var(--edge); box-shadow: none; }
+.eh-tk-dunno .eh-kbd { background: var(--paper-2); border-color: var(--edge); color: var(--ink-2); }
+.eh-tk-dunno:active { transform: translateY(1px); }
+.eh-tk-dockhint { font-size: 12px; color: var(--ink-3); text-align: center; }
+.eh-tk-art { width: 132px; height: 132px; object-fit: contain; margin: 0 auto; display: block; }
+.eh-tk-art-sm { width: 84px; height: 84px; object-fit: contain; flex: none; }
+.eh-tk-rule { background: var(--orange-soft); color: var(--orange-deep); border-radius: var(--r-md); padding: 12px 14px; font-weight: 800; font-size: 16px; text-align: center; }
+.eh-tk-rule small { display: block; font-weight: 600; font-size: 13px; color: var(--ink-2); margin-top: 2px; }
+.eh-tk-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.eh-tk-spin { width: 56px; height: 56px; border-radius: 50%; border: 6px solid var(--orange-soft); border-top-color: var(--orange); margin: 0 auto; animation: eh-tk-spin 1s linear infinite; }
+.eh-tk-spin.eh-tk-sky { border-color: var(--sky-soft); border-top-color: var(--sky); }
+@keyframes eh-tk-spin { to { transform: rotate(360deg); } }
+.eh-tk-sheet-row { display: flex; align-items: center; gap: 12px; }
+.eh-tk-sheet-row img { width: 76px; height: 76px; object-fit: contain; flex: none; }
+
+/* ---------- 今日小卷 ---------- */
+.eh-tk-stem { font-size: 20px; line-height: 1.75; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.eh-tk-blank { display: inline-block; min-width: 92px; border-bottom: 3px solid var(--ink-3); text-align: center; padding: 0 6px; margin: 0 2px;
+  line-height: 1.35; color: var(--ink-3); white-space: nowrap; }
+.eh-tk-blank.eh-tk-typing { border-color: var(--orange); color: var(--orange-deep); font-family: var(--font-word); font-weight: 700; }
+.eh-tk-blank.eh-tk-ok { border-color: var(--green-btn); color: var(--green-deep); font-family: var(--font-word); font-weight: 700; }
+.eh-tk-blank.eh-tk-no { border-color: var(--coral); color: var(--coral-deep); font-family: var(--font-word); font-weight: 700; }
+.eh-tk-use { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 12px; background: var(--sky-soft); color: var(--sky-deep); font-weight: 700; font-size: 14px; }
+.eh-tk-use b { font-family: var(--font-word); font-size: 17px; }
+.eh-tk-tip { background: var(--sky-soft); color: var(--sky-deep); font-size: 14px; line-height: 1.6; }
+.eh-tk-why { background: var(--paper); border-radius: var(--r-sm); padding: 10px 12px; font-size: 14px; }
+.eh-tk-img { width: 100%; max-width: 440px; border-radius: var(--r-sm); border: 1px solid var(--line); display: block; }
+.eh-tk-fills { display: flex; flex-direction: column; gap: 10px; }
+.eh-tk-fill-label { font-size: 12px; font-weight: 700; color: var(--ink-3); margin-bottom: 4px; }
+@media (min-width: 900px) { .eh-tk-stem { font-size: 24px; } }
+
+/* 做完了(统一结算页的样子) */
+.eh-tk-hero { border-radius: 0 0 34px 34px; padding-bottom: 30px; }
+.eh-tk-topline { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.eh-tk-topline .eh-icon-btn { color: #fff; }
+.eh-tk-topline .eh-icon-btn:hover { background: rgba(255,255,255,.16); }
+.eh-tk-hero .eh-art { background: rgba(255,255,255,.18); box-shadow: none; width: 150px; height: 150px; }
+.eh-tk-hero .eh-art img { object-fit: contain; padding: 8px; }
+.eh-tk-hero .eh-h1 { color: #fff; margin-top: 10px; font-size: 26px; }
+.eh-tk-passline { display: inline-flex; gap: 6px; align-items: center; margin-top: 10px; padding: 6px 12px; border-radius: 999px; background: rgba(255,255,255,.2);
+  font-size: 13px; font-weight: 700; }
+.eh-tk-res-body { padding: 16px; max-width: 720px; width: 100%; margin: -18px auto 0; position: relative; display: flex; flex-direction: column; gap: 16px; }
+.eh-tk-kp { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.eh-tk-kp + .eh-tk-kp { border-top: 1px solid var(--line); }
+.eh-tk-lit { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 999px; background: var(--yellow-soft);
+  color: var(--yellow-deep); font-size: 12px; font-weight: 800; flex: none; }
+.eh-tk-kp-n { font-family: var(--font-num); font-weight: 800; font-size: 16px; color: var(--ink-2); flex: none; }
+.eh-tk-kp-n.eh-tk-all { color: var(--green-deep); }
+@media (min-width: 900px) { .eh-tk-hero { padding: 26px 0 40px; } .eh-tk-res-body { margin-top: -26px; } }
+@media (min-width: 1100px) {
+  .eh-result > .eh-tk-hero .eh-art { width: 230px; height: 230px; }
+  .eh-result > .eh-tk-res-body { grid-column: 2; grid-row: 1; margin: 0 !important; max-width: 640px; padding: 40px 40px 8px 24px; align-self: end; }
+}
+
+/* ---------- 学校考卷 ---------- */
+.eh-tk-exam { display: flex; align-items: center; gap: 12px; padding: 14px; width: 100%; text-align: left; min-height: 72px; }
+.eh-tk-exam + .eh-tk-exam { border-top: 1px solid var(--line); }
+.eh-tk-exam:hover { background: var(--paper-2); }
+.eh-tk-exam:first-child { border-radius: var(--r-lg) var(--r-lg) 0 0; }
+.eh-tk-exam:last-child { border-radius: 0 0 var(--r-lg) var(--r-lg); }
+.eh-tk-exam:only-child { border-radius: var(--r-lg); }
+.eh-tk-exam .eh-tk-chev { width: 20px; height: 20px; flex: none; color: var(--ink-3); }
+.eh-tk-exam .eh-tk-act { pointer-events: none; flex: none; }
+.eh-tk-status { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.eh-tk-status.eh-tk-todo { background: var(--orange-soft); color: var(--orange-deep); }
+.eh-tk-status.eh-tk-reading { background: var(--sky-soft); color: var(--sky-deep); }
+.eh-tk-status.eh-tk-fail { background: var(--coral-soft); color: var(--coral-deep); }
+.eh-tk-status.eh-tk-done { background: var(--green-soft); color: var(--green-deep); }
+.eh-tk-status.eh-tk-wait { background: var(--paper-2); color: var(--ink-2); }
+.eh-tk-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); margin-top: 2px; }
+.eh-tk-howto { display: flex; flex-direction: column; gap: 8px; }
+.eh-tk-howto img { width: 64px; height: 64px; object-fit: contain; flex: none; }
+.eh-tk-card-state { max-width: 560px; margin: 0 auto; width: 100%; }
+
+.eh-tk-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.eh-tk-pick button { min-height: 76px; border-radius: 16px; background: var(--paper-2); display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 4px; font-weight: 700; font-size: 14px; color: var(--ink); border: 1.5px solid transparent;
+  transition: transform .12s var(--ease), background-color .15s; }
+.eh-tk-pick button:active { transform: translateY(2px); }
+.eh-tk-pick button:disabled { opacity: .55; cursor: not-allowed; }
+.eh-tk-pick button .eh-ico { width: 26px; height: 26px; color: var(--orange-deep); }
+.eh-tk-pick button.eh-tk-main { background: var(--orange-soft); color: var(--orange-deep); }
+@media (hover: hover) { .eh-tk-pick button:not(:disabled):hover { border-color: var(--edge); } }
+@media (max-width: 639px) { .eh-tk-only-d { display: none !important; } }
+@media (min-width: 640px) { .eh-tk-only-m { display: none !important; } }
+.eh-tk-thumbs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.eh-tk-thumb { position: relative; aspect-ratio: 5 / 7; border-radius: 10px; background: var(--paper-2); border: 1px solid var(--edge); }
+.eh-tk-thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 9px; display: block; }
+.eh-tk-thumb .eh-tk-pg { position: absolute; left: 6px; bottom: 6px; font-family: var(--font-num); font-weight: 800; font-size: 13px; background: var(--paper);
+  border-radius: 6px; padding: 0 6px; }
+.eh-tk-thumb .eh-tk-x { position: absolute; right: -8px; top: -8px; width: 32px; height: 32px; border-radius: 50%; background: var(--ink); color: #fff;
+  display: grid; place-items: center; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+.eh-tk-thumb .eh-tk-x .eh-ico { width: 14px; height: 14px; }
+.eh-tk-thumb .eh-tk-x:disabled { opacity: .5; }
+.eh-tk-thumb.eh-tk-add { display: grid; place-items: center; background: var(--paper); border-style: dashed; border-width: 2px; color: var(--ink-3);
+  font-size: 13px; font-weight: 700; text-align: center; line-height: 1.4; }
+.eh-tk-thumb.eh-tk-add:disabled { opacity: .55; }
+.eh-tk-thumb.eh-tk-busy { display: grid; place-items: center; }
+.eh-tk-thumb.eh-tk-busy .eh-tk-spin { width: 28px; height: 28px; border-width: 4px; }
+.eh-tk-lock { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.eh-tk-lock .eh-tile-ico { width: 34px; height: 34px; font-size: 16px; }
+.eh-tk-tips { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+@media (min-width: 900px) { .eh-tk-thumbs { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+
+/* 丢分报告: 手机上 分数 → 丢分最多的点 → 只能看分数的大题 → 错题 → 再拍一次;电脑上左边 分数 + 错题、右边其余 */
+.eh-tk-rep { display: flex; flex-direction: column; gap: 16px; }
+.eh-tk-rep > .eh-tk-rep-l, .eh-tk-rep > .eh-tk-rep-r { display: contents; }
+.eh-tk-o1 { order: 1; } .eh-tk-o2 { order: 2; } .eh-tk-o3 { order: 3; } .eh-tk-o4 { order: 4; } .eh-tk-o5 { order: 5; }
+@media (min-width: 900px) {
+  .eh-tk-rep { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .eh-tk-rep > .eh-tk-rep-l, .eh-tk-rep > .eh-tk-rep-r { display: flex; flex-direction: column; gap: 16px; }
+  .eh-tk-rep > .eh-tk-rep-r { position: sticky; top: 76px; }
+}
+.eh-tk-bigscore { font-family: var(--font-num); font-weight: 800; font-size: 56px; line-height: 1; }
+.eh-tk-bigscore small { font-size: 22px; color: var(--ink-3); margin-left: 2px; }
+.eh-tk-scoreart { width: 96px; height: 96px; object-fit: contain; flex: none; }
+.eh-tk-sec { display: grid; grid-template-columns: minmax(60px, 96px) 1fr auto; gap: 10px; align-items: center; font-size: 13px; }
+.eh-tk-sec + .eh-tk-sec { margin-top: 10px; }
+.eh-tk-sec .eh-tk-sec-name { overflow-wrap: anywhere; font-weight: 600; }
+.eh-tk-sec .eh-tk-sec-n { font-family: var(--font-num); font-weight: 800; color: var(--ink-2); text-align: right; white-space: nowrap; }
+.eh-tk-sec .eh-tk-lost { color: var(--orange-deep); margin-left: 6px; }
+.eh-tk-sec .eh-tk-lost.eh-tk-zero { color: var(--green-deep); }
+.eh-tk-kpl { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; }
+.eh-tk-kpl + .eh-tk-kpl { border-top: 1px solid var(--line); }
+.eh-tk-kpl .eh-tile-ico { width: 34px; height: 34px; font-size: 15px; font-family: var(--font-num); font-weight: 800; color: var(--orange-deep); }
+.eh-tk-wq { padding: 14px; }
+.eh-tk-wq + .eh-tk-wq { border-top: 1px solid var(--line); }
+.eh-tk-wq-stem { font-size: 15px; line-height: 1.65; margin-top: 4px; overflow-wrap: anywhere; }
+.eh-tk-wq-opts { font-size: 13px; color: var(--ink-2); margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.eh-tk-ans { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 14px; margin: 8px 0 0; }
+.eh-tk-ans dt { color: var(--ink-2); }
+.eh-tk-ans dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.eh-tk-explain { margin-top: 8px; font-size: 13px; background: var(--paper-2); border-radius: var(--r-sm); padding: 8px 10px; }
+.eh-tk-explain + .eh-tk-explain { margin-top: 6px; }
+
+/* ---------- 小鹰老师摸摸底 ---------- */
+.eh-tk-finish { font-size: 13px; font-weight: 700; color: var(--ink-2); min-height: 44px; padding: 0 10px; border-radius: 12px; flex: none; }
+.eh-tk-finish:hover { background: var(--paper-2); }
+.eh-tk-finish:disabled { opacity: .5; }
+.eh-tk-known { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r-md); background: var(--green-soft); }
+.eh-tk-known .eh-tk-n { font-family: var(--font-num); font-weight: 800; font-size: 30px; line-height: 1; color: var(--green-deep); }
+.eh-tk-unit { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-sm); }
+.eh-tk-unit + .eh-tk-unit { margin-top: 6px; }
+.eh-tk-unit.eh-tk-gap { background: var(--orange-soft); }
+.eh-tk-unit.eh-tk-wait { background: var(--paper); color: var(--ink-2); }
+.eh-tk-unit .eh-tile-ico { width: 34px; height: 34px; font-size: 16px; }
+.eh-tk-countline { font-size: 13px; color: var(--ink-2); text-align: center; min-height: 52px; display: grid; place-items: center; }
+@media (min-width: 900px) {
+  .eh-tk-prompt .eh-bigword { font-size: 56px; }
+  .eh-tk-prompt .eh-bigword.eh-tk-long { font-size: 40px; }
+  .eh-tk-resgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+}
+
+/* ---------- 入学测评 ---------- */
+.eh-tk-bullets { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.eh-tk-bullets li { display: flex; gap: 10px; align-items: flex-start; }
+.eh-tk-bullets .eh-tk-bn { width: 24px; height: 24px; border-radius: 8px; background: var(--orange-soft); color: var(--orange-deep); display: grid;
+  place-items: center; font-size: 13px; flex: none; margin-top: 1px; }
+.eh-tk-band { display: grid; grid-template-columns: 76px 1fr 42px; gap: 10px; align-items: center; font-size: 13px; }
+.eh-tk-band + .eh-tk-band { margin-top: 8px; }
+.eh-tk-grades { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.eh-tk-grades button { min-height: 48px; border-radius: 14px; background: var(--paper-2); font-weight: 700; border: 2px solid transparent;
+  transition: background-color .12s, border-color .12s; }
+.eh-tk-grades button[aria-pressed="true"] { background: var(--orange-soft); color: var(--orange-deep); border-color: var(--orange); }
+.eh-tk-wchip { font-family: var(--font-word); font-weight: 700; font-size: 15px; }
+.eh-tk-res { display: flex; flex-direction: column; gap: 16px; }
+.eh-tk-res-l, .eh-tk-res-r { display: flex; flex-direction: column; gap: 16px; }
+.eh-tk-res-l .eh-tk-art-sm { width: 88px; height: 88px; }
+@media (min-width: 900px) {
+  .eh-tk-pl-res > .eh-stage-body, .eh-tk-pl-res > .eh-stage-dock, .eh-tk-pl-res > .eh-stage-top .eh-line1 { max-width: 1040px; }
+  .eh-tk-pl-res > .eh-stage-dock { align-items: center; }
+  .eh-tk-pl-res > .eh-stage-dock .eh-btn { width: 360px; max-width: 100%; }
+  .eh-tk-res { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 0; padding: 30px 0; }
+  .eh-tk-res-l { padding: 0 32px; border-right: 1px solid var(--line); justify-content: center; }
+  .eh-tk-res-l .eh-tk-res-head { flex-direction: column; align-items: flex-start; gap: 14px; }
+  .eh-tk-res-l .eh-tk-art-sm { width: 150px; height: 150px; }
+  .eh-tk-res-l .eh-h1 { font-size: 34px; }
+  .eh-tk-res-l .eh-stat .eh-v { font-size: 40px; }
+  .eh-tk-res-r { padding: 0 32px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-tk-spin { animation: none; }
+}
+
+/* 结算页右边别露出 body 的底色;对错说明滚上来时停在主按钮上面 */
+.eh-tk-stage.eh-result { background: var(--ground); }
+.eh-tk-stage .eh-fb { scroll-margin-bottom: 104px; }
+@media (max-width: 899px) {
+  body.student-mobile-nav-visible .eh-tk-stage .eh-fb { scroll-margin-bottom: calc(184px + env(safe-area-inset-bottom)); }
+}

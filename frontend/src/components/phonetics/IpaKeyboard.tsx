@@ -21,6 +21,8 @@ import { PHONEME_GROUPS, STRESS_MARK, isVowel, phonemeAudioUrl } from '../../uti
 import { useAudio, preloadStaticAudio } from '../../hooks/useAudio';
 import IpaKey from './IpaKey';
 import IpaHowTo from './IpaHowTo';
+import EhIcon from '../eh/EhIcon';
+import '../../styles/pages/phonetic-practice.css';
 
 const KEYS = PHONEME_GROUPS.flatMap(g =>
   g.keys.filter(k => k !== STRESS_MARK).map(k => ({ k, group: g.label })));
@@ -57,11 +59,17 @@ interface Props {
   gridClassName?: string;
   /** 键矮一档(手机 36px): 卡片版一屏放 6 张卡,键盘要让出高度 */
   dense?: boolean;
+  /**
+   * 学生端新设计(折纸课桌)的样子(2026-12,音标教材三种练法)。不传 = 原来的样子 —— 音标听力页照旧用原来的。
+   * 只换样子: 预加载 48 个音、点键读音标本身、发音开关和「怎么打」按账号记,全部和原来同一份代码。
+   * 新样子下每行几个键由页面的 CSS 定(gridClassName 不用),动作区 action 由页面排进键盘最后一行
+   */
+  skin?: 'eh';
 }
 
 export default function IpaKeyboard({
   onKey, onBackspace, onClear, full = false, disabled = false, highlight = [],
-  clearLabel = '清空本行', action, gridClassName = 'grid-cols-7', dense = false,
+  clearLabel = '清空本行', action, gridClassName = 'grid-cols-7', dense = false, skin,
 }: Props) {
   const hi = new Set(highlight);
   const { playStatic } = useAudio();
@@ -91,6 +99,61 @@ export default function IpaKeyboard({
     const url = phonemeAudioUrl(k);
     if (sound && url) playStatic(url).catch(() => {});
   };
+
+  if (skin === 'eh') {
+    const ehKeys = (list: typeof KEYS, label: string) => (
+      <div className="eh-pp-keys" role="group" aria-label={label}>
+        {list.map(({ k, group }) => (
+          <IpaKey
+            key={k}
+            k={k}
+            skin="eh"
+            highlight={hi.has(k)}
+            disabled={disabled || full}
+            title={`${group} ${k}${hi.has(k) ? ' · 这节课学的音' : ''}`}
+            onClick={() => press(k)}
+          />
+        ))}
+      </div>
+    );
+    return (
+      <div className={`eh-pp-kb ${dense ? 'is-dense' : ''}`}>
+        <div className="eh-pp-kb-leg">
+          {/* 图例: 颜色是这块键盘唯一的分区方式,要写出来 */}
+          <span className="eh-pp-kb-lg"><i className="eh-pp-sw" aria-hidden />辅音</span>
+          <span className="eh-pp-kb-lg"><i className="eh-pp-sw is-v" aria-hidden />元音</span>
+          {highlight.length > 0 && <span className="eh-pp-kb-lg is-mine"><i aria-hidden />本课的音</span>}
+          <span className="eh-grow" />
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-pressed={sound}
+            aria-label="点键时读出这个音"
+            title={sound ? '点键时会读出这个音,点这里关掉' : '点键时不出声,点这里打开'}
+            className={`eh-pp-tool ${sound ? '' : 'is-off'}`}
+          >
+            <EhIcon name="speaker" />{sound ? '发音' : '静音'}
+          </button>
+          <button type="button" onClick={() => setHowTo(true)} className="eh-pp-tool is-help">怎么打?</button>
+        </div>
+        {ehKeys(CONSONANTS, '辅音')}
+        {ehKeys(VOWELS, '元音')}
+        <div className="eh-pp-kb-foot">
+          <div className="eh-pp-kb-fns">
+            <button type="button" onClick={onBackspace} disabled={disabled} className="eh-pp-kfn">
+              <span aria-hidden>⌫</span> 退格
+            </button>
+            {/* 卡片版一个词最多 8 格,退格就够了;省下这个键的位置给交卷键 */}
+            {!dense && (
+              <button type="button" onClick={onClear} disabled={disabled} className="eh-pp-kfn">{clearLabel}</button>
+            )}
+          </div>
+          {action && <div className="eh-pp-kb-act">{action}</div>}
+        </div>
+        {howTo && <IpaHowTo skin="eh" onClose={closeHowTo} />}
+      </div>
+    );
+  }
 
   const keys = (list: typeof KEYS) => (
     <div className={`grid gap-1 ${gridClassName}`}>

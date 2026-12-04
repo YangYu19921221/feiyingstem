@@ -239,7 +239,8 @@ export function buildQuest(input: QuestInput): QuestView {
   let quizOnRoad = false;
   for (const c of input.content || []) {
     const k = CONTENT_KIND[c.kind] || { label: c.kind_label, icon: '📘', tone: 'orange' as Tone };
-    const tutor = isTutorName(c.teacher_name);
+    // 小鹰老师派的句子 / 复习作业 teacher_name 是班主任,认它要看标题开头「小鹰老师 · 」(后端 services/autopilot.Item.title)
+    const tutor = isTutorName(c.teacher_name) || (c.title || '').startsWith('小鹰老师 · ');
     const node: QuestNode = {
       key: `c${c.id}`,
       kind: c.kind === 'daily_review' ? 'review' : 'content',

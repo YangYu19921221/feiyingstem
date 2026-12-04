@@ -1,0 +1,26 @@
+/* /student/completion 成绩页: 外框用 components/practice/PracticeResult(practice.css),这里只管多出来的几块 */
+.eh-cs-empty { min-height: 100vh; display: grid; place-items: center; padding: 24px 20px; background: var(--ground); }
+
+.eh-cs-stars { display: inline-flex; gap: 2px; letter-spacing: 0; }
+.eh-cs-stars span { color: var(--line); }
+.eh-cs-stars span.eh-on { color: var(--yellow); text-shadow: 0 1px 0 var(--yellow-edge); }
+.eh-cs-time { font-size: 18px; white-space: nowrap; }
+.eh-stat .eh-v small { font-size: 14px; color: var(--ink-3); font-weight: 700; }
+.eh-cs-miss { color: var(--orange-deep); font-weight: 700; }
+
+.eh-cs-food-n { font-size: 24px; font-weight: 800; color: var(--orange-deep); }
+.eh-cs-food-why { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: 12px; color: var(--ink-3); font-weight: 600; }
+.eh-cs-food-foot { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); flex-wrap: wrap; font-size: 14px; }
+.eh-cs-food-foot b { color: var(--ink); }
+.eh-cs-feed { min-height: 40px; padding: 0 14px; font-size: 14px; }
+.eh-cs-food-low { font-size: 12px; color: var(--ink-3); font-weight: 600; }
+.eh-cs-food-msg { margin: 10px 0 0; font-size: 14px; color: var(--ink-2); text-align: center; }
+
+.eh-cs-tip p { margin: 6px 0 0; font-size: 14px; line-height: 1.6; color: var(--ink-2); }
+.eh-cs-tipwords { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
+/* 宠物粮和「接下来怎么练」: 手机上一块接一块;电脑上并排,省出一截高度让两个按钮都在 768 高的屏里 */
+.eh-cs-pair { display: flex; flex-direction: column; gap: 12px; }
+@media (min-width: 1100px) {
+  .eh-cs-pair:has(> .eh-cs-food) { display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; }
+}

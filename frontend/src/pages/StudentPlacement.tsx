@@ -3,42 +3,64 @@
  *
  * 流程：引导 → 认知题（4选1）/ 拼写题（写英文）→ 结果页
  * 题目一道道呈现，答完自动下一道，全部完成后统一提交。
+ *
+ * 2026-12 换成新设计「折纸课桌」的学习舞台(样式 styles/pages/tasks.css,类名 eh-tk-)。只换样子和交互:
+ * 题目、答题收集、全部答完一次交、键盘 1–4 选,照旧。新的几处:
+ * - 「跳过,告诉老师年级」原来是浏览器自带的输入框,现在是底部弹层里点年级(交给后端的还是那几个字,如「三年级」「初一」);
+ * - 拼写题「不会写」交一个空答案(原来那个「跳过这题」空着点没反应);
+ * - 选了一个意思后 350ms 内的余点不算(下一题的选项会出现在同一个位置);
+ * - 做到一半点 ✕ 先问一句(答案要全部做完才交,中途走了要从第 1 题再答);
+ * - 最后交卷失败时停在这一屏「再交一次」,不再退回最后一题(退回去再答一遍,最后一题会交两份)。
+ * 结果页里后端写的建议若带「较薄弱」,显示成「还要多练」(给孩子的字里不出现「弱」)。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, ChevronRight, LoaderCircle, Sparkles } from 'lucide-react';
 import { placementApi } from '../api/placement';
 import type { PlacementQuestion, SubmitAnswer, SubmitResponse } from '../api/placement';
 import { toast } from '../components/Toast';
+import EhIcon from '../components/eh/EhIcon';
+import EhSheet from '../components/eh/EhSheet';
+import EhState from '../components/eh/EhState';
 import { getErrorMessage } from '../utils/errorMessage';
+import useAccidentalTapGuard from '../hooks/useAccidentalTapGuard';
+import '../styles/pages/tasks.css';
+
+const HOME = '/student/dashboard';
 
 const BAND_LABEL: Record<number, string> = {
   1: '小学低段', 2: '小学高段', 3: '初中入门', 4: '初中进阶', 5: '高中',
 };
 
-const BAND_COLOR: Record<number, string> = {
-  1: 'bg-green-100 text-green-700',
-  2: 'bg-teal-100 text-teal-700',
-  3: 'bg-blue-100 text-blue-700',
-  4: 'bg-violet-100 text-violet-700',
-  5: 'bg-rose-100 text-rose-700',
+/** 难度档的颜色(只是区分档位,不分好坏) */
+const BAND_TONE: Record<number, string> = {
+  1: 'eh-green', 2: 'eh-sky', 3: 'eh-navy', 4: 'eh-orange', 5: 'eh-coral',
 };
+
+const GRADES = ['一年级', '二年级', '三年级', '四年级', '五年级', '六年级', '初一', '初二', '初三', '高一', '高二', '高三'];
+
+/** 后端规则写的建议是给老师和孩子共用的,孩子这边不出现「弱」 */
+const kidText = (s: string) => s.replace(/较?薄弱/g, '还要多练');
 
 export default function StudentPlacement() {
   const navigate = useNavigate();
 
-  // ── 状态机：intro → quiz → submitting → result
-  const [phase, setPhase] = useState<'intro' | 'quiz' | 'submitting' | 'result'>('intro');
+  // ── 状态机：intro → quiz → submitting → result(交卷失败停在 failed,点「再交一次」回 submitting)
+  const [phase, setPhase] = useState<'intro' | 'quiz' | 'submitting' | 'failed' | 'result'>('intro');
   const [questions, setQuestions] = useState<PlacementQuestion[]>([]);
   const [testId, setTestId] = useState<number>(0);
   const [cursor, setCursor] = useState(0);           // 当前题序
   const [answers, setAnswers] = useState<SubmitAnswer[]>([]);
   const [chosen, setChosen] = useState<number | null>(null);     // 认知题已选项
   const [typed, setTyped] = useState('');                        // 拼写题输入
-  const [feedback, setFeedback] = useState<'correct' | 'wrong' | null>(null);
   const [result, setResult] = useState<SubmitResponse | null>(null);
   const [loadErr, setLoadErr] = useState('');
+  const [submitErr, setSubmitErr] = useState('');
+  const [skipOpen, setSkipOpen] = useState(false);
+  const [grade, setGrade] = useState('');
+  const [skipping, setSkipping] = useState(false);
+  const [exitOpen, setExitOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const { markShown, isAccidentalTap } = useAccidentalTapGuard();
 
   const q = questions[cursor] ?? null;
   const progress = questions.length ? Math.round((cursor / questions.length) * 100) : 0;
@@ -59,18 +81,18 @@ export default function StudentPlacement() {
     }
   }, []);
 
-  // 拼写题时自动聚焦输入框
+  // 拼写题时自动聚焦输入框;换题时记一下(350ms 内的余点不算)
   useEffect(() => {
     if (q?.question_type === 'spelling') {
       setTyped('');
       setTimeout(() => inputRef.current?.focus(), 80);
     }
-  }, [cursor, q?.question_type]);
+    if (q) markShown();
+  }, [cursor, q, markShown]);
 
   // ── 提交单题答案（本地收集，全部完成后统一发送） ──────────────────────────
   const submitAnswer = useCallback((answer: SubmitAnswer) => {
     setAnswers(prev => [...prev, answer]);
-    setFeedback(null);
     setChosen(null);
     setTyped('');
     if (cursor + 1 < questions.length) {
@@ -83,7 +105,8 @@ export default function StudentPlacement() {
 
   // ── 认知题点击选项 ─────────────────────────────────────────────────────────
   const handleChoice = (idx: number) => {
-    if (feedback || chosen !== null) return;
+    if (chosen !== null || exitOpen) return;
+    if (isAccidentalTap()) return;
     setChosen(idx);
     setTimeout(() => submitAnswer({
       word_id: q!.word_id,
@@ -102,10 +125,15 @@ export default function StudentPlacement() {
     });
   };
 
+  // 不会写: 交一个空答案(后端判错),到下一题
+  const handleCantSpell = () => {
+    if (!q || isAccidentalTap()) return;
+    submitAnswer({ word_id: q.word_id, question_type: 'spelling', typed_answer: '' });
+  };
+
   // ── 统一提交到服务器 ───────────────────────────────────────────────────────
   useEffect(() => {
     if (phase !== 'submitting' || !testId || answers.length === 0) return;
-    // answers 此时是上一个 render 的值；用 ref snapshot 防止重复触发
     let cancelled = false;
     (async () => {
       try {
@@ -113,8 +141,10 @@ export default function StudentPlacement() {
         if (!cancelled) { setResult(res); setPhase('result'); }
       } catch (e) {
         if (!cancelled) {
-          toast.error(getErrorMessage(e, '提交失败，请重试'));
-          setPhase('quiz');  // 回到最后一题
+          const msg = getErrorMessage(e, '提交失败，请重试');
+          toast.error(msg);
+          setSubmitErr(msg);
+          setPhase('failed');   // 答案还留着,点「再交一次」原样再交
         }
       }
     })();
@@ -124,20 +154,24 @@ export default function StudentPlacement() {
 
   // ── 跳过 ──────────────────────────────────────────────────────────────────
   const handleSkip = async () => {
-    const level = window.prompt('你现在大概在几年级？（如：三年级、初一）');
-    if (!level?.trim()) return;
+    if (!grade || skipping) return;
+    setSkipping(true);
     try {
-      await placementApi.skip(level.trim());
-      navigate('/student/dashboard');
+      await placementApi.skip(grade);
+      navigate(HOME);
     } catch (e) {
       toast.error(getErrorMessage(e, '跳过失败，请重试'));
+    } finally {
+      setSkipping(false);
     }
   };
 
-  // ── 键盘快捷键（认知题：1-4选，拼写题：回车提交） ─────────────────────────
+  // ── 键盘快捷键（认知题：1-4选，拼写题：回车提交；Esc 先离开） ─────────────
   useEffect(() => {
-    if (phase !== 'quiz' || !q) return;
+    if (phase !== 'quiz' || !q || exitOpen) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.key === 'Escape') { e.preventDefault(); setExitOpen(true); return; }
       if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
       if (q.question_type === 'recognition') {
         const n = Number(e.key);
@@ -148,238 +182,273 @@ export default function StudentPlacement() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  // 引导页: 回车 = 开始测评
+  useEffect(() => {
+    if (phase !== 'intro' || skipOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.repeat || e.isComposing) return;
+      if ((e.target as HTMLElement)?.tagName === 'BUTTON') return;   // 焦点在按钮上时归按钮自己
+      e.preventDefault();
+      void startQuiz();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [phase, skipOpen, startQuiz]);
+
   // ── 渲染 ──────────────────────────────────────────────────────────────────
+  const inQuiz = phase === 'quiz' && !!q;
+  const isResult = phase === 'result' && !!result;
+  const where = inQuiz && q ? `入学摸底 · ${q.question_type === 'spelling' ? '写单词' : '选意思'}` : '入学摸底';
 
-  if (phase === 'intro') return <IntroScreen onStart={startQuiz} onSkip={handleSkip} error={loadErr} />;
-  if (phase === 'submitting') return <Loading label="分析中…" />;
-  if (phase === 'result' && result) return <ResultScreen result={result} onDone={() => navigate('/student/dashboard')} />;
-  if (!q) return <Loading label="加载题目…" />;
-
-  return (
-    <div className="min-h-screen bg-paper">
-      {/* 顶栏 */}
-      <nav className="sticky top-0 z-10 border-b border-slate-200/80 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-3">
-          <button onClick={() => navigate('/student/dashboard')} aria-label="返回"
-            className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-orange-50 hover:text-orange-600">
-            <ArrowLeft className="h-5 w-5" />
+  let body: ReactNode;
+  let dock: ReactNode;
+  if (phase === 'intro') {
+    body = (
+      <article className="eh-qcard eh-col eh-gap-16 eh-fade">
+        <div className="eh-col eh-gap-8 eh-center">
+          <img src="/eh/art/exam.webp" alt="" className="eh-tk-art" />
+          <h1 className="eh-h1">先摸摸底</h1>
+          <div className="eh-row eh-gap-8" style={{ justifyContent: 'center' }}>
+            <span className="eh-chip eh-lg">12 道题</span>
+            <span className="eh-chip eh-lg">约 3 分钟</span>
+          </div>
+          <p className="eh-muted" style={{ margin: 0 }}>测出你已经会哪些词,以后就不用再背,只学你还不会的。</p>
+        </div>
+        <ul className="eh-tk-bullets eh-inset">
+          <li><span className="eh-tk-bn">1</span><span><b>选意思</b>:看英文,选出中文意思(4 选 1)</span></li>
+          <li><span className="eh-tk-bn">2</span><span><b>写单词</b>:看中文,写出英文单词</span></li>
+          <li><span className="eh-tk-bn">!</span><span>别乱猜 —— 猜对了反而测不准。不会写就点「不会写」</span></li>
+        </ul>
+        {loadErr && (
+          <div className="eh-fb eh-no" role="alert">
+            <div className="eh-title">题目没打开</div>
+            <div className="eh-t-sm">{loadErr}</div>
+          </div>
+        )}
+      </article>
+    );
+    dock = (
+      <div className="eh-col eh-gap-4">
+        <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={() => void startQuiz()}>
+          {loadErr ? '再试一次' : '开始测评'}<span className="eh-kbd eh-tk-kbd-d">↵</span>
+        </button>
+        <button type="button" className="eh-btn eh-btn-text" onClick={() => setSkipOpen(true)}>跳过,直接告诉老师我的年级</button>
+      </div>
+    );
+  } else if (phase === 'submitting' || (phase === 'quiz' && !q)) {
+    const analyzing = phase === 'submitting';
+    body = (
+      <article className="eh-qcard eh-fade" aria-busy="true">
+        <EhState kind="loading" title={analyzing ? '分析中…' : '加载题目…'}
+          desc={analyzing ? '正在看你会哪些词,马上就好' : undefined} />
+      </article>
+    );
+    dock = <div className="eh-tk-countline" role="status">{analyzing ? '别关页面,马上出结果' : ' '}</div>;
+  } else if (phase === 'failed') {
+    body = (
+      <article className="eh-qcard eh-fade">
+        <EhState kind="error" title="答案没交上"
+          desc={`${submitErr.replace(/[。.!!]+$/, '')}。你答的 ${answers.length} 题还在,点「再交一次」原样再交,不用重答。`} />
+      </article>
+    );
+    dock = (
+      <div className="eh-grid-2">
+        <button type="button" className="eh-btn eh-btn-ghost" onClick={() => navigate(HOME)}>回今天</button>
+        <button type="button" className="eh-btn eh-btn-primary" onClick={() => setPhase('submitting')}>再交一次</button>
+      </div>
+    );
+  } else if (isResult && result) {
+    body = <ResultCard result={result} />;
+    dock = <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={() => navigate(HOME)}>回今天,等老师分配学习内容</button>;
+  } else if (q) {
+    const band = (
+      <div className="eh-row eh-gap-8" style={{ justifyContent: 'center' }}>
+        <span className={`eh-chip ${BAND_TONE[q.difficulty] ?? ''}`}>{BAND_LABEL[q.difficulty] ?? `难度 ${q.difficulty}`}</span>
+        <span className="eh-t-sm eh-muted">{q.question_type === 'spelling' ? '写出英文单词' : '选出正确意思'}</span>
+      </div>
+    );
+    if (q.question_type === 'recognition') {
+      body = (
+        <article key={`${cursor}`} className="eh-qcard eh-col eh-gap-12 eh-fade">
+          {band}
+          <div className="eh-tk-prompt">
+            <div className={`eh-bigword ${q.word.length > 11 ? 'eh-tk-long' : ''}`}>{q.word}</div>
+            {q.phonetic && <div className="eh-tk-hint">{q.phonetic}</div>}
+          </div>
+          <div className="eh-opts eh-two" role="group" aria-label="选项">
+            {(q.options ?? []).map((opt, i) => (
+              <button key={i} type="button" disabled={chosen !== null} onClick={() => handleChoice(i)}
+                className={`eh-opt ${chosen === i ? 'eh-pick' : chosen !== null ? 'eh-dim' : ''}`}>
+                <span className="eh-letter">{i + 1}</span>
+                <span className="eh-grow eh-tk-opt-text">{opt}</span>
+              </button>
+            ))}
+          </div>
+        </article>
+      );
+      dock = <div className="eh-tk-countline">选一个意思,选了就到下一题<span className="eh-tk-kbd-d">(键盘 1–4)</span></div>;
+    } else {
+      body = (
+        <article key={`${cursor}`} className="eh-qcard eh-col eh-gap-12 eh-fade">
+          {band}
+          <form id="eh-tk-pl-spell" className="eh-col eh-gap-12" onSubmit={(e) => { e.preventDefault(); handleSpelling(); }}>
+            <div className="eh-tk-prompt">
+              <div className="eh-tk-cn">{q.prompt}</div>
+            </div>
+            <input ref={inputRef} type="text" value={typed} onChange={(e) => setTyped(e.target.value)}
+              placeholder="在这里写英文…" aria-label="写英文"
+              autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false}
+              className="eh-field eh-tk-input" />
+          </form>
+        </article>
+      );
+      dock = (
+        <div className="eh-col eh-gap-4">
+          <button type="submit" form="eh-tk-pl-spell" className="eh-btn eh-btn-primary eh-block eh-lg" disabled={!typed.trim()}>
+            写好了<span className="eh-kbd eh-tk-kbd-d">↵</span>
           </button>
-          <h1 className="text-base font-bold text-ink">入学摸底测评</h1>
-          <span className="ml-auto text-sm text-ink-soft">{cursor + 1} / {questions.length}</span>
+          <button type="button" className="eh-btn eh-btn-text" onClick={handleCantSpell}>不会写,下一题</button>
         </div>
-        {/* 进度条 */}
-        <div className="h-1 bg-slate-100">
-          <div className="h-1 bg-orange-400 transition-all duration-300" style={{ width: `${progress}%` }} />
-        </div>
-      </nav>
+      );
+    }
+  }
 
-      <main className="mx-auto max-w-2xl px-4 py-6">
-        {/* 难度标签 */}
-        <div className="mb-4 flex items-center gap-2">
-          <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${BAND_COLOR[q.difficulty] ?? 'bg-slate-100 text-slate-600'}`}>
-            {BAND_LABEL[q.difficulty] ?? `难度 ${q.difficulty}`}
-          </span>
-          <span className="text-xs text-ink-mute">{q.question_type === 'spelling' ? '写出英文单词' : '选出正确意思'}</span>
+  const leave = () => (inQuiz ? setExitOpen(true) : navigate(HOME));
+  return (
+    <div className={`eh-root eh-stage eh-tk-stage ${isResult ? 'eh-tk-pl-res' : ''}`}>
+      <header className="eh-stage-top">
+        <div className="eh-line1">
+          <button type="button" className="eh-icon-btn" aria-label={inQuiz ? '先离开' : '回今天'} onClick={leave}><EhIcon name="close" /></button>
+          <div className="eh-where">{where}</div>
+          {inQuiz ? <span className="eh-count eh-num">{cursor + 1} / {questions.length}</span> : <span style={{ width: 44 }} />}
         </div>
+        {inQuiz && (
+          <div className="eh-steps" aria-label={`第 ${cursor + 1} 题,共 ${questions.length} 题`}>
+            <div className="eh-s eh-now"><i><b style={{ width: `${progress}%`, transition: 'width .3s var(--ease)' }} /></i></div>
+          </div>
+        )}
+      </header>
 
-        {/* 题目卡片 */}
-        <div className="rounded-2xl bg-white p-6 shadow-sm">
-          {q.question_type === 'recognition' ? (
-            <RecognitionQuestion q={q} chosen={chosen} onChoice={handleChoice} />
-          ) : (
-            <SpellingQuestion q={q} value={typed} onChange={setTyped} onSubmit={handleSpelling} inputRef={inputRef} />
+      <main className="eh-stage-body">{body}</main>
+      <div className="eh-stage-dock">{dock}</div>
+
+      {(inQuiz || phase === 'intro') && (
+        <aside className="eh-stage-side" aria-label="测评说明和快捷键">
+          {inQuiz && (
+            <div className="eh-side-card">
+              <h3>第 {cursor + 1} 题 · 共 {questions.length} 题</h3>
+              <p className="eh-t-sm eh-muted" style={{ margin: 0 }}>每题答完就到下一题,不会马上告诉你对错;全部答完一起看结果。</p>
+            </div>
           )}
+          {phase === 'intro' && (
+            <div className="eh-side-card">
+              <h3>测完会怎样</h3>
+              <div className="eh-keys">
+                <div>看到你从哪一段开始学合适</div>
+                <div>已经会的词以后不用再背</div>
+                <div>老师照这个给你分配学习内容</div>
+              </div>
+            </div>
+          )}
+          <div className="eh-side-card">
+            <h3>键盘就能做</h3>
+            <div className="eh-keys">
+              <div><span className="eh-kbd">1</span>–<span className="eh-kbd">4</span> 选意思</div>
+              <div><span className="eh-kbd">↵</span> 开始 / 写好了</div>
+              <div><span className="eh-kbd">Esc</span> 先离开(会先问一句)</div>
+            </div>
+          </div>
+        </aside>
+      )}
+
+      <EhSheet open={skipOpen} onClose={() => { if (!skipping) setSkipOpen(false); }} title="你现在几年级?">
+        <p className="eh-t-sm eh-muted" style={{ margin: '0 0 12px' }}>不测也行,告诉老师你的年级,老师照这个给你分配学习内容。</p>
+        <div className="eh-tk-grades" role="group" aria-label="年级">
+          {GRADES.map((g) => (
+            <button key={g} type="button" aria-pressed={grade === g} onClick={() => setGrade(g)}>{g}</button>
+          ))}
         </div>
-      </main>
+        <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" disabled={!grade || skipping} onClick={() => void handleSkip()}>
+          {skipping ? '正在告诉老师…' : grade ? `我在${grade.endsWith('年级') ? '' : '读'}${grade},告诉老师` : '先选一个年级'}
+        </button>
+        <button type="button" className="eh-btn eh-btn-text eh-block" disabled={skipping} onClick={() => setSkipOpen(false)}>还是测一下吧</button>
+      </EhSheet>
+
+      <EhSheet open={exitOpen} onClose={() => { setExitOpen(false); markShown(); }} label="先离开吗">
+        <div className="eh-tk-sheet-row">
+          <img src="/eh/art/exam.webp" alt="" />
+          <div>
+            <h2 className="eh-h2">还没测完,先离开?</h2>
+            <p className="eh-t-sm eh-muted" style={{ margin: '4px 0 0' }}>答案要全部答完才一起交。现在离开,下次进来还是这 {questions.length} 道题,要从第 1 题再答。</p>
+          </div>
+        </div>
+        <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" data-autofocus onClick={() => { setExitOpen(false); markShown(); }}>接着测</button>
+        <button type="button" className="eh-btn eh-btn-text eh-block" onClick={() => navigate(HOME)}>先离开</button>
+      </EhSheet>
     </div>
   );
 }
 
-// ── 子组件 ────────────────────────────────────────────────────────────────────
+// ── 结果 ────────────────────────────────────────────────────────────────────
 
-function IntroScreen({ onStart, onSkip, error }: { onStart: () => void; onSkip: () => void; error: string }) {
-  return (
-    <div className="min-h-screen bg-paper flex flex-col items-center justify-center px-4">
-      <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-sm text-center">
-        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-orange-100">
-          <Sparkles className="h-8 w-8 text-orange-500" />
-        </div>
-        <h1 className="mb-2 text-xl font-bold text-ink">先摸摸底</h1>
-        <p className="mb-6 text-sm leading-relaxed text-ink-soft">
-          12 道题，约 3 分钟。<br />
-          测出你已经会哪些词，以后就不用再背，<br />
-          只学你还不会的，省时间、提成绩更快。
-        </p>
-        <div className="mb-4 rounded-xl bg-orange-50 px-4 py-3 text-sm text-ink-soft text-left space-y-1">
-          <p>✦ 认知题：看英文选中文意思（4选1）</p>
-          <p>✦ 拼写题：看中文意思写英文单词</p>
-          <p>✦ 不会的直接跳过，别猜——猜对反而测不准</p>
-        </div>
-        {error && <p className="mb-3 text-sm text-rose-600">{error}</p>}
-        <button onClick={onStart}
-          className="w-full rounded-xl bg-orange-500 py-3 font-semibold text-white hover:bg-orange-600 active:scale-[.98] transition-transform">
-          开始测评
-        </button>
-        <button onClick={onSkip} className="mt-3 w-full rounded-xl py-2.5 text-sm text-ink-soft hover:bg-slate-50">
-          跳过，直接告诉老师我的年级
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function RecognitionQuestion({ q, chosen, onChoice }: {
-  q: PlacementQuestion; chosen: number | null; onChoice: (i: number) => void;
-}) {
-  return (
-    <>
-      <div className="mb-6 text-center">
-        <p className="text-3xl font-bold tracking-wide text-ink">{q.word}</p>
-        {q.phonetic && <p className="mt-1 text-sm text-ink-mute">{q.phonetic}</p>}
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        {(q.options ?? []).map((opt, i) => (
-          <button key={i} onClick={() => onChoice(i)} disabled={chosen !== null}
-            className={[
-              'rounded-xl border-2 px-3 py-3 text-sm font-medium transition-all text-left',
-              chosen === i
-                ? 'border-orange-400 bg-orange-50 text-orange-700 scale-[.98]'
-                : 'border-slate-200 bg-white text-ink hover:border-orange-300 hover:bg-orange-50',
-              chosen !== null && chosen !== i ? 'opacity-50' : '',
-            ].join(' ')}>
-            <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-100 text-xs text-slate-500">
-              {i + 1}
-            </span>
-            {opt}
-          </button>
-        ))}
-      </div>
-      <p className="mt-4 text-center text-xs text-ink-mute">键盘 1–4 快速选择</p>
-    </>
-  );
-}
-
-function SpellingQuestion({ q, value, onChange, onSubmit, inputRef }: {
-  q: PlacementQuestion; value: string;
-  onChange: (v: string) => void; onSubmit: () => void;
-  inputRef: React.RefObject<HTMLInputElement | null>;
-}) {
-  return (
-    <>
-      <div className="mb-6 text-center">
-        <p className="text-sm text-ink-soft mb-1">看中文写出英文单词</p>
-        <p className="text-2xl font-bold text-ink">{q.prompt}</p>
-      </div>
-      <div className="flex gap-2">
-        <input ref={inputRef} type="text" value={value}
-          onChange={e => onChange(e.target.value)}
-          onKeyDown={e => e.key === 'Enter' && onSubmit()}
-          placeholder="在这里写英文…"
-          autoCapitalize="none" autoCorrect="off" spellCheck={false}
-          className="flex-1 rounded-xl border-2 border-slate-200 px-4 py-3 text-base text-ink outline-none focus:border-orange-400"
-        />
-        <button onClick={onSubmit} disabled={!value.trim()}
-          className="flex items-center gap-1 rounded-xl bg-orange-500 px-4 py-3 font-semibold text-white hover:bg-orange-600 disabled:opacity-40">
-          <ChevronRight className="h-5 w-5" />
-        </button>
-      </div>
-      <p className="mt-3 text-center text-xs text-ink-mute">不确定可以写不出来，直接空着提交也行</p>
-      <button onClick={onSubmit} className="mt-2 w-full text-center text-sm text-ink-soft hover:text-ink">
-        跳过这题
-      </button>
-    </>
-  );
-}
-
-function ResultScreen({ result, onDone }: { result: SubmitResponse; onDone: () => void }) {
+function ResultCard({ result }: { result: SubmitResponse }) {
   const { placement_label, recognition_accuracy, spelling_accuracy,
-    band_scores, solid_through_band, first_gap_band, recommendation,
-    correct_count, total_questions, weak_words } = result;
+    band_scores, recommendation, correct_count, total_questions, weak_words } = result;
 
   const recPct = Math.round(recognition_accuracy * 100);
   const spPct = spelling_accuracy !== null ? Math.round(spelling_accuracy * 100) : null;
 
   return (
-    <div className="min-h-screen bg-paper">
-      <div className="mx-auto max-w-2xl px-4 py-8">
-        {/* 推荐起点 */}
-        <div className="mb-5 rounded-2xl bg-white p-6 shadow-sm text-center">
-          <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-orange-400" />
-          <p className="text-sm text-ink-soft mb-1">测评完成，推荐起点</p>
-          <p className="text-2xl font-bold text-ink">{placement_label}</p>
-          <p className="mt-1 text-sm text-ink-mute">{correct_count} / {total_questions} 题正确</p>
-        </div>
-
-        {/* 双技能 */}
-        <div className="mb-5 grid grid-cols-2 gap-3">
-          <div className="rounded-2xl bg-white p-4 shadow-sm text-center">
-            <p className="text-xs text-ink-soft mb-1">识别准确率</p>
-            <p className="text-2xl font-bold text-ink">{recPct}%</p>
-          </div>
-          <div className="rounded-2xl bg-white p-4 shadow-sm text-center">
-            <p className="text-xs text-ink-soft mb-1">拼写准确率</p>
-            <p className="text-2xl font-bold text-ink">{spPct !== null ? `${spPct}%` : '—'}</p>
+    <article className="eh-qcard eh-tk-res eh-fade">
+      <div className="eh-tk-res-l">
+        <div className="eh-row eh-tk-res-head">
+          <img src="/eh/art/result-good.webp" alt="" className="eh-tk-art-sm" />
+          <div>
+            <div className="eh-t-sm eh-muted">测评完成,推荐起点</div>
+            <h1 className="eh-h1">{placement_label}</h1>
+            <div className="eh-t-sm eh-muted" style={{ marginTop: 4 }}>
+              <span className="eh-num">{correct_count} / {total_questions}</span> 题正确
+            </div>
           </div>
         </div>
+        <div className="eh-grid-2">
+          <div className="eh-stat"><div className="eh-v">{recPct}%</div><div className="eh-k">识别准确率</div></div>
+          <div className="eh-stat"><div className="eh-v">{spPct !== null ? `${spPct}%` : '—'}</div><div className="eh-k">拼写准确率</div></div>
+        </div>
+      </div>
 
-        {/* 各档得分 */}
-        <div className="mb-5 rounded-2xl bg-white p-5 shadow-sm">
-          <p className="mb-3 text-sm font-semibold text-ink">各难度表现</p>
-          {Object.entries(band_scores).map(([band, score]) => {
-            const d = Number(band);
+      <div className="eh-tk-res-r">
+        <section>
+          <h2 className="eh-h3" style={{ marginBottom: 10 }}>各难度表现</h2>
+          {Object.entries(band_scores).map(([b, score]) => {
+            const d = Number(b);
             const pct = Math.round(score * 100);
             return (
-              <div key={band} className="mb-2 flex items-center gap-3">
-                <span className={`w-16 text-xs rounded-full px-2 py-0.5 text-center font-medium ${BAND_COLOR[d] ?? 'bg-slate-100 text-slate-600'}`}>
-                  {BAND_LABEL[d]}
-                </span>
-                <div className="flex-1 rounded-full bg-slate-100 h-2 overflow-hidden">
-                  <div className="h-2 rounded-full bg-orange-400 transition-all"
-                    style={{ width: `${pct}%` }} />
-                </div>
-                <span className="w-8 text-right text-xs text-ink-soft">{pct}%</span>
+              <div key={b} className="eh-tk-band">
+                <span className={`eh-chip ${BAND_TONE[d] ?? ''}`} style={{ justifyContent: 'center' }}>{BAND_LABEL[d] ?? `难度 ${d}`}</span>
+                <div className="eh-bar"><i style={{ width: `${pct}%` }} /></div>
+                <span className="eh-num" style={{ textAlign: 'right' }}>{pct}%</span>
               </div>
             );
           })}
-        </div>
+        </section>
 
-        {/* 诊断建议 */}
-        <div className="mb-5 rounded-2xl bg-orange-50 p-5">
-          <p className="mb-2 text-sm font-semibold text-orange-700">老师的建议</p>
-          <p className="text-sm leading-relaxed text-ink-soft">{recommendation}</p>
-        </div>
+        <section className="eh-inset">
+          <h2 className="eh-h3" style={{ marginBottom: 6 }}>给你的建议</h2>
+          <p className="eh-t-sm" style={{ margin: 0, lineHeight: 1.7 }}>{kidText(recommendation)}</p>
+        </section>
 
-        {/* 薄弱词 */}
         {weak_words.length > 0 && (
-          <div className="mb-5 rounded-2xl bg-white p-5 shadow-sm">
-            <p className="mb-3 text-sm font-semibold text-ink">需要加强的词（{weak_words.length} 个）</p>
-            <div className="flex flex-wrap gap-2">
-              {weak_words.map(w => (
-                <span key={w.word_id}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-medium ${BAND_COLOR[w.difficulty] ?? 'bg-slate-100 text-slate-600'}`}>
-                  {w.word}
-                </span>
+          <section>
+            <h2 className="eh-h3" style={{ marginBottom: 10 }}>要注意的词({weak_words.length} 个)</h2>
+            <div className="eh-row eh-wrap eh-gap-8">
+              {weak_words.map((w) => (
+                <span key={w.word_id} className={`eh-chip eh-lg eh-tk-wchip ${BAND_TONE[w.difficulty] ?? ''}`}>{w.word}</span>
               ))}
             </div>
-          </div>
+          </section>
         )}
-
-        <button onClick={onDone}
-          className="w-full rounded-xl bg-orange-500 py-3 font-semibold text-white hover:bg-orange-600 active:scale-[.98] transition-transform">
-          回首页，等老师分配学习内容
-        </button>
       </div>
-    </div>
-  );
-}
-
-function Loading({ label }: { label: string }) {
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-paper">
-      <div className="flex flex-col items-center gap-3 text-ink-soft">
-        <LoaderCircle className="h-8 w-8 animate-spin text-orange-400" />
-        <p className="text-sm">{label}</p>
-      </div>
-    </div>
+    </article>
   );
 }

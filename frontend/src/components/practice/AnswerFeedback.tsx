@@ -1,9 +1,14 @@
 import React from 'react';
-import { ArrowRight, CheckCircle2, Volume2, XCircle } from 'lucide-react';
-import ColoredPhonetic from '../ColoredPhonetic';
+import EhIcon from '../eh/EhIcon';
 import ColoredWord from '../ColoredWord';
 import { useAudio } from '../../hooks/useAudio';
+import '../../styles/pages/practice.css';
 
+/**
+ * 答完一题的对错说明(原型 .fb.ok / .fb.no,从底部推上来)。
+ * 拼写 / 选择题把它放进舞台底部(hideNext,「下一题」由页面放在主按钮的位置);
+ * 错题本(MistakePractice)还按原来的用法,自己带「下一题」按钮。
+ */
 interface AnswerFeedbackProps {
   isCorrect: boolean;
   word: string;
@@ -14,6 +19,17 @@ interface AnswerFeedbackProps {
   onNext: () => void;
   isLast: boolean;
   syllables?: string;
+  /** 不传按对错写「答对了!」/「答错了」 */
+  title?: React.ReactNode;
+  /** 释义下面再加一行(「这个词进了错题本」) */
+  note?: React.ReactNode;
+  /** 页面自己在主按钮位置放「下一题」时传 true */
+  hideNext?: boolean;
+  /** 颜色另说(拼错后照着写够了遍数: 算没拼对,但用绿色收尾) */
+  tone?: 'ok' | 'no';
+  className?: string;
+  /** 一词多音时按 id 读对的那个 */
+  wordId?: number;
 }
 
 const AnswerFeedback: React.FC<AnswerFeedbackProps> = ({
@@ -26,64 +42,48 @@ const AnswerFeedback: React.FC<AnswerFeedbackProps> = ({
   onNext,
   isLast,
   syllables,
+  title,
+  note,
+  hideNext = false,
+  tone,
+  className = '',
+  wordId,
 }) => {
   const { playAudio } = useAudio();
+  const phon = phonetic ? (phonetic.startsWith('/') || phonetic.startsWith('[') ? phonetic : `/${phonetic}/`) : '';
 
-  return (
-    <section role="status" aria-live="polite" className={`mt-4 rounded-2xl border p-4 transition-all duration-200 sm:p-5 ${
-      isCorrect
-        ? 'border-green-200 bg-green-50'
-        : 'border-red-200 bg-red-50'
-    }`}>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-2">
-            {isCorrect
-              ? <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600" aria-hidden="true" />
-              : <XCircle className="h-5 w-5 shrink-0 text-red-600" aria-hidden="true" />}
-            {syllables ? (
-              <ColoredWord word={word} syllables={syllables} className="text-lg font-bold" />
-            ) : (
-              <span className="font-bold text-lg">{word}</span>
-            )}
-            <button
-              type="button"
-              onClick={() => playAudio(word)}
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-white/70 hover:text-accent-warm"
-              aria-label={`播放 ${word} 的发音`}
-            >
-              <Volume2 className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-
-          {phonetic && (
-            <div className="mb-2">
-              <ColoredPhonetic phonetic={phonetic} size="sm" />
-            </div>
-          )}
-
-          {meaning && (
-            <p className="text-sm text-gray-600 mb-2">{meaning}</p>
-          )}
-
-          {!isCorrect && userAnswer && (
-            <div className="text-sm space-y-1">
-              <p className="text-red-600">你的答案：{userAnswer}</p>
-              <p className="text-green-700">正确答案：{correctAnswer}</p>
-            </div>
-          )}
-        </div>
-
-        <button
-          type="button"
-          onClick={onNext}
-          className="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-accent-warm px-5 font-semibold text-white transition hover:opacity-90 active:scale-[0.98] sm:w-auto"
-        >
-          {isLast ? '查看结果' : '下一题'}
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+  const box = (
+    <section role="status" aria-live="polite" className={`eh-fb ${(tone ?? (isCorrect ? 'ok' : 'no')) === 'ok' ? 'eh-ok' : 'eh-no'} eh-pr-fb ${className}`}>
+      {/* eh.css 的 .eh-title 是 flex,不包一层的话标题里的「」和单词会各自成一块、换行时散开 */}
+      <div className="eh-title"><span>{title ?? (isCorrect ? '答对了!' : '答错了')}</span></div>
+      <div className="eh-pr-wordline">
+        <span className="eh-word">
+          {syllables ? <ColoredWord word={word} syllables={syllables} /> : word}
+        </span>
+        {phon && <span className="eh-ipa">{phon}</span>}
+        <button type="button" className="eh-speak eh-sm" onClick={() => playAudio(word, 1, wordId)} aria-label={`听 ${word}`}>
+          <EhIcon name="speaker" />
         </button>
       </div>
+      {meaning && <p className="eh-t-sm eh-muted">{meaning}</p>}
+      {!isCorrect && userAnswer && !title && (
+        <p className="eh-t-sm">
+          你的答案 <span className="eh-strike eh-word">{userAnswer}</span> · 正确答案 <b className="eh-word eh-c-green">{correctAnswer}</b>
+        </p>
+      )}
+      {note && <p className="eh-t-sm eh-muted">{note}</p>}
     </section>
+  );
+
+  if (hideNext) return box;
+
+  return (
+    <div className="eh-root eh-col eh-gap-8" style={{ marginTop: 16 }}>
+      {box}
+      <button type="button" onClick={onNext} className={`eh-btn ${isCorrect ? 'eh-btn-green' : 'eh-btn-primary'} eh-block eh-lg`}>
+        {isLast ? '查看结果' : '下一题'}
+      </button>
+    </div>
   );
 };
 

@@ -1,0 +1,154 @@
+/* 句子背诵(2026-12 新设计「折纸课桌」): 选书 / 选单元 / 上课舞台。原型: screens/modules/sentence-books.html、sentence-learn.html
+ * 类名 eh-sn- 开头。颜色、阴影、圆角只用 eh.css 的变量。 */
+
+/* ---------- 选书 ---------- */
+.eh-sn-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 8px; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.eh-sn-fs { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.eh-sn-flow b { font-weight: 700; background: var(--paper); border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; }
+.eh-sn-flow em { font-style: normal; color: var(--ink-3); }
+.eh-sn-books { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.eh-sn-bk { display: flex; gap: 12px; align-items: center; padding: 12px; width: 100%; text-align: left; }
+.eh-sn-bk .eh-jacket { width: 64px; flex: none; }
+.eh-sn-bk-t { font-weight: 800; font-size: 15px; line-height: 1.3; }
+.eh-sn-bk-m { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+.eh-sn-bk-d { font-size: 12px; color: var(--ink-3); margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.eh-sn-bk .eh-ico.eh-sn-chev { width: 18px; height: 18px; color: var(--ink-3); }
+.eh-sn-skel-bk { height: 112px; }
+.eh-sn-state { margin-top: 16px; }
+@media (min-width: 640px) { .eh-sn-books { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 900px) {
+  .eh-sn-books { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .eh-sn-bk { padding: 16px; gap: 16px; height: 100%; }
+  .eh-sn-bk .eh-jacket { width: 88px; }
+  .eh-sn-bk-t { font-size: 16px; }
+  .eh-sn-skel-bk { height: 156px; }
+}
+
+/* ---------- 选单元 ---------- */
+.eh-sn-upage { min-height: 100dvh; background: var(--ground); }
+.eh-sn-ulay { display: flex; flex-direction: column; gap: 14px; }
+.eh-sn-bookhead { display: flex; gap: 14px; align-items: center; padding: 14px; }
+.eh-sn-bookhead .eh-jacket { width: 72px; flex: none; }
+.eh-sn-bookhead .eh-h3 { font-size: 16px; }
+.eh-sn-units { padding: 0; overflow: hidden; }
+.eh-sn-units .eh-li { min-height: 72px; width: 100%; text-align: left; }
+.eh-sn-un { width: 40px; height: 40px; border-radius: 12px; flex: none; display: grid; place-items: center; font-family: var(--font-num); font-weight: 800;
+  background: var(--paper-2); color: var(--ink-2); }
+.eh-sn-units button.eh-li:hover { background: #FFFBF6; }
+.eh-sn-units .eh-li.eh-sn-off { opacity: .55; cursor: not-allowed; }
+.eh-sn-units .eh-li.eh-sn-off .eh-h3 { color: var(--ink-2); }
+.eh-sn-units .eh-ico.eh-sn-chev { width: 18px; height: 18px; color: var(--ink-3); }
+@media (min-width: 900px) {
+  .eh-sn-ulay { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 24px; align-items: start; }
+  .eh-sn-ulay > .eh-sn-uside { position: sticky; top: 76px; }
+  .eh-sn-bookhead { flex-direction: column; align-items: flex-start; padding: 18px; }
+  .eh-sn-bookhead .eh-jacket { width: 132px; }
+}
+
+/* ---------- 上课舞台 ---------- */
+.eh-sn-en { font-family: var(--font-word); font-weight: 700; font-size: 24px; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+.eh-sn-en mark, .eh-sn-hl mark { background: none; color: var(--orange-deep); font-weight: 800; padding: 0; border-radius: 0; }
+.eh-sn-zh { font-size: 15px; color: var(--ink-2); }
+.eh-sn-zh.eh-sn-big { font-size: 22px; font-weight: 800; color: var(--ink); line-height: 1.4; }
+.eh-sn-lead { font-size: 13px; color: var(--ink-2); font-weight: 600; margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; text-wrap: balance; }
+.eh-sn-center { text-align: center; }
+.eh-sn-center .eh-sn-lead { justify-content: center; }
+.eh-sn-row { display: flex; align-items: center; gap: 12px; }
+.eh-sn-row > .eh-grow { min-width: 0; }
+/* 对话: 上一句给个上下文 */
+.eh-sn-prev { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 10px 12px; border-radius: 14px; background: var(--paper-2);
+  font-size: 14px; color: var(--ink-2); }
+.eh-sn-prev .eh-word { font-size: 15px; color: var(--ink); }
+.eh-sn-prev .eh-ico { width: 18px; height: 18px; color: var(--sky-deep); }
+.eh-sn-loop { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; color: var(--sky-deep); background: var(--sky-soft);
+  border-radius: 999px; padding: 4px 10px; }
+.eh-sn-loop .eh-ico { width: 15px; height: 15px; }
+.eh-sn-loop.eh-sn-on .eh-ico { animation: eh-sn-pulse 1s ease-in-out infinite; }
+@keyframes eh-sn-pulse { 50% { transform: scale(1.18); } }
+.eh-sn-speak-row { display: flex; justify-content: center; margin-top: 16px; }
+/* 开组 */
+.eh-sn-sents { display: grid; gap: 10px; }
+.eh-sn-sent { padding: 12px 14px; border-radius: 18px; background: var(--paper); border: 1px solid var(--line); }
+.eh-sn-sent .eh-sn-en { font-size: 19px; }
+.eh-sn-intro-step { font-family: var(--font-num); font-weight: 800; color: var(--orange-deep); font-size: 15px; }
+/* 连词成句 */
+.eh-sn-line { min-height: 64px; border-radius: 18px; border: 2px dashed var(--edge); padding: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  transition: border-color .15s, background-color .15s; }
+.eh-sn-line.eh-sn-ok { border-color: var(--green-btn); border-style: solid; background: var(--green-soft); }
+.eh-sn-line.eh-sn-no { border-color: var(--coral); border-style: solid; background: var(--coral-soft); }
+.eh-sn-line-ph { padding: 0 6px; font-size: 13px; color: var(--ink-3); font-weight: 600; }
+.eh-sn-tile { min-height: 46px; padding: 0 14px; border-radius: 14px; background: var(--paper); border: 2px solid var(--line); box-shadow: 0 3px 0 var(--edge);
+  font-family: var(--font-word); font-weight: 700; font-size: 19px; display: inline-flex; align-items: center; color: var(--ink);
+  transition: transform .1s var(--ease), box-shadow .1s var(--ease); }
+button.eh-sn-tile:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--edge); }
+.eh-sn-tile.eh-sn-on { background: var(--orange-soft); border-color: var(--orange-soft); box-shadow: 0 3px 0 #F6C9B2; animation: eh-in .18s var(--ease) both; }
+.eh-sn-tile.eh-sn-bad { background: var(--coral); border-color: var(--coral); box-shadow: 0 3px 0 var(--coral-deep); color: #fff; }
+.eh-sn-tile.eh-sn-used { visibility: hidden; }
+.eh-sn-tray { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 12px; border-radius: 18px; background: var(--paper-2); }
+.eh-sn-undo { margin: 6px auto 0; display: flex; }
+.eh-sn-undo .eh-ico { width: 16px; height: 16px; }
+/* eh-btn[disabled] 会画一块灰底,文字按钮不要 */
+.eh-sn-undo[disabled] { background: none; box-shadow: none; opacity: .4; }
+/* 开口背 */
+.eh-sn-mic { width: 104px; height: 104px; border-radius: 50%; background: var(--orange-btn); color: #fff; display: grid; place-items: center;
+  box-shadow: 0 6px 0 var(--orange-edge); margin: 0 auto; transition: transform .12s var(--ease), box-shadow .12s var(--ease); }
+.eh-sn-mic .eh-ico { width: 42px; height: 42px; }
+.eh-sn-mic:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--orange-edge); }
+.eh-sn-mic.eh-sn-rec { background: var(--coral); box-shadow: 0 6px 0 var(--coral-deep), 0 0 0 10px var(--coral-soft); }
+.eh-sn-meter { display: flex; align-items: flex-end; justify-content: center; gap: 4px; height: 32px; margin-top: 20px; }
+.eh-sn-meter i { width: 7px; min-height: 6px; border-radius: 4px; background: var(--coral); transition: height .08s linear; }
+.eh-sn-hidden-en { display: flex; align-items: center; gap: 6px; justify-content: center; flex-wrap: wrap; font-size: 13px; font-weight: 700; color: var(--ink-3); margin-top: 12px; }
+.eh-sn-hidden-en i { display: inline-block; height: 10px; border-radius: 6px; background: var(--paper-2); }
+.eh-sn-heard { margin-top: 14px; padding: 12px 14px; border-radius: 18px; background: var(--green-soft); text-align: center; }
+.eh-sn-heard .eh-sn-en { font-size: 22px; color: var(--green-deep); }
+.eh-sn-warn { margin-top: 14px; text-align: left; }
+/* 默写 */
+.eh-sn-mine { font-family: var(--font-word); font-weight: 700; font-size: 19px; line-height: 1.5; overflow-wrap: anywhere; margin: 2px 0 0; }
+.eh-sn-mine .eh-sn-x { color: var(--coral-deep); background: var(--coral-soft); border-radius: 6px; padding: 0 4px; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.eh-sn-label { font-size: 12px; font-weight: 700; color: var(--ink-2); margin-top: 12px; }
+.eh-sn-input { font-family: var(--font-word); font-size: 18px; margin-top: 14px; }
+.eh-sn-input:disabled { background: var(--paper-2); color: var(--ink-2); }
+.eh-sn-copyhint { font-size: 12px; margin-top: 6px; color: var(--ink-3); font-weight: 600; }
+.eh-sn-copyhint.eh-sn-good { color: var(--green-deep); }
+/* 过关检测 */
+.eh-sn-blank { display: inline-block; min-width: 86px; border-bottom: 3px solid var(--orange); margin: 0 4px; text-align: center; color: var(--orange-deep); line-height: 1.2; }
+.eh-sn-exam .eh-opt { font-size: 16px; }
+/* 一组过关 / 单元背完 */
+.eh-sn-hero { border-radius: 26px; }
+.eh-sn-hero .eh-art { width: 150px; height: 150px; }
+.eh-sn-hero .eh-score { font-size: 56px; }
+.eh-sn-hero .eh-sn-hero-t { font-size: 17px; font-weight: 800; margin-top: 8px; }
+.eh-sn-hero .eh-sn-hero-s { font-size: 13px; font-weight: 600; opacity: .92; margin-top: 2px; }
+.eh-sn-redo .eh-li { min-height: 60px; }
+.eh-sn-redo .eh-word { font-size: 16px; line-height: 1.35; }
+/* 跟读整篇 */
+.eh-sn-read { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.eh-sn-read li { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 18px; background: var(--paper); border: 1px solid var(--line);
+  transition: border-color .2s, box-shadow .2s, opacity .2s; }
+.eh-sn-read li .eh-sn-no { font-family: var(--font-num); font-weight: 800; font-size: 13px; color: var(--ink-3); width: 22px; flex: none; padding-top: 3px; }
+.eh-sn-read li .eh-sn-en { font-size: 18px; }
+.eh-sn-read li.eh-sn-now { border: 2px solid var(--orange); box-shadow: 0 0 0 3px var(--orange-soft); }
+.eh-sn-read li.eh-sn-now .eh-sn-no { color: var(--orange-deep); }
+.eh-sn-read li.eh-sn-past { opacity: .62; }
+.eh-sn-follow { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; font-weight: 800; color: var(--orange-deep); }
+.eh-sn-follow .eh-ico { width: 15px; height: 15px; }
+/* 侧栏 */
+.eh-sn-side .eh-sw .eh-word { font-size: 15px; }
+.eh-sn-side .eh-sw .eh-sn-zhline { font-size: 14px; color: var(--ink); }
+.eh-sn-side .eh-wordmap { grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); }
+.eh-sn-side p { margin: 8px 0 0; }
+.eh-sn-stage .eh-stage-top .eh-count { min-width: 56px; white-space: nowrap; }
+.eh-sn-stage .eh-steps .eh-s i b { transition: width .3s var(--ease); }
+/* 加载 / 出错 */
+.eh-sn-loading { max-width: 760px; margin: 0 auto; padding: 24px 16px; width: 100%; }
+@media (min-width: 900px) {
+  .eh-sn-en { font-size: 30px; }
+  .eh-sn-zh.eh-sn-big { font-size: 26px; }
+  .eh-sn-tile { min-height: 54px; font-size: 22px; padding: 0 18px; }
+  .eh-sn-sent .eh-sn-en { font-size: 21px; }
+  .eh-qcard.eh-sn-card { padding: 26px 28px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eh-sn-loop.eh-sn-on .eh-ico, .eh-sn-tile.eh-sn-on { animation: none; }
+  .eh-sn-meter i, .eh-sn-stage .eh-steps .eh-s i b { transition: none; }
+}

@@ -4,28 +4,25 @@
  *
  * 对战大厅放完整版,宠物页放 compact 版(一行 + 点开看怎么再拿)。
  * 平台关了这条规则(enabled=false)时整块不显示: 不限场数就没什么可说的。
+ *
+ * 2026-12 换成新设计「折纸课桌」的样子(样式在 styles/pages/pet.css 的 eh-pt-pips / eh-pt-src)。
+ * 自己带 .eh-root: 对战页结算(BattleEnd)那边还是旧页面,不在 eh-root 里。
  */
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronDown, ChevronRight, Swords } from 'lucide-react';
 import type { BattleTickets } from '../../api/petBattle';
+import EhIcon from '../eh/EhIcon';
+import '../../styles/pages/pet.css';
 
 function Pips({ t }: { t: BattleTickets }) {
   const cap = t.cap ?? 0;
   const used = t.used ?? 0;
   const earned = t.earned ?? 0;
   return (
-    <div className="flex flex-wrap gap-1.5" aria-hidden="true">
+    <div className="eh-pt-pips" aria-hidden="true">
       {Array.from({ length: cap }).map((_, i) => {
         const state = i < used ? 'used' : i < earned ? 'ready' : 'locked';
-        return (
-          <span
-            key={i}
-            className={`h-2.5 w-6 rounded-full sm:w-8 ${
-              state === 'ready' ? 'bg-[#FF6B35]' : state === 'used' ? 'bg-[#f3c9b3]' : 'border border-dashed border-[#d9c2b2] bg-transparent'
-            }`}
-          />
-        );
+        return <span key={i} className={`eh-pt-${state}`} />;
       })}
     </div>
   );
@@ -55,68 +52,48 @@ export default function BattleTicketsCard({
 
   return (
     <section
-      className="rounded-2xl border border-[#f0d9c8] bg-[#fffaf5] p-4 sm:p-5"
+      className="eh-root eh-card eh-pad eh-pt-tickets-embed"
       aria-label={`对战场数: ${headline},今天挣到 ${earned} 场,已经打了 ${used} 场,一天最多 ${cap} 场`}
     >
-      <div className="flex items-center gap-3">
-        <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${left > 0 ? 'bg-[#FF6B35] text-white' : 'bg-[#f1e4d8] text-[#9a6b4f]'}`}>
-          <Swords className="h-5 w-5" aria-hidden="true" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-base font-bold text-[#3b2417] sm:text-lg">{headline}</p>
-          <p className="mt-0.5 text-xs text-[#8a6652] sm:text-sm">{sub}</p>
+      <div className="eh-row eh-gap-12">
+        <span className={`eh-tile-ico ${left > 0 ? 'eh-orange' : 'eh-amber'}`} aria-hidden>🎫</span>
+        <div className="eh-grow">
+          <div className="eh-h3">{headline}</div>
+          <div className="eh-t-sm eh-muted">{sub}</div>
         </div>
         {compact && (
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            aria-expanded={open}
-            className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-xl px-2.5 text-sm font-semibold text-[#bd5227] hover:bg-[#fdebdd]"
-          >
+          <button type="button" className="eh-btn eh-btn-ghost eh-sm eh-pt-more" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
             {open ? '收起' : '怎么再拿'}
-            <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
           </button>
         )}
       </div>
 
-      <div className="mt-3">
-        <Pips t={tickets} />
-      </div>
+      <div className="eh-mt-12"><Pips t={tickets} /></div>
 
       {open && (
         <>
-          <ul className="mt-4 divide-y divide-[#f3e3d6] rounded-xl border border-[#f3e3d6] bg-white">
+          <div className="eh-mt-8">
             {tickets.sources.map((s) => {
               const body = (
                 <>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-semibold text-[#3b2417]">{s.label}</span>
-                    <span className="mt-0.5 block text-xs text-[#8a6652]">{s.detail}</span>
+                  <span className="eh-grow">
+                    <span className="eh-h3 eh-pt-src-t">{s.label}</span>
+                    <span className="eh-t-xs eh-muted eh-pt-src-d">{s.detail}</span>
                   </span>
-                  <span className={`shrink-0 text-sm font-bold tabular-nums ${s.got > 0 ? 'text-[#2f8a57]' : 'text-[#b9a394]'}`}>
+                  <span className={`eh-pt-got ${s.got > 0 ? 'eh-c-green' : 'eh-faint'}`}>
                     {s.got > 0 ? `已拿 ${s.got} 场` : '还没拿'}
                   </span>
-                  {s.route && <ChevronRight className="h-4 w-4 shrink-0 text-[#bd5227]" aria-hidden="true" />}
+                  {s.route && <EhIcon name="chevron" />}
                 </>
               );
-              return (
-                <li key={s.key}>
-                  {s.route ? (
-                    <button
-                      type="button"
-                      onClick={() => navigate(s.route!)}
-                      className="flex min-h-14 w-full items-center gap-3 px-3.5 py-2.5 text-left hover:bg-[#fff6ee]"
-                    >
-                      {body}
-                    </button>
-                  ) : (
-                    <div className="flex min-h-14 items-center gap-3 px-3.5 py-2.5">{body}</div>
-                  )}
-                </li>
+              return s.route ? (
+                <button key={s.key} type="button" className="eh-pt-src" onClick={() => navigate(s.route!)}>{body}</button>
+              ) : (
+                <div key={s.key} className="eh-pt-src">{body}</div>
               );
             })}
-          </ul>
-          <ul className="mt-3 space-y-1 text-xs leading-5 text-[#8a6652]">
+          </div>
+          <ul className="eh-pt-lines">
             {tickets.lines.map((line) => <li key={line}>· {line}</li>)}
           </ul>
         </>

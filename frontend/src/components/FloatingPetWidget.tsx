@@ -47,6 +47,9 @@ export default function FloatingPetWidget() {
     || location.pathname.startsWith('/student/grammar')
     // 句子背诵学习页: 主按钮都在底部,宠物浮标会压住(浏览器实测)
     || /^\/student\/sentences\/\d+\/\d+\/learn/.test(location.pathname)
+    // 看直播(上课中别冒出来打岔)、看课件(底部翻页条最右边是放大键,宠物正好盖住,浏览器实测 390 宽)
+    || location.pathname.startsWith('/student/live/')
+    || location.pathname.startsWith('/student/materials/')
     || location.pathname.startsWith('/pk/')
     || [
       '/student/assignments',
@@ -61,6 +64,11 @@ export default function FloatingPetWidget() {
       '/student/tutor',
       // 作业批改: 订正框和「再批一页」在底部
       '/student/homework-check',
+      // 入学摸底: 「不会写,下一题」和交卷按钮在底部,宠物浮标会压住(浏览器实测)
+      '/student/placement',
+      // 乐园页上面已经站着自己的宠物;「我的」页底部是账号操作
+      '/student/play',
+      '/student/me',
     ].includes(location.pathname);
   // 所有 Hook 必须在条件判断前声明
   const [bubble, setBubble] = useState('');

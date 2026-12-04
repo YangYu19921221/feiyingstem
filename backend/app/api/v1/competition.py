@@ -3,6 +3,7 @@
 """
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
+import json
 from typing import Optional
 from pydantic import BaseModel
 
@@ -150,6 +151,24 @@ async def websocket_endpoint(
 # REST API
 # ========================================
 
+def _stored_answer(raw: Optional[str]) -> str:
+    """题目表 correct_answer 里存过三种写法,统一取出答案本身:
+    老师网页建的选择题 / AI 出的选择、阅读、拼写题 = JSON {"answer": "B"};AI 出的填空题 = JSON 字符串 "because";
+    老师手填的非选择题、早先导入的题 = 原样文字 B / because。
+    2026-12-04 改版实测: 原样 "B" 的选择题 json.loads 直接 500;JSON 的填空 / 阅读题按原文比,永远判错。"""
+    if raw is None:
+        return ""
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return str(raw).strip()
+    if isinstance(data, dict):
+        return str(data.get("answer", "")).strip()
+    if isinstance(data, (str, int, float)):
+        return str(data).strip()
+    return str(raw).strip()
+
+
 @router.post("/submit-answer")
 async def submit_answer(
     request: SubmitAnswerRequest,
@@ -181,14 +200,15 @@ async def submit_answer(
 
     # 2. 判断答案是否正确
     is_correct = False
-    if question.question_type == 'choice':
+    correct_key = _stored_answer(question.correct_answer)
+    # 选择题和带选项的阅读题按选项字母判
+    by_option = question.question_type == 'choice' or bool(question.options)
+    if by_option:
         # 选择题:匹配option_key
-        correct_answer_data = json.loads(question.correct_answer)
-        correct_key = correct_answer_data.get('answer', '')
-        is_correct = request.user_answer.upper() == correct_key.upper()
+        is_correct = request.user_answer.strip().upper() == correct_key.upper()
     else:
         # 其他题型:直接比较答案(忽略大小写和首尾空格)
-        is_correct = request.user_answer.strip().lower() == question.correct_answer.strip().lower()
+        is_correct = request.user_answer.strip().lower() == correct_key.lower()
 
     # 3. 更新题目统计
     question.total_attempts += 1
@@ -198,28 +218,33 @@ async def submit_answer(
 
     # 4. 提交答案到竞赛系统(使用word_id,如果没有则用question_id)
     word_id = question.word_id or request.question_id
-    result = await competition_service.submit_answer(
-        db=db,
-        user_id=current_user.id,
-        word_id=word_id,
-        is_correct=is_correct,
-        time_spent_ms=request.time_spent_ms,
-        question_type=question.question_type,
-        season_id=request.season_id
-    )
+    try:
+        result = await competition_service.submit_answer(
+            db=db,
+            user_id=current_user.id,
+            word_id=word_id,
+            is_correct=is_correct,
+            time_spent_ms=request.time_spent_ms,
+            # 答题记录表 answer_records 有 CHECK(只认 choice / spelling / fill_blank / listening),
+            # 阅读题写进去整条 500 —— 阅读题都是选选项,按 choice 记(这一列只用来存档,不参与算分)
+            question_type='choice' if question.question_type == 'reading' else question.question_type,
+            season_id=request.season_id
+        )
+    except ValueError as e:
+        # 防作弊没过(5 秒内重复答同一个词、答得太快等)/ 单词不存在: 告诉孩子原因,不是 500
+        await db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
 
     # 5. 添加正确答案和解析到返回结果
-    if question.question_type == 'choice':
+    if by_option:
         # 选择题:返回正确选项
-        correct_answer_data = json.loads(question.correct_answer)
-        correct_key = correct_answer_data.get('answer', '')
-        correct_option = next((opt for opt in question.options if opt.option_key == correct_key), None)
+        correct_option = next((opt for opt in question.options if opt.option_key.upper() == correct_key.upper()), None)
         result['correct_answer'] = {
             'key': correct_key,
             'text': correct_option.option_text if correct_option else ''
         }
     else:
-        result['correct_answer'] = question.correct_answer
+        result['correct_answer'] = correct_key
 
     result['answer_explanation'] = question.answer_explanation
     result['question_type'] = question.question_type

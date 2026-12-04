@@ -4,19 +4,19 @@
  * 对话行(同组相邻的一问一答)连着显示上一句,孩子知道这句是在回答什么。
  */
 import { useEffect, useMemo } from 'react';
-import { motion } from 'framer-motion';
-import { Volume2 } from 'lucide-react';
 import type { LearnSentence } from '../../api/sentences';
-import { useAudio } from '../../hooks/useAudio';
+import { useAudio, useAudioPlaying } from '../../hooks/useAudio';
 import useAccidentalTapGuard from '../../hooks/useAccidentalTapGuard';
 import { stripDialogueDash } from '../../utils/sentenceCheck';
+import EhIcon from '../eh/EhIcon';
 import { useRoundQueue } from './useRoundQueue';
-import { StageHeader, PrimaryButton, SecondaryButton } from './ui';
+import { StageDock, StageLead, StageMeter } from './ui';
 import MarkedText from './MarkedText';
 
 export default function ListenStage({ items, onDone }: { items: LearnSentence[]; onDone: () => void }) {
   const q = useRoundQueue(items);
   const { playAudioLoop, stopAudio } = useAudio();
+  const playing = useAudioPlaying();
   const { markShown, isAccidentalTap } = useAccidentalTapGuard();
   const cur = q.current;
 
@@ -41,29 +41,44 @@ export default function ListenStage({ items, onDone }: { items: LearnSentence[];
   const go = (ok: boolean) => { if (isAccidentalTap()) return; stopAudio(); q.answer(ok); };
 
   return (
-    <motion.div key={`${cur.id}-${q.round}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
-      <StageHeader step={1} title="听读" hint="跟着读几遍,会读了再往下" pos={q.pos} total={q.total} round={q.round} />
-      <div className="rounded-2xl border border-black/[0.05] bg-white p-6">
+    <>
+      <StageMeter pos={q.pos} total={q.total} />
+      <section key={`${cur.id}-${q.round}`} className="eh-qcard eh-sn-card eh-sn-center eh-fade">
+        <StageLead hint="跟着读几遍,会读了再往下" round={q.round} />
         {prev && (
-          <p className="mb-3 rounded-lg bg-black/[0.03] px-3 py-2 text-sm text-ink-soft">
-            <MarkedText text={prev.english} marked={prev.marked} />
-            <span className="ml-2 text-ink-mute">{prev.chinese}</span>
-          </p>
+          <div className="eh-sn-prev eh-mt-12">
+            <span className="eh-word"><MarkedText text={prev.english} marked={prev.marked} /></span>
+            <span className="eh-t-sm eh-muted">{prev.chinese}</span>
+          </div>
         )}
-        <p className="font-display text-2xl leading-snug text-ink"><MarkedText text={cur.english} marked={cur.marked} /></p>
-        <p className="mt-2 text-base text-ink-soft">{cur.chinese}</p>
-        <button
-          type="button"
-          onClick={() => playAudioLoop(cur.tts_text || stripDialogueDash(cur.english), 1, 0)}
-          className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-full bg-accent-warm/[0.08] px-4 text-sm text-accent-warm hover:bg-accent-warm/[0.15]"
-        >
-          <Volume2 className="h-4 w-4" /> 再放一遍
-        </button>
-      </div>
-      <div className="mt-5 grid grid-cols-2 gap-3">
-        <SecondaryButton onClick={() => go(false)}>再听听</SecondaryButton>
-        <PrimaryButton onClick={() => go(true)}>会读了</PrimaryButton>
-      </div>
-    </motion.div>
+        <div className="eh-mt-12">
+          <span className={`eh-sn-loop ${playing ? 'eh-sn-on' : ''}`}>
+            <EhIcon name="speaker" />{playing ? '正在放,认真听' : '轮到你,跟着读一遍'}
+          </span>
+        </div>
+        <p className="eh-sn-en eh-mt-16" style={{ margin: '16px 0 0' }}><MarkedText text={cur.english} marked={cur.marked} /></p>
+        <p className="eh-sn-zh eh-mt-8" style={{ margin: '8px 0 0' }}>{cur.chinese}</p>
+        <div className="eh-sn-speak-row">
+          <button
+            type="button"
+            className="eh-speak eh-lg"
+            aria-label="再放一遍"
+            data-key="r"
+            onClick={() => playAudioLoop(cur.tts_text || stripDialogueDash(cur.english), 1, 0)}
+          >
+            <EhIcon name="speaker" />
+          </button>
+        </div>
+        <p className="eh-t-xs eh-faint" style={{ margin: '8px 0 0' }}>点喇叭再放一遍</p>
+      </section>
+      <StageDock>
+        <div className="eh-grid-2">
+          <button type="button" className="eh-btn eh-btn-ghost eh-lg" onClick={() => go(false)}>再听听</button>
+          <button type="button" className="eh-btn eh-btn-primary eh-lg" data-key="enter" onClick={() => go(true)}>
+            会读了<span className="eh-kbd eh-hide-m" aria-hidden>↵</span>
+          </button>
+        </div>
+      </StageDock>
+    </>
   );
 }

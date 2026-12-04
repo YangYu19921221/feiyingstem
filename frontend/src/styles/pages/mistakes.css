@@ -1,0 +1,240 @@
+/* 错题本 /student/mistake-book、错题闯关 /student/mistake-challenge、错题练习 /student/mistake-practice
+ * (pages/MistakeBook.tsx、MistakeChallenge.tsx、MistakePractice.tsx、components/tutor/WordPictureButton.tsx)。
+ * 类名 eh-mk- 开头,颜色 / 阴影只用 eh.css 的变量。 */
+
+/* ================= 错题本 ================= */
+.eh-mk { max-width: 1080px; }
+.eh-mk-head { display: flex; align-items: center; gap: 6px; padding: 2px 0 12px; }
+.eh-mk-head .eh-icon-btn { margin-left: -8px; }
+.eh-mk-who { max-width: 46%; }
+
+.eh-mk-top { display: grid; grid-template-columns: 1fr 104px; gap: 12px; padding: 16px; align-items: center; }
+.eh-mk-top-art { width: 104px; height: auto; }
+.eh-mk-big { line-height: 1; }
+.eh-mk-big .eh-num { font-size: 44px; color: var(--coral-deep); }
+.eh-mk-big-u { font-size: 16px; font-weight: 700; color: var(--ink-2); }
+.eh-mk-p { margin: 6px 0 0; }
+.eh-mk-due { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; width: 100%; text-align: left;
+  background: var(--yellow-soft); color: var(--yellow-deep); border-radius: var(--r-md); padding: 10px 12px; min-height: 44px;
+  font-size: 13px; font-weight: 700; transition: transform .12s var(--ease); }
+.eh-mk-due:active { transform: translateY(1px); }
+.eh-mk-due-chev { width: 18px; height: 18px; }
+.eh-mk-acts { grid-column: 1 / -1; display: grid; gap: 10px; }
+
+.eh-mk-tabs-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.eh-mk-tabs { flex: 1 1 230px; max-width: 340px; }
+.eh-mk-tabs-row > .eh-t-xs { white-space: nowrap; }
+.eh-mk-wc .eh-rvb-ipa { font-size: 15px; }
+.eh-mk-words { display: grid; gap: 12px; margin-top: 12px; }
+.eh-mk-wc { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.eh-mk-wc-done { background: var(--paper); }
+.eh-mk-wc-done .eh-mk-w { opacity: .85; }
+.eh-mk-w { font-size: 26px; line-height: 1.15; word-break: break-word; }
+/* ColoredWord 自带的 Tailwind 颜色换成 eh.css 的四个音节色(不用淡紫) */
+.eh-mk .text-orange-500, .eh-mk .text-rose-500 { color: #E2541A; }
+.eh-mk .text-sky-500 { color: #1585C2; }
+.eh-mk .text-emerald-500 { color: #23934A; }
+.eh-mk .text-violet-500, .eh-mk .text-amber-500 { color: #B8860B; }
+.eh-mk-mean { font-size: 15px; font-weight: 700; }
+.eh-mk-pos { color: var(--ink-3); font-size: 13px; margin-right: 6px; font-weight: 700; }
+.eh-mk-facts { display: flex; align-items: center; gap: 6px 12px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; }
+.eh-mk-meter { display: inline-flex; gap: 3px; }
+.eh-mk-meter i { width: 14px; height: 6px; border-radius: 3px; background: var(--line); }
+.eh-mk-meter i.eh-on { background: var(--green-btn); }
+.eh-mk-wacts { display: flex; gap: 8px; flex-wrap: wrap; }
+.eh-mk-wacts > * { flex: 1 1 auto; }
+.eh-mk-act { white-space: normal; text-align: center; line-height: 1.25; }
+.eh-mk-tav { width: 24px; height: 24px; }
+.eh-mk-nopic { align-self: center; padding: 0 4px; }
+
+.eh-mk-pager { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+.eh-mk-pages { display: inline-flex; gap: 6px; align-items: center; }
+.eh-mk-pnum { min-width: 40px; height: 40px; border-radius: 12px; font-size: 14px; color: var(--ink-2); background: var(--paper);
+  border: 1.5px solid var(--line); box-shadow: 0 2px 0 var(--edge); }
+.eh-mk-pnum.eh-on { background: var(--orange-btn); border-color: var(--orange-btn); color: #fff; box-shadow: 0 3px 0 var(--orange-edge); }
+.eh-mk-dots { color: var(--ink-3); padding: 0 2px; }
+.eh-mk-state { margin-top: 12px; }
+.eh-mk-state-btn { min-width: 200px; }
+
+/* 记忆图(弹层里) */
+.eh-mk-pic { display: block; width: 100%; max-width: 340px; aspect-ratio: 4 / 5; object-fit: contain; border-radius: var(--r-lg);
+  margin: 6px auto 0; background: var(--paper-2); }
+.eh-mk-pic-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 18px; position: relative; }
+.eh-mk-pic-brush { font-size: 34px; width: 64px; height: 64px; border-radius: 50%; background: var(--paper); display: grid; place-items: center;
+  animation: eh-mk-scribble 1.2s ease-in-out infinite; }
+.eh-mk-pic-bar { position: absolute; left: 18px; right: 18px; bottom: 16px; }
+.eh-mk-pic-note { margin: 8px 0 0; }
+.eh-mk-pic-fail { margin-top: 6px; }
+@keyframes eh-mk-scribble { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(8deg) translateY(-2px); } }
+.eh-mk-speaking { animation: eh-mk-pulse .5s ease-in-out 2; }
+@keyframes eh-mk-pulse { 50% { transform: scale(1.25); } }
+
+@media (min-width: 900px) {
+  .eh-mk-head { padding-top: 0; }
+  .eh-mk-top { grid-template-columns: 150px 1fr 252px; grid-template-rows: auto auto; padding: 20px 24px; gap: 14px 24px; }
+  .eh-mk-top-art { width: 150px; grid-column: 1; grid-row: 1 / 3; }
+  .eh-mk-top-txt { grid-column: 2; grid-row: 1; align-self: end; }
+  .eh-mk-due { grid-column: 2; grid-row: 2; align-self: start; }
+  .eh-mk-acts { grid-column: 3; grid-row: 1 / 3; align-self: center; }
+  .eh-mk-words { grid-template-columns: 1fr 1fr; gap: 14px; }
+  .eh-mk-tabs-row { margin-top: 4px; }
+}
+
+/* ================= 错题闯关 · 关卡地图 ================= */
+.eh-mk-map { max-width: 1080px; }
+.eh-mk-mapdue { display: flex; gap: 12px; align-items: center; padding: 14px; background: var(--yellow-soft); border-color: var(--yellow-soft); }
+.eh-mk-mapdue .eh-tile-ico { background: var(--paper); }
+.eh-mk-mapdue p { margin: 2px 0 0; color: var(--yellow-deep); }
+.eh-mk-path { position: relative; margin-top: 16px; padding: 4px 0 10px; }
+.eh-mk-path::before { content: ""; position: absolute; left: 31px; top: 32px; bottom: 32px; border-left: 3px dashed var(--edge); }
+.eh-mk-lv { position: relative; display: flex; align-items: center; gap: 14px; padding: 7px 0; width: 100%; text-align: left; }
+.eh-mk-lv:not([disabled]) { cursor: pointer; }
+.eh-mk-node { width: 64px; height: 64px; border-radius: 50%; flex: none; display: grid; place-items: center; font-family: var(--font-num); font-weight: 800; font-size: 24px;
+  position: relative; z-index: 1; border: 4px solid var(--ground); transition: transform .12s var(--ease); }
+.eh-mk-node.eh-mk-clear { background: var(--green-btn); color: #fff; box-shadow: 0 4px 0 var(--green-edge); }
+.eh-mk-node.eh-mk-review { background: var(--yellow); color: var(--yellow-deep); box-shadow: 0 4px 0 var(--yellow-edge); }
+.eh-mk-node.eh-mk-open { background: var(--orange-btn); color: #fff; box-shadow: 0 4px 0 var(--orange-edge); }
+.eh-mk-node.eh-mk-lock { background: var(--paper-2); color: var(--ink-3); font-size: 20px; box-shadow: 0 3px 0 var(--edge); }
+.eh-mk-lv-first .eh-mk-node.eh-mk-review { animation: eh-mk-hop 1.4s var(--ease) infinite; }
+@keyframes eh-mk-hop { 0%, 100% { transform: translateY(0); } 30% { transform: translateY(-8px); } 55% { transform: translateY(0); } }
+.eh-mk-lv-card { flex: 1; min-width: 0; padding: 10px 12px; transition: transform .2s var(--ease), box-shadow .2s var(--ease); }
+@media (hover: hover) { .eh-mk-lv:not([disabled]):hover .eh-mk-lv-card { transform: translateY(-2px); box-shadow: var(--shadow-lift); } }
+.eh-mk-lv:not([disabled]):active .eh-mk-lv-card { transform: translateY(1px); }
+.eh-mk-lv:not([disabled]):active .eh-mk-node { transform: translateY(2px); }
+.eh-mk-lv-zh { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.eh-mk-lv-zh span { font-size: 12px; padding: 2px 8px; border-radius: 8px; background: var(--paper-2); color: var(--ink-2); font-weight: 600; max-width: 12em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eh-mk-lv[disabled] .eh-mk-lv-card { background: var(--paper-2); box-shadow: none; }
+.eh-mk-lv[disabled] .eh-h3 { color: var(--ink-2); }
+.eh-mk-lv[disabled] .eh-mk-lv-zh span { background: var(--paper); }
+.eh-mk-go { pointer-events: none; flex: none; }
+.eh-mk-how { margin: 10px 0 0; padding-left: 18px; }
+.eh-mk-how li { margin: 0 0 8px; }
+.eh-mk-how li:last-child { margin-bottom: 0; }
+.eh-mk-prog-big { font-size: 34px; line-height: 1; }
+.eh-mk-more { display: flex; margin: 6px auto 0; }
+
+/* ================= 错题闯关 · 答题 ================= */
+.eh-mk-stage .eh-steps .eh-s.eh-mk-bad i b { width: 100%; background: var(--coral); }
+.eh-mk-stage .eh-steps .eh-s.eh-now i b { width: 50%; }
+.eh-mk-ask { text-align: center; padding: 26px 18px 22px; }
+.eh-mk-zh { font-size: 32px; font-weight: 800; line-height: 1.25; word-break: break-word; }
+.eh-mk-zh .eh-mk-pos { font-size: 16px; }
+.eh-mk-say { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.eh-mk-say .eh-ipa { font-size: 17px; }
+body.student-interface .eh-root input.eh-field.eh-mk-in, .eh-root input.eh-field.eh-mk-in {
+  text-align: center; font-family: var(--font-word); font-weight: 700; font-size: 26px; min-height: 64px; margin-top: 20px; }
+body.student-interface .eh-root input.eh-field.eh-mk-in.eh-mk-ok, .eh-root input.eh-field.eh-mk-in.eh-mk-ok { border-color: var(--green-btn); background: var(--green-soft); color: var(--green-deep); }
+body.student-interface .eh-root input.eh-field.eh-mk-in.eh-mk-no, .eh-root input.eh-field.eh-mk-in.eh-mk-no { border-color: var(--coral); background: var(--coral-soft); color: var(--coral-deep); }
+.eh-mk-in.eh-mk-shake { animation: eh-optShake .36s ease-out both; }
+.eh-mk-hint { margin: 10px 0 0; }
+.eh-mk-ans { font-family: var(--font-word); font-size: 24px; font-weight: 700; color: var(--ink); word-break: break-word; }
+.eh-mk-fbline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.eh-mk-side-ok { color: var(--green-deep); font-weight: 800; }
+.eh-mk-side-no { color: var(--coral-deep); font-weight: 800; }
+.eh-mk-exit { display: flex; align-items: center; gap: 12px; }
+.eh-mk-exit img { width: 76px; flex: none; }
+.eh-mk-exit p { margin: 4px 0 0; }
+
+/* ================= 结算(闯关 / 练习) ================= */
+.eh-mk-res .eh-result-hero { border-radius: 0 0 34px 34px; padding-bottom: 30px; }
+.eh-mk-res .eh-topline { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.eh-mk-res .eh-topline .eh-icon-btn { color: #fff; }
+.eh-mk-res .eh-topline .eh-icon-btn:hover { background: rgba(255,255,255,.16); }
+.eh-mk-res .eh-result-hero .eh-art { background: rgba(255,255,255,.18); box-shadow: none; width: 170px; height: 170px; }
+.eh-mk-res .eh-result-hero .eh-art img { object-fit: contain; padding: 8px; }
+.eh-mk-res .eh-result-hero .eh-h1 { color: #fff; margin-top: 10px; font-size: 24px; }
+.eh-mk-res .eh-line { font-size: 14px; opacity: .95; margin-top: 4px; }
+.eh-mk-res .eh-body { padding: 16px; max-width: 720px; width: 100%; margin: -18px auto 0; position: relative; }
+.eh-mk-rv .eh-li { min-height: 54px; padding: 8px 14px; }
+.eh-mk-rv .eh-word { font-size: 17px; }
+.eh-mk-rv-fix { font-size: 13px; margin-top: 2px; }
+.eh-mk-check-no { background: var(--coral); border: 0; color: #fff; }
+.eh-mk-res-dock { margin-top: auto; }
+@media (min-width: 1100px) {
+  .eh-mk-res .eh-result-hero { padding: 34px 28px 40px; }
+  /* 电脑上右边一栏照通用结算页的宽度和边距走,词表和下面的按钮才对齐 */
+  .eh-mk-res > .eh-body { max-width: 640px; padding: 40px 40px 8px 24px; }
+}
+
+/* ================= 错题练习(混合题) ================= */
+.eh-mk-pcard { display: flex; flex-direction: column; gap: 16px; }
+.eh-mk-pzh { text-align: center; margin-top: 4px; }
+.eh-mk-pq { font-size: 20px; font-weight: 800; line-height: 1.45; margin: 4px 0 0; text-align: center; white-space: pre-line; }
+.eh-mk-sent { background: var(--paper-2); border-radius: var(--r-md); padding: 16px 14px; font-size: 20px; line-height: 2.1; margin: 0;
+  overflow-wrap: anywhere; text-align: center; }
+.eh-mk-blank { display: inline-flex; align-items: center; justify-content: center; min-width: 78px; min-height: 40px; padding: 0 12px; margin: 0 4px;
+  border-radius: 12px; border: 2px dashed var(--edge); background: var(--paper); color: var(--ink-3); font-weight: 800; font-size: 17px;
+  vertical-align: middle; line-height: 1.2; }
+.eh-mk-blank-on { border-style: solid; border-color: var(--orange); color: var(--orange-deep); box-shadow: 0 0 0 4px rgba(255,107,53,.16); }
+.eh-mk-blank-ok { border-style: solid; border-color: var(--green-btn); background: var(--green-soft); color: var(--green-deep); }
+.eh-mk-blank-no { border-style: solid; border-color: var(--coral); background: var(--coral-soft); color: var(--coral-deep); text-decoration: line-through; }
+.eh-mk-optword { font-family: var(--font-word); font-weight: 700; font-size: 18px; overflow-wrap: anywhere; min-width: 0; }
+.eh-opt .eh-mk-fine.eh-kbd { margin-left: auto; }
+.eh-mk-mark { margin-left: auto; font-weight: 900; font-size: 18px; flex: none; }
+.eh-mk-mark-ok { color: var(--green-deep); }
+.eh-mk-mark-no { color: var(--coral-deep); }
+.eh-mk-fb-right { color: var(--green-deep); }
+
+.eh-mk-spell-top { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.eh-mk-spell-top .eh-mk-zh { font-size: 28px; }
+.eh-mk-sayword { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; max-width: 100%;
+  min-height: 48px; padding: 6px 16px 6px 6px; border-radius: 999px; background: var(--sky-soft); color: var(--ink); }
+.eh-mk-sayword .eh-word { font-size: 20px; overflow-wrap: anywhere; }
+.eh-mk-sayword:active .eh-speak { transform: translateY(2px); box-shadow: none; }
+
+/* 字母格: 一个词一组(短语换行时整词一起走),格子宽度按最长那个词算,最窄 28 */
+.eh-mk-slots { position: relative; container-type: inline-size; margin-top: 2px; cursor: text; }
+.eh-mk-slots-in { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 14px; }
+.eh-mk-grp { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 5px; max-width: 100%; }
+.eh-mk-slots .eh-slot { flex: none; width: 36px; height: 46px; font-size: 24px; transition: background-color .12s, border-color .12s, color .12s; }
+@supports (width: 1cqw) {
+  .eh-mk-slots .eh-slot {
+    --w: clamp(28px, calc((100cqw - (var(--n, 6) - 1) * 5px) / var(--n, 6)), var(--mk-max, 46px));
+    width: var(--w); height: calc(var(--w) * 1.24); font-size: calc(var(--w) * .6); border-radius: calc(var(--w) * .28);
+  }
+}
+.eh-mk-slots .eh-slot.eh-cur:empty::after { content: ""; width: 2px; height: 46%; border-radius: 2px; background: var(--orange); animation: eh-mk-blink 1s steps(2) infinite; }
+@keyframes eh-mk-blink { 50% { opacity: 0; } }
+.eh-mk-slots .eh-slot.eh-mk-slot-hint { background: var(--yellow-soft); border-color: var(--yellow-edge); color: var(--yellow-deep); }
+.eh-mk-slots .eh-slot.eh-mk-slot-miss { background: var(--paper-2); border-style: dashed; border-color: var(--coral); }
+body.student-interface .eh-mk-type-in, .eh-mk-type-in {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0 !important; opacity: 0; cursor: text; z-index: 1; padding: 0;
+  background: transparent !important; border: 0 !important; box-shadow: none !important; caret-color: transparent; color: transparent; font-size: 16px; }
+.eh-mk-tries { text-align: center; margin: 0; }
+
+.eh-mk-dock-row { display: flex; gap: 10px; }
+.eh-mk-dock-row .eh-btn { min-width: 0; }
+.eh-mk-hint-btn { flex: 0 0 auto; padding: 0 16px; font-size: 15px; }
+.eh-mk-dock-hint { text-align: center; font-size: 12px; color: var(--ink-3); margin: 0; min-height: 22px; }
+/* 键盘提示只给有鼠标的电脑看;手机 / 平板上不印 ↵ 1 2 3 */
+.eh-mk-fine { display: none; }
+@media (hover: hover) and (pointer: fine) { .eh-kbd.eh-mk-fine { display: inline-grid; } span.eh-mk-fine:not(.eh-kbd) { display: inline; } }
+.eh-mk-pbar { max-width: 760px; margin: 0 auto; padding: 0 6px; }
+.eh-mk-types { display: grid; gap: 8px; }
+.eh-mk-types > div { display: flex; align-items: center; gap: 8px; }
+.eh-mk-types .eh-chip { flex: none; }
+
+@media (min-width: 900px) {
+  .eh-mk-pcard { padding: 28px 32px; }
+  .eh-mk-spell-top .eh-mk-zh { font-size: 34px; }
+  .eh-mk-slots { --mk-max: 54px; }
+  .eh-mk-sent { font-size: 22px; padding: 20px 22px; }
+  .eh-mk-pbar { max-width: 760px; }
+}
+
+@media (min-width: 900px) { .eh-mk-zh { font-size: 40px; } }
+@media (prefers-reduced-motion: reduce) {
+  .eh-mk-lv-first .eh-mk-node.eh-mk-review, .eh-mk-pic-brush, .eh-mk-speaking, .eh-mk-in.eh-mk-shake,
+  .eh-mk-slots .eh-slot.eh-cur:empty::after { animation: none; }
+  .eh-mk-slots .eh-slot { transition: none; }
+  .eh-mk-node, .eh-mk-lv-card, .eh-mk-due { transition: none; }
+}
+
+/* 闯关 / 练习是沉浸页(没有底部导航),根上不用 eh-app 的导航留白 */
+.eh-mk-screen { min-height: 100dvh; background: var(--ground); }
+.eh-mk-lv { background: none; border: 0; padding-left: 0; padding-right: 0; color: inherit; font: inherit; }
+.eh-mk-lv-card { display: block; }
+.eh-mk-lv-card > .eh-row { display: flex; }
+.eh-mk-lv:focus-visible { outline: none; }
+.eh-mk-lv:focus-visible .eh-mk-lv-card { box-shadow: 0 0 0 3px var(--orange); }

@@ -14,6 +14,8 @@ import { useReducedMotion } from 'framer-motion';
 import { X } from 'lucide-react';
 import IpaKey from './IpaKey';
 import AnswerSlots from './AnswerSlots';
+import EhIcon from '../eh/EhIcon';
+import '../../styles/pages/phonetic-practice.css';
 
 const ANSWER = ['b', 'e', 'd'];
 /** 演示键盘: 三个要按的键 + 几个旁边的键,看着像一小块真键盘 */
@@ -31,9 +33,11 @@ const STEP_MS = [2600, 2800, 2600, 2600, 3600];
 
 interface Props {
   onClose: () => void;
+  /** 学生端新设计的样子(键和格子也换成新样子,跟马上要用的那块键盘一模一样)。不传 = 原来的样子 */
+  skin?: 'eh';
 }
 
-export default function IpaHowTo({ onClose }: Props) {
+export default function IpaHowTo({ onClose, skin }: Props) {
   const reduce = useReducedMotion();
   const [step, setStep] = useState(0);
   const [auto, setAuto] = useState(!reduce);
@@ -79,6 +83,73 @@ export default function IpaHowTo({ onClose }: Props) {
   const last = step === STEPS.length - 1;
 
   const goto = (i: number) => { setAuto(false); setStep(i); };
+
+  if (skin === 'eh') {
+    return createPortal(
+      <div className="eh-root eh-scrim eh-pp-howto-scrim" onClick={onClose}>
+        <div
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ipa-howto-title"
+          onClick={e => e.stopPropagation()}
+          className="eh-bsheet eh-fade eh-pp-howto"
+        >
+          <div className="eh-grab" />
+          <div className="eh-row eh-between">
+            <h2 id="ipa-howto-title" className="eh-h2">音标怎么打</h2>
+            <button ref={closeRef} type="button" onClick={onClose} aria-label="关闭" className="eh-icon-btn">
+              <EhIcon name="close" />
+            </button>
+          </div>
+
+          {/* 演示台: 单词 + 格子 + 一小块键盘(和马上要用的长得一样) */}
+          <div className="eh-pp-howto-demo" aria-hidden>
+            <p className="eh-pp-howto-word"><span className="eh-word">bed</span> <small>床</small></p>
+            <div ref={slotsRef}>
+              <AnswerSlots skin="eh" slots={slots} editable={[0, 1, 2]} cursor={cursor} size="lg" />
+            </div>
+            <div className="eh-pp-keys eh-pp-howto-keys">
+              {DEMO_CONSONANTS.map(k => <IpaKey key={k} k={k} skin="eh" demo pressed={pressing === k} />)}
+              {DEMO_VOWELS.map(k => <IpaKey key={k} k={k} skin="eh" demo pressed={pressing === k} />)}
+            </div>
+            {last && <div className="eh-btn eh-btn-primary eh-block eh-pp-howto-fake">看看对不对</div>}
+          </div>
+
+          <p className="eh-pp-howto-text" aria-live="polite">
+            <b>第 {step + 1} 步</b>
+            {STEPS[step].text}
+          </p>
+          {last && (
+            <p className="eh-t-sm eh-muted" style={{ margin: '4px 0 0' }}>
+              有的词格子最前面印着 <b className="eh-pp-ipa">ˈ</b>,那是重音记号,已经帮你印好了,不用填。
+            </p>
+          )}
+
+          <div className="eh-row eh-mt-16">
+            <div className="eh-pp-howto-dots" role="group" aria-label="跳到第几步">
+              {STEPS.map((_, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => goto(i)}
+                  aria-label={`第 ${i + 1} 步`}
+                  aria-current={i === step ? 'step' : undefined}
+                >
+                  <i className={i === step ? 'is-on' : ''} />
+                </button>
+              ))}
+            </div>
+            {!last && (
+              <button type="button" onClick={() => goto(step + 1)} className="eh-btn eh-btn-ghost eh-sm">下一步</button>
+            )}
+            <button type="button" onClick={onClose} className="eh-btn eh-btn-primary eh-sm">我会了,开始写</button>
+          </div>
+        </div>
+      </div>,
+      document.body,
+    );
+  }
 
   return createPortal(
     <div

@@ -1,10 +1,6 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useGoBack from '../hooks/useGoBack';
-import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, HelpCircle } from 'lucide-react';
-import ReviewRulesModal from '../components/ReviewRulesModal';
-import StudentIdentityBadge from '../components/StudentIdentityBadge';
 import {
   getMemoryCurveStats,
   getReviewDueWords,
@@ -16,6 +12,14 @@ import {
 import { getDailyReview, type DailyReview } from '../api/dailyReview';
 import { startReviewSession } from '../utils/startReview';
 import { readAllStages, tierByStage, isGraduated, stageFromMastery, initStagesIfMissing } from '../utils/reviewTier';
+import { getErrorMessage } from '../utils/errorMessage';
+import { posMeaning } from '../utils/wordMeaning';
+import { useAudio } from '../hooks/useAudio';
+import EhIcon from '../components/eh/EhIcon';
+import EhSheet from '../components/eh/EhSheet';
+import EhState from '../components/eh/EhState';
+import { EhIpaText, StudentWho } from '../components/review/ReviewBits';
+import '../styles/pages/review.css';
 
 const REVIEW_PAGE_SIZE = 20;
 
@@ -37,40 +41,37 @@ const tierOfWord = (
   return tierByStage(stageFromMastery(w.mastery_level));
 };
 
-// 三档视觉:珊瑚红=薄弱(最该补) / 琥珀=一般 / 草绿=熟练。OKLCH 暖色系
+// 三档: 快忘了(最该补) / 有点模糊 / 还记得。对孩子不说「薄弱」,颜色走 eh.css 的变量
 const TIER_META: Record<ReviewTier, {
-  key: ReviewTier; emoji: string; name: string; hint: string;
-  fill: string; edge: string; text: string; dot: string;
+  key: ReviewTier; emoji: string; name: string; chip: string; hint: string; tone: 'coral' | 'yellow' | 'green';
 }> = {
-  weak: {
-    key: 'weak', emoji: '🌱', name: '薄弱', hint: '最该补的词，先把它们拿下',
-    fill: 'oklch(0.965 0.035 25)', edge: 'oklch(0.82 0.11 25)',
-    text: 'oklch(0.52 0.17 25)', dot: 'oklch(0.65 0.2 25)',
-  },
-  medium: {
-    key: 'medium', emoji: '⚡', name: '一般', hint: '再巩固一遍就稳了',
-    fill: 'oklch(0.965 0.05 80)', edge: 'oklch(0.83 0.1 78)',
-    text: 'oklch(0.5 0.12 68)', dot: 'oklch(0.72 0.15 75)',
-  },
-  fluent: {
-    key: 'fluent', emoji: '✨', name: '熟练', hint: '快毕业了，确认一遍就过',
-    fill: 'oklch(0.96 0.05 150)', edge: 'oklch(0.8 0.12 150)',
-    text: 'oklch(0.46 0.12 150)', dot: 'oklch(0.72 0.16 150)',
-  },
+  weak: { key: 'weak', emoji: '🌱', name: '快忘了的', chip: '快忘了', hint: '错过的、刚学没几天的,先把它们拿下', tone: 'coral' },
+  medium: { key: 'medium', emoji: '⚡', name: '有点模糊的', chip: '有点模糊', hint: '对过几次,再巩固一遍就稳了', tone: 'yellow' },
+  fluent: { key: 'fluent', emoji: '✨', name: '还记得的', chip: '还记得', hint: '快毕业了,确认一遍就过', tone: 'green' },
 };
 const TIER_ORDER: ReviewTier[] = ['weak', 'medium', 'fluent'];
+
+// 复习规则的台阶(和后端记忆曲线同一套: 每答对一次进下一档)
+const LADDER = ['5 分钟', '30 分钟', '12 小时', '1 天', '2 天', '4 天', '7 天', '15 天', '30 天'];
+
+/** 「今天这一份」里先露几个词,其余点开再看 */
+const DAILY_PREVIEW = 5;
 
 const MemoryCurve = () => {
   const navigate = useNavigate();
   const goBack = useGoBack('/student/dashboard');
+  const { playAudio } = useAudio();
   const [stats, setStats] = useState<MemoryCurveStats | null>(null);
   const [progress, setProgress] = useState<ReviewProgress | null>(null);
   const [reviewWords, setReviewWords] = useState<ReviewWord[]>([]);
   const [loading, setLoading] = useState(true);
+  // 加载失败要单独说清楚(以前失败时页面写「今日复习已清零」,孩子以为做完了)
+  const [loadError, setLoadError] = useState('');
   const [showWordList, setShowWordList] = useState(false);
   const [startingReview, setStartingReview] = useState(false);
   const [reviewPage, setReviewPage] = useState(1);
   const [showRules, setShowRules] = useState(false);
+  const [showDailyAll, setShowDailyAll] = useState(false);
   // 复习完成小结：背完返回时对比快照，给"刚复习 N 个、X 个升档"的正反馈
   const [recap, setRecap] = useState<{ done: number; promoted: number } | null>(null);
   // 今天那一份(20 个,第一次打开时挑好、当天不变)。主按钮开练的是它,不是全部到期词的前 20 个
@@ -85,6 +86,7 @@ const MemoryCurve = () => {
   const loadData = async () => {
     try {
       setLoading(true);
+      setLoadError('');
       const [statsData, wordsData, progressData, dailyData] = await Promise.all([
         getMemoryCurveStats(),
         getReviewDueWords(500),  // 不限上限：把今日全部到期词都拿回来
@@ -127,9 +129,10 @@ const MemoryCurve = () => {
             setRecap({ done: snap.length, promoted });
           }
         }
-      } catch {}
+      } catch { /* 快照坏了就不显示小结 */ }
     } catch (error) {
       console.error('加载记忆曲线数据失败:', error);
+      setLoadError(getErrorMessage(error, '网络没连上,或者服务器这会儿忙'));
     } finally {
       setLoading(false);
     }
@@ -186,11 +189,18 @@ const MemoryCurve = () => {
     }
   };
 
+  const startDaily = () => {
+    if (!daily || startingDaily || !daily.words?.length) return;
+    setStartingDaily(true);
+    startReviewSession(daily.words || [], navigate);
+  };
+
+  // 门槛和原来一样(毕业 / 熟练 / 一般 / 薄弱),只是对孩子换成不带「弱」字的说法
   const getMasteryBadge = (level: number, stage: number) => {
-    if (stage >= 9) return { text: '已毕业', color: 'bg-green-100 text-green-700' };
-    if (level >= 4) return { text: '熟练', color: 'bg-blue-100 text-blue-700' };
-    if (level >= 2) return { text: '一般', color: 'bg-yellow-100 text-yellow-700' };
-    return { text: '薄弱', color: 'bg-red-100 text-red-700' };
+    if (stage >= 9) return { text: '已毕业', cls: 'eh-green' };
+    if (level >= 4) return { text: '还记得', cls: 'eh-sky' };
+    if (level >= 2) return { text: '有点模糊', cls: 'eh-yellow' };
+    return { text: '快忘了', cls: 'eh-coral' };
   };
 
   // 今日待复习词分三档:读一次晋级表,单遍分组;已毕业(熟练答对过)的词从列表隐藏
@@ -205,427 +215,427 @@ const MemoryCurve = () => {
     return groups;
   }, [reviewWords]);
 
+  // 「今天这一份」里每个词挂哪一档(只用来显示小标签)
+  const dailyTiers = useMemo(() => {
+    const stageMap = readAllStages();
+    const map = new Map<number, ReviewTier | 'graduated'>();
+    for (const w of daily?.words || []) map.set(w.word_id, tierOfWord(w, stageMap));
+    return map;
+  }, [daily]);
+
+  const due = !!stats && stats.due_today > 0;
+  const neverLearned = !!stats && stats.total_learned === 0;
+  // 用去重后的实际待复习词数(reviewWords 已按拼写去重),与下方三档卡片口径一致
+  const dueTotal = reviewWords.length || (progress?.review_due_today ?? stats?.due_today ?? 0);
+  const batch = Math.min(REVIEW_BATCH, dueTotal);
+
+  // 回车 = 这一屏的主按钮(弹层开着、焦点在按钮 / 输入框上时不接管,避免按一下开两次)
+  const primaryRef = useRef<() => void>(() => {});
+  primaryRef.current = () => {
+    if (loadError) { void loadData(); return; }
+    if (hasDaily && daily && !daily.completed) { startDaily(); return; }
+    if (!hasDaily && due) { void handleStartReview(); }
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.repeat || e.isComposing || showRules || loading) return;
+      const t = e.target as HTMLElement | null;
+      if (t && t.closest('button, a, input, textarea, select, [contenteditable="true"]')) return;
+      e.preventDefault();
+      primaryRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showRules, loading]);
+
+  const speak = (w: ReviewWord) => { void playAudio(w.word, 1, w.word_id); };
+
+  const header = (
+    <>
+      <header className="eh-rv-head">
+        <button type="button" className="eh-icon-btn" onClick={() => goBack()} aria-label="返回"><EhIcon name="back" /></button>
+        <h1 className="eh-h1 eh-grow">今日复习</h1>
+        <button type="button" className="eh-btn eh-btn-ghost eh-sm" onClick={() => setShowRules(true)}>复习规则</button>
+      </header>
+      {/* 手机上把「是谁」放在最上面(家长拍照时一眼知道是谁);电脑上在右边那一栏 */}
+      <div className="eh-rv-who-m eh-hide-d"><StudentWho size="sm" /></div>
+    </>
+  );
+
   if (loading) {
     return (
-      <div className="min-h-screen bg-paper flex items-center justify-center">
-        <p className="text-ink-mute text-sm">加载中…</p>
+      <div className="eh-root eh-app">
+        <main className="eh-page eh-rv" aria-busy="true" aria-label="正在取今天的复习">
+          {header}
+          <div className="eh-split">
+            <div>
+              <div className="eh-skel eh-rv-skel-slab" />
+              <div className="eh-skel eh-mt-12" style={{ height: 64 }} />
+              <div className="eh-skel eh-mt-24" style={{ height: 220 }} />
+            </div>
+            <aside className="eh-side eh-hide-m">
+              <div className="eh-skel" style={{ height: 140 }} />
+              <div className="eh-skel eh-mt-12" style={{ height: 160 }} />
+            </aside>
+          </div>
+          <p className="eh-t-sm eh-muted eh-center eh-mt-16">正在取今天的复习…</p>
+        </main>
       </div>
     );
   }
 
-  return (
-    <div className="min-h-screen bg-paper page-warm-glow">
-      {/* 顶部导航 */}
-      <nav className="border-b border-black/[0.06] bg-paper/80 backdrop-blur sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-5 py-3.5 flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => goBack()}
-            className="inline-flex min-h-11 items-center gap-2 rounded-xl px-2 text-sm text-ink-soft transition hover:bg-orange-50 hover:text-ink"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            返回
-          </button>
-          <h1 className="font-display text-base font-semibold text-ink">今日复习</h1>
-          <button
-            type="button"
-            onClick={() => setShowRules(true)}
-            className="inline-flex min-h-11 items-center gap-1 rounded-xl px-2 text-xs text-ink-soft transition hover:bg-orange-50 hover:text-accent-warm"
-            title="复习规则"
-          >
-            <HelpCircle className="w-4 h-4" />
-            规则
-          </button>
+  if (loadError) {
+    return (
+      <div className="eh-root eh-app">
+        <main className="eh-page eh-rv">
+          {header}
+          <section className="eh-card eh-rv-state">
+            <EhState
+              kind="error"
+              title="复习计划没加载出来"
+              desc={<>不是复习完了,是没取到数据({loadError})。今天这一份还在,再试一次。</>}
+              action={<button type="button" className="eh-btn eh-btn-primary eh-rv-state-btn" onClick={() => { void loadData(); }}>重新加载</button>}
+            />
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  const dailyWords = daily?.words || [];
+  const dailyShown = showDailyAll ? dailyWords : dailyWords.slice(0, DAILY_PREVIEW);
+  const dailyPct = daily && daily.total > 0 ? Math.round((daily.done / daily.total) * 100) : 0;
+  const todayTotal = progress ? progress.review_done_today + progress.review_due_today : 0;
+  const todayPct = todayTotal > 0 && progress ? Math.round((progress.review_done_today / todayTotal) * 100) : 0;
+
+  // ===== 上面那一大块(只回答「今天还要复习几个、点哪里开始」) =====
+  let slab: React.ReactNode = null;
+  if (hasDaily && daily) {
+    slab = daily.completed ? (
+      <section className="eh-slab eh-green eh-rv-slab eh-fade">
+        <img className="eh-mascot eh-rv-mascot" src="/eh/art/result-great.webp" alt="" />
+        <h2 className="eh-h1 eh-rv-title">今天这一份做完了</h2>
+        <div className="eh-rv-share">
+          <span className="eh-rv-big eh-num">{daily.total}</span>
+          <span className="eh-rv-of">个都复习过了</span>
         </div>
-      </nav>
-
-      <div className="max-w-5xl mx-auto px-5 py-10 space-y-10">
-        {/* 学生身份：家长拍照时一眼知道是谁 */}
-        <StudentIdentityBadge tone="paper" className="-mb-4" />
-
-        {/* 复习完成小结：背完返回时出现，给即时正反馈 */}
-        <AnimatePresence>
-          {recap && (
-            <motion.div
-              key="recap"
-              initial={{ opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-              className="-mb-4 rounded-2xl px-5 py-4 flex items-center gap-4"
-              style={{
-                background: 'oklch(0.96 0.05 150)',
-                border: '1px solid oklch(0.8 0.12 150)',
-              }}
-            >
-              <span className="text-3xl shrink-0">🎉</span>
-              <div className="flex-1">
-                <p className="font-display font-semibold text-base" style={{ color: 'oklch(0.4 0.12 150)' }}>
-                  刚刚复习了 {recap.done} 个词
-                  {recap.promoted > 0 && <>，其中 {recap.promoted} 个记得更牢了</>}
-                </p>
-                <p className="text-xs mt-0.5" style={{ color: 'oklch(0.46 0.1 150)' }}>
-                  {recap.promoted === recap.done
-                    ? '全部答对，下次会更晚再出现，继续保持'
-                    : '答对的词会推到更晚复习，答错的稍后再练一次'}
-                </p>
-              </div>
-              <button
-                onClick={() => setRecap(null)}
-                className="shrink-0 text-xs px-2.5 py-1 rounded-full transition hover:opacity-80"
-                style={{ color: 'oklch(0.46 0.1 150)', background: 'oklch(0.92 0.06 150)' }}
-              >
-                知道了
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* 今天这一份: 每天固定 20 个,先挑最近学过、快要忘的,再顺带捡回几个以前的 */}
-        {daily && daily.total > 0 && (
-          <section className="rounded-2xl border-2 border-orange-200 bg-orange-50 px-5 py-5">
-            <div className="flex flex-wrap items-center gap-4">
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-orange-700">今天这一份</p>
-                {daily.completed ? (
-                  <p className="mt-1 font-display text-2xl font-semibold text-ink">🎉 今天的 {daily.total} 个复习完了</p>
-                ) : (
-                  <p className="mt-1 font-display text-2xl font-semibold text-ink">
-                    还剩 <span className="font-numeric text-accent-warm">{daily.remaining}</span> 个
-                    <span className="mt-0.5 block text-sm font-normal text-ink-mute">共 {daily.total} 个 · 已复习 {daily.done}</span>
-                  </p>
-                )}
-                <div className="mt-2 h-2 max-w-md overflow-hidden rounded-full bg-black/5">
-                  <div className="h-full bg-accent-warm transition-all" style={{ width: `${Math.round((daily.done / daily.total) * 100)}%` }} />
-                </div>
-                <p className="mt-2 text-xs text-ink-mute">
-                  先复习最近学过、快要忘的词，再顺带捡回几个以前的；每天做完这一份就好
-                  {daily.backlog > daily.total ? `（一共攒了 ${daily.backlog} 个，不用一次补完）` : ''}
-                </p>
-              </div>
-              {!daily.completed && (
-                <button
-                  type="button"
-                  disabled={startingDaily || !daily.words?.length}
-                  onClick={() => { setStartingDaily(true); startReviewSession(daily.words || [], navigate); }}
-                  className="btn-glow w-full shrink-0 rounded-xl px-6 py-3 text-base font-semibold text-white disabled:opacity-50 sm:w-auto"
-                >
-                  {daily.done > 0 ? '接着复习 →' : '开始复习 →'}
-                </button>
-              )}
-            </div>
-          </section>
+        <div className="eh-bar eh-on-color eh-mt-12 eh-rv-narrow"><i style={{ width: '100%' }} /></div>
+        <p className="eh-muted-on eh-t-sm eh-mt-12 eh-rv-narrow">
+          做完这一份就是今天完成了。明天会给你挑新的一份{stats?.due_tomorrow ? `,明天有 ${stats.due_tomorrow} 个到复习的时候` : ''}。
+        </p>
+      </section>
+    ) : (
+      <section className="eh-slab eh-green eh-rv-slab eh-fade">
+        <img className="eh-mascot eh-rv-mascot" src="/eh/art/review.webp" alt="" />
+        <h2 className="eh-h1 eh-rv-title">今天这一份</h2>
+        <div className="eh-rv-share">
+          <span className="eh-rv-big eh-num">{daily.remaining}</span>
+          <span className="eh-rv-of">个还没复习 · 一共 {daily.total} 个</span>
+        </div>
+        <div className="eh-bar eh-on-color eh-mt-12 eh-rv-narrow" role="progressbar" aria-valuemin={0} aria-valuemax={daily.total} aria-valuenow={daily.done} aria-label="今天这一份做了几个">
+          <i style={{ width: `${dailyPct}%` }} />
+        </div>
+        <p className="eh-muted-on eh-t-sm eh-mt-8 eh-rv-narrow">
+          {daily.done > 0 ? `做了 ${daily.done} 个。` : ''}先复习最近学过、快要忘的,再捡回几个以前的。每天做完这一份就好。
+        </p>
+        <button
+          type="button"
+          className="eh-btn eh-btn-white eh-lg eh-mt-16 eh-rv-go"
+          disabled={startingDaily || !daily.words?.length}
+          onClick={startDaily}
+        >
+          {startingDaily ? '正在准备…' : daily.done > 0 ? `接着复习(还剩 ${daily.remaining} 个)` : `开始复习(${daily.remaining} 个)`}
+          {!startingDaily && <span className="eh-kbd eh-hide-m eh-rv-kbd">↵</span>}
+        </button>
+      </section>
+    );
+  } else if (due) {
+    // 今天这一份没取到(或今天没挑出来)时,退回原来的「先背 20 个」
+    slab = (
+      <section className="eh-slab eh-green eh-rv-slab eh-fade">
+        <img className="eh-mascot eh-rv-mascot" src="/eh/art/review.webp" alt="" />
+        <h2 className="eh-h1 eh-rv-title">今天要复习</h2>
+        <div className="eh-rv-share">
+          <span className="eh-rv-big eh-num">{batch}</span>
+          <span className="eh-rv-of">个该回顾的词{dueTotal > batch ? ',背完自动出下一批' : ''}</span>
+        </div>
+        {progress && (progress.review_done_today > 0 || progress.review_due_today > 0) && (
+          <>
+            <div className="eh-bar eh-on-color eh-mt-12 eh-rv-narrow"><i style={{ width: `${todayPct}%` }} /></div>
+            <p className="eh-muted-on eh-t-sm eh-mt-8 eh-rv-narrow">今天复习了 {progress.review_done_today} 个。先啃快忘了的,再确认还记得的。</p>
+          </>
         )}
+        <button
+          type="button"
+          className="eh-btn eh-btn-white eh-lg eh-mt-16 eh-rv-go"
+          disabled={startingReview}
+          onClick={() => { void handleStartReview(); }}
+        >
+          {startingReview ? '正在准备…' : `开始复习(${batch} 个)`}
+          {!startingReview && <span className="eh-kbd eh-hide-m eh-rv-kbd">↵</span>}
+        </button>
+      </section>
+    );
+  } else if (!neverLearned) {
+    slab = (
+      <section className="eh-slab eh-green eh-rv-slab eh-fade">
+        <img className="eh-mascot eh-rv-mascot" src="/eh/art/result-great.webp" alt="" />
+        <h2 className="eh-h1 eh-rv-title">今天要复习的都做完了</h2>
+        <div className="eh-rv-share">
+          <span className="eh-rv-big eh-num">{progress?.review_done_today ?? 0}</span>
+          <span className="eh-rv-of">个今天复习过了</span>
+        </div>
+        <p className="eh-muted-on eh-t-sm eh-mt-12 eh-rv-narrow">
+          {stats?.due_tomorrow ? `明天有 ${stats.due_tomorrow} 个等你回顾。` : '继续保持节奏。'}
+        </p>
+      </section>
+    );
+  }
 
-        {/* Hero：今日复习 */}
-        <section>
-          {stats && stats.due_today > 0 ? (
-            <>
-              <p className="text-ink-mute text-sm mb-2">{hasDaily ? '做完今天这一份还想多复习？按掌握度分组挑着练' : '今日复习'}</p>
-              {!hasDaily && (() => {
-                // 用去重后的实际待复习词数(reviewWords 已按拼写去重),
-                // 与下方三档卡片口径一致;后端 due_today 可能含同拼写多条不一致。
-                const dueTotal = reviewWords.length || (progress?.review_due_today ?? stats.due_today);
-                const batch = Math.min(REVIEW_BATCH, dueTotal);
-                return (
-                  <h2 className="font-display text-4xl md:text-5xl font-semibold text-ink leading-[1.05] tracking-tight mb-4">
-                    <span className="font-numeric text-accent-warm">{batch}</span>{' '}
-                    <span className="text-ink-soft">个该回顾的词</span>
-                    {dueTotal > batch && (
-                      <span className="block text-base text-ink-mute font-normal mt-2">
-                        共 <span className="font-numeric">{dueTotal}</span> 个待复习,先背这 {batch} 个,背完自动出下一批
-                      </span>
-                    )}
-                  </h2>
-                );
-              })()}
-              {!hasDaily && progress && (progress.review_done_today > 0 || progress.review_due_today > 0) && (() => {
-                const total = progress.review_done_today + progress.review_due_today;
-                const pct = total > 0 ? Math.round((progress.review_done_today / total) * 100) : 0;
-                return (
-                  <div className="max-w-xl mb-5">
-                    <div className="flex items-baseline justify-between text-sm mb-1.5">
-                      <span className="text-ink-soft">今日进度</span>
-                      <span className="text-ink-soft">
-                        已复习 <span className="font-numeric text-ink font-semibold">{progress.review_done_today}</span>
-                        {' / 共 '}
-                        <span className="font-numeric text-ink font-semibold">{total}</span>
-                      </span>
-                    </div>
-                    <div className="h-2 rounded-full overflow-hidden bg-black/5">
-                      <div
-                        className="h-full bg-accent-warm transition-all"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
+  const allPages = Math.ceil(reviewWords.length / REVIEW_PAGE_SIZE);
+  const pagedWords = reviewWords.slice((reviewPage - 1) * REVIEW_PAGE_SIZE, reviewPage * REVIEW_PAGE_SIZE);
+
+  return (
+    <div className="eh-root eh-app">
+      <main className="eh-page eh-rv">
+        {header}
+
+        {neverLearned ? (
+          <section className="eh-card eh-rv-state eh-fade">
+            <EhState
+              kind="empty"
+              title="还没开始学习"
+              desc="学完新单词,到了该复习的时候,词会出现在这里。答对了隔得更久再考,答错了再练一遍,慢慢就背牢了。"
+              action={<button type="button" className="eh-btn eh-btn-primary eh-rv-state-btn" onClick={() => navigate('/student/dashboard')}>去学新词</button>}
+            />
+          </section>
+        ) : (
+          <div className="eh-split">
+            <div>
+              {slab}
+
+              {/* 背完回来: 刚复习了几个、几个记得更牢 */}
+              {recap && (
+                <section className="eh-card eh-rv-recap eh-mt-12 eh-fade" role="status">
+                  <div className="eh-tile-ico eh-green" aria-hidden>✨</div>
+                  <div className="eh-grow eh-t-sm">
+                    <b>刚才复习了 {recap.done} 个</b>
+                    {recap.promoted > 0 && <>,其中 {recap.promoted} 个记得更牢了</>}。
+                    <span className="eh-muted">
+                      {recap.promoted === recap.done ? '全对,下次会更晚再考。' : '答对的往后隔得更久才再考,答错的过一会儿再练一次。'}
+                    </span>
                   </div>
-                );
-              })()}
-              {!hasDaily && (
-                <p className="text-ink-soft text-base max-w-xl leading-relaxed mb-6">
-                  按掌握度分成三组，先啃硬骨头再确认熟词；今日全部清零会触发庆祝 🎉
-                </p>
+                  <button type="button" className="eh-btn-text eh-rv-recap-x" onClick={() => setRecap(null)}>知道了</button>
+                </section>
               )}
 
-              {/* 分组复习:薄弱/一般/熟练，各组单独开练，薄弱排首位最该先做 */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
-                {TIER_ORDER.map((t) => {
-                  const meta = TIER_META[t];
-                  const group = tierGroups[t];
-                  const empty = group.length === 0;
-                  return (
-                    <button
-                      key={t}
-                      onClick={() => !empty && handleStartReview(group)}
-                      disabled={empty || startingReview}
-                      className="text-left rounded-2xl p-4 transition disabled:opacity-45 disabled:cursor-not-allowed enabled:hover:-translate-y-0.5"
-                      style={{
-                        background: meta.fill,
-                        border: `1px solid ${meta.edge}`,
-                        boxShadow: empty ? 'none' : `0 8px 20px -12px ${meta.edge}`,
-                      }}
-                    >
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-2xl">{meta.emoji}</span>
-                        <span className="font-numeric font-bold text-3xl" style={{ color: meta.text }}>
-                          {group.length}
-                        </span>
-                      </div>
-                      <p className="font-display font-semibold text-base" style={{ color: meta.text }}>
-                        {meta.name}
-                      </p>
-                      <p className="text-xs mt-0.5 leading-snug" style={{ color: meta.text, opacity: 0.78 }}>
-                        {empty ? '这组今天没有待复习的词' : meta.hint}
-                      </p>
-                      {!empty && (
-                        <span className="inline-block mt-3 text-xs font-semibold" style={{ color: meta.text }}>
-                          {group.length > REVIEW_BATCH ? `先背 ${REVIEW_BATCH} 个 →` : '复习这组 →'}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                onClick={() => handleStartReview()}
-                disabled={startingReview}
-                className={hasDaily
-                  // 有今天那一份时,这里只是「多做一点」,别和上面的主按钮抢
-                  ? 'px-5 py-2.5 rounded-xl border border-black/15 text-ink text-sm font-semibold hover:bg-black/5 transition disabled:opacity-50'
-                  : 'px-7 py-3.5 bg-accent-warm text-white rounded-xl text-base font-semibold hover:opacity-90 transition disabled:opacity-50'}
-              >
-                {startingReview ? '准备中…'
-                  : hasDaily ? `再多复习 ${Math.min(REVIEW_BATCH, reviewWords.length)} 个 →`
-                  : reviewWords.length > REVIEW_BATCH
-                    ? `先背 ${REVIEW_BATCH} 个 (共 ${reviewWords.length}) →`
-                    : `开始复习 (${reviewWords.length}) →`}
-              </button>
-            </>
-          ) : stats && stats.total_learned === 0 ? (
-            <>
-              <h2 className="font-display text-3xl md:text-4xl font-semibold text-ink leading-[1.1] tracking-tight mb-4">
-                还没开始学习
-              </h2>
-              <p className="text-ink-soft text-base max-w-xl leading-relaxed mb-6">
-                完成新单词学习后，到期需要复习的词会按掌握度分成「薄弱 / 一般 / 熟练」三组出现在这里，答对升档、答错回到薄弱，逐步背牢。
-              </p>
-              <button
-                onClick={() => navigate('/student/dashboard')}
-                className="px-7 py-3.5 bg-accent-warm text-white rounded-xl text-base font-semibold hover:opacity-90 transition"
-              >
-                去学习单词 →
-              </button>
-            </>
-          ) : (
-            <>
-              <h2 className="font-display text-3xl md:text-4xl font-semibold text-ink leading-[1.1] tracking-tight mb-3">
-                🎉 今日复习已清零
-              </h2>
-              <p className="text-ink-soft text-base">
-                今日已复习 <span className="font-numeric font-semibold text-ink">{progress?.review_done_today ?? 0}</span> 个单词。
-                {stats?.due_tomorrow ? ` 明天有 ${stats.due_tomorrow} 个等你回顾。` : ' 继续保持节奏。'}
-              </p>
-            </>
-          )}
-        </section>
-
-        {/* 复习全景 3 个数字 */}
-        {progress && (stats?.total_learned ?? 0) > 0 && (
-          <section className="grid grid-cols-3 gap-3">
-            {[
-              { label: '今日待复习', value: progress.review_due_today, tone: 'text-accent-warm' },
-              { label: '今日已复习', value: progress.review_done_today, tone: 'text-ink' },
-              { label: '已毕业单词', value: progress.graduated_words, tone: 'text-green-600' },
-            ].map((m) => (
-              <div key={m.label} className="card-soft rounded-2xl p-4 text-center">
-                <p className="text-ink-soft text-xs mb-1">{m.label}</p>
-                <p className={`font-numeric font-bold text-3xl ${m.tone}`}>{m.value}</p>
-              </div>
-            ))}
-          </section>
-        )}
-
-        {/* 总体统计 — 数据条带 */}
-        {stats && (
-          <section>
-            <div className="card-soft rounded-2xl divide-y divide-black/[0.05]">
-              {[
-                { label: '已学单词', value: stats.total_learned, suffix: '' },
-                { label: '已掌握', value: stats.total_mastered, suffix: '' },
-                { label: '保留率', value: stats.retention_rate, suffix: '%' },
-              ].map((row) => (
-                <div key={row.label} className="px-5 py-4 flex items-baseline justify-between">
-                  <span className="text-ink-soft text-sm">{row.label}</span>
-                  <span className="font-display font-semibold text-2xl text-ink font-numeric">
-                    {row.value}{row.suffix && <span className="text-base text-ink-soft">{row.suffix}</span>}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {/* 复习价值可视化: 复习过 vs 没复习 的保持率对比——让孩子看到复习的回报
-                (样本不足时后端返回 null,阈值只在后端一处) */}
-            {stats.retention_compare && (
-              <div className="card-soft mt-4 rounded-2xl px-5 py-4">
-                <div className="text-sm text-ink-soft mb-3">🧪 复习的魔力(一周前学的词,现在还记得多少)</div>
-                {[
-                  { label: '✅ 复习过的', c: stats.retention_compare.reviewed, color: 'bg-green-500' },
-                  { label: '😴 没复习的', c: stats.retention_compare.unreviewed, color: 'bg-gray-400' },
-                ].map(row => (
-                  <div key={row.label} className="flex items-center gap-3 mb-2">
-                    <span className="text-sm w-24 shrink-0">{row.label}</span>
-                    <div className="flex-1 h-3 bg-gray-100 rounded-full overflow-hidden">
-                      <div className={`h-full ${row.color}`} style={{ width: `${row.c.rate}%` }} />
-                    </div>
-                    <span className="text-sm font-semibold w-20 text-right">{row.c.rate}%({row.c.total}词)</span>
+              {/* 这一份里还没复习的词 */}
+              {hasDaily && daily && !daily.completed && dailyWords.length > 0 && (
+                <section className="eh-section">
+                  <div className="eh-section-head">
+                    <h2 className="eh-h2">这份里还没复习的 {dailyWords.length} 个</h2>
+                    <span className="eh-t-xs eh-muted">点喇叭先听一遍</span>
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* 待复习单词列表 */}
-        {reviewWords.length > 0 && (() => {
-          const totalReviewCount = stats?.due_today || reviewWords.length;
-          const totalPages = Math.ceil(reviewWords.length / REVIEW_PAGE_SIZE);
-          const pagedWords = reviewWords.slice(
-            (reviewPage - 1) * REVIEW_PAGE_SIZE,
-            reviewPage * REVIEW_PAGE_SIZE,
-          );
-          return (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.6 }}
-            className="card-soft rounded-2xl p-6"
-          >
-            <button
-              type="button"
-              onClick={() => setShowWordList(!showWordList)}
-              aria-expanded={showWordList}
-              className="flex min-h-11 w-full items-center justify-between rounded-xl text-left"
-            >
-              <h2 className="text-lg font-bold text-gray-800">
-                📋 待复习单词 ({totalReviewCount})
-              </h2>
-              <span className={`text-gray-400 transition-transform ${showWordList ? 'rotate-180' : ''}`}>
-                ▼
-              </span>
-            </button>
-
-            <AnimatePresence>
-              {showWordList && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.3 }}
-                  className="overflow-hidden"
-                >
-                  <div className="mt-4 space-y-2">
-                    {pagedWords.map((word) => {
-                      const badge = getMasteryBadge(word.mastery_level, word.review_stage);
+                  <div className="eh-card eh-list eh-rv-wl">
+                    {dailyShown.map((w) => {
+                      const tier = dailyTiers.get(w.word_id);
+                      const meta = tier && tier !== 'graduated' ? TIER_META[tier] : null;
                       return (
-                        <div
-                          key={word.word_id}
-                          className="flex items-center justify-between p-3 rounded-xl bg-gray-50 hover:bg-gray-100 transition-colors"
-                        >
-                          <div className="flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-gray-800">{word.word}</span>
-                              {word.phonetic && (
-                                <span className="text-sm text-gray-400">{word.phonetic}</span>
-                              )}
-                            </div>
-                            {word.meaning && (
-                              <p className="text-sm text-gray-500 mt-0.5">{word.meaning}</p>
-                            )}
+                        <div className="eh-li" key={w.word_id}>
+                          <div className="eh-grow">
+                            <div className="eh-word eh-rv-w">{w.word}</div>
+                            <div className="eh-meta eh-trunc">{posMeaning(w)}</div>
                           </div>
-                          <span className={`text-xs px-2 py-1 rounded-full font-medium ${badge.color}`}>
-                            {badge.text}
-                          </span>
+                          {meta && <span className={`eh-chip eh-${meta.tone}`}>{meta.chip}</span>}
+                          <button type="button" className="eh-speak eh-sm" onClick={() => speak(w)} aria-label={`听 ${w.word}`}><EhIcon name="speaker" /></button>
                         </div>
                       );
                     })}
+                    {dailyWords.length > DAILY_PREVIEW && (
+                      <button type="button" className="eh-li eh-rv-more" onClick={() => setShowDailyAll((v) => !v)} aria-expanded={showDailyAll}>
+                        <span className="eh-grow eh-t-sm eh-sb eh-muted">{showDailyAll ? '收起' : `看全部 ${dailyWords.length} 个`}</span>
+                        <EhIcon name="chevron" className={`eh-rv-chev ${showDailyAll ? 'eh-rv-chev-up' : ''}`} />
+                      </button>
+                    )}
                   </div>
-
-                  {/* 分页控件 */}
-                  {totalPages > 1 && (
-                    <div className="flex items-center justify-center gap-2 mt-4 pt-3 border-t border-gray-100">
-                      <button
-                        onClick={() => setReviewPage(p => Math.max(1, p - 1))}
-                        disabled={reviewPage <= 1}
-                        className="px-3 py-1.5 text-sm rounded-lg bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                      >
-                        上一页
-                      </button>
-                      <span className="text-sm text-gray-500">
-                        {reviewPage} / {totalPages}
-                      </span>
-                      <button
-                        onClick={() => setReviewPage(p => Math.min(totalPages, p + 1))}
-                        disabled={reviewPage >= totalPages}
-                        className="px-3 py-1.5 text-sm rounded-lg bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                      >
-                        下一页
-                      </button>
-                    </div>
-                  )}
-                </motion.div>
+                </section>
               )}
-            </AnimatePresence>
-          </motion.div>
-          );
-        })()}
 
-        {/* 空状态 */}
-        {stats && stats.total_learned === 0 && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.3 }}
-            className="card-soft rounded-2xl p-8 text-center"
-          >
-            <span className="text-6xl">📚</span>
-            <h3 className="text-xl font-bold text-gray-700 mt-4">还没有学习记录</h3>
-            <p className="text-gray-500 mt-2">去学习一些单词后,这里会出现需要复习的词!</p>
-            <button
-              onClick={() => navigate('/student')}
-              className="mt-4 px-6 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 text-white rounded-xl font-medium hover:shadow-lg transition-all"
-            >
-              去学习
-            </button>
-          </motion.div>
+              {/* 做完还想多复习: 按记得的程度分三组,各自开练 */}
+              {due && (
+                <section className="eh-section">
+                  <div className="eh-section-head">
+                    <h2 className="eh-h2">{hasDaily ? '做完还想多复习' : '按记得的程度挑着复习'}</h2>
+                    {hasDaily && daily && !daily.completed && <span className="eh-t-xs eh-muted">先把今天这份做完</span>}
+                  </div>
+                  <div className="eh-rv-tiers">
+                    {TIER_ORDER.map((t) => {
+                      const meta = TIER_META[t];
+                      const group = tierGroups[t];
+                      const empty = group.length === 0;
+                      return (
+                        <button
+                          type="button"
+                          key={t}
+                          className="eh-card eh-tap eh-rv-tier"
+                          onClick={() => { if (!empty) void handleStartReview(group); }}
+                          disabled={empty || startingReview}
+                        >
+                          <span className={`eh-tile-ico eh-${meta.tone}`} aria-hidden>{meta.emoji}</span>
+                          <span className="eh-grow">
+                            <span className="eh-h3 eh-rv-block">{meta.name}</span>
+                            <span className="eh-t-sm eh-muted eh-rv-block">{empty ? '这组今天没有要复习的词' : meta.hint}</span>
+                          </span>
+                          {!empty && (
+                            <span className="eh-btn eh-btn-ghost eh-sm eh-rv-tier-go" aria-hidden>
+                              {group.length > REVIEW_BATCH ? `再背 ${REVIEW_BATCH} 个` : `复习这 ${group.length} 个`}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {hasDaily && (
+                    <button
+                      type="button"
+                      className="eh-btn eh-btn-text eh-rv-anyway"
+                      onClick={() => { void handleStartReview(); }}
+                      disabled={startingReview}
+                    >
+                      {startingReview ? '正在准备…' : `不分组,再多复习 ${Math.min(REVIEW_BATCH, reviewWords.length)} 个`}
+                    </button>
+                  )}
+                </section>
+              )}
+
+              {/* 到期的词都有哪些(收着,点开分页看) */}
+              {reviewWords.length > 0 && (
+                <section className="eh-section">
+                  <div className="eh-card eh-rv-all">
+                    <button
+                      type="button"
+                      className="eh-rv-all-head"
+                      onClick={() => setShowWordList(!showWordList)}
+                      aria-expanded={showWordList}
+                    >
+                      <span className="eh-tile-ico eh-sky" aria-hidden>📋</span>
+                      <span className="eh-grow">
+                        <span className="eh-h3 eh-rv-block">到了复习时间的词</span>
+                        <span className="eh-t-sm eh-muted eh-rv-block">想看看都有哪些,点开一页页翻</span>
+                      </span>
+                      <EhIcon name="chevron" className={`eh-rv-chev ${showWordList ? 'eh-rv-chev-up' : ''}`} />
+                    </button>
+                    {showWordList && (
+                      <div className="eh-fade">
+                        <div className="eh-list">
+                          {pagedWords.map((word) => {
+                            const badge = getMasteryBadge(word.mastery_level, word.review_stage);
+                            return (
+                              <div key={word.word_id} className="eh-li eh-rv-all-li">
+                                <div className="eh-grow">
+                                  <div className="eh-row eh-gap-8 eh-wrap">
+                                    <span className="eh-word eh-rv-w">{word.word}</span>
+                                    {word.phonetic && <EhIpaText ipa={word.phonetic} className="eh-t-sm" />}
+                                  </div>
+                                  {word.meaning && <div className="eh-meta">{posMeaning(word)}</div>}
+                                </div>
+                                <span className={`eh-chip ${badge.cls}`}>{badge.text}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {allPages > 1 && (
+                          <div className="eh-rv-pager">
+                            <button
+                              type="button"
+                              className="eh-btn eh-btn-ghost eh-sm"
+                              onClick={() => setReviewPage(p => Math.max(1, p - 1))}
+                              disabled={reviewPage <= 1}
+                            >
+                              上一页
+                            </button>
+                            <span className="eh-t-sm eh-muted"><b className="eh-num">{reviewPage}</b> / <span className="eh-num">{allPages}</span> 页</span>
+                            <button
+                              type="button"
+                              className="eh-btn eh-btn-ghost eh-sm"
+                              onClick={() => setReviewPage(p => Math.min(allPages, p + 1))}
+                              disabled={reviewPage >= allPages}
+                            >
+                              下一页
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
+            </div>
+
+            <aside className="eh-side">
+              <section className="eh-section">
+                <div className="eh-card eh-pad">
+                  <div className="eh-hide-m"><StudentWho /></div>
+                  <div className="eh-rv-nums3">
+                    <div><div className="eh-v eh-num">{stats?.total_learned ?? '—'}</div><div className="eh-k">学过的词</div></div>
+                    <div><div className="eh-v eh-num eh-c-green">{stats?.total_mastered ?? '—'}</div><div className="eh-k">记住了</div></div>
+                    <div><div className="eh-v eh-num eh-c-orange">{progress?.graduated_words ?? '—'}</div><div className="eh-k">已毕业</div></div>
+                  </div>
+                  <p className="eh-t-xs eh-muted eh-rv-foot">
+                    今天复习了 <b className="eh-num">{progress?.review_done_today ?? 0}</b> 个
+                    {stats ? <> · 保留率 <b className="eh-num">{stats.retention_rate}%</b></> : null}
+                  </p>
+                </div>
+              </section>
+
+              {/* 复习过 vs 没复习 的保持率对比——让孩子看到复习的回报(样本不足时后端返回 null,阈值只在后端一处) */}
+              {stats?.retention_compare && (
+                <section className="eh-section">
+                  <div className="eh-card eh-pad eh-rv-retain">
+                    <h2 className="eh-h3">复习有没有用?</h2>
+                    <p className="eh-t-sm eh-muted eh-rv-p">一周前学的词,现在还记得多少:</p>
+                    <div className="eh-rv-rb">
+                      <span className="eh-sb">复习过的</span>
+                      <div className="eh-bar eh-green"><i style={{ width: `${stats.retention_compare.reviewed.rate}%` }} /></div>
+                      <span className="eh-num eh-c-green eh-rv-rv">{stats.retention_compare.reviewed.rate}%</span>
+                    </div>
+                    <div className="eh-rv-rb">
+                      <span className="eh-sb">没复习的</span>
+                      <div className="eh-bar eh-rv-bar-ink"><i style={{ width: `${stats.retention_compare.unreviewed.rate}%` }} /></div>
+                      <span className="eh-num eh-rv-rv">{stats.retention_compare.unreviewed.rate}%</span>
+                    </div>
+                    <p className="eh-t-xs eh-muted eh-rv-p">
+                      复习过的 {stats.retention_compare.reviewed.total} 个词 · 没复习的 {stats.retention_compare.unreviewed.total} 个词。每天做完一份,记住的就多一截。
+                    </p>
+                  </div>
+                </section>
+              )}
+            </aside>
+          </div>
         )}
-      </div>
+      </main>
 
-      <ReviewRulesModal
-        open={showRules}
-        onClose={() => setShowRules(false)}
-        audience="student"
-      />
+      {/* 复习规则(学生版) */}
+      <EhSheet open={showRules} onClose={() => setShowRules(false)} title="复习是怎么安排的">
+        <p className="eh-t-sm eh-muted eh-rv-p0">照着遗忘曲线排:刚学完忘得快,所以先隔得近,记住了再隔得远。</p>
+        <div className="eh-rv-ladder" aria-label="复习间隔: 5 分钟、30 分钟、12 小时、1 天、2 天、4 天、7 天、15 天、30 天,然后毕业">
+          {LADDER.map((s, i) => (
+            <span key={s} className="eh-rv-step-wrap" aria-hidden>
+              <span className="eh-rv-step">{s}</span>
+              {i < LADDER.length - 1 && <i>›</i>}
+            </span>
+          ))}
+          <span className="eh-rv-step-wrap" aria-hidden><i>›</i><span className="eh-rv-step eh-rv-step-end">🏆 已毕业</span></span>
+        </div>
+        <div className="eh-inset eh-mt-16">
+          <div className="eh-rv-rule"><span className="eh-tile-ico eh-green" aria-hidden>✓</span><div className="eh-t-sm"><b>答对</b>:往上走一阶,下次隔得更久,越熟越少打扰你。</div></div>
+          <div className="eh-rv-rule"><span className="eh-tile-ico eh-coral" aria-hidden>↩</span><div className="eh-t-sm"><b>答错</b>:退两阶,不会一下回到起点。</div></div>
+          <div className="eh-rv-rule"><span className="eh-tile-ico eh-yellow" aria-hidden>🏆</span><div className="eh-t-sm"><b>走完 9 阶就毕业</b>,之后每 30 天回来考一次,确认没忘。</div></div>
+          <div className="eh-rv-rule"><span className="eh-tile-ico eh-sky" aria-hidden>📦</span><div className="eh-t-sm"><b>每天一份 20 个</b>:第一次打开时挑好,当天不变。先挑最近两周学过、快要忘的,再捡回几个以前的。做完这一份就是今天完成。</div></div>
+          <div className="eh-rv-rule"><span className="eh-tile-ico eh-orange" aria-hidden>📅</span><div className="eh-t-sm"><b>没做完也不会丢</b>:剩下的词明天和明天到期的一起再排。</div></div>
+        </div>
+        <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" onClick={() => setShowRules(false)}>知道了</button>
+      </EhSheet>
     </div>
   );
 };

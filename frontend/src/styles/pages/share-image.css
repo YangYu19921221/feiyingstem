@@ -1,0 +1,15 @@
+/* 家长分享图弹层(components/report/ShareImageDialog,学习报告 / 今日学习报告 / 单元考试成绩共用) */
+.eh-si-scrim { z-index: 85; }
+.eh-si { display: flex; flex-direction: column; overflow: hidden; max-height: 94dvh; padding-bottom: 0; }
+.eh-si-head { gap: 10px; margin-bottom: 10px; flex: none; }
+.eh-si-body { flex: 1; min-height: 0; overflow-y: auto; background: var(--ground); border-radius: 18px; padding: 10px; }
+.eh-si-img { display: block; width: 100%; border-radius: 14px; box-shadow: var(--shadow-card); }
+.eh-si-wait { aspect-ratio: 3 / 5; display: flex; align-items: center; justify-content: center; gap: 10px; }
+.eh-si-spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--edge); border-top-color: var(--orange); animation: eh-si-spin .8s linear infinite; }
+.eh-si-fail { padding: 64px 12px; text-align: center; }
+.eh-si-acts { flex: none; display: grid; gap: 10px; padding: 12px 0 calc(16px + env(safe-area-inset-bottom)); }
+.eh-si-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.eh-si-acts .eh-btn { gap: 6px; }
+.eh-si-ico { width: 18px; height: 18px; flex: none; }
+@keyframes eh-si-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .eh-si-spin { animation: none; } }

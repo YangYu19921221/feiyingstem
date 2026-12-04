@@ -1,10 +1,18 @@
+/**
+ * 单元复习 · 第二步「挑一挑」: 把桌上的卡分进「我会了 / 再练」两个筐。
+ *
+ * 发牌式: 桌上一次最多摆一批(手机 5 张、电脑 8 张),分走一张就从牌堆补一张到同一个位置;
+ * 每张卡上直接有「会了 / 再练」按钮(点一下卡就飞进筐),拖到筐上也行;分错了 5 秒内能撤销;
+ * 至少分 1 张就能「分好了」,全部分完自动进小结。「摇一摇」把桌上的卡重新洗一下。
+ */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { motion, AnimatePresence, type PanInfo } from 'framer-motion'
+import type { PanInfo } from 'framer-motion'
 import type { WordData } from '../../../api/progress'
 import RecapCard, { type PoolCardState, type Verdict } from './RecapCard'
 import FlyingCardLayer, { type FlyingCard } from './FlyingCardLayer'
-import { scatter } from './scatter'
+import { useStageReport } from '../stageContext'
+import '../../../styles/pages/result.css'
 
 interface Props {
   words: WordData[]
@@ -16,23 +24,20 @@ interface Props {
   initialCards?: PoolCardState[]  // 用于 localStorage 恢复
 }
 
-// 发牌式:池子里最多一批,避免单词太多时一次铺满、卡片重叠拥挤
+// 发牌式:桌上最多一批,避免单词太多时一次铺满
 // 手机竖屏一屏空间小,5 张最聚焦不挤;桌面 8 张是不挤又不冷清的舒适上限
 const BATCH_MOBILE = 5
 const BATCH_DESKTOP = 8
 const isMobile = () => typeof window !== 'undefined' && window.innerWidth < 768
 const pickBatch = () => (isMobile() ? BATCH_MOBILE : BATCH_DESKTOP)
 const freshRotation = () => (Math.random() - 0.5) * 20
+/** 刚补上来的那张卡 350ms 内的「会了 / 再练」不算(连点两下会把补上来的卡也分走) */
+const FRESH_GUARD_MS = 350
+const MOUNT_GUARD_MS = 700
 
-function clamp(v: number, lo: number, hi: number) {
-  return Math.max(lo, Math.min(hi, v))
-}
-
-/** 初始化:全部卡为数据源,只把前 batch 张未分类卡放进池子(active),其余在牌堆 */
+/** 初始化:全部卡为数据源,只把前 batch 张未分类卡放上桌(active),其余在牌堆 */
 function buildInitial(words: WordData[], initialCards?: PoolCardState[]) {
   const batch = pickBatch()
-  const layout = isMobile() ? 'mobile' : 'desktop'
-  const positions = scatter({ n: batch, layout })
   const cards: PoolCardState[] = (initialCards && initialCards.length === words.length)
     ? initialCards.map(c => ({ ...c }))
     : words.map(w => ({
@@ -43,22 +48,32 @@ function buildInitial(words: WordData[], initialCards?: PoolCardState[]) {
   for (const c of cards) {
     if (c.verdict !== 'unknown') continue
     if (slot >= batch) break
-    const p = positions[slot]
-    c.x = p.x; c.y = p.y; c.rotation = p.rotation; c.zIndex = slot + 1
+    c.rotation = freshRotation(); c.zIndex = slot + 1
     activeIds.push(c.word.id)
     slot++
   }
   return { cards, activeIds }
 }
 
+function shuffled<T>(list: T[]): T[] {
+  const a = [...list]
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
+}
+
 export default function CardPool({ words, playAudio, onComplete, initialCards }: Props) {
-  const containerRef = useRef<HTMLDivElement>(null)
   const masteredBasketRef = useRef<HTMLDivElement>(null)
   const practiceBasketRef = useRef<HTMLDivElement>(null)
   const undoTimer = useRef<number | null>(null)
   const didFinish = useRef(false)
   const cardsRef = useRef<PoolCardState[]>([])
+  const freshAt = useRef<Record<number, number>>({})
+  const mountedAt = useRef(0)
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const init = useMemo(() => buildInitial(words, initialCards), [])  // 仅挂载时
   const [cards, setCards] = useState<PoolCardState[]>(init.cards)
   const [activeIds, setActiveIds] = useState<number[]>(init.activeIds)
@@ -66,7 +81,7 @@ export default function CardPool({ words, playAudio, onComplete, initialCards }:
   const [lastSorted, setLastSorted] = useState<{ wordId: number; prev: Verdict } | null>(null)
   const [flying, setFlying] = useState<FlyingCard[]>([])
   const [caught, setCaught] = useState<{ mastered: number; practice: number }>({ mastered: 0, practice: 0 })
-  // 拖动中指针悬停在哪个篮子上方 → 该篮子实时放大发光「准备接住」
+  // 拖动中指针悬停在哪个筐上方 → 该筐实时放大「准备接住」
   const [hoverBasket, setHoverBasket] = useState<'mastered' | 'practice' | null>(null)
   const flyId = useRef(0)
 
@@ -75,6 +90,11 @@ export default function CardPool({ words, playAudio, onComplete, initialCards }:
   const practiceCount = useMemo(() => cards.filter(c => c.verdict === 'practice').length, [cards])
   const unknownCount = cards.length - sortedCount
   const deckCount = Math.max(0, unknownCount - activeIds.length)
+
+  useStageReport({
+    count: `${sortedCount}/${words.length}`,
+    progress: 0.34 + (words.length > 0 ? (sortedCount / words.length) * 0.5 : 0),
+  })
 
   function finish() {
     if (didFinish.current) return
@@ -96,23 +116,40 @@ export default function CardPool({ words, playAudio, onComplete, initialCards }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sortedCount, words.length])
 
-  useEffect(() => () => {
-    if (undoTimer.current !== null) window.clearTimeout(undoTimer.current)
+  useEffect(() => {
+    mountedAt.current = Date.now()
+    return () => {
+      if (undoTimer.current !== null) window.clearTimeout(undoTimer.current)
+    }
+  }, [])
+
+  // 回车 = 「分好了,看小结」(至少分了 1 张;按住不连发、输入法组字不算、焦点在按钮上让按钮自己响应)
+  const finishRef = useRef<() => void>(() => {})
+  useEffect(() => {
+    finishRef.current = () => {
+      if (sortedCount > 0 && Date.now() - mountedAt.current >= MOUNT_GUARD_MS) finish()
+    }
+  })
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.repeat || e.isComposing) return
+      if (document.querySelector('[aria-modal="true"]')) return
+      const t = e.target as HTMLElement | null
+      if (t?.closest?.('button, a, input, textarea, [role="button"]')) return
+      e.preventDefault()
+      finishRef.current()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [])
 
   function flipCard(wordId: number) {
     setCards(prev => prev.map(c => c.word.id === wordId ? { ...c, flipped: !c.flipped } : c))
   }
 
-  function setPosition(wordId: number, x: number, y: number) {
-    setCards(prev => prev.map(c =>
-      c.word.id === wordId ? { ...c, x: clamp(x, 5, 95), y: clamp(y, 8, 92) } : c
-    ))
-  }
-
-  // 命中判定放大:篮子 80px、卡片高 160 宽随词长(见 cardSize.ts),按半卡 + 余量膨胀;两篮都命中按最近中心
-  const MARGIN_X = 72
-  const MARGIN_Y = 92
+  // 命中判定略放大: 两个筐都命中按最近的中心
+  const MARGIN_X = 16
+  const MARGIN_Y = 36
   function hitBasket(px: number, py: number): 'mastered' | 'practice' | null {
     const zones: { verdict: 'mastered' | 'practice'; rect: DOMRect; cx: number; cy: number }[] = []
     if (masteredBasketRef.current) {
@@ -132,52 +169,59 @@ export default function CardPool({ words, playAudio, onComplete, initialCards }:
     return candidates[0].verdict
   }
 
-  // 拖动中实时反馈:指针进入某篮子膨胀区 → 该篮子放大发光「准备接住」
+  // 拖动中实时反馈:指针进入某个筐 → 该筐放大「准备接住」
   function handleDrag(_wordId: number, info: PanInfo) {
     const hit = hitBasket(info.point.x, info.point.y)
     setHoverBasket(prev => (prev === hit ? prev : hit))
   }
 
-  function handleDragEnd(wordId: number, info: PanInfo) {
-    setHoverBasket(null)
-    const { x: px, y: py } = info.point
-    const verdict = hitBasket(px, py)
-    if (!verdict) return
+  /** 把一张卡放进筐: 飞过去、标记、从牌堆补一张到它的位置、记下来给「撤销」 */
+  function sortInto(wordId: number, verdict: 'mastered' | 'practice', from: { x: number; y: number; w: number; h: number }) {
     const z = verdict === 'mastered'
-      ? masteredBasketRef.current!.getBoundingClientRect()
-      : practiceBasketRef.current!.getBoundingClientRect()
-    const toX = z.left + z.width / 2
-    const toY = z.top + z.height / 2
-
+      ? masteredBasketRef.current?.getBoundingClientRect()
+      : practiceBasketRef.current?.getBoundingClientRect()
     const freed = cards.find(c => c.word.id === wordId)
-    const prev = freed?.verdict ?? 'unknown'
-    // 牌堆里下一张(未分类且不在池中),发到刚空出的位置
+    if (!freed || freed.verdict !== 'unknown' || !activeIds.includes(wordId)) return
+    const prev = freed.verdict
+    // 牌堆里下一张(未分类且不在桌上),发到刚空出的位置
     const deckCard = cards.find(c =>
       c.verdict === 'unknown' && c.word.id !== wordId && !activeIds.includes(c.word.id))
 
-    if (freed) {
+    if (z) {
       flyId.current += 1
       setFlying(p => [...p, {
         id: flyId.current, word: freed.word,
-        from: { x: px, y: py }, to: { x: toX, y: toY },
-        verdict, rotation: freed.rotation,
+        from: { x: from.x, y: from.y }, to: { x: z.left + z.width / 2, y: z.top + z.height / 2 },
+        verdict, rotation: freed.rotation * 0.18, w: from.w, h: from.h,
       }])
     }
     setCards(prevCards => prevCards.map(c => {
-      if (c.word.id === wordId) return { ...c, verdict }
-      if (deckCard && freed && c.word.id === deckCard.word.id) {
-        return { ...c, x: freed.x, y: freed.y, rotation: freshRotation(), zIndex: freed.zIndex }
+      if (c.word.id === wordId) return { ...c, verdict, flipped: false }
+      if (deckCard && c.word.id === deckCard.word.id) {
+        return { ...c, rotation: freshRotation(), zIndex: freed.zIndex }
       }
       return c
     }))
-    setActiveIds(prevIds => {
-      const next = prevIds.filter(id => id !== wordId)
-      if (deckCard) next.push(deckCard.word.id)
-      return next
-    })
+    if (deckCard) freshAt.current[deckCard.word.id] = Date.now()
+    setActiveIds(prevIds => (deckCard
+      ? prevIds.map(id => (id === wordId ? deckCard.word.id : id))
+      : prevIds.filter(id => id !== wordId)))
     setLastSorted({ wordId, prev })
     if (undoTimer.current) window.clearTimeout(undoTimer.current)
     undoTimer.current = window.setTimeout(() => setLastSorted(null), 5000)
+  }
+
+  function handleSort(wordId: number, verdict: 'mastered' | 'practice', r: DOMRect) {
+    if (Date.now() - (freshAt.current[wordId] || 0) < FRESH_GUARD_MS) return
+    sortInto(wordId, verdict, { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height })
+  }
+
+  function handleDragEnd(wordId: number, info: PanInfo, r: DOMRect): boolean {
+    setHoverBasket(null)
+    const verdict = hitBasket(info.point.x, info.point.y)
+    if (!verdict) return false
+    sortInto(wordId, verdict, { x: info.point.x, y: info.point.y, w: r.width, h: r.height })
+    return true
   }
 
   function removeFlying(id: number) {
@@ -197,156 +241,114 @@ export default function CardPool({ words, playAudio, onComplete, initialCards }:
     const { wordId, prev } = lastSorted
     setCards(prevCards => prevCards.map(c =>
       c.word.id === wordId
-        ? { ...c, verdict: prev, x: 50, y: 28, rotation: freshRotation() }
+        ? { ...c, verdict: prev, flipped: false, rotation: freshRotation() }
         : c
     ))
     if (prev === 'unknown') {
-      setActiveIds(ids => ids.includes(wordId) ? ids : [...ids, wordId])
+      // 撤回来的卡放回桌上第一张
+      setActiveIds(ids => ids.includes(wordId) ? ids : [wordId, ...ids])
+      freshAt.current[wordId] = Date.now()
     }
     setLastSorted(null)
     if (undoTimer.current) window.clearTimeout(undoTimer.current)
   }
 
   function shake() {
-    const positions = scatter({ n: pickBatch(), layout: isMobile() ? 'mobile' : 'desktop' })
-    let slot = 0
-    setCards(prev => prev.map(c => {
-      if (c.verdict === 'unknown' && activeIds.includes(c.word.id)) {
-        const p = positions[slot % positions.length]; slot++
-        return { ...c, x: p.x, y: p.y, rotation: p.rotation }
-      }
-      return c
-    }))
+    setActiveIds(ids => shuffled(ids))
+    setCards(prev => prev.map(c => (
+      c.verdict === 'unknown' && activeIds.includes(c.word.id) ? { ...c, rotation: freshRotation() } : c
+    )))
   }
 
-  const visibleCards = cards.filter(c => c.verdict === 'unknown' && activeIds.includes(c.word.id))
-  const mobileView = isMobile()
+  const byId = useMemo(() => new Map(cards.map(c => [c.word.id, c])), [cards])
+  const visibleCards = activeIds
+    .map(id => byId.get(id))
+    .filter((c): c is PoolCardState => !!c && c.verdict === 'unknown')
+  const undoCard = lastSorted ? byId.get(lastSorted.wordId) : null
 
   return (
-    <div className="min-h-[80vh] px-4 py-6 flex flex-col">
-      {/* 顶部进度 */}
-      <div className="max-w-3xl mx-auto w-full mb-4 flex items-center justify-between">
-        <p className="text-sm text-ink-soft">
-          已分类 <span className="font-numeric font-semibold text-ink">{sortedCount}</span> / {words.length}
-        </p>
-        <button
-          type="button"
-          onClick={shake}
-          className="text-sm px-3 py-1 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-900 transition"
-        >
-          🎲 摇一摇
-        </button>
-      </div>
+    <>
+      <main className="eh-stage-body eh-rs-pool">
+        <div className="eh-rs-deckrow">
+          <span className="eh-rs-deckinfo">
+            分了 <b className="eh-num">{sortedCount}</b> 张 · 桌上还剩 <b className="eh-num">{unknownCount}</b> 张
+            {deckCount > 0 && <span className="eh-rs-deckmore">(牌堆里 {deckCount} 张)</span>}
+          </span>
+          <button type="button" onClick={shake} className="eh-btn eh-btn-white eh-sm">
+            <span aria-hidden="true">🎲</span>摇一摇
+          </button>
+        </div>
 
-      {/* 矩形池 */}
-      <div
-        ref={containerRef}
-        className="relative max-w-3xl mx-auto w-full bg-gradient-to-br from-amber-50 to-orange-50 border-2 border-amber-200 rounded-2xl overflow-hidden"
-        style={{ aspectRatio: mobileView ? '9/14' : '16/10' }}
-      >
-        <AnimatePresence>
+        <div className="eh-rs-table">
           {visibleCards.map(c => (
-            <RecapCard
-              key={c.word.id}
-              card={c}
-              containerRef={containerRef}
-              onFlip={flipCard}
-              onPositionChange={setPosition}
-              onDrag={handleDrag}
-              onDragEnd={handleDragEnd}
-              playAudio={playAudio}
-            />
+              <RecapCard
+                key={c.word.id}
+                card={c}
+                onFlip={flipCard}
+                onSort={handleSort}
+                onDrag={handleDrag}
+                onDragEnd={handleDragEnd}
+                playAudio={playAudio}
+              />
           ))}
-        </AnimatePresence>
+        </div>
 
-        {/* 牌堆「还剩 N 张」,给一堆单词以进度感,而非一次全铺出来 */}
-        {deckCount > 0 && (
-          <div className="absolute bottom-3 left-3 flex items-center gap-2 pointer-events-none select-none">
-            <div className="relative w-9 h-12">
-              <div className="absolute inset-0 rounded-md bg-white"
-                style={{ border: '1px solid oklch(0.82 0.085 65)', transform: 'rotate(-7deg)' }} />
-              <div className="absolute inset-0 rounded-md bg-white"
-                style={{ border: '1px solid oklch(0.82 0.085 65)', transform: 'rotate(4deg)' }} />
-              <div className="absolute inset-0 rounded-md bg-white flex items-center justify-center font-numeric font-bold text-ink"
-                style={{ border: '1px solid oklch(0.82 0.085 65)' }}>
-                {deckCount}
-              </div>
+        <div className="eh-rs-bins">
+          <div
+            ref={masteredBasketRef}
+            className={`eh-rs-bin is-know${hoverBasket === 'mastered' ? ' is-hover' : ''}`}
+            aria-label={`我会了 ${masteredCount} 张`}
+          >
+            <span className="eh-tile-ico" aria-hidden="true">{hoverBasket === 'mastered' ? '🤲' : '🏆'}</span>
+            <div>
+              <div key={`m-${caught.mastered}`} className={`eh-rs-binn eh-num${caught.mastered > 0 ? ' is-pop' : ''}`}>{masteredCount}</div>
+              <div className="eh-rs-bink">我会了</div>
             </div>
-            <span className="text-xs text-ink-soft">还剩 {deckCount} 张</span>
+          </div>
+          <div
+            ref={practiceBasketRef}
+            className={`eh-rs-bin is-again${hoverBasket === 'practice' ? ' is-hover' : ''}`}
+            aria-label={`再练 ${practiceCount} 张`}
+          >
+            <span className="eh-tile-ico" aria-hidden="true">{hoverBasket === 'practice' ? '🤲' : '💪'}</span>
+            <div>
+              <div key={`p-${caught.practice}`} className={`eh-rs-binn eh-num${caught.practice > 0 ? ' is-pop' : ''}`}>{practiceCount}</div>
+              <div className="eh-rs-bink">再练</div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <div className="eh-stage-dock eh-rs-pooldock">
+        {lastSorted && undoCard && (
+          <div className="eh-rs-undo eh-fade" role="status">
+            <span>
+              <b className="eh-word">{undoCard.word.word}</b> 放进了「{undoCard.verdict === 'mastered' ? '我会了' : '再练'}」
+            </span>
+            <button type="button" className="eh-btn eh-sm" onClick={undoLast}>撤销</button>
           </div>
         )}
-
-        {/* 篮子: 我会了 */}
-        <motion.div
-          ref={masteredBasketRef}
-          animate={{
-            scale: hoverBasket === 'mastered' ? 1.22 : caught.mastered > 0 ? [1, 1.18, 1] : 1,
-            boxShadow: hoverBasket === 'mastered'
-              ? '0 0 0 4px oklch(0.85 0.16 80 / 0.5), 0 12px 28px -8px oklch(0.7 0.16 75 / 0.6)'
-              : '0 8px 18px -8px oklch(0.6 0.12 60 / 0.4)',
-          }}
-          transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-          key={`m-${caught.mastered}`}
-          className="absolute bottom-3 right-3 w-20 h-20 rounded-2xl bg-amber-500 text-white flex flex-col items-center justify-center"
+        <button
+          type="button"
+          onClick={finish}
+          disabled={sortedCount === 0}
+          className="eh-btn eh-btn-primary eh-lg eh-block"
         >
-          <motion.div animate={{ scale: hoverBasket === 'mastered' ? 1.25 : 1 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }} className="text-2xl">
-            {hoverBasket === 'mastered' ? '🤲' : '🏆'}
-          </motion.div>
-          <div className="text-xs mt-0.5">我会了</div>
-          <div className="font-numeric text-sm font-semibold">{masteredCount}</div>
-        </motion.div>
-
-        {/* 篮子: 再练 */}
-        <motion.div
-          ref={practiceBasketRef}
-          animate={{
-            scale: hoverBasket === 'practice' ? 1.22 : caught.practice > 0 ? [1, 1.18, 1] : 1,
-            boxShadow: hoverBasket === 'practice'
-              ? '0 0 0 4px oklch(0.8 0.13 25 / 0.5), 0 12px 28px -8px oklch(0.65 0.16 25 / 0.6)'
-              : '0 8px 18px -8px oklch(0.6 0.12 30 / 0.4)',
-          }}
-          transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-          key={`p-${caught.practice}`}
-          className="absolute bottom-3 right-28 w-20 h-20 rounded-2xl bg-rose-400 text-white flex flex-col items-center justify-center"
-        >
-          <motion.div animate={{ scale: hoverBasket === 'practice' ? 1.25 : 1 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }} className="text-2xl">
-            {hoverBasket === 'practice' ? '🤲' : '💪'}
-          </motion.div>
-          <div className="text-xs mt-0.5">再练</div>
-          <div className="font-numeric text-sm font-semibold">{practiceCount}</div>
-        </motion.div>
+          分好了,看小结
+          <span className="eh-kbd eh-hide-m" aria-hidden="true">↵</span>
+        </button>
+        <p className="eh-rs-docknote">
+          {sortedCount === 0 ? '至少分 1 张就能点 · ' : ''}点卡片看中文,长按读音;也能把卡拖进筐里
+        </p>
       </div>
 
-      {/* 飞入篮子过场层:portal 到 body,避免被有 transform 的祖先把 fixed 定位顶歪而看不见 */}
+      {/* 飞进筐的过场层: portal 到 body,避免被有 transform 的祖先把 fixed 定位顶歪 */}
       {typeof document !== 'undefined' && createPortal(
         flying.map(f => (
           <FlyingCardLayer key={f.id} fly={f} onDone={removeFlying} />
         )),
         document.body,
       )}
-
-      {/* 撤销 + 完成按钮 */}
-      <div className="max-w-3xl mx-auto w-full mt-4 flex items-center justify-between">
-        {lastSorted ? (
-          <button
-            type="button"
-            onClick={undoLast}
-            className="text-xs px-3 py-1 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700"
-          >
-            ↶ 撤销最后一张
-          </button>
-        ) : <div />}
-        <button
-          type="button"
-          onClick={finish}
-          disabled={sortedCount === 0}
-          className="px-6 py-2 rounded-xl bg-accent-warm text-white font-semibold disabled:opacity-40"
-        >
-          完成 →
-        </button>
-      </div>
-    </div>
+    </>
   )
 }

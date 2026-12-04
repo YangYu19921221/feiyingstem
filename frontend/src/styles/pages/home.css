@@ -1,0 +1,14 @@
+/* 学生首页(今天)外壳。地图本身的样式在 components/home/todayQuest.css。 */
+.eh-home { padding-top: 10px; }
+.eh-home-sync { margin-bottom: 12px; background: var(--yellow-soft); border-color: #F2DC8C; }
+.eh-home-sync .eh-t-sm { color: var(--yellow-deep); }
+.eh-home .hq-root { margin-bottom: 16px; }
+.eh-home-more { display: grid; gap: 12px; }
+.eh-home-hw { text-align: left; padding: 14px 16px; }
+.eh-home-coins { scroll-margin-top: 24px; }
+@media (min-width: 900px) {
+  .eh-home { padding-top: 20px; }
+  .eh-home-more { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: stretch; }
+  .eh-home-hw { flex-direction: column; align-items: flex-start; justify-content: space-between; }
+  .eh-home-hw > svg, .eh-home-hw > .eh-ico:last-child { display: none; }
+}

@@ -1,19 +1,33 @@
-import { useState, useMemo, useCallback, useEffect } from 'react';
+/**
+ * 选词填空(原型 learn/fillblank.html): 一个词库 + 6 句话,每空一词、每词只用一次,填满一起交。
+ *
+ * 规矩(和改版前一样): 句子和词表按组作业只取这一组;交卷时每句记一条学习记录(错的进错题本),
+ * 时长按净活动时长平摊;结算去 /student/completion,带的成绩和改版前一样。
+ * 改版换了的(原型说明):
+ * - 词库手机上钉在主按钮上面(原来在最上面,填第 5 句要滑上去挑词再滑下来),电脑上放进右边侧栏;
+ * - 点已经填了的空,词退回词库,下面出一条「撤销」(点错了一键放回去);
+ * - 交卷后不再 2.2 秒自动跳走(错在哪还没看清),结果一直留在屏幕上,看完自己点「看结算」;
+ *   「提交答案」和「看结算」在同一个位置,判完 350ms 内的点击 / 回车不算。
+ */
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { homeworkGroupIndex } from '../utils/homeworkGroup';
-import useGoBack from '../hooks/useGoBack';
-import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, LoaderCircle } from 'lucide-react';
 import { generateUnitCloze, type UnitClozeResponse } from '../api/cloze';
 import { startLearning } from '../api/progress';
 import { createLearningRecords } from '../api/learningRecords';
 import useNetActiveTime from '../hooks/useNetActiveTime';
+import useAccidentalTapGuard from '../hooks/useAccidentalTapGuard';
+import { useAudio } from '../hooks/useAudio';
 import type { CompletionNavState } from '../hooks/usePracticeState';
 import ClozeBank from '../components/practice/ClozeBank';
 import SentenceCard from '../components/practice/SentenceCard';
 import PracticeLoadError from '../components/practice/PracticeLoadError';
+import PracticeStage from '../components/practice/PracticeStage';
+import PracticeStatus from '../components/practice/PracticeStatus';
+import ProgressDots from '../components/practice/ProgressDots';
+import { Kbd, SideKeysCard, SideMapCard, SideWordsCard } from '../components/practice/SideCards';
+import type { StepState, MapCell } from '../components/practice/stepStates';
 
-const EASE = [0.16, 1, 0.3, 1] as const;
 const BLANK_COUNT = 6;
 
 type Phase = 'loading' | 'filling' | 'checked';
@@ -23,7 +37,8 @@ const FillBlankPractice = () => {
   // 按组作业:句子和词表都只取这一组
   const groupIndex = homeworkGroupIndex(useLocation().state);
   const navigate = useNavigate();
-  const goBack = useGoBack('/student/dashboard');
+  const { playAudio } = useAudio();
+  const { markShown, isAccidentalTap } = useAccidentalTapGuard();
 
   const [data, setData] = useState<UnitClozeResponse | null>(null);
   const [unitName, setUnitName] = useState<string | undefined>();
@@ -37,20 +52,22 @@ const FillBlankPractice = () => {
   // 每个句子(item index) → 填入的 word_id；activeIndex 是当前选中的空格
   const [fills, setFills] = useState<Record<number, number>>({});
   const [activeIndex, setActiveIndex] = useState(0);
+  // 刚从哪一空拿回词库的词(给「撤销」用);再填一个词 / 再点一个空就作废
+  const [undo, setUndo] = useState<{ index: number; wordId: number } | null>(null);
+  // 判完以后带去结算页的成绩(交卷那一刻算好,点「看结算」才走)
+  const [navState, setNavState] = useState<CompletionNavState | null>(null);
+  const checkedRef = useRef(false);
+
+  // 地址本身就不对: 不用请求,直接说清楚
+  const unitNum = unitId ? Number.parseInt(unitId, 10) : NaN;
+  const badUnit = !unitId
+    ? '没有找到这个单元，请返回单元列表重新进入。'
+    : !Number.isFinite(unitNum) ? '这个单元地址不正确，请返回单元列表重新进入。' : '';
 
   useEffect(() => {
-    if (!unitId) {
-      setError('没有找到这个单元，请返回单元列表重新进入。');
-      return;
-    }
-    const id = Number.parseInt(unitId, 10);
-    if (!Number.isFinite(id)) {
-      setError('这个单元地址不正确，请返回单元列表重新进入。');
-      return;
-    }
+    if (badUnit) return;
+    const id = unitNum;
     let cancelled = false;
-    setPhase('loading');
-    setError('');
     (async () => {
       try {
         const [cloze, unitData] = await Promise.all([
@@ -70,7 +87,13 @@ const FillBlankPractice = () => {
       }
     })();
     return () => { cancelled = true; };
-  }, [unitId, retryCount, groupIndex]);
+  }, [unitNum, badUnit, retryCount, groupIndex]);
+
+  const retry = () => {
+    setPhase('loading');
+    setError('');
+    setRetryCount((count) => count + 1);
+  };
 
   const usedIds = useMemo(() => new Set(Object.values(fills)), [fills]);
   const filledCount = Object.keys(fills).length;
@@ -79,6 +102,7 @@ const FillBlankPractice = () => {
   // 点词库里的词 → 填入当前空格，并自动跳到下一个未填的空
   const handlePick = useCallback((wordId: number) => {
     if (!data || phase !== 'filling') return;
+    setUndo(null);
     setFills(prev => {
       const next = { ...prev, [activeIndex]: wordId };
       const nextEmpty = data.items.findIndex((_, i) => next[i] === undefined);
@@ -90,6 +114,8 @@ const FillBlankPractice = () => {
   // 点已填的空 → 取回那个词；点空的空 → 选中它
   const handleBlankClick = useCallback((index: number) => {
     if (phase !== 'filling') return;
+    const taken = fills[index];
+    setUndo(taken !== undefined ? { index, wordId: taken } : null);
     setFills(prev => {
       if (prev[index] !== undefined) {
         const next = { ...prev };
@@ -99,7 +125,30 @@ const FillBlankPractice = () => {
       return prev;
     });
     setActiveIndex(index);
-  }, [phase]);
+  }, [phase, fills]);
+
+  // 撤销: 把刚拿回来的词放回原来那一空(那一空还空着、词还没被别处用掉才放得回去)
+  const handleUndo = () => {
+    if (!data || !undo || phase !== 'filling') return;
+    const { index, wordId } = undo;
+    setUndo(null);
+    if (fills[index] !== undefined || usedIds.has(wordId)) return;
+    const next = { ...fills, [index]: wordId };
+    setFills(next);
+    const nextEmpty = data.items.findIndex((_, i) => next[i] === undefined);
+    setActiveIndex(nextEmpty !== -1 ? nextEmpty : index);
+  };
+
+  // 选中的空滚进屏幕里(手机上词库钉在底部,句子在上面滑)
+  useEffect(() => {
+    if (phase !== 'filling') return;
+    const el = document.querySelector<HTMLElement>(`[data-blank="${activeIndex}"]`);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const dock = document.querySelector('.eh-stage-dock')?.getBoundingClientRect();
+    const bottom = dock && dock.top > 0 && dock.top < window.innerHeight ? dock.top : window.innerHeight;
+    if (r.top < 130 || r.bottom > bottom - 12) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [activeIndex, phase]);
 
   const wordOf = useCallback((wordId?: number) =>
     data?.bank.find(b => b.word_id === wordId)?.word ?? '', [data]);
@@ -111,10 +160,13 @@ const FillBlankPractice = () => {
     data ? data.items.reduce((n, _, i) => n + (isItemCorrect(i) ? 1 : 0), 0) : 0,
     [data, isItemCorrect]);
 
-  // 全部填完 → 判分、写学习记录(错的进错题集)、停留展示，再去完成页
+  // 全部填完 → 判分、写学习记录(错的进错题集)、结果留在屏幕上,点「看结算」再去完成页
   const handleCheck = async () => {
-    if (!data || !unitId) return;
+    if (!data || !unitId || checkedRef.current || !allFilled || isAccidentalTap()) return;
+    checkedRef.current = true;
     setPhase('checked');
+    setUndo(null);
+    markShown();
     // 净活动时长(已扣发呆/切屏),口径见 hooks/useNetActiveTime
     const timeSpent = takeDelta();
     createLearningRecords({
@@ -134,7 +186,7 @@ const FillBlankPractice = () => {
       .filter(({ i }) => !isItemCorrect(i))
       .map(({ it }) => ({ word: it.answer, meaning: it.meaning || '', attempts: 1 }));
 
-    const navState: CompletionNavState = {
+    setNavState({
       mode: 'fillblank',
       modeName: '选词填空',
       score: data.items.reduce((n, _, i) => n + (isItemCorrect(i) ? 1 : 0), 0),
@@ -144,98 +196,177 @@ const FillBlankPractice = () => {
       unitId: parseInt(unitId),
       unitName,
       totalUnitWords,
-    };
-    setTimeout(() => navigate('/student/completion', { state: navState }), 2200);
+    });
   };
 
-  if (error) {
+  const goResult = () => {
+    if (!navState || isAccidentalTap()) return;
+    navigate('/student/completion', { state: navState });
+  };
+
+  const where = `${unitName ?? data?.unit_name ?? '本单元'} · 选词填空`;
+
+  if (badUnit || error) {
+    return <PracticeLoadError title="选词填空暂时没准备好" message={badUnit || error} onRetry={retry} where={where} />;
+  }
+
+  if (phase === 'loading' || !data) {
+    return <PracticeStatus kind="loading" where={where} loadingText="正在准备选词填空…" />;
+  }
+
+  if (data.items.length === 0) {
     return (
-      <PracticeLoadError
-        title="选词填空暂时没准备好"
-        message={error}
-        onRetry={() => setRetryCount((count) => count + 1)}
+      <PracticeStatus
+        kind="empty"
+        where={where}
+        title="这一组还出不了选词填空"
+        message="选词填空要用单词的例句来出题,这里的单词还没有能挖空的例句。先去练听写或测试吧。"
       />
     );
   }
 
-  if (phase === 'loading' || !data) {
-    return (
-      <main className="page-warm-glow flex min-h-screen items-center justify-center bg-paper px-4" aria-busy="true">
-        <div className="text-center" role="status">
-          <LoaderCircle className="mx-auto mb-4 h-9 w-9 animate-spin text-accent-warm" aria-hidden="true" />
-          <p className="text-sm font-medium text-ink-soft">正在准备选词填空…</p>
+  const total = data.items.length;
+  const checked = phase === 'checked';
+  const left = total - filledCount;
+  const wrongItems = data.items.map((it, i) => ({ it, i })).filter(({ i }) => !isItemCorrect(i));
+
+  const stepStates: StepState[] = data.items.map((_, i) => {
+    if (checked) return isItemCorrect(i) ? 'done' : 'miss';
+    if (fills[i] !== undefined) return 'fill';
+    return i === activeIndex ? 'now' : 'todo';
+  });
+  const mapCells: MapCell[] = data.items.map((_, i) => {
+    if (checked) return isItemCorrect(i) ? 'ok' : 'no';
+    if (i === activeIndex) return 'cur';
+    return fills[i] !== undefined ? 'a' : '';
+  });
+
+  const undoBar = (className = '') => undo && !checked ? (
+    <div className={`eh-pr-undo eh-fade ${className}`} role="status">
+      <span className="eh-grow">把 <span className="eh-word">{wordOf(undo.wordId)}</span> 从第 {undo.index + 1} 句拿回词库了</span>
+      <button type="button" onClick={handleUndo}>撤销</button>
+    </div>
+  ) : null;
+
+  const dock = checked ? (
+    <>
+      <div className="eh-fb eh-ok eh-pr-sum" role="status" aria-live="polite">
+        <span className="eh-pr-big eh-num">{correctCount}/{total}</span>
+        <div className="eh-grow">
+          <div className="eh-title" style={{ fontSize: 16 }}>{correctCount === total ? '全对,太棒了!' : `答对 ${correctCount} 个`}</div>
+          <div className="eh-t-sm eh-muted">
+            {correctCount === total
+              ? '每一句都填对了,去结算页看看成绩'
+              : `错的 ${wrongItems.map(({ it }) => it.answer).join('、')} 进了错题本,上面写着正确答案`}
+          </div>
         </div>
-      </main>
-    );
-  }
+      </div>
+      <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" data-key="enter" onClick={goResult}>
+        看结算 <span className="eh-kbd">↵</span>
+      </button>
+    </>
+  ) : (
+    <>
+      {undoBar('eh-pr-dockbank')}
+      <ClozeBank
+        bank={data.bank}
+        usedIds={usedIds}
+        onPick={handlePick}
+        disabled={phase !== 'filling'}
+        head={[
+          allFilled ? '词库 · 全部填好了' : `词库 · 现在填第 ${activeIndex + 1} 句`,
+          allFilled ? '点句子里的词能换' : `还剩 ${data.bank.length - usedIds.size} 个词`,
+        ]}
+      />
+      <button
+        type="button"
+        className="eh-btn eh-btn-primary eh-block eh-lg"
+        onClick={handleCheck}
+        disabled={!allFilled}
+        data-key={allFilled ? 'enter' : undefined}
+      >
+        {allFilled ? <>提交答案 <span className="eh-kbd">↵</span></> : `还差 ${left} 个空`}
+      </button>
+    </>
+  );
+
+  const side = checked ? (
+    <>
+      <SideMapCard title={`${total} 个空`} small={`对 ${correctCount} · 错 ${total - correctCount}`} cells={mapCells} />
+      <SideWordsCard
+        title="填错的"
+        items={wrongItems.map(({ it, i }) => ({
+          key: it.word_id,
+          word: it.answer,
+          line: `${it.meaning ? `${it.meaning} · ` : ''}第 ${i + 1} 句该填它`,
+          onSpeak: () => playAudio(it.answer, 1, it.word_id),
+        }))}
+      />
+    </>
+  ) : (
+    <>
+      <div className="eh-side-card">
+        <h3>词库 <small>{allFilled ? '全部填好了' : `现在填第 ${activeIndex + 1} 句 · 还剩 ${data.bank.length - usedIds.size} 个`}</small></h3>
+        <ClozeBank bank={data.bank} usedIds={usedIds} onPick={handlePick} disabled={phase !== 'filling'} variant="side" />
+        {undoBar()}
+      </div>
+      <SideMapCard
+        title={`${total} 个空`}
+        small={`填了 ${filledCount} 个`}
+        cells={mapCells}
+        legend={[
+          { swatch: 'var(--orange-soft)', text: '填了' },
+          { swatch: 'var(--paper-2)', text: '空着' },
+          { swatch: 'cur', text: '正在填' },
+        ]}
+      />
+      <SideKeysCard
+        title="怎么填"
+        rows={[
+          '先点一个空,再点上面词库里的词',
+          '点填好的词,它回到词库(能撤销)',
+          <>每个词只能用一次,填满了按 <Kbd>↵</Kbd> 交</>,
+        ]}
+      />
+    </>
+  );
 
   return (
-    <div className="page-warm-glow min-h-screen bg-paper">
-      <nav className="border-b border-slate-200/80 bg-white/95 backdrop-blur sticky top-0 z-20">
-        <div className="max-w-3xl mx-auto px-5 py-3.5 flex items-center gap-3">
-          <button type="button" onClick={() => goBack()}
-            className="-ml-2 flex h-11 w-11 items-center justify-center rounded-xl text-ink-soft transition hover:bg-orange-50 hover:text-accent-warm"
-            aria-label="返回上一页">
-            <ArrowLeft className="w-4 h-4" />
-          </button>
-          <h1 className="font-display text-base font-semibold text-ink flex-1 truncate">
-            选词填空{unitName ? ` · ${unitName}` : ''}
-          </h1>
-          <span className="font-numeric text-sm text-ink-mute">
-            {phase === 'checked'
-              ? <span className="text-accent-warm font-semibold">{correctCount}/{data.items.length} 对</span>
-              : `${filledCount}/${data.items.length}`}
-          </span>
-        </div>
-      </nav>
-
-      <div className="mx-auto max-w-3xl px-5 pb-24 pt-7 sm:pb-28">
-        <p className="text-ink-soft text-sm mb-5">
-          从下面的词库里挑词，填进每个句子的空格。每个词只用一次。
-        </p>
-
-        <ClozeBank bank={data.bank} usedIds={usedIds} onPick={handlePick}
-          disabled={phase !== 'filling'} />
-
-        <div className="space-y-3 mt-6">
-          {data.items.map((item, i) => (
-            <SentenceCard
-              key={i}
-              index={i}
-              item={item}
-              fillWord={wordOf(fills[i])}
-              isActive={activeIndex === i && phase === 'filling'}
-              phase={phase}
-              correct={isItemCorrect(i)}
-              onClick={() => handleBlankClick(i)}
-            />
-          ))}
-        </div>
-      </div>
-
-      {/* 底部操作条 */}
-      <div className="sticky bottom-0 z-10 border-t border-black/[0.06] bg-paper/95 backdrop-blur">
-        <div className="mx-auto max-w-3xl px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))]">
-          <AnimatePresence mode="wait">
-            {phase === 'checked' ? (
-              <motion.p key="result" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
-                className="text-center text-sm font-semibold text-ink" role="status" aria-live="polite">
-                {correctCount === data.items.length
-                  ? '全对，太棒了！正在结算…'
-                  : `答对 ${correctCount}/${data.items.length}，错的已进错题本，马上结算…`}
-              </motion.p>
-            ) : (
-              <motion.button key="check" initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-                onClick={handleCheck} disabled={!allFilled}
-                className={`min-h-12 w-full rounded-xl px-5 font-semibold transition ${
-                  allFilled ? 'btn-glow text-white' : 'bg-black/[0.05] text-ink-mute cursor-not-allowed'}`}>
-                {allFilled ? '提交答案' : `还差 ${data.items.length - filledCount} 个空`}
-              </motion.button>
-            )}
-          </AnimatePresence>
-        </div>
-      </div>
-    </div>
+    <PracticeStage
+      where={where}
+      count={checked
+        ? <span className="eh-c-green">{correctCount}/{total} 对</span>
+        : `${filledCount}/${total}`}
+      steps={(
+        <ProgressDots
+          total={total}
+          currentIndex={activeIndex}
+          states={stepStates}
+          label={checked ? `${total} 个空,对了 ${correctCount} 个` : `${total} 个空,填了 ${filledCount} 个`}
+        />
+      )}
+      dock={dock}
+      side={side}
+      exitText={checked ? undefined : filledCount > 0
+        ? `已经填了 ${filledCount} 个空,还没交卷。退出后这一页不保留,下次重新出 ${total} 句。`
+        : `退出后下次重新出 ${total} 句。`}
+    >
+      {!checked && <p className="eh-pr-lead">先点一个空,再点词库里的词填进去。每个词只能用一次。</p>}
+      <article className="eh-qcard eh-pr-list eh-fade" aria-label={`${total} 个句子`}>
+        {data.items.map((item, i) => (
+          <SentenceCard
+            key={i}
+            index={i}
+            item={item}
+            fillWord={wordOf(fills[i])}
+            isActive={activeIndex === i && phase === 'filling'}
+            phase={phase}
+            correct={isItemCorrect(i)}
+            onClick={() => handleBlankClick(i)}
+          />
+        ))}
+      </article>
+    </PracticeStage>
   );
 };
 

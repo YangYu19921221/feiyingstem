@@ -7,16 +7,16 @@
  * 录音保留 14 天,本班老师能回放(页面上写明「老师会听」)。不发金币、不进掌握度。
  * 录不了音(没麦克风/拒绝权限/http 打开)时不卡人: 写明原因,改成「跟着念一遍」后继续,不上传。
  *
- * 版式(10-24 用户「UI 重新设计下 好看点」): 整屏三段 —— 顶部分段进度 + 三步提示,中间大号例句卡
- * (目标词高亮),底部大圆录音钮(手机拇指够得着)。录音时圆钮随音量起伏;读完能分别重听「我读的」和「原声」。
+ * 版式 2026-12-04 换成「折纸课桌」(原型 learn/read-aloud.html): 学习舞台顶栏(✕ / 在哪 / 第几句 + 每句一段),
+ * 中间一张例句卡(目标词标橙、三步提示),底部大圆录音钮在拇指够得着的地方;电脑右边题号格 + 快捷键(空格录 / 停,回车下一句)。
+ * 多了一个「这句先跳过」: 没听清时孩子声音小或环境吵会一直「再读一次」出不去;跳过的不算读过、不上传,结束时标出来。
+ * 一轮读完没有分数,就地列出每一句读没读(不走统一结算页)。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { ArrowLeft, ArrowRight, Check, Mic, RefreshCw, RotateCcw, Volume2 } from 'lucide-react';
 import { getReadAloudRound, uploadReadAloud, type ReadAloudRound } from '../api/readAloud';
 import { reportStudyTime } from '../api/learningRecords';
-import { useAudio } from '../hooks/useAudio';
+import { useAudio, useAudioPlaying } from '../hooks/useAudio';
 import { getRecorderBlocker, useSpeechRecorder } from '../hooks/useSpeechRecorder';
 import useAccidentalTapGuard from '../hooks/useAccidentalTapGuard';
 import useGoBack from '../hooks/useGoBack';
@@ -25,10 +25,20 @@ import { currentHomeworkAssignmentId } from '../utils/homeworkGroup';
 import { findBlankRange } from '../utils/blankSentence';
 import { minSpeechMs } from '../utils/sentenceCheck';
 import { getErrorMessage } from '../utils/errorMessage';
+import EhIcon from '../components/eh/EhIcon';
+import PracticeStage from '../components/practice/PracticeStage';
+import PracticeStatus from '../components/practice/PracticeStatus';
+import PracticeLoadError from '../components/practice/PracticeLoadError';
+import ProgressDots from '../components/practice/ProgressDots';
+import { Kbd, SideKeysCard, SideMapCard } from '../components/practice/SideCards';
+import type { MapCell, StepState } from '../components/practice/stepStates';
+import '../styles/pages/practice.css';
 
 type Phase = 'ready' | 'recording' | 'tooShort' | 'heard';
 
 const STEPS = ['听原声', '大声读', '对比'] as const;
+/** 录音时音量条每一格的高度(px),按音量点亮前几格 */
+const METER = [8, 18, 26, 14, 20, 10, 6];
 
 /** 例句里把这个单词标出来(变形也认得: helps / went),找不到就原样显示 */
 function SentenceWithWord({ sentence, word }: { sentence: string; word: string }) {
@@ -37,7 +47,7 @@ function SentenceWithWord({ sentence, word }: { sentence: string; word: string }
   return (
     <>
       {sentence.slice(0, r.start)}
-      <span className="rounded-lg bg-orange-100 px-1.5 font-semibold text-accent-warm">{sentence.slice(r.start, r.end)}</span>
+      <mark className="eh-pr-hl">{sentence.slice(r.start, r.end)}</mark>
       {sentence.slice(r.end)}
     </>
   );
@@ -46,14 +56,12 @@ function SentenceWithWord({ sentence, word }: { sentence: string; word: string }
 /** 播放中的小波形(纯装饰) */
 function Bars({ on }: { on: boolean }) {
   return (
-    <span className="flex h-4 items-end gap-[3px]" aria-hidden="true">
-      {[0.5, 1, 0.7].map((h, i) => (
-        <span key={i}
-          className={`w-[3px] rounded-full bg-current ${on ? 'animate-pulse motion-reduce:animate-none' : ''}`}
-          style={{ height: `${(on ? h : 0.35) * 100}%`, animationDelay: `${i * 150}ms` }} />
-      ))}
-    </span>
+    <span className={`eh-pr-bars${on ? ' eh-pr-on' : ''}`} aria-hidden="true"><i /><i /><i /></span>
   );
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 }
 
 export default function ReadAloudPractice() {
@@ -62,7 +70,9 @@ export default function ReadAloudPractice() {
   const goBack = useGoBack('/student/dashboard');
   const assignmentId = useMemo(() => currentHomeworkAssignmentId(), []);
   const { playAudio, stopAudio } = useAudio();
+  const audioPlaying = useAudioPlaying();
   const { markShown, isAccidentalTap } = useAccidentalTapGuard();
+  const reduced = useMemo(() => prefersReducedMotion(), []);
 
   const [round, setRound] = useState<ReadAloudRound | null>(null);
   const [error, setError] = useState('');
@@ -71,6 +81,8 @@ export default function ReadAloudPractice() {
   const [phase, setPhase] = useState<Phase>('ready');
   const [done, setDone] = useState(false);
   const [readIds, setReadIds] = useState<Set<number>>(() => new Set());
+  // 「这句先跳过」的: 不算读过、不上传,结束时标出来
+  const [skippedIds, setSkippedIds] = useState<Set<number>>(() => new Set());
   const [minePlaying, setMinePlaying] = useState(false);
   const mineRef = useRef<HTMLAudioElement | null>(null);
   const mineUrlRef = useRef<string | null>(null);
@@ -82,11 +94,12 @@ export default function ReadAloudPractice() {
 
   // 学习时长: 与其它学习页同口径(净活动时长,发呆/切屏不计)
   const { takeDelta } = useNetActiveTime();
-  const reportRef = useRef(() => {});
-  reportRef.current = () => {
+  const reportDelta = useCallback(() => {
     const d = takeDelta();
     if (d > 0) reportStudyTime(d).catch(() => {});
-  };
+  }, [takeDelta]);
+  const reportRef = useRef(reportDelta);
+  useEffect(() => { reportRef.current = reportDelta; }, [reportDelta]);
   useEffect(() => () => reportRef.current(), []);
 
   const stopMine = () => {
@@ -110,6 +123,7 @@ export default function ReadAloudPractice() {
       setPhase('ready');
       setDone(false);
       setReadIds(new Set());
+      setSkippedIds(new Set());
     } catch (e) {
       setError(getErrorMessage(e, '跟读暂时没有加载出来'));
     } finally {
@@ -170,6 +184,8 @@ export default function ReadAloudPractice() {
     if (r.hadSpeech && r.speechMs >= minSpeechMs(cur.sentence)) {
       setPhase('heard');
       setReadIds((s) => new Set(s).add(cur.word_id));
+      // 之前跳过、这次又回来读上了(只有「再读」能回到同一句,这里保险起见去掉跳过标记)
+      setSkippedIds((s) => { if (!s.has(cur.word_id)) return s; const n = new Set(s); n.delete(cur.word_id); return n; });
       uploadReadAloud(unit, cur.word_id, r.blob, assignmentId).catch(() => {});
       mineUrlRef.current = URL.createObjectURL(r.blob);
       playMine(cur.sentence);
@@ -178,12 +194,13 @@ export default function ReadAloudPractice() {
     }
   };
 
-  const next = () => {
-    if (!round || isAccidentalTap()) return;
+  const advance = () => {
+    if (!round) return;
     stopAudio();
     freeMine();
     if (idx + 1 >= round.items.length) {
       setDone(true);
+      markShown();   // 「再读一轮」和最后一句的「下一句」在同一个位置
       reportRef.current();
     } else {
       setPhase('ready');
@@ -191,225 +208,299 @@ export default function ReadAloudPractice() {
     }
   };
 
-  const shell = (body: React.ReactNode) => (
-    <div className="flex min-h-[100dvh] flex-col bg-paper no-select">
-      <nav className="sticky top-0 z-10 border-b border-black/[0.05] bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-2xl items-center gap-3 px-4 py-3">
-          <button type="button" onClick={() => goBack()} aria-label="返回"
-            className="-ml-2 flex h-11 w-11 items-center justify-center rounded-xl text-ink-soft transition hover:bg-orange-50 hover:text-accent-warm">
-            <ArrowLeft className="h-5 w-5" />
-          </button>
-          <div className="min-w-0 flex-1">
-            <h1 className="font-display text-lg font-semibold text-ink">🎤 例句跟读</h1>
-            {round && <p className="truncate text-xs text-ink-mute">{round.unit_name} · 一轮 {round.items.length} 句</p>}
-          </div>
-        </div>
-      </nav>
-      <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 sm:pt-8">
-        {body}
-      </main>
-    </div>
-  );
+  const next = () => {
+    if (!round || isAccidentalTap()) return;
+    advance();
+  };
+
+  /** 没听清时这句先跳过: 不算读过、不上传 */
+  const skip = () => {
+    if (!cur || isAccidentalTap()) return;
+    setSkippedIds((s) => new Set(s).add(cur.word_id));
+    advance();
+  };
+
+  const again = () => {
+    if (isAccidentalTap()) return;
+    void load();
+  };
+
+  const where = `${round?.unit_name ?? '本单元'} · 例句跟读`;
 
   if (loading) {
-    return shell(
-      <div className="space-y-5" aria-busy="true" aria-label="正在加载跟读">
-        <div className="h-2 animate-pulse rounded-full bg-black/[0.06]" />
-        <div className="h-72 animate-pulse rounded-[28px] bg-white" />
-        <div className="mx-auto h-24 w-24 animate-pulse rounded-full bg-white" />
-      </div>,
-    );
+    return <PracticeStatus kind="loading" where={where} loadingText="正在准备句子…" onBack={() => goBack()} />;
   }
   if (error || !round) {
-    return shell(
-      <div className="my-auto rounded-[28px] bg-white p-8 text-center shadow-[0_10px_40px_rgba(189,82,39,0.08)]" role="alert">
-        <div className="mx-auto mb-4 grid h-16 w-16 place-items-center rounded-2xl bg-orange-50 text-accent-warm">
-          <RefreshCw className="h-8 w-8" aria-hidden="true" />
-        </div>
-        <p className="font-display text-xl font-semibold text-ink">跟读没打开</p>
-        <p className="mt-2 text-sm text-ink-soft">{error || '请稍后重试'}</p>
-        <button type="button" onClick={() => void load()}
-          className="mt-6 min-h-12 w-full rounded-2xl bg-accent-warm px-5 font-semibold text-white transition hover:opacity-90">重新加载</button>
-      </div>,
-    );
+    return <PracticeLoadError title="跟读没打开" message={error || '请稍后重试'} onRetry={() => void load()} where={where} />;
   }
   if (round.items.length === 0) {
-    return shell(
-      <div className="my-auto rounded-[28px] bg-white p-8 text-center shadow-[0_10px_40px_rgba(189,82,39,0.08)]" role="status">
-        <div className="mx-auto mb-4 text-5xl" aria-hidden="true">📭</div>
-        <p className="font-display text-xl font-semibold text-ink">这个单元还没有能跟读的例句</p>
-        <p className="mt-2 text-sm text-ink-soft">先去练分类或听写吧。</p>
-        <button type="button" onClick={() => goBack()}
-          className="mt-6 min-h-12 w-full rounded-2xl bg-accent-warm px-5 font-semibold text-white transition hover:opacity-90">返回单元</button>
-      </div>,
+    return (
+      <PracticeStatus
+        kind="empty"
+        where={where}
+        title="这个单元还没有能跟读的例句"
+        message="先去练分类或听写吧。"
+        onBack={() => goBack()}
+      />
     );
   }
 
   const total = round.items.length;
+  const readCount = readIds.size;
+  const taskStrip = assignmentId
+    ? <>📌 老师布置的例句跟读 · 读满 {total} 句就算完成</>
+    : undefined;
+
+  /** 这一句算不算念过: 录上了;录不了音时跟着念、往下走了的也算 */
+  const wasRead = (id: number, i: number) =>
+    readIds.has(id) || (!skippedIds.has(id) && micBroken && (done || i < idx));
+
+  const stepStates: StepState[] = round.items.map((it, i) => {
+    if (skippedIds.has(it.word_id)) return 'skip';
+    if (readIds.has(it.word_id) || (!done && i < idx) || (done && wasRead(it.word_id, i))) return 'done';
+    if (!done && i === idx) return 'now';
+    return 'todo';
+  });
+  const stepLabel = done
+    ? `${total} 句读了 ${readCount} 句${skippedIds.size ? `,${skippedIds.size} 句跳过` : ''}`
+    : `一轮 ${total} 句,读了 ${readCount} 句,正在读第 ${idx + 1} 句`;
+  const steps = <ProgressDots total={total} currentIndex={idx} states={stepStates} label={stepLabel} />;
 
   if (done) {
-    const n = readIds.size;
-    return shell(
-      <motion.div initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.3 }}
-        className="my-auto overflow-hidden rounded-[28px] bg-white shadow-[0_14px_50px_rgba(189,82,39,0.12)]" role="status">
-        <div className="bg-gradient-to-br from-amber-300 via-orange-400 to-accent-warm px-6 pb-8 pt-9 text-center text-white">
-          <motion.div initial={{ scale: 0.4, rotate: -12 }} animate={{ scale: 1, rotate: 0 }}
-            transition={{ type: 'spring', stiffness: 260, damping: 14, delay: 0.1 }}
-            className="text-6xl" aria-hidden="true">🎉</motion.div>
-          <h2 className="mt-3 font-display text-2xl font-bold sm:text-3xl">这一轮读完了!</h2>
-          <p className="mt-1.5 text-white/90">
-            {micBroken ? `跟着原声念了 ${total} 句` : `大声读了 ${n} 句`}
-          </p>
-        </div>
-        <ul className="max-h-[40vh] divide-y divide-black/[0.05] overflow-y-auto px-5 py-2 sm:px-7">
-          {round.items.map((it) => (
-            <li key={it.word_id} className="flex items-start gap-3 py-3">
-              <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full ${readIds.has(it.word_id) ? 'bg-green-100 text-green-600' : 'bg-black/[0.05] text-ink-mute'}`}>
-                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-              </span>
-              <span className="text-[15px] leading-6 text-ink"><SentenceWithWord sentence={it.sentence} word={it.word} /></span>
-            </li>
-          ))}
-        </ul>
-        <div className="space-y-3 border-t border-black/[0.05] px-5 pb-6 pt-4 sm:px-7">
-          {!micBroken && n > 0 && (
-            <p className="text-center text-xs text-ink-mute">老师会听你的录音,保留 {round.keep_days} 天后自动删除</p>
+    const skippedNums = round.items
+      .map((it, i) => (skippedIds.has(it.word_id) ? i + 1 : 0))
+      .filter(Boolean);
+    const allSkipped = readCount === 0 && skippedNums.length === total;
+    const head = allSkipped
+      ? `${total} 句都先跳过了,换个安静点的地方再读一轮吧`
+      : micBroken && readCount === 0
+        ? `跟着原声念了 ${total - skippedNums.length} 句`
+        : `大声读了 ${readCount} 句`;
+    const skipNote = skippedNums.length === 0 || allSkipped
+      ? ''
+      : skippedNums.length <= 3
+        ? ` · 第 ${skippedNums.join('、')} 句跳过了`
+        : ` · ${skippedNums.length} 句跳过了`;
+    return (
+      <PracticeStage
+        where={where}
+        count={`${total}/${total}`}
+        steps={steps}
+        taskStrip={taskStrip}
+        onExit={() => goBack()}
+        dock={(
+          <div className="eh-col eh-gap-4">
+            <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" data-key="enter" onClick={again}>
+              再读一轮 <span className="eh-kbd">↵</span>
+            </button>
+            <button type="button" className="eh-btn eh-btn-text" onClick={() => goBack()}>返回单元</button>
+          </div>
+        )}
+      >
+        <article className="eh-qcard eh-pr-card eh-col eh-gap-12 eh-fade" role="status">
+          <div className="eh-row eh-gap-12 eh-pr-donehead">
+            <img src="/eh/art/result-good.webp" alt="" />
+            <div>
+              <h1 className="eh-h1" style={{ margin: 0 }}>这一轮读完了!</h1>
+              <div className="eh-t-sm eh-muted">{head}{skipNote}</div>
+            </div>
+          </div>
+          <div>
+            {round.items.map((it, i) => {
+              const skipped = skippedIds.has(it.word_id);
+              const ok = !skipped && wasRead(it.word_id, i);
+              return (
+                <div className="eh-pr-rl" key={it.word_id}>
+                  <span className={`eh-pr-c${ok ? '' : ' eh-pr-no'}`} aria-label={ok ? '读了' : skipped ? '跳过了' : '没读'}>
+                    {ok ? '✓' : '–'}
+                  </span>
+                  <span className={ok ? undefined : 'eh-muted'}>
+                    <SentenceWithWord sentence={it.sentence} word={it.word} />
+                    {skipped && <span className="eh-t-xs"> (跳过了)</span>}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          {readCount > 0 && (
+            <p className="eh-pr-privacy"><span aria-hidden="true">🔒</span><span>老师会听你的录音,保留 {round.keep_days} 天后自动删除</span></p>
           )}
-          <button type="button" onClick={() => void load()}
-            className="min-h-14 w-full rounded-2xl bg-accent-warm text-lg font-bold text-white shadow-[0_8px_24px_rgba(192,83,42,0.3)] transition hover:opacity-90 active:scale-[0.98]">
-            再读一轮
-          </button>
-          <button type="button" onClick={() => goBack()}
-            className="min-h-12 w-full rounded-2xl bg-black/[0.04] font-medium text-ink-soft transition hover:bg-black/[0.07]">返回单元</button>
-        </div>
-      </motion.div>,
+        </article>
+      </PracticeStage>
     );
   }
 
   const item = cur!;
   const last = idx + 1 >= total;
-  const step = phase === 'heard' ? 2 : 1;
+  // 录不了音时原声已经放过,现在该跟着念(第 2 步)
+  const step = phase === 'heard' ? 2 : phase === 'ready' && !micBroken ? 0 : 1;
+  const nextLabel = last ? '读完这一轮' : '下一句';
+  const recError = blocker || rec.error || '';
 
-  return shell(
-    <>
-      {/* 分段进度: 读过的绿、正在读的橙 */}
-      <div className="flex gap-1.5" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={idx}
-        aria-label={`第 ${idx + 1} 句,共 ${total} 句`}>
-        {round.items.map((it, i) => (
-          <span key={it.word_id}
-            className={`h-2 flex-1 rounded-full transition-colors ${i < idx ? 'bg-green-400' : i === idx ? 'bg-accent-warm' : 'bg-black/[0.07]'}`} />
-        ))}
-      </div>
+  const exitText = readCount > 0
+    ? `已经读过的 ${readCount} 句录音传给老师了。${assignmentId ? `作业要读满 ${total} 句才算完成,` : ''}下次进来会先给你没读过的句子。`
+    : micBroken
+      ? '这一轮没有录音,退出后下次从头读。'
+      : '这一轮还没读,现在退出不会留下录音。';
 
-      {/* 三步提示 */}
-      <ol className="mt-4 flex items-center justify-center gap-1.5 text-xs sm:gap-2 sm:text-sm" aria-label="跟读三步">
-        {STEPS.map((s, i) => (
-          <li key={s} className="flex items-center gap-1.5 sm:gap-2">
-            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-colors ${
-              i < step ? 'bg-green-50 text-green-700' : i === step ? 'bg-orange-100 text-accent-warm' : 'bg-black/[0.04] text-ink-mute'}`}
-              aria-current={i === step ? 'step' : undefined}>
-              {i < step ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <span className="tabular-nums">{i + 1}</span>}
-              {s}
-            </span>
-            {i < STEPS.length - 1 && <span className="text-ink-mute" aria-hidden="true">›</span>}
-          </li>
-        ))}
-      </ol>
-
-      {/* 例句卡 */}
-      <motion.section key={item.word_id} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.28 }}
-        className="relative mt-5 overflow-hidden rounded-[28px] bg-white px-6 pb-6 pt-7 shadow-[0_10px_40px_rgba(189,82,39,0.09)] ring-1 ring-[#f0e2d6] sm:px-10 sm:pb-8 sm:pt-9"
-        aria-label="这一句">
-        <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-amber-300 via-orange-400 to-accent-warm" aria-hidden="true" />
-        <div className="flex items-center justify-between gap-3">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-3 py-1 text-sm font-semibold text-accent-warm">
-            <span aria-hidden="true">📖</span>{item.word}
-          </span>
-          <span className="text-sm tabular-nums text-ink-mute">{idx + 1} / {total}</span>
-        </div>
-
-        <p className="mt-6 font-display text-[26px] leading-[1.55] text-ink sm:text-[34px]">
-          <SentenceWithWord sentence={item.sentence} word={item.word} />
-        </p>
-        {item.translation && <p className="mt-3 text-base leading-7 text-ink-soft sm:text-lg">{item.translation}</p>}
-
-        <div className="mt-6 flex flex-wrap gap-2">
-          <button type="button" onClick={playOriginal}
-            className="inline-flex min-h-11 items-center gap-2 rounded-full bg-sky-50 px-4 text-sm font-semibold text-sky-700 ring-1 ring-sky-200 transition hover:bg-sky-100 active:scale-95">
-            <Volume2 className="h-4 w-4" aria-hidden="true" />听原声
+  let dock: ReactNode;
+  if (micBroken) {
+    dock = (
+      <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" data-key="enter" onClick={next}>
+        念完了,{nextLabel} <span className="eh-kbd">↵</span>
+      </button>
+    );
+  } else if (phase === 'heard') {
+    dock = (
+      <div className="eh-col eh-gap-8">
+        <p className="eh-pr-heardok" role="status"><b aria-hidden="true">✓</b>读完啦!先放你读的,再放原声,听听哪里不一样</p>
+        <div className="eh-pr-heardrow">
+          <button type="button" className="eh-btn eh-btn-ghost" onClick={start} aria-label="再读一遍">
+            <EhIcon name="history" />再读
           </button>
-          {phase === 'heard' && (
-            <motion.button type="button" onClick={() => (minePlaying ? stopMine() : playMine())}
-              initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }}
-              className="inline-flex min-h-11 items-center gap-2 rounded-full bg-orange-50 px-4 text-sm font-semibold text-accent-warm ring-1 ring-orange-200 transition hover:bg-orange-100 active:scale-95">
-              <Bars on={minePlaying} />{minePlaying ? '正在放我读的' : '听我读的'}
-            </motion.button>
-          )}
+          <button type="button" className="eh-btn eh-btn-primary eh-lg" data-key="enter" onClick={next}>
+            {nextLabel} <span className="eh-kbd">↵</span>
+          </button>
         </div>
-      </motion.section>
-
-      {/* 底部操作 */}
-      {/* 手机上贴底(拇指够得着);大屏上紧跟卡片,别隔出半屏空白 */}
-      <div className="mt-auto flex flex-col items-center pt-8 md:mt-12 md:pt-0">
-        {micBroken ? (
-          <div className="w-full space-y-3">
-            <p className="rounded-2xl bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800" role="status">
-              {blocker || rec.error}。先跟着原声念一遍,再往下。
-            </p>
-            <button type="button" onClick={next}
-              className="inline-flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-accent-warm text-lg font-bold text-white transition hover:opacity-90 active:scale-[0.98]">
-              {last ? '读完这一轮' : '下一句'}<ArrowRight className="h-5 w-5" aria-hidden="true" />
-            </button>
+      </div>
+    );
+  } else {
+    const recording = phase === 'recording';
+    const lit = Math.round(rec.level * METER.length);
+    dock = (
+      <div className="eh-pr-micwrap">
+        {recording ? (
+          <div className="eh-pr-meter" aria-hidden="true">
+            {METER.map((h, i) => (
+              <i key={i} className={i < lit ? undefined : 'eh-pr-off'} style={{ height: h }} />
+            ))}
           </div>
-        ) : phase === 'heard' ? (
-          <div className="w-full">
-            <p className="mb-4 flex items-center justify-center gap-2 text-center text-sm font-medium text-green-700" role="status">
-              <span className="grid h-6 w-6 place-items-center rounded-full bg-green-100"><Check className="h-4 w-4" aria-hidden="true" /></span>
-              读完啦!听听你读的和原声哪里不一样
-            </p>
-            <div className="grid grid-cols-[auto_1fr] gap-3">
-              <button type="button" onClick={start} aria-label="再读一遍"
-                className="inline-flex min-h-14 items-center justify-center gap-1.5 rounded-2xl bg-white px-4 font-medium text-ink ring-1 ring-black/10 transition hover:bg-black/[0.02] active:scale-[0.98]">
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />再读
-              </button>
-              <button type="button" onClick={next}
-                className="inline-flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-accent-warm text-lg font-bold text-white shadow-[0_8px_24px_rgba(192,83,42,0.3)] transition hover:opacity-90 active:scale-[0.98]">
-                {last ? '读完这一轮' : '下一句'}<ArrowRight className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        ) : phase === 'recording' ? (
-          <>
-            <button type="button" onClick={() => rec.stop()} aria-label="读完了,停止录音"
-              className="relative grid h-24 w-24 place-items-center rounded-full bg-rose-500 text-white shadow-[0_12px_30px_rgba(244,63,94,0.35)] sm:h-28 sm:w-28">
-              <span className="absolute inset-0 rounded-full bg-rose-400/40 transition-transform duration-75 motion-reduce:hidden"
-                style={{ transform: `scale(${1 + rec.level * 0.9})` }} aria-hidden="true" />
-              <span className="relative h-8 w-8 rounded-lg bg-white" aria-hidden="true" />
-            </button>
-            <p className="mt-4 text-base font-semibold text-ink" role="status">在听你读…</p>
-            <p className="mt-1 text-xs text-ink-mute">读完会自动停,也可以点一下</p>
-          </>
+        ) : null}
+        <button
+          type="button"
+          className={`eh-pr-mic${recording ? ' eh-pr-rec' : ''}`}
+          data-key="space"
+          onClick={recording ? () => rec.stop() : start}
+          aria-label={recording ? '读完了,停止录音' : phase === 'tooShort' ? '再读一次' : '按一下,大声读'}
+        >
+          <span
+            className="eh-pr-halo"
+            aria-hidden="true"
+            style={recording && !reduced ? { transform: `scale(${1 + rec.level * 0.9})` } : undefined}
+          />
+          {recording ? <span className="eh-pr-stop" aria-hidden="true" /> : <EhIcon name="mic" />}
+        </button>
+        <div className="eh-pr-miclabel" role={recording ? 'status' : undefined}>
+          {recording ? '在听你读…' : phase === 'tooShort' ? '再读一次' : '按一下,大声读'}
+        </div>
+        {recording ? (
+          <p className="eh-pr-micsub">读完会自动停,也可以点一下</p>
+        ) : phase === 'tooShort' ? (
+          <p className="eh-pr-micsub eh-pr-warnsub" role="status">没听清,声音大一点,把整句读完</p>
         ) : (
-          <>
-            <button type="button" onClick={start} aria-label={phase === 'tooShort' ? '再读一次' : '按一下,大声读'}
-              className="relative grid h-24 w-24 place-items-center rounded-full bg-gradient-to-br from-orange-400 to-accent-warm text-white shadow-[0_12px_30px_rgba(192,83,42,0.35)] transition active:scale-95 sm:h-28 sm:w-28">
-              <span className="absolute inset-0 animate-[ping_2.4s_cubic-bezier(0,0,0.2,1)_infinite] rounded-full bg-orange-400/25 motion-reduce:animate-none" aria-hidden="true" />
-              <Mic className="relative h-10 w-10 sm:h-12 sm:w-12" aria-hidden="true" />
-            </button>
-            {phase === 'tooShort' ? (
-              <>
-                <p className="mt-4 text-base font-semibold text-ink">再读一次</p>
-                <p className="mt-1 text-sm text-amber-700" role="status">没听清,声音大一点,把整句读完</p>
-              </>
-            ) : (
-              <>
-                <p className="mt-4 text-base font-semibold text-ink">按一下,大声读</p>
-                {idx === 0 && <p className="mt-1 text-xs text-ink-mute">你的录音会给老师听,保留 {round.keep_days} 天后自动删除</p>}
-              </>
-            )}
-          </>
+          <p className="eh-pr-micsub">你的录音会给老师听,保留 {round.keep_days} 天后自动删除</p>
+        )}
+        {phase === 'tooShort' && (
+          <button type="button" className="eh-btn eh-btn-text" onClick={skip}>这句先跳过</button>
         )}
       </div>
-    </>,
+    );
+  }
+
+  const mapCells: MapCell[] = round.items.map((it, i) => {
+    if (i === idx) return 'cur';
+    if (skippedIds.has(it.word_id)) return 'mid';
+    if (readIds.has(it.word_id) || (micBroken && i < idx)) return 'a';
+    return '';
+  });
+
+  const side = (
+    <>
+      <SideMapCard
+        title={`这一轮 ${total} 句`}
+        small={`读了 ${readCount} 句`}
+        cells={mapCells}
+        legend={[
+          { swatch: 'var(--orange-soft)', text: '读过' },
+          ...(skippedIds.size ? [{ swatch: 'var(--yellow-soft)', text: '跳过' }] : []),
+          { swatch: 'var(--paper-2)', text: '还没读' },
+          { swatch: 'cur', text: '现在' },
+        ]}
+        note="只看有没有大声读完,不打分"
+      />
+      <SideKeysCard rows={micBroken ? [
+        <><Kbd>↵</Kbd> 下一句</>,
+        <><Kbd>Esc</Kbd> 先退出(会先问一句)</>,
+      ] : [
+        <><Kbd>空格</Kbd> 开始 / 停止录音</>,
+        <><Kbd>↵</Kbd> 下一句</>,
+        <><Kbd>Esc</Kbd> 先退出(会先问一句)</>,
+      ]} />
+    </>
+  );
+
+  return (
+    <PracticeStage
+      where={where}
+      count={`${idx + 1}/${total}`}
+      steps={steps}
+      taskStrip={taskStrip}
+      dock={dock}
+      side={side}
+      exitText={exitText}
+      onExit={() => goBack()}
+    >
+      <article key={item.word_id} className="eh-qcard eh-pr-card eh-col eh-gap-16 eh-fade" aria-label="这一句">
+        <div className="eh-row eh-between eh-wrap eh-gap-8">
+          <span className="eh-chip eh-orange eh-lg eh-word"><span aria-hidden="true">📖</span> {item.word}</span>
+          <ol className="eh-pr-three" aria-label="跟读三步">
+            {STEPS.map((s, i) => (
+              <li key={s} style={{ display: 'contents' }}>
+                <span
+                  className={`eh-pr-st${i < step ? ' eh-pr-ok' : i === step ? ' eh-pr-on' : ''}`}
+                  aria-current={i === step ? 'step' : undefined}
+                >
+                  {i < step ? '✓' : i + 1} {s}
+                </span>
+                {i < STEPS.length - 1 && <span aria-hidden="true">›</span>}
+              </li>
+            ))}
+          </ol>
+        </div>
+
+        <p className="eh-pr-rsent"><SentenceWithWord sentence={item.sentence} word={item.word} /></p>
+        {item.translation && <p className="eh-pr-rzh">{item.translation}</p>}
+
+        <p className="eh-pr-now" role="status">
+          {audioPlaying && !minePlaying && phase !== 'recording' ? <><Bars on />正在放原声…</> : null}
+        </p>
+
+        <div className="eh-pr-pills">
+          <button type="button" className="eh-pr-pill eh-pr-sky" onClick={playOriginal} disabled={phase === 'recording'}>
+            <EhIcon name="speaker" />听原声
+          </button>
+          {phase === 'heard' && (
+            <button type="button" className="eh-pr-pill eh-pr-mine eh-fade" onClick={() => (minePlaying ? stopMine() : playMine())}>
+              <Bars on={minePlaying} />{minePlaying ? '正在放我读的' : '听我读的'}
+            </button>
+          )}
+        </div>
+
+        {micBroken && (
+          <div className="eh-pr-warn" role="status">
+            <span aria-hidden="true">🎙️</span>
+            <span>
+              录不了音:{recError}。
+              <small>
+                {recError.includes('权限')
+                  ? '在地址栏左边点 🔒 → 麦克风 → 允许,刷新这一页就好。'
+                  : ''}
+                这次先跟着原声大声念一遍,再往下。
+              </small>
+            </span>
+          </div>
+        )}
+      </article>
+    </PracticeStage>
   );
 }

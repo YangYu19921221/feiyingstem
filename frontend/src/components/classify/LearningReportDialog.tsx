@@ -7,13 +7,13 @@
 import { useCallback } from 'react';
 import ShareImageDialog from '../report/ShareImageDialog';
 import {
-  CARD_Y, CONTENT_W, FOOTER_H, PAD, SECTION_GAP, TIER_COLOR, TITLE_H,
-  drawCard, drawFooter, drawHeader, drawStats, drawTips, drawWeakRows, fillRoundRect, fitText, font,
-  layoutTips, measureContext, prepareCanvas, sectionTitle, tierArt, weakBlockHeight,
+  CARD_Y, CONTENT_W, EH, FOOTER_H, PAD, SECTION_GAP, TIER_COLOR, TITLE_H,
+  drawCard, drawFooter, drawHeader, drawPill, drawStats, drawTips, drawWeakRows, fillRoundRect, fitText, font, fontNum, fontWord,
+  layoutTips, loadReportFonts, measureContext, prepareCanvas, sectionTitle, tierArt, weakBlockHeight,
 } from '../report/canvasKit';
 import { reportText, type LearningReport, type ReportWord } from '../../utils/learningReport';
 
-const CARD_H = 300;
+const CARD_H = 336;
 const SECTIONS_TOP = CARD_Y + CARD_H + 44;
 const CHIP_H = 52;
 const CHIP_PAD = 18;
@@ -42,7 +42,7 @@ function layoutChips(m: CanvasRenderingContext2D, words: ReportWord[], maxW: num
   let x = 0;
   let y = 0;
   for (const it of items) {
-    m.font = font(26, 700);
+    m.font = it.more ? font(24, 700) : fontWord(26);
     const word = fitText(m, it.word, maxW - CHIP_PAD * 2);
     const wordW = m.measureText(word).width;
     let meaning = it.meaning;
@@ -89,6 +89,7 @@ function planReport(m: CanvasRenderingContext2D, r: LearningReport) {
 }
 
 async function drawReport(canvas: HTMLCanvasElement, r: LearningReport, orgName: string | null) {
+  await loadReportFonts();
   const plan = planReport(measureContext(), r);
   const art = await tierArt(r.tier);
   const tc = TIER_COLOR[r.tier];
@@ -100,63 +101,56 @@ async function drawReport(canvas: HTMLCanvasElement, r: LearningReport, orgName:
     lines: [r.bookName, r.unitName].filter((s): s is string => !!s),
     meta: [r.progressText, r.dateText].filter(Boolean).join(' · '),
     art,
+    tier: r.tier,
   });
 
-  // 成绩卡
+  // 成绩卡: 大分数 + 分档胶囊 + 三格小数字
   drawCard(ctx, CARD_Y, CARD_H);
-  const sx = PAD + 36;
-  ctx.fillStyle = tc.main;
-  ctx.font = font(112, 900);
+  const sx = PAD + 34;
+  const base = CARD_Y + 132;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = tc.deep;
+  ctx.font = fontNum(124);
   const scoreText = String(r.rate);
-  ctx.fillText(scoreText, sx, CARD_Y + 128);
+  ctx.fillText(scoreText, sx, base);
   const scoreW = ctx.measureText(scoreText).width;
-  ctx.font = font(34, 700);
-  ctx.fillText('分', sx + scoreW + 8, CARD_Y + 128);
+  ctx.font = font(34, 800);
+  ctx.fillText('分', sx + scoreW + 6, base);
   const fenW = ctx.measureText('分').width;
+  drawPill(ctx, sx + scoreW + 6 + fenW + 18, base - 52, r.rankText, tc.main);
 
-  ctx.font = font(26, 800);
-  const pillW = ctx.measureText(r.rankText).width + 40;
-  const px = sx + scoreW + 8 + fenW + 20;
-  ctx.fillStyle = tc.soft;
-  fillRoundRect(ctx, px, CARD_Y + 68, pillW, 48, 24);
-  ctx.fillStyle = tc.main;
-  ctx.fillText(r.rankText, px + 20, CARD_Y + 101);
+  ctx.fillStyle = EH.ink3;
+  ctx.font = font(22, 600);
+  ctx.fillText('听写第一次就拼对的比例', sx, base + 40);
 
-  ctx.fillStyle = '#6B7280';
-  ctx.font = font(22);
-  ctx.fillText('听写第一次就拼对的比例', sx, CARD_Y + 170);
-
-  ctx.fillStyle = '#F3F4F6';
-  ctx.fillRect(PAD + 30, CARD_Y + 198, CONTENT_W - 60, 2);
-
-  drawStats(ctx, CARD_Y + 250, [
+  drawStats(ctx, CARD_Y + 260, [
     [String(r.totalWords), ' 个', '这次学的词'],
     [`${r.firstTryCorrect}/${r.dictTotal}`, '', '一次拼对'],
     [String(r.minutes), ' 分钟', '专注学习'],
   ]);
 
-  sectionTitle(ctx, plan.weakTop, '还要多练', '#FF6B35', `${r.weak.length} 个`);
+  sectionTitle(ctx, plan.weakTop, '还要多练', EH.orange, `${r.weak.length} 个`);
   drawWeakRows(ctx, plan.weakTop + TITLE_H, plan.weakRows, plan.weakMore, {
     empty: '这次没有拼错的词,全部第一次就拼对了',
     more: `另有 ${plan.weakMore} 个词,都在孩子的「错题集」里`,
   });
 
-  sectionTitle(ctx, plan.tipsTop, '给家长的建议', '#FFD23F');
+  sectionTitle(ctx, plan.tipsTop, '给家长的建议', EH.yellow);
   drawTips(ctx, plan.tipsTop + TITLE_H, plan.tips);
 
   if (plan.chipsTop != null) {
-    sectionTitle(ctx, plan.chipsTop, '第一次就拼对', '#5FD35F', `${r.mastered.length} 个`);
+    sectionTitle(ctx, plan.chipsTop, '第一次就拼对', EH.greenBtn, `${r.mastered.length} 个`);
     const top = plan.chipsTop + TITLE_H;
     for (const c of plan.chips) {
       const x = PAD + c.x;
       const cy2 = top + c.y;
-      ctx.fillStyle = c.more ? '#F3F4F6' : '#ECFDF3';
+      ctx.fillStyle = c.more ? EH.paper2 : EH.greenSoft;
       fillRoundRect(ctx, x, cy2, c.w, CHIP_H, CHIP_H / 2);
-      ctx.fillStyle = c.more ? '#6B7280' : '#15803D';
-      ctx.font = font(26, 700);
+      ctx.fillStyle = c.more ? EH.ink2 : EH.greenDeep;
+      ctx.font = c.more ? font(24, 700) : fontWord(26);
       ctx.fillText(c.word, x + CHIP_PAD, cy2 + 35);
       if (c.meaning) {
-        ctx.fillStyle = '#4B5563';
+        ctx.fillStyle = EH.ink2;
         ctx.font = font(22);
         ctx.fillText(c.meaning, x + CHIP_PAD + c.wordW + 8, cy2 + 35);
       }

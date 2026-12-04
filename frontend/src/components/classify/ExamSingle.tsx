@@ -1,4 +1,9 @@
+/**
+ * 单题选择(过关检测样子的一道四选一)。2026-12-04 查过: 现在没有页面用到它,留着备用。
+ * 样子按「折纸课桌」: 一张题目卡 + 四个选项(选中挂橙边);逻辑没动: 选了就交、只认第一次点的。
+ */
 import { useEffect, useRef, useState } from 'react';
+import '../../styles/pages/classify-steps.css';
 
 interface ExamOption {
   text: string;
@@ -30,25 +35,32 @@ export default function ExamSingle({ question, onAnswer, disabled = false }: Exa
     onAnswer(idx, Date.now() - startRef.current);
   };
 
+  // ---------- 下面只管样子 ----------
   return (
-    <div className="flex flex-col p-6 bg-white rounded-2xl shadow-md">
-      <p className="text-sm text-gray-500 mb-2">过关检测</p>
-      <p className="text-xl font-semibold mb-4">{question.prompt}</p>
-      <div className="flex flex-col gap-2">
-        {question.options.map((opt, i) => (
-          <button
-            key={i}
-            disabled={disabled || chosen !== null}
-            onClick={() => pick(i)}
-            className={`px-4 py-3 text-left border rounded-lg transition ${
-              chosen === i ? 'bg-blue-100 border-blue-400' : 'bg-gray-50 border-gray-200 hover:bg-gray-100'
-            } disabled:opacity-60`}
-          >
-            <span className="font-medium mr-2">{String.fromCharCode(65 + i)}.</span>
-            {opt.text}
-          </button>
-        ))}
-      </div>
+    <div className="eh-root eh-cs eh-cs-single">
+      <article className="eh-qcard eh-cs-card">
+        <div className="eh-cs-qhead">
+          <span className="eh-chip eh-navy">过关检测</span>
+        </div>
+        <div className="eh-cs-prompt">
+          <div className="eh-cs-prompt-cn">{question.prompt}</div>
+        </div>
+        <div className="eh-opts eh-cs-opts" role="group" aria-label="选一个答案">
+          {question.options.map((opt, i) => (
+            <button
+              key={i}
+              type="button"
+              disabled={disabled || chosen !== null}
+              onClick={() => pick(i)}
+              aria-pressed={chosen === i}
+              className={`eh-opt${chosen === i ? ' eh-pick' : ''}`}
+            >
+              <span className="eh-letter">{String.fromCharCode(65 + i)}</span>
+              <span className="eh-cs-opt-text">{opt.text}</span>
+            </button>
+          ))}
+        </div>
+      </article>
     </div>
   );
 }

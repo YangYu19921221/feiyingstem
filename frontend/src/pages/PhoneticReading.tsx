@@ -12,21 +12,28 @@
  * ## 判不准的时候
  * 一律当「没听清,再读一遍」,不说「你读错了」,也不拦路(可以跳过)。
  * 判错的代价是孩子不敢开口,和漏纠一次不对称。
+ *
+ * 2026-12 换成学生端新设计(折纸课桌)的样子: 学习舞台外壳,中间一张大卡(大号彩色音标 + 听标准音 + 反馈),
+ * 底下一个圆的「按这里读」;这一节 20 个格子电脑上在右边一栏、手机上在卡片上面。✕ / Esc 先问一句再退。
+ * 判定、颜色、「我读对了」出现的条件、录音前掐掉标准音、跳格时机全部原样。
+ * 样式在 styles/pages/phonetic-practice.css(eh-pp-),原型 .impeccable/mocks/student-redesign/screens/modules/phonetic-read.html。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import {
-  ArrowLeft, LoaderCircle, Mic, Square, Volume2, RotateCcw, Check, SkipForward,
-} from 'lucide-react';
 import useGoBack from '../hooks/useGoBack';
 import { useSpeechRecorder, getRecorderBlocker } from '../hooks/useSpeechRecorder';
 import PhonemeCell from '../components/phonetics/PhonemeCell';
+import EhIcon from '../components/eh/EhIcon';
+import {
+  PpIpa, PpStageTop, PpExitSheet, PpLoading, PpError,
+} from '../components/phonetics/ppParts';
+import { ipaLength, isControl, keepFocusOff } from '../components/phonetics/ppUtils';
 import {
   fetchReadingLesson, judgeReading, markSelfPass, type ReadingLesson, type JudgeResult,
 } from '../api/phoneticReading';
 import { API_BASE_URL } from '../config/env';
 import { rawTtsUrl } from '../hooks/useAudio';
+import '../styles/pages/phonetic-practice.css';
 
 /**
  * 格子状态 = 颜色(2026-10-31,用户「完全不对的差别大的标红 接近标黄 完全正确就绿」)。
@@ -276,61 +283,122 @@ export default function PhoneticReading() {
     if (to >= 0) { setActive(to); setFeedback(null); setMyUrl(null); }
   };
 
+  // ✕ / Esc 先问一句再退(学习舞台统一的规矩)。弹层开着时页面不接键盘
+  const [asking, setAsking] = useState(false);
+  const askingRef = useRef(false);
+  askingRef.current = asking;
+  const stay = useCallback(() => setAsking(false), []);
+
+  /**
+   * 物理键盘(新加,只调原来的函数): 回车 = 中间那个大按钮(按这里读 / 读完了)、L = 听标准音、P = 听我读的、Esc = 问一句再退。
+   * 按住不连发、输入法组字时不算;焦点在别的按钮 / 格子上时回车交给它自己(浏览器去点它)。
+   * 鼠标点按钮不让按钮拿走焦点(keepFocusOff),所以点完「听标准音」再按回车仍是「按这里读」
+   */
+  const micRef = useRef<() => void>(() => {});
+  micRef.current = () => {
+    if (isRecording) stop();
+    else if (!blocker && !judging) doRecord();
+  };
+  const playRef = useRef(play);
+  playRef.current = play;
+  const hasMineRef = useRef(false);
+  hasMineRef.current = !!myUrl;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      if (askingRef.current) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (e.key === 'Escape') { e.preventDefault(); setAsking(true); return; }
+      if (e.key === 'Enter') {
+        if (isControl(e.target)) return;
+        e.preventDefault();
+        micRef.current();
+        return;
+      }
+      const k = e.key.toLowerCase();
+      if (k === 'l') { e.preventDefault(); playRef.current('std'); return; }
+      if (k === 'p' && hasMineRef.current) { e.preventDefault(); playRef.current('mine'); }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const where = `${lesson?.title ?? '音标'} · 读音标`;
+
   if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <LoaderCircle className="h-8 w-8 animate-spin text-orange-400" />
-      </div>
-    );
+    return <PpLoading onClose={goBack} where={where} kind="read" />;
   }
   if (error) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-6">
-        <p className="text-slate-600">{error}</p>
-        <button onClick={goBack} className="rounded-lg bg-orange-500 px-5 py-2 text-white">返回</button>
-      </div>
-    );
+    return <PpError onClose={goBack} where={where} error={error} />;
   }
 
   const allDone = lesson && doneCount === lesson.items.length;
+  const total = lesson?.items.length ?? 0;
+  const cur = status[active] ?? 'todo';
+  const passed = isPassed(cur);
+  // 这次没判出来 / 没听到声音: 格子颜色照旧不动(不能替孩子判),卡片框和顶上那一行也不拿上一次的颜色说话
+  const unjudged = !isRecording && !judging && (feedback?.verdict === 'off' || feedback?.verdict === 'silent');
+  const curTone = unjudged ? '' : cur === 'green' ? 'is-g' : cur === 'yellow' || cur === 'near' ? 'is-y' : cur === 'red' ? 'is-r' : '';
+  const canSelfPass = !isPassed(status[active])
+    && (misses[active] >= SELF_PASS_AFTER_MISSES || !!judgeDown[active] || !!blocker || !!recError);
+
+  // 卡片顶上那一行: 现在是第几个 / 刚判完是什么颜色
+  const chip = isRecording ? <span className="eh-chip eh-coral">在录音…</span>
+    : judging ? <span className="eh-chip eh-sky">正在听你读的…</span>
+      : unjudged ? <span className="eh-chip eh-sky">{feedback?.verdict === 'off' ? '这次没判出来' : '没听到声音'}</span>
+      : cur === 'green' ? <span className="eh-chip eh-green">读对了</span>
+        : cur === 'yellow' ? <span className="eh-chip eh-yellow">接近 · 算读过了</span>
+          : cur === 'near' ? <span className="eh-chip eh-yellow">差一点{misses[active] > 0 ? ` · 第 ${misses[active]} 次` : ''}</span>
+            : cur === 'red' ? <span className="eh-chip eh-coral">差得多{misses[active] > 0 ? ` · 第 ${misses[active]} 次` : ''}</span>
+              : <span className="eh-t-xs eh-muted" style={{ fontWeight: 700 }}>第 {active + 1} 个 · 看音标读出来</span>;
+
+  // 反馈块的颜色: 没听到 / 没判出来 = 蓝(不是读得不对);差一点 / 接近 = 黄;差得多 / 读成别的词 = 红
+  const fbTone = !feedback ? ''
+    : feedback.verdict === 'silent' || feedback.verdict === 'off' ? 'eh-pp-fb is-info'
+      : feedback.error_hint ? (feedback.grade === 'red' ? 'eh-pp-fb is-no' : 'eh-pp-fb is-near')
+        : feedback.verdict === 'wrong_word' ? 'eh-pp-fb is-no'
+          : feedback.verdict === 'not_close' || feedback.verdict === 'not_speech'
+            ? (feedback.grade === 'yellow' ? 'eh-pp-fb is-near' : 'eh-pp-fb is-no')
+            : feedback.verdict === 'confused' ? 'eh-pp-fb is-info' : 'eh-pp-fb is-near';
+
+  // 音量条: 让孩子看见「机器听到我了」—— 没声音时条不动,他自己就会靠近麦克风
+  const METER = [0.45, 0.7, 1, 0.82, 0.6, 0.9, 0.5];
+
+  const micBtn = (
+    <button
+      type="button"
+      onClick={isRecording ? stop : doRecord}
+      disabled={!isRecording && (!!blocker || judging)}
+      aria-label={isRecording ? '读完了,点一下停' : judging ? '正在听你读的' : '按这里读'}
+      className={`eh-pp-mic ${isRecording ? 'is-rec' : ''}`}
+    >
+      {judging && !isRecording ? <span className="eh-pp-spin" aria-hidden style={{ width: 34, height: 34, borderWidth: 4 }} /> : <EhIcon name="mic" />}
+    </button>
+  );
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-gradient-to-b from-orange-50/40 to-white">
-      <header className="flex shrink-0 items-center gap-3 border-b border-slate-100 bg-white/90 px-4 py-3">
-        <button onClick={goBack} aria-label="返回" className="rounded-lg p-2 hover:bg-slate-100">
-          <ArrowLeft className="h-5 w-5 text-slate-600" />
-        </button>
-        <div className="flex-1">
-          <p className="text-sm font-medium text-slate-700">{lesson?.title} · 看音标读出来</p>
-          <p className="text-xs text-slate-400">
-            读过 {doneCount} / {lesson?.items.length}
-            {/* 三种颜色各几个: 一眼看出这一页读得怎么样 */}
-            {(greenCount + yellowCount + redCount) > 0 && (
-              <span className="ml-2">
-                <span className="text-emerald-600">绿 {greenCount}</span>
-                {' · '}<span className="text-amber-600">黄 {yellowCount}</span>
-                {' · '}<span className="text-rose-600">红 {redCount}</span>
-              </span>
-            )}
-          </p>
-        </div>
-        {allDone && (
-          <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs text-emerald-600">
-            全读完了
-          </span>
-        )}
-      </header>
+    <div className="eh-root eh-stage eh-pp eh-pp-read" onMouseDown={keepFocusOff}>
+      <PpStageTop
+        onClose={() => setAsking(true)}
+        where={where}
+        count={`${doneCount}/${total}`}
+      />
 
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        {/* 左:一页全部音标 */}
-        <main className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-          {/* 颜色说明: 第一次看到红黄格子的孩子要知道是什么意思 */}
-          <div className="mx-auto mb-2 flex max-w-2xl flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs text-slate-500">
-            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-400" aria-hidden />读对了</span>
-            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-amber-400" aria-hidden />接近,再读一次能变绿</span>
-            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-rose-400" aria-hidden />差得多,先听标准音</span>
+      {/* 进度格子: 电脑上在右边一栏,手机和平板排在卡片上面(同一块,CSS 换位置) */}
+      <aside className="eh-stage-side" aria-label="这一节的进度">
+        <section className="eh-side-card">
+          <h3>
+            这一节 {total} 个
+            <small>{allDone ? '都读过了' : `读过 ${doneCount} 个`}</small>
+          </h3>
+          {/* 三种颜色各几个: 一眼看出这一页读得怎么样 */}
+          <div className="eh-pp-tally">
+            <span className="eh-pp-k"><i style={{ background: 'var(--green-btn)' }} />绿 <b className="eh-num">{greenCount}</b></span>
+            <span className="eh-pp-k"><i style={{ background: 'var(--yellow-edge)' }} />黄 <b className="eh-num">{yellowCount}</b></span>
+            <span className="eh-pp-k"><i style={{ background: 'var(--coral)' }} />红 <b className="eh-num">{redCount}</b></span>
           </div>
-          <div className="mx-auto grid max-w-2xl grid-cols-2 gap-2 sm:grid-cols-3">
+          <div className="eh-pp-cells">
             {lesson?.items.map((it, i) => (
               <div key={it.id} ref={el => { rowRefs.current[i] = el; }}>
                 <PhonemeCell
@@ -344,99 +412,67 @@ export default function PhoneticReading() {
               </div>
             ))}
           </div>
-        </main>
-
-        {/* 右:当前这个词的操作区 */}
-        <aside className="shrink-0 border-t border-slate-200 bg-white/95 p-4
-                          lg:w-[22rem] lg:border-l lg:border-t-0">
-          {(blocker || recError) && (
-            <div className="mb-3 rounded-lg bg-amber-50 p-2.5 text-xs text-amber-800 ring-1 ring-amber-200">
-              {blocker ?? recError}
-            </div>
-          )}
-
-          <div className="text-center">
-            {/* 读音标页不显示中文: 看着中文容易猜词,而这里练的是照音标读 */}
-            <p className="font-mono text-4xl text-slate-800">{item?.phonetic}</p>
+          {/* 颜色说明: 第一次看到红黄格子的孩子要知道是什么意思 */}
+          <div className="eh-legend eh-pp-legend">
+            <span><i style={{ background: 'var(--green-soft)' }} />读对了</span>
+            <span><i style={{ background: 'var(--yellow-soft)' }} />接近,再读一次能变绿</span>
+            <span><i style={{ background: 'var(--coral-soft)' }} />差得多,先听标准音</span>
           </div>
-
-          <button
-            onClick={() => play('std')}
-            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-white
-                       py-2.5 text-sm text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
-          >
-            <Volume2 className="h-4 w-4" /> 听标准音
-          </button>
-
-          <div className="mt-3">
-            {!isRecording && (
-              <button
-                onClick={doRecord}
-                disabled={!!blocker || judging}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-500
-                           py-3.5 text-white transition active:scale-[0.99]
-                           disabled:bg-slate-200 disabled:text-slate-400"
-              >
-                <Mic className="h-5 w-5" /> {judging ? '正在听…' : '按这里读'}
-              </button>
-            )}
-            {isRecording && (
-              <button
-                onClick={stop}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-500
-                           py-3.5 text-white transition active:scale-[0.99]"
-              >
-                <Square className="h-4 w-4" />
-                {/* 说完会自动停(VAD),这个按钮是手动兜底 */}
-                读完了
-              </button>
-            )}
+        </section>
+        <section className="eh-side-card eh-pp-wide-only">
+          <h3>键盘就能做</h3>
+          <div className="eh-keys">
+            <div><span className="eh-kbd">↵</span> 开始读 / 读完了</div>
+            <div><span className="eh-kbd">L</span> 听标准音</div>
+            <div><span className="eh-kbd">P</span> 听我刚才读的</div>
+            <div><span className="eh-kbd">Esc</span> 先不读了(会先问一句)</div>
           </div>
+        </section>
+      </aside>
 
-          {/* 音量条:让孩子看见「机器听到我了」。
-              这比文字提示有效 —— 没声音时条不动,他自己就会靠近麦克风 */}
-          {isRecording && (
-            <div className="mt-3 flex items-center gap-1.5">
-              {Array.from({ length: 14 }, (_, i) => {
-                const on = level * 14 > i;
-                return (
-                  <motion.span
-                    key={i}
-                    animate={{
-                      scaleY: on ? 1 : 0.25,
-                      opacity: on ? 1 : 0.3,
-                    }}
-                    transition={{ duration: 0.09 }}
-                    className={[
-                      'h-6 flex-1 origin-bottom rounded-full',
-                      i > 10 ? 'bg-rose-400' : i > 7 ? 'bg-amber-400' : 'bg-emerald-400',
-                    ].join(' ')}
-                  />
-                );
-              })}
-            </div>
-          )}
+      <main className="eh-stage-body">
+        {(blocker || recError) && (
+          <div className="eh-pp-fb is-near" role="alert"><p>{blocker ?? recError}</p></div>
+        )}
 
-          {/* 判定在路上:明确说在听,别让孩子以为卡住了又去点一次 */}
-          {judging && (
-            <div className="mt-3 flex items-center justify-center gap-2 rounded-xl
-                            bg-slate-50 p-3 text-sm text-slate-500">
-              <LoaderCircle className="h-4 w-4 animate-spin" /> 正在听你读的…
+        {allDone && (
+          <section className="eh-card eh-pad eh-pp-done eh-fade">
+            <img src="/eh/art/result-good.webp" alt="" />
+            <div className="eh-grow">
+              <h2 className="eh-h2">这节读完了</h2>
+              <p className="eh-t-sm eh-muted">
+                {yellowCount + redCount > 0
+                  ? '点上面黄色、红色的格子可以再读一次,争取变绿;读够了就点下面「完成」。'
+                  : '全都读对了,点下面「完成」回目录。'}
+              </p>
             </div>
+          </section>
+        )}
+
+        <section className={`eh-qcard eh-pp-cur ${curTone}`}>
+          <div className="eh-pp-cur-top">{chip}</div>
+          {/* 读音标页不显示中文: 看着中文容易猜词,而这里练的是照音标读 */}
+          <PpIpa
+            text={item?.phonetic}
+            className={`eh-pp-big ${ipaLength(item?.phonetic ?? '') > 7 ? 'is-long' : ''}`}
+          />
+          {/* 读过了(绿 / 黄)才把单词翻出来 */}
+          {passed && item && <div className="eh-pp-reveal eh-fade">{item.word_reveal}</div>}
+          {!isRecording && (
+            <button type="button" className="eh-pp-listen" onClick={() => play('std')}>
+              <EhIcon name="speaker" />听标准音
+            </button>
           )}
+          {isRecording && <p className="eh-pp-hint">在录音… 读完点下面的按钮,不点也会自己停</p>}
 
           {/* 反馈只有两种会露面:没听到、念成了别的词。判不准一律静默放过 */}
           {feedback && !judging && (
-            <motion.div
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="mt-3 rounded-xl bg-slate-50 p-3 text-center text-sm"
-            >
+            <div className={`${fbTone} eh-fade`} role="status">
               {feedback.verdict === 'silent' && (
-                <p className="text-slate-500">没听到声音,离麦克风近一点再读一次</p>
+                <p>没听到声音,离麦克风近一点再读一次</p>
               )}
               {feedback.verdict === 'off' && (
-                <p className="text-slate-500">
+                <p>
                   这次没判出来(网络慢或服务器忙),再读一次;读得有把握可以点下面「我读对了」
                 </p>
               )}
@@ -444,22 +480,22 @@ export default function PhoneticReading() {
                 || (feedback.verdict === 'not_close' && !feedback.error_hint)) && (
                 // 读得不像这个音标。不说「你读错了」—— 也可能是声音太小、离麦克风远
                 feedback.grade === 'yellow' ? (
-                  <p className="text-amber-700">
-                    差一点了!再听一遍标准音,跟着 <span className="font-mono">{item?.phonetic}</span> 一个音一个音读
+                  <p>
+                    差一点了!再听一遍标准音,跟着 <PpIpa text={item?.phonetic} /> 一个音一个音读
                   </p>
                 ) : (
-                  <p className="text-rose-700">
-                    听着不太像 <span className="font-mono">{item?.phonetic}</span>
+                  <p>
+                    听着不太像 <PpIpa text={item?.phonetic} />
                     ,先点上面「听标准音」,跟着一个音一个音读
                   </p>
                 )
               )}
               {feedback.verdict === 'wrong_word' && (
                 // 读成了本节另一个词:把那个词的音标摆出来对比,比只说单词有用(孩子看的是音标)
-                <p className="text-rose-700">
-                  听着像在读 <span className="font-mono">{
+                <p>
+                  听着像在读 <PpIpa text={
                     lesson?.items.find(x => x.word_reveal === feedback.heard)?.phonetic ?? feedback.heard
-                  }</span>,这一个是 <span className="font-mono">{item?.phonetic}</span>
+                  } />,这一个是 <PpIpa text={item?.phonetic} />
                   ,听一下标准音再读
                 </p>
               )}
@@ -468,108 +504,117 @@ export default function PhoneticReading() {
                   已经变绿时口吻要变成「读对了,不过…」,否则绿灯配一句错误提示
                   会让孩子以为自己到底对没对都搞不清。 */}
               {feedback.error_hint ? (
-                // 红的(元音都不对,比如读「ooo」)用红字;其余提示是「接近」,用黄字
-                <p className={feedback.grade === 'red' ? 'text-rose-700' : 'text-amber-700'}>
+                <p>
                   {isPassed(status[active]) && (
-                    <span className="font-medium">差一点就全对了。</span>
+                    <b>差一点就全对了。</b>
                   )}
                   {feedback.error_hint}
                   {isPassed(status[active]) && '。再读一次能变绿'}
                 </p>
               ) : feedback.grade === 'yellow' && isPassed(status[active]) ? (
                 // 靠口音放宽才过的(后端 phoneme_closed_set.ACCENT_FLOOR): 过了,但跟标准音比还有差距
-                <p className="text-amber-700">
-                  <span className="font-medium">过了!</span>跟标准音比还有点口音,
+                <p>
+                  <b>过了!</b>跟标准音比还有点口音,
                   点下面「对比听」听听差在哪,再读一次能变绿
                 </p>
               ) : feedback.verdict === 'confused' ? (
                 // 说不出具体错在哪时的兜底。只是参考,格子已经绿了
                 // (见 doRecord:现用模型对中国孩子判不准,不拿它拦人)
-                <p className="text-slate-500">
-                  机器听着更像 <span className="font-mono">{feedback.heard}</span>
+                <p>
+                  机器听着更像 <span className="eh-word">{feedback.heard}</span>
                   ,可以点下面对比听一下(仅供参考,不影响过关)
                 </p>
               ) : null}
-            </motion.div>
+            </div>
           )}
 
-          {myUrl && (
-            <div className="mt-3 space-y-2">
-              <button
-                onClick={playCompare}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-50
-                           py-2.5 text-sm text-orange-700 ring-1 ring-orange-200"
-              >
-                <Volume2 className="h-4 w-4" /> 对比听:标准 → 你的 → 标准
+          {myUrl && !isRecording && (
+            <div className="eh-pp-cmp">
+              <button type="button" onClick={playCompare}>
+                <EhIcon name="speaker" />对比听:标准 → 你的 → 标准
               </button>
-              <button
-                onClick={() => play('mine')}
-                className="w-full rounded-xl bg-white py-2.5 text-sm text-slate-600 ring-1 ring-slate-200"
-              >
-                只听我读的
+              <button type="button" onClick={() => play('mine')}>
+                <EhIcon name="play" />只听我读的
               </button>
             </div>
           )}
 
           {/* 同一个词读了两次还想再读,主动提示先听标准音 */}
           {tries[active] >= STD_HINT_AFTER_TRIES && !isPassed(status[active]) && (
-            <p className="mt-2 text-center text-xs text-slate-400">
-              先点上面「听标准音」听两遍,再跟着读
-            </p>
+            <p className="eh-pp-hint">先点上面「听标准音」听两遍,再跟着读</p>
           )}
+        </section>
+      </main>
 
-          <div className="mt-3 flex gap-2">
+      <div className="eh-stage-dock">
+        {allDone ? (
+          <>
+            <button type="button" onClick={goBack} className="eh-btn eh-btn-green eh-block eh-lg">完成</button>
+            <div className="eh-pp-dockrow">
+              <button
+                type="button"
+                onClick={isRecording ? stop : doRecord}
+                disabled={!isRecording && (!!blocker || judging)}
+                className="eh-btn eh-btn-ghost eh-sm"
+              >
+                {isRecording ? '读完了' : judging ? '正在听…' : '这一个再读一次'}
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="eh-pp-micwrap">
+            {isRecording && (
+              <div className="eh-pp-meter" aria-hidden>
+                {METER.map((m, i) => <i key={i} style={{ height: `${6 + Math.min(1, level * 1.6) * 24 * m}px` }} />)}
+              </div>
+            )}
+            {micBtn}
+            <span className={`eh-pp-miclab ${judging ? 'eh-muted' : ''}`} role={judging ? 'status' : undefined}>
+              {/* 说完会自动停(VAD),这个按钮是手动兜底 */}
+              {isRecording ? '读完了点一下' : judging ? '正在听你读的…' : '按这里读'}
+            </span>
+          </div>
+        )}
+
+        {!allDone && (
+          <div className="eh-pp-dockrow">
             <button
+              type="button"
               onClick={() => { setFeedback(null); setMyUrl(null); doRecord(); }}
               disabled={!!blocker || isRecording || judging}
-              className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-white py-2.5
-                         text-xs text-slate-600 ring-1 ring-slate-200 disabled:opacity-40"
+              className="eh-btn eh-btn-text"
             >
-              <RotateCcw className="h-3.5 w-3.5" /> 重读
+              重读
             </button>
-            <button
-              onClick={skip}
-              className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-white py-2.5
-                         text-xs text-slate-500 ring-1 ring-slate-200"
-            >
-              <SkipForward className="h-3.5 w-3.5" /> 先跳过
-            </button>
+            <button type="button" onClick={skip} className="eh-btn eh-btn-text">先跳过</button>
           </div>
+        )}
 
-          {/* 「我读对了」自评按钮。两个用处:①录音不可用的设备(老 iOS、非 https 入口)也能推进
-              ②判定判错时孩子有出口,不至于卡在一格上反复读。
-              但一直摆着就成了乱读的后门,所以**被拦 3 次**才出现(10-30),点了记到录音上 */}
-          {!isPassed(status[active]) && misses[active] >= SELF_PASS_AFTER_MISSES && !blocker && !recError && (
-            <p className="mt-3 text-center text-xs text-slate-400">
-              读了 {misses[active]} 次还没过?实在读不过可以点下面「我读对了」
-            </p>
-          )}
-          {!isPassed(status[active])
-            && (misses[active] >= SELF_PASS_AFTER_MISSES || !!judgeDown[active] || !!blocker || !!recError) && (
-            <button
-              onClick={markSelfDone}
-              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl
-                         bg-emerald-50 py-2.5 text-xs text-emerald-700 ring-1
-                         ring-emerald-200 transition active:scale-[0.99]"
-            >
-              <Check className="h-3.5 w-3.5" /> 我读对了
-            </button>
-          )}
-
-          {allDone && (
-            <button
-              onClick={goBack}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl
-                         bg-slate-800 py-3 text-white"
-            >
-              <Check className="h-4 w-4" /> 完成
-            </button>
-          )}
-        </aside>
+        {/* 「我读对了」自评按钮。两个用处:①录音不可用的设备(老 iOS、非 https 入口)也能推进
+            ②判定判错时孩子有出口,不至于卡在一格上反复读。
+            但一直摆着就成了乱读的后门,所以**被拦 3 次**才出现(10-30),点了记到录音上 */}
+        {!isPassed(status[active]) && misses[active] >= SELF_PASS_AFTER_MISSES && !blocker && !recError && (
+          <p className="eh-pp-selfnote">
+            读了 {misses[active]} 次还没过?实在读不过可以点下面「我读对了」
+          </p>
+        )}
+        {canSelfPass && (
+          <button type="button" onClick={markSelfDone} className="eh-btn eh-btn-ghost eh-block">
+            我读对了
+          </button>
+        )}
       </div>
 
       <audio ref={stdRef} src={item ? stdUrl(item.word_reveal, item.tts_text) : undefined} preload="auto" hidden />
       <audio ref={mineRef} src={myUrl ?? undefined} preload="auto" hidden />
+
+      <PpExitSheet
+        open={asking}
+        onStay={stay}
+        onLeave={goBack}
+        stayLabel="接着读"
+        text="读过的录音都交上去了。退出以后再进来,格子要从头读一遍。"
+      />
     </div>
   );
 }

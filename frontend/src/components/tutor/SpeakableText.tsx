@@ -8,10 +8,11 @@
  * 孩子看不出能点。现在每段英文是一个浅蓝底的小块,前面带小喇叭;点了喇叭跳动一下(知道在读了)。
  * 用 inline + box-decoration-clone,长句子跨行时每行都有底色,不会撑破气泡。
  * hint: 这条回答下面写一句「带小喇叭的英文点一下就能听」,孩子点过一次就不再写(按账号记)。
+ * 2026-12 新设计「折纸课桌」: 样子在 styles/pages/tutor.css(eh-tu-say),规则没动。
  * 书名号里的不切(10-27 发文件后): 回答第一行「我看了你发的《Unit3练习卷.docx》」,文件名里的 Unit / docx 不该念。
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Volume2 } from 'lucide-react';
+import EhIcon from '../eh/EhIcon';
 import { speakParts } from '../../utils/speakable';
 
 const SPEAK_MS = 1400;     // 读一个词 / 一句短话大概多久;喇叭跳这么久
@@ -53,18 +54,18 @@ function SpeakableText({ text, onSpeak, hint = false }: { text: string; onSpeak:
           key={i}
           type="button"
           onClick={() => say(i, p.s)}
-          className={`tutor-speak ${speaking === i ? 'is-speaking' : ''}`}
+          className={`eh-tu-say ${speaking === i ? 'eh-on' : ''}`}
           aria-label={`听 ${p.s}`}
         >
-          <Volume2 className="tutor-speak-icon" aria-hidden="true" />
+          <EhIcon name="speaker" className="eh-tu-say-ico" />
           {p.s}
         </button>
       ) : (
         <span key={i}>{p.s}</span>
       )))}
       {hint && hasEn && !seen && (
-        <span className="mt-2 flex items-center gap-1 text-xs text-sky-700/80">
-          <Volume2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="eh-tu-say-hint">
+          <EhIcon name="speaker" />
           带小喇叭的英文,点一下就能听发音
         </span>
       )}

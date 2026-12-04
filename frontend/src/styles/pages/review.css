@@ -1,0 +1,86 @@
+/* 今日复习 /student/memory-curve(pages/MemoryCurve.tsx)。类名 eh-rv- 开头,颜色 / 阴影只用 eh.css 的变量。 */
+.eh-rv-head { display: flex; align-items: center; gap: 6px; padding: 2px 0 12px; }
+.eh-rv-head .eh-icon-btn { margin-left: -8px; }
+.eh-rv-who-m { margin: -4px 0 12px; }
+
+/* 上面那块绿卡纸 */
+.eh-rv-slab { min-height: 200px; }
+.eh-rv-slab .eh-rv-mascot { width: 132px; right: -8px; top: 6px; bottom: auto; }
+.eh-rv-title { max-width: 62%; font-size: 24px; }
+.eh-rv-narrow { max-width: 62%; }
+.eh-rv-share { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-top: 10px; max-width: 64%; }
+.eh-rv-big { font-size: 48px; line-height: 1; }
+.eh-rv-of { font-size: 15px; font-weight: 700; opacity: .92; }
+.eh-rv-go { min-width: 236px; }
+.eh-rv-go .eh-rv-kbd { background: var(--paper-2); border-color: var(--edge); color: var(--ink-2); }
+@media (max-width: 420px) { .eh-rv-go { width: 100%; min-width: 0; } }
+
+/* 背完回来的小结 */
+.eh-rv-recap { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.eh-rv-recap-x { flex: none; white-space: nowrap; font-size: 13px; }
+
+/* 词表 */
+.eh-rv-wl .eh-li { min-height: 60px; padding: 10px 14px; }
+.eh-rv-w { font-size: 18px; line-height: 1.2; }
+.eh-rv-more { width: 100%; text-align: left; min-height: 50px; }
+.eh-rv-chev { color: var(--ink-3); transform: rotate(90deg); transition: transform .2s var(--ease); }
+.eh-rv-chev-up { transform: rotate(-90deg); }
+.eh-rv-block { display: block; }
+
+/* 三档 */
+.eh-rv-tiers { display: grid; gap: 10px; }
+.eh-rv-tier { display: flex; align-items: center; gap: 12px; padding: 12px 14px; width: 100%; text-align: left; }
+.eh-rv-tier[disabled] { cursor: not-allowed; box-shadow: none; background: var(--paper-2); }
+.eh-rv-tier[disabled]:hover { transform: none; box-shadow: none; }
+.eh-rv-tier[disabled] .eh-tile-ico { filter: grayscale(.6); opacity: .7; }
+.eh-rv-tier-go { flex: none; pointer-events: none; }
+.eh-rv-anyway { display: flex; margin: 8px auto 0; font-size: 14px; }
+
+/* 到期的全部词(收着) */
+.eh-rv-all { overflow: hidden; }
+.eh-rv-all-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; text-align: left; min-height: 64px; }
+.eh-rv-all .eh-list { border-top: 1px solid var(--line); }
+.eh-rv-all-li { min-height: 58px; }
+.eh-rv-pager { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 12px 14px 16px; border-top: 1px solid var(--line); }
+
+/* 右栏 */
+.eh-rv-nums3 { display: grid; grid-template-columns: repeat(3, 1fr); }
+.eh-rv-nums3 > div { padding: 2px 4px 0; text-align: center; }
+.eh-rv-nums3 > div + div { border-left: 1px solid var(--line); }
+.eh-rv-nums3 .eh-v { font-size: 22px; line-height: 1.15; }
+.eh-rv-nums3 .eh-k { font-size: 12px; color: var(--ink-2); }
+.eh-rvb-who + .eh-rv-nums3, .eh-hide-m + .eh-rv-nums3 { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+@media (max-width: 899px) { .eh-hide-m + .eh-rv-nums3 { margin-top: 0; padding-top: 0; border-top: 0; } }
+.eh-rv-foot { margin: 10px 0 0; text-align: center; }
+.eh-rv-p { margin: 4px 0 0; }
+.eh-rv-p0 { margin: 0; }
+.eh-rv-retain .eh-rv-rb { display: grid; grid-template-columns: 70px 1fr 44px; align-items: center; gap: 10px; margin-top: 10px; font-size: 13px; }
+.eh-rv-rv { text-align: right; font-size: 14px; }
+.eh-rv-bar-ink > i { background: var(--ink-3); }
+.eh-rv-retain .eh-rv-p:last-child { margin-top: 10px; }
+
+/* 空 / 出错 */
+.eh-rv-state { max-width: 620px; margin: 8px auto 0; }
+.eh-rv-state-btn { min-width: 200px; }
+.eh-rv-skel-slab { height: 220px; border-radius: 26px; }
+
+/* 复习规则 */
+.eh-rv-ladder { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
+.eh-rv-step-wrap { display: inline-flex; align-items: center; gap: 6px; }
+.eh-rv-step-wrap i { font-style: normal; color: var(--ink-3); font-size: 12px; font-weight: 800; }
+.eh-rv-step { height: 30px; padding: 0 10px; border-radius: 999px; background: var(--sky-soft); color: var(--sky-deep); font-size: 12px; font-weight: 800;
+  display: inline-flex; align-items: center; white-space: nowrap; }
+.eh-rv-step-end { background: var(--yellow-soft); color: var(--yellow-deep); }
+.eh-rv-rule { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; }
+.eh-rv-rule + .eh-rv-rule { border-top: 1px dashed var(--line); }
+.eh-rv-rule .eh-tile-ico { width: 36px; height: 36px; font-size: 17px; border-radius: 12px; }
+
+@media (min-width: 900px) {
+  .eh-rv { max-width: 1140px; }
+  .eh-rv-head { padding-top: 0; }
+  .eh-rv-slab { min-height: 248px; }
+  .eh-rv-slab .eh-rv-mascot { width: 196px; top: 0; right: 0; }
+  .eh-rv-title { font-size: 30px; }
+  .eh-rv-big { font-size: 56px; }
+}
+@media (prefers-reduced-motion: reduce) { .eh-rv-chev { transition: none; } }

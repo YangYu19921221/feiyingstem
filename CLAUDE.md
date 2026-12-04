@@ -332,6 +332,28 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
+- ✅ 学生端整体改版「折纸课桌」(2026-12-04 做完;用户 12-03 晚选了原型方案 B →「学生端所有页面按这个做进去,不用问我,做完部署」):
+  原型 frontend/.impeccable/mocks/student-redesign(不进 git),**改页面的规矩 ds/PORTING.md**: 只换样子和交互,逻辑一行不改、功能一个不少;
+  出错写原因 + 再试一次,不准显示成「还没有」;不用淡紫 / 渐变字 / 侧边色条;不写「弱 / 垫底」,不点同学的名字排先后。
+  **设计系统**: src/styles/eh.css(类名 eh-*,变量不带前缀 --paper / --orange-deep …,main.tsx 全局引入)+ 每页一份 src/styles/pages/<名>.css(类名 eh-<缩写>-);
+  公共组件 components/eh/(EhTopbar / EhState / EhSheet / EhJacket / EhIcon)、components/practice/(PracticeStage 学习舞台: 页面按钮写 data-key 就接键盘,
+  Esc 先问再退;PracticeStatus 加载 / 出错 / 空 / 没签到;PracticeResult 结算;SideCards 电脑右栏)。图在 public/eh/(**eagle-mark.png、paper-grain.png 被 .gitignore 的 *.png 挡住,要 git add -f**),字体 public/fonts/eh/。
+  **底部导航五格**(components/student/StudentMobileNav,电脑上在左边): 今天(首页闯关地图)/ 学习(pages/StudentLearnHub)/ 问老师(本校开了才有)/ 乐园(StudentPlayHub)/ 我的(StudentMe),样式 hubs.css。
+  **改了的页面**: 首页、作业、书本单元、分类学习舞台(分类 / 听写 / 语音 / 过关检测 / 小结 / 单元复习 / 过关页 / 学习报告)、拼写 / 选择 / 填空 / 听写 / 句子填空 / 例句跟读、
+  单元考试和成绩、复习 / 错题本 / 错题闯关 / 错题练习、记忆曲线、句子背诵、阅读、语法课表、今日小卷 / 学校考卷 / 入学摸底 / 查缺补漏、PK 大厅和竞技场 / 单词竞赛、
+  音标首页 / 目录 / 三种练法 / 听力、线上课堂 / 课件、纸笔听写(入口 / 听写 / 默写纸外框,纸面没动)、小鹰老师 / 作业批改、排行 / 成就 / 学习数据、加入班级、兑换码、
+  宠物(养成 / 图鉴 / 排行 / 领养 / 重新集结 / 恢复训练 / 对战大厅,闯关地图 / 影子 / 全班大怪 / 学习增益 / 场数卡)。
+  **没动**: 句子积木上课页(GrammarLesson + components/grammar/,gb- 样式)、宠物对战页本身(3D 战场);成就弹层的大图(深紫)没换。
+  **交互上改了的**(逻辑没变): 宠物页出错不再显示成「领养伙伴」(写原因 + 再试一次);宠物排行别人只写「同学的伙伴」;全班大怪去掉「这周出力最多: 名字」那行;
+  恢复训练答完不再 1.6 秒自己跳、恢复好了不再 3 秒自己跳走(停在页面上给「回去对战」);闯关地图点一关先看对手再点「开打」(以前点圆点直接开打、吃一场);
+  对战大厅三个标签各有地址(?tab=history / stats),返回先回大厅;纸笔听写保存时服务器拒收不再说「先存在这台设备上了」;
+  **getErrorMessage 把 axios 的英文(Network Error / Request failed with status code N / timeout)换成中文,全站生效**。
+  顺手修的后端: student/reading.py 打开文章每次 500(view_count 提交后 updated_at 过期,补 db.refresh;tests/test_reading_student_detail.py);
+  competition.py 交答案: 原样字母的选择题 json.loads 500、JSON 写法的填空 / 阅读题永远判错、阅读题写 answer_records 撞 CHECK 500、防作弊 ValueError 500 → 400(tests/test_competition_submit_answer_formats.py 3 例)。
+  验收: 本机库副本(/tmp/eh_v2/test.db,测试号 许书宁 / 周纹辉)每个页面 390 / 1366 两种宽度截图走过,学生端 31 个入口页 0 处横向溢出、0 次报错页;
+  花钱的 AI(小鹰老师提问、作业批改、出图、记忆妙招、手写批改)测试时一律拦下假装,没真调。tsc / eslint 和 HEAD 比没有新增问题(剩下的都是改版前就有的)。
+  ⚠️ 没在真手机上试过;HEAD 就有、这次没改的: 错题练习拼写题的提示条照样露出单词;FamiliarWordCard / SyllableRhythmCard 两个分类卡没人引用;纸笔听写没有「上次成绩」(没有接口)。
+  公告学生 / 教职工各一条(student-redesign-nav-*,告诉大家东西在五个格子的哪一格)
 - ✅ 学生首页换成「今天的闯关地图」(2026-12-04 **已部署生产**,纯前端;提交 46bdc69 + f7d7e2b + 3d90b07;干净 worktree 构建 mx7v9n5y 整推
   (01:52 第一版 mx7uo3tc,之后两次小修);补了 3 张 .gitignore 挡住的 eagle-original-cutout*.png;备份 frontend/dist_bak_20261204_0151_questmap(= 上一版 mx22eaxj)。
   用户 12-03 晚看了三个首页方案原型(frontend/.impeccable/mocks/student-redesign/home-options.html)→「按B来做 别的你来发挥不用问我…你自己设计好测试号部署好 我明早来验收」

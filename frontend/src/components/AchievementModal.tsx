@@ -46,6 +46,9 @@ const AchievementModal = ({ achievements, onClose }: AchievementModalProps) => {
         exit={{ opacity: 0 }}
         transition={{ duration: 0.4 }}
         className="fixed inset-0 z-[100] cursor-pointer overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-label="解锁了新成就"
         onClick={advance}
       >
         {/* 背景：缓慢推近 + 略微旋转，模拟"门户打开" */}

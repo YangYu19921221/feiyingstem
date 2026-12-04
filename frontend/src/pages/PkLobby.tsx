@@ -8,6 +8,9 @@ import PkInviteModal from '../components/pk/PkInviteModal';
 import { tournamentApi, type MyMatch } from '../api/tournament';
 import { toast } from '../components/Toast';
 import { useClampedNumber } from '../hooks/useClampedNumber';
+import EhTopbar from '../components/eh/EhTopbar';
+import EhSheet from '../components/eh/EhSheet';
+import '../styles/pages/pk.css';
 
 const QUICK_COUNTS = [2, 10, 30, 50, 100];
 const WORD_COUNTS = [5, 10, 20, 50];
@@ -21,6 +24,96 @@ const MIN_PLAYERS = 2;
 // 与后端 CreateRoomRequest.max_players (le=200) 及库里 CHECK 一致。
 // 实时榜已改为合并推送 + 按人裁剪,带宽不再随人数²暴涨,大房间可放心开
 const MAX_PLAYERS = 200;
+
+/**
+ * 加入不了时分开写原因 + 下一步能做什么(原型 pk-lobby.html「加入不了」)。
+ * 只按 handleJoin / handleSpectate 里 errorMap 已经翻好的那句中文来查,接口和判断一行没动;
+ * 查不到的(服务器给的别的话)原样当说明,标题写「没进去」。
+ */
+const JOIN_ERROR_HINT: Record<string, { title: string; hint: string }> = {
+  '请输入完整的 6 位邀请码': { title: '邀请码还没输完', hint: '邀请码是 6 位,对照老师给的码补齐再点。' },
+  '邀请码无效': { title: '这个邀请码不对', hint: '再看一下老师给的码(注意数字 0 和字母 O、数字 1 和字母 I)。' },
+  '该房间的 PK 已结束': { title: '这场 PK 已经结束了', hint: '等老师开下一场再来。' },
+  '房间已满，可以点“观战”进入比赛': { title: '房间已经满了', hint: '可以点「观战」进去看大家比。' },
+  '房间已开始，可以点“观战”进入比赛': { title: '这场已经开始了', hint: '中途不能加入,可以点「观战」;下一场让老师再发码。' },
+  '你已在另一个 PK 房间中': { title: '你已经在另一个 PK 房间里', hint: '先回那个房间,或者在那里点「退出房间」。' },
+  '观众席满啦(30 人)': { title: '观众席满了(最多 30 人)', hint: '等比完了问同学结果吧。' },
+};
+
+/** 学生版详细规则(学生大厅「详细规则」弹层;内容和原来摊开在页面上的那段一字不差,只是分成编号的几条) */
+function StudentRules() {
+  return (
+    <div className="eh-pk-rules">
+      <div className="eh-pk-rule">
+        <span className="eh-pk-n eh-num">1</span>
+        <div>
+          <b>加入老师的房间</b>
+          <p>输入老师发你的 6 位邀请码,点「加入对战」。房满或已开局也能点「观战」看比赛。分组赛进去后<b>先点一个组名加入</b>,不选组老师开不了赛;想换组再点别的组名。</p>
+        </div>
+      </div>
+      <div className="eh-pk-rule">
+        <span className="eh-pk-n eh-num">2</span>
+        <div>
+          <b>大家做的是同一张卷子</b>
+          <p>一般比赛(同题模式)里,题目从<b>你们所有人都背过的单词</b>里出(老师可能划定了范围,比如只考某几个单元),而且每个人拿到的<b>词、顺序、题型、选项都一模一样</b>——就像考试发同一张试卷。你多想了几轮、多抄了几遍,后面的题也不会变。<b>不会考你没学过的词</b>;词不够多时同一个词可能考不止一次,认真答就好。</p>
+          <p><b>满分人人一样:词数 × 100</b>(考 10 个词满分就是 1000)。所以比的只有一件事:<b>谁掌握得好、谁完成得快</b>。</p>
+          <p className="eh-faint">老师也可能设成「各考各的」:每人考自己背过的词,题量和满分还是一样。如果你背过的词不到 4 个,老师开不了局——先去学习模式多背一些。</p>
+        </div>
+      </div>
+      <div className="eh-pk-rule">
+        <span className="eh-pk-n eh-num">3</span>
+        <div>
+          <b>单词 10 个一组,每组闯 3 关</b>
+          <ul>
+            <li>🗂️ <b>分类</b>(每题 20 秒):给每个词标「熟悉 / 夹生 / 陌生」。标夹生或陌生的词<b>会再出现,直到你把它们都标成熟悉</b>。到时间没标算陌生。</li>
+            <li>✍️ <b>听写</b>(每题 60 秒):听发音拼出来。拼错了要<b>照着连续抄对 3 遍</b>(抄错重来),第一次拼错的词最后还会再考你一遍。</li>
+            <li>🏁 <b>过关检测</b>(每题 30 秒):这组词换个顺序再考一遍,四种题型轮着来:英译中、中译英、听音拼写、看义拼写。<b>答对 60% 以上过关</b>,进下一组;不够就整组重考。</li>
+          </ul>
+          <p>每道题超时都算答错,比赛不会停下来等你。你答完一题立刻进下一题,<b>不用等别人</b>。全部组过关就是完成!</p>
+        </div>
+      </div>
+      <div className="eh-pk-rule eh-pk-rule-key">
+        <span className="eh-pk-n eh-num">4</span>
+        <div>
+          <b>🏁 怎么赢(重点)</b>
+          <ul>
+            <li><b>分数最高的人赢</b>,榜上柱子最高的就是第一名。分数 = 掌握分 + 速度分。</li>
+            <li><b>掌握分</b>:背到哪儿分到哪儿,每过一关分数就涨;全部背完拿满分(词数 × 100)。</li>
+            <li><b>速度分</b>:全部做完才有的奖励,最多再加满分的 30%。<b>做完越早加得越多</b>,拖到最后一秒完成也有分,但只有一点点。</li>
+            <li>所以:<b>先做完的人分数一定比后做完的高</b>——第一个背完的就是第一名,没有例外。</li>
+            <li><b>答错不扣分</b>,但错词要抄 3 遍、过关不到 60% 要重考,时间就没了。<b>认真答对一遍过,就是最快的打法。</b></li>
+            <li>大家都完成了就马上出成绩;时间到了还没做完,按当时的分数排名。万一分数一样,谁先完成谁在前。</li>
+          </ul>
+        </div>
+      </div>
+      <div className="eh-pk-rule">
+        <span className="eh-pk-n eh-num">5</span>
+        <div>
+          <b>这些小聪明都没用</b>
+          <ul>
+            <li>乱按瞎选?错的词会<b>一直回来找你</b>,还要抄 3 遍,比认真答慢得多。</li>
+            <li>反复刷题攒分?分数<b>封顶就是满分</b>,刷不出来。</li>
+            <li>偷看同学的?同题比赛里他的题和你的<b>一模一样</b>,但你们进度不同步,他答他的、你答你的,看他的屏幕只会浪费你的时间。</li>
+          </ul>
+        </div>
+      </div>
+      <div className="eh-pk-rule">
+        <span className="eh-pk-n eh-num">6</span>
+        <div>
+          <b>掉线了怎么办</b>
+          <p>别慌,<b>90 秒内回到页面就能接着答</b>刚才那道题,已经答的分都在。但比赛时间照走,断线越久越吃亏——网不稳就别中途刷新页面。</p>
+        </div>
+      </div>
+      <div className="eh-pk-rule">
+        <span className="eh-pk-n eh-num">7</span>
+        <div>
+          <b>分组赛:和组员一起冲</b>
+          <p>比赛时看「队伍榜」哪个组领先——按<b>组内人均得分</b>算,组里人多不占便宜。你的每一分都直接抬高全组的平均分,别摸鱼。</p>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /** 从 localStorage 读当前角色(教师=组织者建房;学生=凭码加入)。 */
 function getRole(): string {
@@ -228,7 +321,8 @@ export default function PkLobby() {
     setRoomAction('spectate');
     try {
       const data = await pkApi.spectateByCode(code);
-      navigate(`/pk/arena/${data.room_id}`);
+      // 带上邀请码: 竞技场第一条连接没连稳就断了时要用它重新登记观战
+      navigate(`/pk/arena/${data.room_id}`, { state: { spectateCode: code } });
     } catch (e: unknown) {
       const detail = axios.isAxiosError(e) ? e.response?.data?.detail : undefined;
       const fallbackMessage = e instanceof Error ? e.message : '观战失败';
@@ -266,6 +360,137 @@ export default function PkLobby() {
         ['2', '完成三关', '分类、听写、过关检测'],
         ['3', '争取高分', '掌握更多，完成更快'],
       ];
+
+  // ===== 学生大厅(2026-12 新设计,原型 screens/play/pk-lobby.html)=====
+  // 只换样子和交互: 加入 / 观战 / 晋级赛进场都还是上面那几个函数,错误判断也是同一份 errorMap。
+  // 老师看到的仍是下面原来那套(建房、我的房间、发码)。
+  if (!isTeacher) {
+    const codeLeft = Math.max(0, 6 - inviteCode.length);
+    const errInfo = joinError ? (JOIN_ERROR_HINT[joinError] ?? { title: '没进去', hint: joinError }) : null;
+    return (
+      <div className="eh-root eh-app">
+        <EhTopbar title="PK 竞技场" back={() => navigate('/student/dashboard')} lined />
+        <main className="eh-page">
+          <div className="eh-pk-lp">
+            <div className="eh-pk-lp-main">
+              <section className="eh-slab eh-sky eh-pk-hero eh-fade" aria-labelledby="pk-hero-title">
+                <img className="eh-mascot" src="/eh/art/pk.webp" alt="" />
+                <h1 id="pk-hero-title" className="eh-h1">和同学同场背单词比快</h1>
+                <p className="eh-muted-on eh-t-sm">掌握得越多、完成得越快,分数越高。答错不扣分。</p>
+                <div className="eh-pk-hero-tags">
+                  {highlights.map(({ label }) => <span key={label} className="eh-chip eh-white">{label}</span>)}
+                </div>
+              </section>
+
+              <section className="eh-card eh-pad-lg eh-pk-join eh-fade" aria-labelledby="pk-code-label">
+                <label id="pk-code-label" className="eh-h3" htmlFor="pk-code">输入老师给的 6 位邀请码</label>
+                <input
+                  id="pk-code"
+                  value={inviteCode}
+                  onChange={(e) => {
+                    setInviteCode(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase());
+                    if (joinError) setJoinError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' || e.repeat || e.nativeEvent.isComposing) return;
+                    void handleJoin();
+                  }}
+                  aria-invalid={!!joinError}
+                  aria-describedby={joinError ? 'pk-join-error' : 'pk-join-count pk-join-help'}
+                  autoCapitalize="characters"
+                  autoComplete="one-time-code"
+                  spellCheck={false}
+                  className={`eh-field eh-pk-codein ${joinError ? 'eh-bad' : ''}`}
+                  maxLength={6}
+                  placeholder="ABC123"
+                />
+                {errInfo ? (
+                  <div id="pk-join-error" className="eh-fb eh-no" role="alert">
+                    <div className="eh-title">{errInfo.title}</div>
+                    <div className="eh-t-sm">{errInfo.hint}</div>
+                  </div>
+                ) : (
+                  <div id="pk-join-count" className="eh-t-xs eh-muted eh-center">
+                    {codeLeft > 0 ? `还差 ${codeLeft} 位 · 字母不分大小写` : '6 位齐了,点「加入对战」'}
+                  </div>
+                )}
+                <div className="eh-grid-2">
+                  <button type="button" className="eh-btn eh-btn-ghost" onClick={handleSpectate} disabled={roomAction !== null}>
+                    {roomAction === 'spectate' ? '正在进入…' : '观战'}
+                  </button>
+                  <button type="button" className="eh-btn eh-btn-primary" onClick={handleJoin} disabled={roomAction !== null}>
+                    {roomAction === 'join' ? '正在加入…' : <>加入对战 <span className="eh-kbd eh-hide-m">↵</span></>}
+                  </button>
+                </div>
+                <p id="pk-join-help" className="eh-t-xs eh-faint eh-pk-help">
+                  满员了或已经开始了,也能点「观战」进去看 · 没有邀请码?等老师建好房间发给你
+                </p>
+              </section>
+            </div>
+
+            <div className="eh-pk-lp-side">
+              {/* 晋级赛待打对局:老师办的正式赛事,手机上排在邀请码上面(置顶醒目) */}
+              {myMatches.length > 0 && (
+                <section className="eh-card eh-pad eh-pk-match eh-fade" aria-labelledby="pk-match-title">
+                  <h2 id="pk-match-title" className="eh-h3">晋级赛 · 你有 {myMatches.length} 场要打</h2>
+                  <div className="eh-pk-mlist">
+                    {myMatches.map((m) => (
+                      <div key={m.match_id} className="eh-pk-mrow">
+                        <div className="eh-row eh-between eh-gap-8">
+                          <div className="eh-grow">
+                            <div className="eh-b eh-trunc">{m.tournament_name}</div>
+                            <div className="eh-t-sm eh-muted">
+                              {m.stage === 'group' ? '小组赛' : m.stage === 'ko' ? '淘汰赛' : '黑马组'}
+                              {' · 对阵 '}<b className="eh-pk-ink">{m.opponent_name}</b>
+                            </div>
+                          </div>
+                          {m.invite_code && <span className="eh-chip eh-orange">对手在等你</span>}
+                        </div>
+                        <button
+                          type="button"
+                          className="eh-btn eh-btn-primary eh-block eh-mt-8"
+                          onClick={() => enterMatch(m)}
+                          disabled={entering === m.match_id}
+                        >
+                          {entering === m.match_id ? '进入中…' : '开始对局'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              <section className="eh-card eh-pad eh-pk-howto eh-fade" aria-labelledby="pk-howto-title">
+                <div className="eh-row eh-between">
+                  <h2 id="pk-howto-title" className="eh-h3">怎么玩</h2>
+                  <button type="button" className="eh-btn eh-btn-text eh-pk-textbtn" onClick={() => setShowRules(true)} aria-haspopup="dialog">
+                    详细规则
+                  </button>
+                </div>
+                <ol className="eh-pk-steps3">
+                  {steps.map(([step, title, description]) => (
+                    <li key={step}>
+                      <span className="eh-pk-n eh-num">{step}</span>
+                      <div><b>{title}</b><div className="eh-t-sm eh-muted">{description}</div></div>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            </div>
+          </div>
+        </main>
+
+        <EhSheet open={showRules} onClose={() => setShowRules(false)} title="详细规则" label="PK 详细规则">
+          <StudentRules />
+          <div className="eh-pk-sheet-foot">
+            <button type="button" className="eh-btn eh-btn-primary eh-block" data-autofocus onClick={() => setShowRules(false)}>
+              知道了 <span className="eh-kbd eh-hide-m">↵</span>
+            </button>
+          </div>
+        </EhSheet>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-paper">
@@ -881,57 +1106,7 @@ export default function PkLobby() {
                 </ul>
               </div>
             </div>
-          ) : (
-            <div className="space-y-4 text-sm text-ink-soft leading-relaxed">
-              <div>
-                <p className="font-semibold text-ink mb-1">① 加入老师的房间</p>
-                <p>输入老师发你的 6 位邀请码,点「加入对战」。房满或已开局也能点「观战」看比赛。分组赛进去后<span className="font-semibold text-ink">先点一个组名加入</span>,不选组老师开不了赛;想换组再点别的组名。</p>
-              </div>
-              <div>
-                <p className="font-semibold text-ink mb-1">② 大家做的是同一张卷子</p>
-                <p>一般比赛(同题模式)里,题目从<span className="font-semibold text-ink">你们所有人都背过的单词</span>里出(老师可能划定了范围,比如只考某几个单元),而且每个人拿到的<span className="font-semibold text-ink">词、顺序、题型、选项都一模一样</span>——就像考试发同一张试卷。你多想了几轮、多抄了几遍,后面的题也不会变。<span className="font-medium text-ink">不会考你没学过的词</span>;词不够多时同一个词可能考不止一次,认真答就好。</p>
-                <p className="mt-1"><span className="font-semibold text-ink">满分人人一样:词数 × 100</span>(考 10 个词满分就是 1000)。所以比的只有一件事:<span className="font-medium text-ink">谁掌握得好、谁完成得快</span>。</p>
-                <p className="mt-1 text-ink-mute">老师也可能设成「各考各的」:每人考自己背过的词,题量和满分还是一样。如果你背过的词不到 4 个,老师开不了局——先去学习模式多背一些。</p>
-              </div>
-              <div>
-                <p className="font-semibold text-ink mb-1">③ 单词 10 个一组,每组闯 3 关</p>
-                <ul className="mt-1 space-y-1 list-disc pl-4">
-                  <li>🗂️ <span className="font-medium text-ink">分类</span>(每题 20 秒):给每个词标「熟悉 / 夹生 / 陌生」。标夹生或陌生的词<span className="font-semibold text-ink">会再出现,直到你把它们都标成熟悉</span>。到时间没标算陌生。</li>
-                  <li>✍️ <span className="font-medium text-ink">听写</span>(每题 60 秒):听发音拼出来。拼错了要<span className="font-semibold text-ink">照着连续抄对 3 遍</span>(抄错重来),第一次拼错的词最后还会再考你一遍。</li>
-                  <li>🏁 <span className="font-medium text-ink">过关检测</span>(每题 30 秒):这组词换个顺序再考一遍,四种题型轮着来:英译中、中译英、听音拼写、看义拼写。<span className="font-semibold text-ink">答对 60% 以上过关</span>,进下一组;不够就整组重考。</li>
-                </ul>
-                <p className="mt-1">每道题超时都算答错,比赛不会停下来等你。你答完一题立刻进下一题,<span className="font-semibold text-ink">不用等别人</span>。全部组过关就是完成!</p>
-              </div>
-              {/* 胜负规则 */}
-              <div className="rounded-2xl bg-orange-50/70 border border-orange-100 p-3">
-                <p className="font-semibold text-ink mb-1.5">🏁 怎么赢(重点)</p>
-                <ul className="space-y-1 list-disc pl-4">
-                  <li><span className="font-medium text-ink">分数最高的人赢</span>,榜上柱子最高的就是第一名。分数 = 掌握分 + 速度分。</li>
-                  <li><span className="font-medium text-ink">掌握分</span>:背到哪儿分到哪儿,每过一关分数就涨;全部背完拿满分(词数 × 100)。</li>
-                  <li><span className="font-medium text-ink">速度分</span>:全部做完才有的奖励,最多再加满分的 30%。<span className="font-medium text-ink">做完越早加得越多</span>,拖到最后一秒完成也有分,但只有一点点。</li>
-                  <li>所以:<span className="font-medium text-ink">先做完的人分数一定比后做完的高</span>——第一个背完的就是第一名,没有例外。</li>
-                  <li><span className="font-medium text-ink">答错不扣分</span>,但错词要抄 3 遍、过关不到 60% 要重考,时间就没了。<span className="font-medium text-ink">认真答对一遍过,就是最快的打法。</span></li>
-                  <li>大家都完成了就马上出成绩;时间到了还没做完,按当时的分数排名。万一分数一样,谁先完成谁在前。</li>
-                </ul>
-              </div>
-              <div>
-                <p className="font-semibold text-ink mb-1">④ 这些小聪明都没用</p>
-                <ul className="mt-1 space-y-1 list-disc pl-4">
-                  <li>乱按瞎选?错的词会<span className="font-medium text-ink">一直回来找你</span>,还要抄 3 遍,比认真答慢得多。</li>
-                  <li>反复刷题攒分?分数<span className="font-medium text-ink">封顶就是满分</span>,刷不出来。</li>
-                  <li>偷看同学的?同题比赛里他的题和你的<span className="font-medium text-ink">一模一样</span>,但你们进度不同步,他答他的、你答你的,看他的屏幕只会浪费你的时间。</li>
-                </ul>
-              </div>
-              <div>
-                <p className="font-semibold text-ink mb-1">⑤ 掉线了怎么办</p>
-                <p>别慌,<span className="font-semibold text-ink">90 秒内回到页面就能接着答</span>刚才那道题,已经答的分都在。但比赛时间照走,断线越久越吃亏——网不稳就别中途刷新页面。</p>
-              </div>
-              <div>
-                <p className="font-semibold text-ink mb-1">⑥ 分组赛:和组员一起冲</p>
-                <p>比赛时看「队伍榜」哪个组领先——按<span className="font-semibold text-ink">组内人均得分</span>算,组里人多不占便宜。你的每一分都直接抬高全组的平均分,别摸鱼。</p>
-              </div>
-            </div>
-          ))}
+          ) : <StudentRules />)}
         </motion.div>
 
         {showInvite && (

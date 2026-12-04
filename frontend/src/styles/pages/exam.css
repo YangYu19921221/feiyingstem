@@ -1,0 +1,171 @@
+/* 单元考试(pages/UnitExam.tsx)+ 考试成绩(pages/UnitExamResult.tsx)。
+ * 原型 .impeccable/mocks/student-redesign/screens/learn/unit-exam.html / unit-exam-result.html。
+ * 只放这两页自己的布局;颜色、阴影、圆角一律用 eh.css 的变量。类名 eh-ex- 开头。 */
+
+/* ---------- 答题 ---------- */
+.eh-ex-qhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.eh-ex-clock { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px;
+  background: var(--paper-2); color: var(--ink); font-size: 15px; transition: background-color .2s, color .2s; }
+.eh-ex-clock svg { width: 16px; height: 16px; flex: none; }
+.eh-ex-clock.eh-ex-low { background: var(--coral-soft); color: var(--coral-deep); }
+
+.eh-ex-prompt { text-align: center; padding: 10px 0 4px; }
+.eh-ex-word { overflow-wrap: anywhere; }
+.eh-ex-word.eh-ex-long { font-size: 34px; }
+.eh-ex-cn { font-size: 24px; line-height: 1.35; font-weight: 800; overflow-wrap: anywhere; text-wrap: balance; }
+.eh-ex-ask { font-size: 14px; color: var(--ink-2); font-weight: 600; margin-top: 6px; }
+.eh-ex-listen .eh-ex-ask { margin-top: 0; }
+
+.eh-ex-opt-text { overflow-wrap: anywhere; line-height: 1.35; }
+.eh-opt.eh-word, .eh-ex-opt-text.eh-word { font-size: 18px; }
+.eh-opt.eh-pick .eh-letter { background: var(--orange-btn); color: #fff; }
+.eh-ex-kbd { margin-left: auto; flex: none; }
+@media (max-width: 899px) { .eh-ex-kbd, .eh-ex-kbd-d { display: none !important; } }
+
+.eh-ex-hint { text-align: center; font-size: 14px; color: var(--orange-deep); font-weight: 700; }
+.eh-ex-hint-n { font-weight: 600; margin-left: 4px; }
+.eh-ex-mono { font-family: var(--font-word); letter-spacing: .28em; }
+
+/* 输入框: eh.css 给 .eh-root input 上了 font: inherit,这里要比它具体 */
+.eh-root input.eh-ex-input { font-family: var(--font-word); font-weight: 700; font-size: 24px; min-height: 58px; letter-spacing: .02em; }
+.eh-root input.eh-ex-input::placeholder { font-family: var(--font-ui); font-weight: 600; font-size: 16px; color: var(--ink-3); letter-spacing: 0; }
+
+/* 听写: 喇叭响着的时候外面扩一圈波纹(只动 transform / opacity) */
+.eh-ex-listen { align-items: center; }
+.eh-speak.eh-ex-speak { position: relative; margin: 4px auto 0; transition: transform .12s var(--ease), box-shadow .12s var(--ease); }
+.eh-speak.eh-ex-speak:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 2px 0 var(--sky-edge); }
+.eh-speak.eh-ex-speak::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 3px solid var(--sky); opacity: 0; pointer-events: none; }
+.eh-speak.eh-ex-speaking::after { animation: eh-ex-ripple 1.1s ease-out infinite; }
+@keyframes eh-ex-ripple { from { transform: scale(1); opacity: .55; } to { transform: scale(1.55); opacity: 0; } }
+.eh-speak:disabled { background: #EFE6DC; color: #9C8B7B; box-shadow: 0 3px 0 #E0D3C5; cursor: not-allowed; }
+.eh-ex-plays { display: flex; gap: 6px; justify-content: center; }
+.eh-ex-plays i { width: 10px; height: 10px; border-radius: 50%; background: var(--sky); transition: background-color .2s; }
+.eh-ex-plays i.eh-ex-used { background: var(--line); }
+
+/* 例句填空: 打的字边打边出现在空里 */
+.eh-ex-sentence { font-family: var(--font-word); font-size: 22px; line-height: 1.75; font-weight: 700; text-align: center; overflow-wrap: anywhere; padding: 6px 0; }
+.eh-ex-gap { display: inline-block; min-width: 96px; padding: 0 6px; margin: 0 4px; border-bottom: 3px solid var(--orange); line-height: 1.3;
+  color: var(--orange-deep); vertical-align: baseline; }
+.eh-ex-gap.eh-ex-gap-on { background: var(--orange-soft); border-radius: 8px 8px 0 0; }
+
+/* ---------- 开始页 ---------- */
+.eh-ex-start-art { width: 92px; height: 92px; object-fit: contain; flex: none; }
+.eh-ex-start-title { overflow-wrap: anywhere; }
+.eh-ex-types { display: grid; gap: 8px; }
+.eh-ex-ty { display: flex; gap: 10px; align-items: center; font-size: 14px; }
+.eh-ex-ty .eh-tile-ico { width: 36px; height: 36px; font-size: 18px; border-radius: 12px; }
+.eh-ex-ty > .eh-num { flex: none; white-space: nowrap; }
+.eh-ex-rules { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); display: grid; gap: 4px; }
+
+/* ---------- 答题卡(手机弹层 / 电脑侧栏同一套格子) ---------- */
+.eh-ex-qgrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.eh-ex-qn { min-height: 44px; border-radius: 12px; display: grid; place-items: center; font-size: 15px;
+  background: var(--paper-2); color: var(--ink-2); border: 1.5px solid var(--line);
+  transition: background-color .12s, color .12s, transform .12s var(--ease); }
+.eh-ex-qn:active { transform: translateY(2px); }
+.eh-ex-qn.eh-ex-done { background: var(--green-soft); color: var(--green-deep); border-color: transparent; }
+.eh-ex-qn.eh-ex-cur { background: var(--orange-btn); color: #fff; border-color: var(--orange-btn); box-shadow: 0 3px 0 var(--orange-edge); }
+@media (hover: hover) { .eh-ex-qn:not(.eh-ex-cur):hover { border-color: var(--edge); } }
+.eh-ex-left { padding: 10px 12px; border-radius: 12px; background: var(--amber-soft); color: var(--yellow-deep); font-size: 13px; font-weight: 700; }
+.eh-ex-left.eh-ex-all { background: var(--green-soft); color: var(--green-deep); }
+
+.eh-ex-sheet-btn { flex: none; gap: 6px; padding: 0 14px; }
+.eh-ex-sheet-btn svg { width: 20px; height: 20px; flex: none; }
+@media (min-width: 1100px) { .eh-ex-sheet-btn { display: none !important; } }
+.eh-ex-sheet-art { width: 76px; height: 76px; object-fit: contain; flex: none; }
+
+.eh-ex-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (min-width: 900px) {
+  .eh-ex .eh-qcard { padding: 26px 30px; }
+  .eh-ex .eh-ex-prompt .eh-bigword { font-size: 56px; }
+  .eh-ex .eh-ex-prompt .eh-bigword.eh-ex-long { font-size: 40px; }
+  .eh-ex .eh-ex-cn { font-size: 28px; }
+  .eh-ex .eh-ex-sentence { font-size: 26px; }
+}
+
+/* ---------- 成绩页 ---------- */
+.eh-ex-result .eh-result-hero { border-radius: 0 0 34px 34px; padding-bottom: 28px; }
+/* 彩纸点只撒在四边: 共用那版有一颗正落在电脑上标题那一行,像个句首的圆点 */
+.eh-ex-result .eh-confetti {
+  background-image: radial-gradient(circle at 10% 6%, #FFD23F 0 5px, transparent 6px), radial-gradient(circle at 88% 12%, #fff 0 4px, transparent 5px),
+  radial-gradient(circle at 96% 46%, #FFD23F 0 4px, transparent 5px), radial-gradient(circle at 4% 40%, #fff 0 3px, transparent 4px),
+  radial-gradient(circle at 93% 96%, #fff 0 5px, transparent 6px), radial-gradient(circle at 6% 94%, #fff 0 3px, transparent 4px); }
+.eh-ex-topline { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
+.eh-ex-topline .eh-icon-btn { color: #fff; }
+.eh-ex-topline .eh-icon-btn:hover { background: rgba(255,255,255,.16); }
+.eh-ex-topline .eh-trunc { min-width: 0; }
+.eh-ex-headline { text-align: center; margin-top: 18px; animation-delay: .5s; }
+.eh-ex-headline .eh-h1 { color: #fff; font-size: 24px; }
+.eh-ex-headline p { margin: 4px 0 0; font-size: 14px; opacity: .95; }
+.eh-ex-cert { margin-top: 10px; }
+.eh-ex-cert .eh-what { overflow-wrap: anywhere; }
+
+/* D 级不出成绩卡: 小鹰握拳 + 分数 */
+.eh-ex-retry { display: flex; flex-direction: column; align-items: center; }
+.eh-result-hero .eh-art.eh-ex-art { width: 150px; height: 150px; display: grid; place-items: center; }
+.eh-result-hero .eh-art.eh-ex-art img { width: 88%; height: 88%; object-fit: contain; }
+.eh-ex-retry-facts { margin-top: 6px; font-size: 15px; opacity: .95; }
+
+.eh-ex-body { padding: 16px; max-width: 1060px; width: 100%; margin: 0 auto; position: relative; display: grid; gap: 16px; }
+.eh-ex-body .eh-cert-share .eh-btn { white-space: normal; text-align: center; line-height: 1.25; }
+
+.eh-ex-tyrow { display: grid; grid-template-columns: 72px minmax(0, 1fr) 44px; gap: 10px; align-items: center; font-size: 14px; }
+.eh-ex-tyrow + .eh-ex-tyrow { margin-top: 10px; }
+.eh-ex-tyrow .eh-ex-v { text-align: right; color: var(--ink-2); }
+.eh-ex-grow { transform-origin: left center; animation: eh-ex-grow .5s var(--ease) both; }
+@keyframes eh-ex-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+.eh-ex-aihead { display: flex; align-items: center; gap: 10px; }
+.eh-ex-sub { font-size: 12px; font-weight: 800; color: var(--ink-2); margin: 14px 0 6px; }
+.eh-ex-sub:first-child { margin-top: 0; }
+.eh-ex-wchip { height: auto; min-height: 30px; padding: 4px 10px; white-space: normal; }
+.eh-ex-wchip .eh-word { font-size: 15px; }
+.eh-ex-tips { margin: 0; padding-left: 18px; font-size: 14px; color: var(--ink); }
+.eh-ex-tips li + li { margin-top: 4px; }
+.eh-ex-errbox { display: flex; gap: 12px; align-items: center; padding: 12px; border-radius: 16px; background: var(--paper-2); }
+.eh-ex-errbox img { width: 64px; height: 64px; object-fit: contain; flex: none; }
+
+.eh-ex-review { display: flex; flex-direction: column; }
+.eh-ex-review-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 14px 14px 8px; }
+.eh-ex-tabs { padding: 3px; }
+.eh-ex-tabs button { min-height: 34px; font-size: 13px; }
+.eh-ex-qr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 12px 14px; }
+.eh-ex-qr + .eh-ex-qr { border-top: 1px solid var(--line); }
+.eh-ex-qr-meta { font-size: 12px; color: var(--ink-3); font-weight: 700; font-family: var(--font-ui); }
+.eh-ex-qr-q { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.eh-ex-qr-q .eh-word, .eh-ex-qr-q.eh-word { font-size: 17px; }
+.eh-ex-qr-hint { font-family: var(--font-ui); font-size: 13px; font-weight: 600; margin-left: 4px; }
+.eh-ex-qr-ans { grid-column: 1 / -1; font-size: 14px; color: var(--ink-2); overflow-wrap: anywhere; }
+.eh-ex-qr-ans b { color: var(--green-deep); }
+.eh-ex-qr-ans .eh-word { font-size: 15px; }
+.eh-ex-mk { font-weight: 900; font-size: 18px; color: var(--coral-deep); align-self: start; line-height: 1.3; }
+.eh-ex-qr.eh-ex-ok .eh-ex-mk { color: var(--green-deep); }
+.eh-ex-review-foot { padding: 4px 14px 14px; margin: 0; }
+
+.eh-ex-dock { margin-top: auto; }
+
+/* 全屏拍照: 只留成绩卡;提示和「回去」3 秒后自己淡掉,不留在照片里 */
+.eh-ex-photo { cursor: pointer; }
+.eh-ex-photo.eh-ex-photo-great { background: var(--green-btn); }
+.eh-ex-photo.eh-ex-photo-good { background: var(--orange); }
+.eh-ex-photo .eh-ex-cert { margin: 0; }
+/* 电脑上全屏拍照: 卡片 560 宽只占屏幕四成,家长拿手机拍屏幕字太小;按屏幕大小整体放大(zoom 连字一起放,不糊) */
+@media (min-width: 900px) and (min-height: 640px) { .eh-ex-photo .eh-ex-cert { zoom: 1.25; } }
+@media (min-width: 1200px) and (min-height: 760px) { .eh-ex-photo .eh-ex-cert { zoom: 1.45; } }
+@media (min-width: 1600px) and (min-height: 1000px) { .eh-ex-photo .eh-ex-cert { zoom: 1.75; } }
+.eh-ex-photo-back { position: absolute; top: calc(14px + env(safe-area-inset-top)); right: 14px; }
+.eh-ex-away { transition: opacity .4s var(--ease); }
+.eh-ex-away.eh-ex-gone { opacity: 0; }
+.eh-ex-photo-back.eh-ex-gone:focus-visible { opacity: 1; }
+
+@media (min-width: 1100px) {
+  /* 和统一结算页一样: 左边成绩卡钉住一屏高,右边明细往下翻 */
+  .eh-result.eh-ex-result > .eh-body.eh-ex-body { max-width: 680px; align-self: start; padding-top: 32px; }
+  .eh-ex-result > .eh-result-hero .eh-h1 { font-size: 26px; }
+  .eh-ex-result > .eh-result-hero .eh-ex-cert { width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-ex-grow, .eh-speak.eh-ex-speaking::after { animation: none; }
+}

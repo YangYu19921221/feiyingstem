@@ -1,0 +1,373 @@
+/* 问小鹰老师 /student/tutor(pages/StudentTutor.tsx + components/tutor/student/* + 只被这页用的
+ * components/tutor/PracticeCard、QuizCard、PictureCard、ImageLightbox、SpeakableText)。
+ * 2026-12 新设计「折纸课桌」,原型 .impeccable/mocks/student-redesign/screens/ai/tutor.html。
+ * 类名 eh-tu- 开头;颜色 / 阴影 / 圆角只用 eh.css 的变量。
+ * 动画: 新气泡浮上来、头像轻轻上下沿用 index.css「学习助手聊天」那段(tutor-in / tutor-bob);
+ * 这里自己写的(跳点、呼吸、光标、喇叭跳)在「减少动态效果」时全停(eh.css 的 .eh-root * 也会停)。 */
+
+/* ================= 外壳: 手机一栏;电脑 ≥1100 左边 300 常驻「以前的对话」 ================= */
+.eh-tu { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); background: var(--ground); }
+.eh-tu-col { display: flex; flex-direction: column; min-width: 0; height: 100dvh; }
+.eh-tu-col > .eh-topbar { flex: none; }
+.eh-tu-side { display: none; }
+@media (min-width: 1100px) {
+  .eh-tu.eh-tu-has-side { grid-template-columns: 300px minmax(0, 1fr); }
+  .eh-tu-has-side .eh-tu-side { display: flex; flex-direction: column; min-height: 0; height: 100dvh;
+    background: var(--paper); border-right: 1px solid var(--line); }
+}
+.eh-tu-low { color: var(--orange-deep); font-weight: 800; }
+.eh-tu-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* ================= 对话区 ================= */
+.eh-tu-threadwrap { position: relative; flex: 1 1 auto; min-height: 0; }
+.eh-tu-thread { height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+.eh-tu-thread-in { max-width: 760px; margin: 0 auto; padding: 14px 14px 20px; display: flex; flex-direction: column; gap: 14px; }
+
+.eh-tu-msg { display: flex; gap: 8px; align-items: flex-end; min-width: 0; }
+.eh-tu-me { justify-content: flex-end; }
+.eh-tu-bub { width: fit-content; max-width: min(82%, 36rem); border-radius: 20px; padding: 10px 14px; font-size: 16px; line-height: 1.65; min-width: 0; }
+.eh-tu-me .eh-tu-bub { background: var(--orange-btn); color: #fff; border-bottom-right-radius: 6px; box-shadow: 0 2px 0 var(--orange-edge); }
+.eh-tu-ai .eh-tu-bub { background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-card); border-bottom-left-radius: 6px; max-width: min(calc(100% - 42px), 36rem); }
+/* 有练习卡: 要地方放输入框,撑满 */
+.eh-tu-ai .eh-tu-bub.eh-tu-bub-wide { flex: 1 1 auto; width: auto; }
+.eh-tu-bub-failed { color: var(--ink-2); }
+.eh-tu-bub-failed .eh-tu-text { color: var(--coral-deep); font-size: 15px; }
+.eh-tu-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.eh-tu-me .eh-tu-bub > * + * { margin-top: 8px; }
+/* 只发照片: 不套橙色气泡,直接一张圆角图 */
+.eh-tu-me .eh-tu-bub.eh-tu-bub-photo { background: none; padding: 0; box-shadow: none; }
+.eh-tu-photo { display: block; max-height: 220px; max-width: 100%; border-radius: 14px; object-fit: contain; background: var(--paper-2); }
+.eh-tu-bub-photo .eh-tu-photo { box-shadow: var(--shadow-card); border: 1px solid var(--line); }
+.eh-tu-photo-note { font-size: 12px; color: rgba(255,255,255,.88); }
+.eh-tu-deep { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--sky-soft);
+  color: var(--sky-deep); font-size: 11px; font-weight: 800; margin-bottom: 4px; }
+.eh-tu-stopnote { margin: 6px 0 0; font-size: 12px; color: var(--ink-3); }
+.eh-tu-bub .eh-tu-after { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.eh-tu-sys { align-self: center; max-width: 90%; font-size: 12px; font-weight: 600; color: var(--ink-2); background: var(--paper-2);
+  border-radius: 999px; padding: 5px 12px; text-align: center; }
+.eh-tu-caret { display: inline-block; width: 2px; height: 1.05em; margin-left: 2px; vertical-align: -0.15em; border-radius: 1px;
+  background: var(--orange); animation: eh-tu-caret 1s steps(1) infinite; }
+@keyframes eh-tu-caret { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+
+/* 小鹰老师头像(还没出字时轻轻上下 + 右上角小点;深度思考是天蓝点) */
+.eh-tu-av { position: relative; width: 34px; height: 34px; flex: none; }
+.eh-tu-av img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block;
+  box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--orange-soft); }
+.eh-tu-av.eh-tu-av-deep img { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--sky-soft); }
+.eh-tu-av-dot { position: absolute; right: -2px; top: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--orange);
+  box-shadow: 0 0 0 2px var(--paper); animation: eh-tu-breathe 1.4s ease-in-out infinite; }
+.eh-tu-av-deep .eh-tu-av-dot { background: var(--sky); }
+.eh-tu-av.eh-tu-av-big { width: 92px; height: 92px; }
+.eh-tu-av.eh-tu-av-big img { box-shadow: 0 4px 0 var(--orange-edge); }
+
+/* 等回答: 在想(三个跳点)/ 在查课本(文字呼吸)/ 深度思考(天蓝 + 走秒)/ 正在停下 */
+.eh-tu-wait { display: flex; flex-direction: column; gap: 3px; }
+.eh-tu-wait-compact { margin-top: 8px; }
+.eh-tu-wait-line { display: flex; align-items: center; gap: 6px; min-height: 26px; font-size: 15px; font-weight: 700; flex-wrap: wrap; }
+.eh-tu-wait-compact .eh-tu-wait-line { font-size: 13px; min-height: 20px; }
+.eh-tu-wait-think { color: var(--ink-2); }
+.eh-tu-wait-deep { color: var(--sky-deep); }
+.eh-tu-scan { color: var(--ink-2); animation: eh-tu-breathe 1.6s ease-in-out infinite; }
+.eh-tu-dots { display: inline-flex; gap: 4px; align-items: center; }
+.eh-tu-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); animation: eh-tu-dot 1.2s ease-in-out infinite; }
+.eh-tu-dots i:nth-child(2) { animation-delay: .15s; }
+.eh-tu-dots i:nth-child(3) { animation-delay: .3s; }
+.eh-tu-wait-deep ~ .eh-tu-dots i { background: var(--sky); }
+@keyframes eh-tu-dot { 0%, 80%, 100% { opacity: .3; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+@keyframes eh-tu-breathe { 50% { opacity: .45; } }
+
+/* 回答里能点着听的英文: 浅蓝底 + 小喇叭(inline + clone: 长句跨行每行都有底色,不撑破气泡) */
+.eh-tu-say { display: inline; margin: 0 1px; padding: 1px 6px 1px 4px; border-radius: 7px; background: var(--sky-soft); color: var(--sky-deep);
+  font-family: var(--font-word); font-weight: 700; line-height: 1.75; -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  cursor: pointer; transition: background-color .15s; text-align: left; }
+.eh-tu-say:hover { background: #CDEBFA; }
+.eh-tu-say:active { background: #B5E1F7; }
+.eh-tu-say .eh-tu-say-ico { display: inline-grid; width: 14px; height: 14px; margin-right: 3px; vertical-align: -2px; color: var(--sky); }
+.eh-tu-say.eh-on .eh-tu-say-ico, .eh-tu-speaking { animation: eh-tu-speaking .5s ease-in-out 3; }
+@keyframes eh-tu-speaking { 0%, 100% { transform: scale(1); } 30% { transform: scale(1.25); } 60% { transform: scale(.92); } }
+.eh-tu-say-hint { display: flex; align-items: center; gap: 4px; margin-top: 8px; font-size: 12px; font-weight: 600; color: var(--sky-deep); white-space: normal; }
+.eh-tu-say-hint .eh-ico { width: 14px; height: 14px; }
+
+/* ================= 欢迎 ================= */
+.eh-tu-welcome { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding-top: 14px; }
+.eh-tu-welcome > p { margin: 0; }
+.eh-tu-welcome-p { max-width: 30em; }
+.eh-tu-review { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; text-align: left; margin-top: 6px; }
+.eh-tu-review[disabled] { opacity: .55; }
+.eh-tu-review .eh-ico { width: 20px; height: 20px; color: var(--ink-3); }
+.eh-tu-review-t { display: block; }
+.eh-tu-sugs { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
+.eh-tu-sugs button { min-height: 58px; padding: 10px 14px; border-radius: var(--r-md); background: var(--paper); border: 1.5px solid var(--edge);
+  box-shadow: 0 3px 0 var(--edge); text-align: left; font-size: 14px; font-weight: 700; line-height: 1.4; color: var(--ink);
+  transition: transform .12s var(--ease), box-shadow .12s var(--ease); }
+.eh-tu-sugs button:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--edge); }
+.eh-tu-sugs button[disabled] { opacity: .55; }
+/* 「按你的年级讲」那行: 320 宽的手机上一行放不下,允许折行(eh-btn 默认不折行) */
+.eh-btn.eh-tu-levellink { white-space: normal; text-align: center; max-width: 100%; height: auto; padding-top: 8px; padding-bottom: 8px; }
+.eh-tu-tips { width: 100%; margin: 4px 0 0; padding: 12px 14px; list-style: none; display: flex; flex-direction: column; gap: 6px;
+  text-align: left; font-size: 13px; color: var(--ink-2); }
+.eh-tu-tips li { display: flex; gap: 8px; align-items: flex-start; }
+.eh-tu-tips .eh-tu-tip-i { flex: none; width: 20px; text-align: center; }
+.eh-tu-tips b { color: var(--ink); }
+
+/* 快捷回复(三步提示): 对齐在头像右边 */
+.eh-tu-quick { display: flex; gap: 8px; flex-wrap: wrap; margin-left: 42px; }
+.eh-tu-quick button { min-height: 42px; padding: 0 14px; border-radius: 999px; background: var(--paper); border: 1.5px solid var(--edge);
+  box-shadow: 0 2px 0 var(--edge); font-size: 14px; font-weight: 700; color: var(--ink); }
+.eh-tu-quick button:active { transform: translateY(2px); box-shadow: none; }
+
+/* 往上翻着看时: 底部「看新回答 / 回到最新」 */
+.eh-tu-jump { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px;
+  min-height: 40px; padding: 0 16px; border-radius: 999px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 700;
+  box-shadow: 0 6px 16px -6px rgba(0, 0, 0, .45); z-index: 5; }
+.eh-tu-jump .eh-ico { width: 16px; height: 16px; transform: rotate(90deg); }
+
+/* 用不了 / 本校没开放 / 打不开 */
+.eh-tu-blocked { width: 100%; max-width: 520px; margin: 18px auto 0; display: flex; flex-direction: column; gap: 12px; text-align: center; }
+.eh-tu-blocked > p { margin: 0; }
+.eh-tu-blocked-art { width: 150px; height: 150px; object-fit: contain; margin: 0 auto; }
+.eh-tu-loading { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 18px; }
+
+/* ================= 聊天里的卡片(练习 / 小题 / 记忆图) ================= */
+.eh-tu-icard { margin-top: 10px; border-radius: var(--r-md); background: var(--paper-2); padding: 12px; }
+.eh-tu-icard-t { font-size: 13px; font-weight: 800; color: var(--ink-2); margin: 0 0 8px; }
+.eh-tu-icard-t span { font-weight: 600; color: var(--ink-3); }
+.eh-tu-prows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.eh-tu-prow { display: flex; align-items: flex-start; gap: 8px; }
+.eh-tu-prow-n { width: 18px; flex: none; padding-top: 12px; text-align: right; font-size: 13px; color: var(--ink-3); }
+.eh-tu-prow-q { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 2px; }
+.eh-tu-prow-len { font-size: 11px; font-weight: 700; color: var(--ink-3); white-space: nowrap; }
+.eh-tu-prow-mean { flex: 0 0 auto; width: 7.5rem; padding-top: 8px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.eh-tu-prow-mean small { display: block; font-size: 11px; color: var(--ink-3); font-weight: 700; }
+.eh-tu-prow-a { flex: 1 1 auto; min-width: 0; }
+.eh-tu-prow-in { display: flex; align-items: center; gap: 6px; }
+.eh-tu-icard .eh-field.eh-tu-in { min-height: 46px; font-family: var(--font-word); font-weight: 700; font-size: 18px; padding: 0 12px; }
+body.student-interface .eh-root .eh-tu-icard input.eh-field.eh-tu-in { min-height: 46px; border-radius: 12px; }
+body.student-interface .eh-root .eh-tu-icard input.eh-field.eh-tu-in.eh-ok,
+.eh-tu-icard .eh-field.eh-tu-in.eh-ok { border-color: var(--green-btn); background: var(--green-soft); color: var(--green-deep); }
+body.student-interface .eh-root .eh-tu-icard input.eh-field.eh-tu-in.eh-no,
+.eh-tu-icard .eh-field.eh-tu-in.eh-no { border-color: var(--coral); background: var(--coral-soft); }
+.eh-tu-mark { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 900; font-size: 14px; color: #fff; }
+.eh-tu-mark.eh-ok { background: var(--green-btn); }
+.eh-tu-mark.eh-no { background: var(--coral); }
+.eh-tu-right-ans { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0 0; font-size: 14px; }
+.eh-tu-right-ans.eh-ok { color: var(--green-deep); }
+.eh-tu-right-ans.eh-no { color: var(--coral-deep); }
+.eh-tu-right-ans b { font-family: var(--font-word); font-size: 16px; }
+.eh-tu-listen { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 8px; border-radius: 10px; color: var(--sky-deep);
+  font-weight: 700; font-size: 13px; background: var(--sky-soft); }
+.eh-tu-listen .eh-ico { width: 16px; height: 16px; }
+.eh-tu-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.eh-tu-foot .eh-tu-score { font-size: 14px; font-weight: 800; }
+.eh-tu-foot .eh-tu-score b { font-family: var(--font-num); font-size: 18px; }
+.eh-tu-foot .eh-btn.eh-sm { min-height: 42px; }
+
+/* 小题: 选择 / 填空 / 连词成句 */
+.eh-tu-qitems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.eh-tu-qitem { background: var(--paper); border-radius: var(--r-sm); border: 1px solid var(--line); padding: 10px; }
+.eh-tu-qq { display: flex; gap: 6px; margin: 0 0 8px; font-size: 15px; line-height: 1.6; }
+.eh-tu-qq .eh-tu-qn { flex: none; color: var(--ink-3); }
+.eh-tu-qq .eh-tu-qtext { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.eh-tu-qopts { display: grid; gap: 6px; }
+@media (min-width: 640px) { .eh-tu-qopts { grid-template-columns: 1fr 1fr; } }
+.eh-tu-qopts .eh-opt { min-height: 46px; font-size: 15px; padding: 8px 10px; gap: 8px; border-radius: 12px; }
+.eh-tu-qopts .eh-opt .eh-letter { width: 26px; height: 26px; border-radius: 8px; font-size: 13px; }
+.eh-tu-qopts .eh-opt[disabled] { cursor: default; }
+.eh-tu-order { min-height: 46px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 12px;
+  border: 2px dashed var(--edge); background: var(--paper); }
+.eh-tu-order-ph { font-size: 13px; color: var(--ink-3); padding: 0 4px; }
+.eh-tu-tok { min-height: 38px; padding: 0 12px; border-radius: 10px; font-family: var(--font-word); font-weight: 700; font-size: 16px; }
+.eh-tu-tok.eh-tu-tok-on { background: var(--orange-soft); color: var(--orange-deep); }
+.eh-tu-tok.eh-tu-tok-off { background: var(--paper); color: var(--ink); border: 1.5px solid var(--edge); box-shadow: 0 2px 0 var(--edge); }
+.eh-tu-toks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.eh-tu-ordered { margin: 0; padding: 8px 12px; border-radius: 12px; font-family: var(--font-word); font-weight: 700; font-size: 16px; }
+.eh-tu-ordered.eh-ok { background: var(--green-soft); color: var(--green-deep); }
+.eh-tu-ordered.eh-no { background: var(--coral-soft); color: var(--coral-deep); }
+.eh-tu-explain { margin: 4px 0 0; font-size: 14px; color: var(--ink-2); }
+
+/* 记忆图: 4:5(上面画、下面服务器印好单词音标中文) */
+.eh-tu-pic { width: 100%; max-width: 240px; }
+.eh-tu-pic-btn { position: relative; display: block; width: 100%; overflow: hidden; border-radius: 14px; background: var(--paper); border: 1px solid var(--line); }
+.eh-tu-pic-btn img { display: block; width: 100%; aspect-ratio: 4 / 5; object-fit: contain; }
+.eh-tu-pic-zoom { position: absolute; right: 8px; top: 8px; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(43, 33, 24, .55); color: #fff; font-size: 15px; font-weight: 900; }
+.eh-tu-pic .eh-btn { margin-top: 8px; }
+.eh-tu-pic-note { margin: 6px 0 0; font-size: 12px; color: var(--ink-3); }
+.eh-tu-pic-wait { position: relative; width: 100%; max-width: 240px; aspect-ratio: 4 / 5; border-radius: 14px; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 16px;
+  background-color: var(--paper); background-image: repeating-linear-gradient(180deg, transparent 0 22px, var(--line) 22px 23px);
+  border: 1px solid var(--line); }
+.eh-tu-pic-wait .eh-tu-pic-brush { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--orange-soft);
+  color: var(--orange-deep); font-size: 26px; }
+.eh-tu-pic-wait .eh-bar { position: absolute; left: 14px; right: 14px; bottom: 14px; }
+.eh-tu-pic-wait .eh-bar > i { transition: width 1s linear; }
+.eh-tu-pic-off { display: flex; align-items: center; gap: 8px; }
+
+/* ================= 输入区 ================= */
+.eh-tu-composer { flex: none; border-top: 1px solid var(--line); background: var(--ground); padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); }
+.eh-tu-composer-in { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+.eh-tu-free { font-size: 12px; font-weight: 700; color: var(--green-deep); background: var(--green-soft); border-radius: 10px; padding: 6px 10px; }
+.eh-tu-modes { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.eh-tu-hint { font-size: 12px; color: var(--ink-3); min-width: 0; line-height: 1.4; }
+.eh-tu-hint.eh-tu-low { color: var(--orange-deep); font-weight: 700; }
+.eh-tu-seg { display: inline-flex; padding: 3px; background: var(--paper-2); border-radius: 12px; flex: none; }
+.eh-tu-seg button { min-height: 36px; padding: 0 12px; border-radius: 9px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.eh-tu-seg button[aria-checked="true"] { background: var(--paper); color: var(--orange-deep); box-shadow: 0 2px 0 var(--edge); }
+.eh-tu-seg button.eh-tu-seg-deep[aria-checked="true"] { color: var(--sky-deep); }
+.eh-tu-seg button[disabled]:not([aria-checked="true"]) { opacity: .45; }
+.eh-tu-box { display: flex; align-items: flex-end; gap: 2px; background: var(--paper); border: 1.5px solid var(--edge); border-radius: 22px; padding: 5px;
+  transition: border-color .15s, box-shadow .15s; }
+.eh-tu-box:focus-within { border-color: var(--orange); box-shadow: 0 0 0 4px rgba(255, 107, 53, .14); }
+.eh-tu-box.eh-tu-box-deep:focus-within { border-color: var(--sky); box-shadow: 0 0 0 4px rgba(31, 162, 224, .16); }
+.eh-tu-box.eh-tu-box-off { opacity: .6; }
+/* 全站学生端给 textarea 加了白底和聚焦阴影(index.css),外框已经有了,框里这层透明 */
+body.student-interface .eh-tu-box textarea.eh-tu-input,
+body.student-interface .eh-tu-box textarea.eh-tu-input:focus,
+.eh-tu-box textarea.eh-tu-input { flex: 1 1 auto; min-width: 0; border: 0; resize: none; min-height: 42px; max-height: 128px; padding: 10px 6px;
+  font-size: 16px; line-height: 22px; background: transparent; box-shadow: none; border-radius: 0; outline: none; color: var(--ink); }
+.eh-tu-box textarea.eh-tu-input::placeholder { color: var(--ink-3); }
+.eh-tu-tool { width: 40px; height: 42px; border-radius: 12px; display: grid; place-items: center; color: var(--ink-2); flex: none; }
+.eh-tu-tool:hover:not([disabled]) { background: var(--paper-2); color: var(--orange-deep); }
+.eh-tu-tool[disabled] { opacity: .4; }
+.eh-tu-tool .eh-ico { width: 22px; height: 22px; }
+/* 「说一句」按钮是和教师端共用的组件(VoiceInputButton),这里只换外观 */
+.eh-tu-voice { display: contents; }
+.eh-tu-voice > button { width: 40px; height: 42px; margin: 0; border-radius: 12px; color: var(--ink-2); background: transparent; flex: none; }
+.eh-tu-voice > button:hover:not([disabled]) { background: var(--paper-2); color: var(--orange-deep); }
+.eh-tu-voice > button[class*="bg-rose"] { width: auto; padding: 0 12px; background: var(--coral-deep); color: #fff; font-weight: 800; }
+.eh-tu-voice > button[class*="bg-rose"]:hover { background: var(--coral-deep); color: #fff; }
+/* 320 宽的手机: 相机 / 文件 / 麦克风收窄一点,给输入框留出一行放得下「想问什么就写下来」 */
+@media (max-width: 360px) {
+  .eh-tu-composer { padding-left: 8px; padding-right: 8px; }
+  .eh-tu-tool, .eh-tu-voice > button { width: 34px; }
+  .eh-tu-box textarea.eh-tu-input { padding-left: 4px; padding-right: 4px; } /* 字号保持 16px: 小于 16 的输入框 iOS 一点就放大整页 */
+}
+.eh-tu-send { width: 42px; height: 42px; border-radius: 50%; background: var(--orange-btn); color: #fff; display: grid; place-items: center;
+  box-shadow: 0 3px 0 var(--orange-edge); flex: none; transition: transform .1s var(--ease), box-shadow .1s var(--ease); }
+.eh-tu-send:active:not([disabled]) { transform: translateY(2px); box-shadow: 0 1px 0 var(--orange-edge); }
+.eh-tu-send .eh-ico { width: 20px; height: 20px; }
+.eh-tu-send.eh-tu-send-deep { background: var(--sky); box-shadow: 0 3px 0 var(--sky-edge); }
+.eh-tu-send[disabled] { background: #EFE6DC; color: #9C8B7B; box-shadow: 0 2px 0 #E0D3C5; }
+.eh-tu-send.eh-tu-stop { background: var(--ink); box-shadow: none; }
+.eh-tu-send.eh-tu-stop[disabled] { background: var(--ink-2); color: #fff; }
+.eh-tu-stop b { width: 14px; height: 14px; border-radius: 3px; background: #fff; display: block; }
+.eh-tu-spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.35); border-top-color: #fff; animation: eh-tu-spin .8s linear infinite; }
+@keyframes eh-tu-spin { to { transform: rotate(360deg); } }
+
+/* 要发的照片 / 文件(还没发,叉能去掉) */
+.eh-tu-pend { display: flex; align-items: flex-end; gap: 10px; }
+.eh-tu-thumb { position: relative; flex: none; }
+.eh-tu-thumb img { display: block; height: 76px; max-width: 140px; border-radius: 12px; object-fit: cover; border: 1px solid var(--line); box-shadow: var(--shadow-card); }
+.eh-tu-x { position: absolute; right: -8px; top: -8px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--ink); color: #fff; box-shadow: 0 0 0 2px var(--paper); }
+.eh-tu-x .eh-ico { width: 14px; height: 14px; }
+.eh-tu-pend-t { padding-bottom: 4px; font-size: 12px; color: var(--ink-3); }
+
+/* 文件小卡(FileTag) */
+.eh-tu-file { position: relative; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 8px 10px; border-radius: 12px;
+  background: var(--paper); border: 1px solid var(--line); box-shadow: 0 2px 0 var(--edge); color: var(--ink); }
+.eh-tu-file-ico { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--orange-soft); color: var(--orange-deep); flex: none; }
+.eh-tu-file-txt { min-width: 0; display: flex; flex-direction: column; }
+.eh-tu-file-name { max-width: 15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 700; }
+.eh-tu-file-meta { font-size: 12px; color: var(--ink-3); }
+/* 右上角有「不发」的叉: 给文件名让出地方,别被叉盖住 */
+.eh-tu-file.eh-tu-file-rm { padding-right: 26px; }
+.eh-tu-file.eh-tu-file-warm { background: rgba(255, 255, 255, .18); border-color: rgba(255, 255, 255, .3); box-shadow: none; color: #fff; }
+.eh-tu-file-warm .eh-tu-file-ico { background: rgba(255, 255, 255, .22); color: #fff; }
+.eh-tu-file-warm .eh-tu-file-meta { color: rgba(255, 255, 255, .85); }
+
+/* 次数用完了 */
+.eh-tu-out { background: var(--paper); border: 1.5px solid var(--edge); border-radius: 20px; padding: 14px; display: flex; flex-direction: column; gap: 8px;
+  box-shadow: 0 2px 0 var(--edge); }
+.eh-tu-out p { margin: 0; }
+.eh-tu-care { display: flex; align-items: flex-end; gap: 6px; }
+body.student-interface .eh-tu-care textarea.eh-tu-care-in,
+.eh-tu-care textarea.eh-tu-care-in { flex: 1 1 auto; min-width: 0; min-height: 52px; max-height: 128px; resize: none; padding: 10px 12px; font-size: 16px;
+  line-height: 22px; border-radius: 16px; border: 1.5px solid var(--edge); background: var(--paper); color: var(--ink); box-shadow: none; }
+body.student-interface .eh-tu-care textarea.eh-tu-care-in:focus { border-color: var(--orange); box-shadow: 0 0 0 4px rgba(255, 107, 53, .14); }
+
+/* ================= 以前的对话(components/tutor/student/TutorHistoryEh) =================
+ * 手机: 右侧抽屉(portal 到 body,不在 .eh-tu 里面);电脑 ≥1100: 左边常驻一栏 */
+.eh-tu-hscrim { position: fixed; inset: 0; z-index: 70; background: rgba(43, 33, 24, .45); display: flex; justify-content: flex-end; }
+.eh-tu-hist { display: flex; flex-direction: column; min-height: 0; background: var(--paper); outline: none; }
+.eh-tu-hist-drawer { width: min(88vw, 380px); height: 100%; box-shadow: -20px 0 40px -20px rgba(0, 0, 0, .35); animation: eh-tu-drawer .24s var(--ease) both; }
+@keyframes eh-tu-drawer { from { transform: translateX(24px); opacity: .4; } to { transform: none; opacity: 1; } }
+.eh-tu-hist-panel { flex: 1 1 auto; height: 100%; }
+.eh-tu-hist-top { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 14px 14px 8px;
+  padding-top: max(14px, env(safe-area-inset-top)); }
+.eh-tu-hist-panel .eh-tu-hist-top { padding-top: 16px; }
+.eh-tu-hist-search { display: block; }
+.eh-tu-hist-search .eh-field { padding-right: 40px; }
+.eh-tu-hist-search input::-webkit-search-cancel-button { display: none; }
+.eh-tu-hist-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border-radius: 10px;
+  display: grid; place-items: center; color: var(--ink-3); }
+.eh-tu-hist-clear:hover { background: var(--paper-2); }
+.eh-tu-hist-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 10px 10px; }
+.eh-tu-hist-msg { padding: 24px 8px; text-align: center; }
+.eh-tu-hgroup { margin: 12px 6px 4px; font-size: 12px; font-weight: 800; color: var(--ink-3); }
+.eh-tu-hrows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.eh-tu-hrow { border-radius: 12px; }
+.eh-tu-hrow.eh-on { background: var(--orange-soft); }
+.eh-tu-hrow.eh-open:not(.eh-on) { background: var(--paper-2); }
+.eh-tu-hrow-main { display: flex; align-items: flex-start; gap: 2px; padding: 4px; }
+.eh-tu-hrow-open { flex: 1 1 auto; min-width: 0; text-align: left; padding: 6px 6px; border-radius: 10px; display: flex; flex-direction: column; gap: 2px; min-height: 44px; }
+.eh-tu-hrow:not(.eh-on) .eh-tu-hrow-open:hover { background: var(--paper-2); }
+.eh-tu-hrow-t { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eh-tu-hrow-snip { font-size: 12px; color: var(--ink-2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.eh-tu-hrow-s { font-size: 12px; color: var(--ink-3); }
+.eh-tu-hrow mark { background: var(--yellow-soft); color: var(--yellow-deep); border-radius: 4px; padding: 0 2px; }
+.eh-tu-mini { width: 36px; height: 40px; border-radius: 10px; display: grid; place-items: center; color: var(--ink-3); flex: none; font-size: 17px; }
+.eh-tu-mini:hover { background: var(--paper); color: var(--ink); }
+.eh-tu-mini .eh-ico { width: 18px; height: 18px; }
+.eh-tu-star.eh-on { color: var(--yellow-deep); }
+.eh-tu-hmenu { margin: 0 6px 8px; padding: 8px; border-radius: 12px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-card); }
+.eh-tu-hdel { display: flex; flex-direction: column; gap: 8px; }
+.eh-tu-rename { display: flex; flex-direction: column; gap: 6px; padding: 8px; }
+body.student-interface .eh-tu-rename input.eh-field, .eh-tu-rename .eh-field { min-height: 44px; }
+.eh-tu-btn-coral { background: var(--coral-deep); color: #fff; box-shadow: 0 3px 0 #8E1C1C; }
+.eh-tu-btn-coral:active { box-shadow: 0 1px 0 #8E1C1C; }
+.eh-tu-hist-foot { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px calc(14px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line); background: var(--paper); max-height: 60%; overflow-y: auto; }
+.eh-tu-level { background: var(--paper-2); border-radius: var(--r-md); padding: 10px 12px; }
+.eh-tu-level-head { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; min-height: 44px; }
+.eh-tu-level-chev { width: 18px; height: 18px; color: var(--ink-3); transform: rotate(90deg); transition: transform .2s var(--ease); }
+.eh-tu-level-chev.eh-on { transform: rotate(-90deg); }
+.eh-tu-select { width: 100%; min-height: 44px; border-radius: 12px; border: 1.5px solid var(--edge); background: var(--paper); padding: 0 10px; font: inherit; font-size: 15px; color: var(--ink); }
+body.student-interface .eh-tu-level select.eh-tu-select { border: 1.5px solid var(--edge); background: var(--paper); min-height: 44px; border-radius: 12px; }
+.eh-tu-paces { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
+.eh-tu-pace { min-height: 48px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: 6px 10px; border-radius: 12px;
+  background: var(--paper); border: 1.5px solid var(--edge); text-align: left; }
+.eh-tu-pace.eh-on { border-color: var(--orange); background: #FFF5EF; }
+.eh-tu-pace[disabled] { opacity: .6; }
+.eh-tu-pace-t { font-size: 14px; font-weight: 700; }
+.eh-tu-pace.eh-on .eh-tu-pace-t { color: var(--orange-deep); }
+.eh-tu-pace-h { font-size: 11px; color: var(--ink-3); line-height: 1.35; }
+
+/* ================= 看大图(components/tutor/ImageLightbox,portal 到 body) ================= */
+.eh-tu-lb { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; background: rgba(43, 33, 24, .9);
+  animation: eh-tu-lbin .18s ease-out both; }
+.eh-tu-lb-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: max(12px, env(safe-area-inset-top)) 14px 8px; }
+.eh-tu-lb-top p { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgba(255, 255, 255, .88); font-size: 14px; font-weight: 700; }
+.eh-tu-lb-x { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, .16); color: #fff; flex: none; }
+.eh-tu-lb-x:hover { background: rgba(255, 255, 255, .26); }
+.eh-tu-lb-mid { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 0 16px; }
+.eh-tu-lb-mid img { max-height: 100%; max-width: min(100%, 36rem); width: auto; border-radius: 18px; background: #fff; object-fit: contain;
+  box-shadow: 0 24px 50px -20px rgba(0, 0, 0, .6); animation: eh-tu-lbimg .24s var(--ease) both; }
+.eh-tu-lb-bot { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 16px max(20px, env(safe-area-inset-bottom)); }
+.eh-tu-lb-bot .eh-btn { max-width: 100%; color: var(--sky-deep); }
+.eh-tu-lb-bot p { margin: 0; font-size: 12px; color: rgba(255, 255, 255, .7); }
+.eh-tu-lb :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+@keyframes eh-tu-lbin { from { opacity: 0; } to { opacity: 1; } }
+@keyframes eh-tu-lbimg { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
+
+@media (min-width: 900px) {
+  .eh-tu-thread-in { padding: 20px 24px 24px; gap: 16px; }
+  .eh-tu-composer { padding: 10px 24px 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-tu-caret, .eh-tu-av-dot, .eh-tu-scan, .eh-tu-dots i, .eh-tu-say .eh-tu-say-ico, .eh-tu-speaking, .eh-tu-spin,
+  .eh-tu-hist-drawer, .eh-tu-lb, .eh-tu-lb-mid img { animation: none !important; }
+  .eh-tu-dots i { opacity: .6; }
+  .eh-tu-say, .eh-tu-box, .eh-tu-pic-wait .eh-bar > i, .eh-tu-level-chev { transition: none !important; }
+}

@@ -3,15 +3,16 @@
  * 可以随时「跳过」(这一步是锦上添花,不该挡住拿到「背完了」)。
  */
 import { useEffect, useRef, useState } from 'react';
-import { Pause, Play } from 'lucide-react';
 import type { LearnSentence } from '../../api/sentences';
-import { useAudio } from '../../hooks/useAudio';
+import { useAudio, useAudioPlaying } from '../../hooks/useAudio';
 import { stripDialogueDash } from '../../utils/sentenceCheck';
-import { PrimaryButton, SecondaryButton } from './ui';
+import EhIcon from '../eh/EhIcon';
+import { PrimaryButton, SecondaryButton, StageDock, StageMeter } from './ui';
 import MarkedText from './MarkedText';
 
 export default function ReadAlongStage({ sentences, onDone }: { sentences: LearnSentence[]; onDone: () => void }) {
   const { playAudioLoop, stopAudio } = useAudio();
+  const audioOn = useAudioPlaying();
   const [idx, setIdx] = useState(-1);          // -1 = 还没开始
   const [playing, setPlaying] = useState(false);
   const token = useRef(0);
@@ -38,31 +39,43 @@ export default function ReadAlongStage({ sentences, onDone }: { sentences: Learn
   const finished = idx >= sentences.length;
 
   return (
-    <div>
-      <p className="mb-4 text-sm text-ink-soft">整个单元连起来播一遍,每句放完跟着说。不打分。</p>
-      <ol className="space-y-2">
+    <>
+      <StageMeter pos={Math.max(0, Math.min(idx, sentences.length - 1))} total={sentences.length} />
+      <p className="eh-sn-lead" style={{ justifyContent: 'center' }}>
+        {finished ? '整个单元读完了,点「完成」看成绩。' : '整个单元连起来播一遍,每句放完跟着说。不打分。'}
+      </p>
+      <ol className="eh-sn-read" aria-label="这个单元的句子">
         {sentences.map((s, i) => (
           <li key={s.id} ref={el => { itemRefs.current[i] = el; }}
-            className={`rounded-xl px-4 py-3 transition ${i === idx ? 'bg-accent-warm/10 ring-2 ring-accent-warm/40' : 'bg-white'}`}>
-            <p className={`font-display text-lg ${i === idx ? 'text-ink' : 'text-ink-soft'}`}><MarkedText text={s.english} marked={s.marked} /></p>
-            <p className="text-xs text-ink-mute">{s.chinese}</p>
+            className={i === idx ? 'eh-sn-now' : i < idx ? 'eh-sn-past' : undefined}
+            aria-current={i === idx ? 'true' : undefined}>
+            <span className="eh-sn-no">{i + 1}</span>
+            <div className="eh-grow">
+              <div className="eh-sn-en"><MarkedText text={s.english} marked={s.marked} /></div>
+              <div className="eh-sn-zh">{s.chinese}</div>
+              {i === idx && playing && (
+                <div className="eh-sn-follow">
+                  <EhIcon name={audioOn ? 'speaker' : 'mic'} />{audioOn ? '认真听' : '放完了,跟着说'}
+                </div>
+              )}
+            </div>
           </li>
         ))}
       </ol>
-      <div className="sticky bottom-0 mt-5 grid gap-3 bg-paper/95 py-3 backdrop-blur">
+      <StageDock>
         {finished ? (
           <PrimaryButton onClick={onDone}>完成</PrimaryButton>
         ) : playing ? (
-          <SecondaryButton onClick={pause}><span className="inline-flex items-center gap-1.5"><Pause className="h-4 w-4" />暂停</span></SecondaryButton>
+          <SecondaryButton onClick={pause} dataKey="enter p">暂停</SecondaryButton>
         ) : (
           <>
             <PrimaryButton onClick={() => run(Math.max(0, idx))}>
-              <span className="inline-flex items-center gap-1.5"><Play className="h-4 w-4" />{idx < 0 ? '开始跟读' : '接着读'}</span>
+              <EhIcon name="play" />{idx < 0 ? '开始跟读' : '接着读'}
             </PrimaryButton>
             <SecondaryButton onClick={onDone}>跳过</SecondaryButton>
           </>
         )}
-      </div>
-    </div>
+      </StageDock>
+    </>
   );
 }

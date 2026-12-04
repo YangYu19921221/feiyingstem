@@ -7,17 +7,22 @@
  * - 开口背不用语音识别、不自评,只判真的开口说够了长度
  * - 断点: 服务端记已过关几组,刷新/明天再来从下一组开始;组内进度不存(一组 6-8 分钟)
  * - 首答在每一步做完时上报(走可靠队列),过关检测通过再上报一次 group-pass
+ *
+ * 2026-12 换成「折纸课桌」学习舞台(原型 screens/modules/sentence-learn.html),上面这些一行没动:
+ * 顶栏 ✕(先问再退)/ 在哪一单元第几组 / 第几句 + 五段步骤条;题卡在中间;主按钮在底部同一个位置;
+ * 电脑 ≥1100 右边侧栏列这一组的句子(开口背、默写、过关时只列中文,不露答案)、单元里每组过没过、快捷键。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ArrowLeft, RefreshCw } from 'lucide-react';
 import useGoBack from '../hooks/useGoBack';
 import useNetActiveTime from '../hooks/useNetActiveTime';
 import useIdleDetector from '../hooks/useIdleDetector';
 import usePresence from '../hooks/usePresence';
 import { usePreventCopy } from '../hooks/usePreventCopy';
+import { useAudio } from '../hooks/useAudio';
 import FocusReminder from '../components/FocusReminder';
 import { parseError } from '../utils/errorMessage';
+import { stripDialogueDash } from '../utils/sentenceCheck';
 import { earnFood } from '../api/pet';
 import { dispatchPetEvent } from '../utils/petEventBus';
 import {
@@ -31,9 +36,14 @@ import DictationStage from '../components/sentence/DictationStage';
 import ExamStage from '../components/sentence/ExamStage';
 import ReadAlongStage from '../components/sentence/ReadAlongStage';
 import type { FirstResult } from '../components/sentence/useRoundQueue';
-import { PrimaryButton, SecondaryButton, StepIntro } from '../components/sentence/ui';
+import { PrimaryButton, SecondaryButton, StageDock, StepIntro } from '../components/sentence/ui';
+import { StageSlotsContext, useStageKeys } from '../components/sentence/stage';
 import { PASS_SCORE, STEP_NAMES } from '../components/sentence/constants';
 import MarkedText from '../components/sentence/MarkedText';
+import EhIcon from '../components/eh/EhIcon';
+import EhSheet from '../components/eh/EhSheet';
+import EhState from '../components/eh/EhState';
+import '../styles/pages/sentences.css';
 
 type Phase =
   | { kind: 'intro'; step: number }
@@ -49,6 +59,7 @@ const STEP_DESC = [
   '看中文,把英文整句写出来。大小写和标点不用管,写错的词会标出来。',
   `每句一道题,题型不一样,每题只答一次。${PASS_SCORE} 分过关。`,
 ];
+const STEP_ORDER = ['listen', 'arrange', 'speak', 'dictation', 'exam'];
 
 export default function SentenceLearning() {
   usePreventCopy();
@@ -64,6 +75,16 @@ export default function SentenceLearning() {
   const [examRun, setExamRun] = useState(0);
   const totals = useRef({ correct: 0, total: 0 });
   const [summaryStats, setSummaryStats] = useState({ correct: 0, total: 0 });
+  // 只给侧栏画「每组过没过」用(这次过了哪几组);断点照旧以服务端 groups_passed 为准
+  const [passedNow, setPassedNow] = useState<Set<number>>(() => new Set());
+  const [asking, setAsking] = useState(false);
+
+  // 舞台留给各阶段组件的位置(portal 目标)
+  const [countEl, setCountEl] = useState<HTMLElement | null>(null);
+  const [barEl, setBarEl] = useState<HTMLElement | null>(null);
+  const [dockEl, setDockEl] = useState<HTMLElement | null>(null);
+  const slots = useMemo(() => ({ count: countEl, bar: barEl, dock: dockEl }), [countEl, barEl, dockEl]);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const { idle, takeDelta } = useNetActiveTime();
   const isNudge = useIdleDetector(30_000);
@@ -109,13 +130,48 @@ export default function SentenceLearning() {
     return sent;
   }, [uid, takeDelta]);
 
-  if (loadError) return <Shell title="句子背诵" onBack={goBack}><p className="py-20 text-center text-sm text-ink-mute">{loadError}</p></Shell>;
-  if (!data) return <div className="flex min-h-screen items-center justify-center text-sm text-ink-mute">加载中…</div>;
-  if (data.groups.length === 0) return <Shell title="句子背诵" onBack={goBack}><p className="py-20 text-center text-sm text-ink-mute">这个单元还没有句子</p></Shell>;
+  // 退出: 学到一半先问一句(这一组没过关的部分不会存);别的时候直接退
+  const midGroup = ['intro', 'listen', 'arrange', 'speak', 'dictation', 'exam'].includes(phase.kind)
+    || (phase.kind === 'examResult' && phase.score < PASS_SCORE);
+  const askExit = useCallback(() => {
+    if (data && midGroup) setAsking(true); else goBack();
+  }, [data, midGroup, goBack]);
+  useStageKeys(rootRef, askExit);
+
+  if (loadError || !data || data.groups.length === 0) {
+    return (
+      <div className="eh-root eh-stage eh-sn-stage">
+        <header className="eh-stage-top">
+          <div className="eh-line1">
+            <button type="button" className="eh-icon-btn" aria-label="退出" onClick={() => goBack()}><EhIcon name="close" /></button>
+            <div className="eh-where">句子背诵</div>
+            <div className="eh-count" />
+          </div>
+        </header>
+        <main className="eh-sn-loading">
+          {loadError ? (
+            <section className="eh-card">
+              <EhState kind="error" title="这个单元没打开"
+                desc={<>{loadError}。背过的进度都记着,回去再点一次试试。</>}
+                action={<button type="button" className="eh-btn eh-btn-primary" onClick={() => goBack()}>回去选单元</button>} />
+            </section>
+          ) : !data ? (
+            <EhState kind="loading" title="正在取这个单元的句子…" />
+          ) : (
+            <section className="eh-card">
+              <EhState kind="empty" title="这个单元还没有句子"
+                desc="老师传好句子以后才能背。先换一个单元吧。"
+                action={<button type="button" className="eh-btn eh-btn-ghost" onClick={() => goBack()}>换一个单元</button>} />
+            </section>
+          )}
+        </main>
+      </div>
+    );
+  }
 
   const group: LearnSentence[] = data.groups[groupIdx] ?? [];
   const isLastGroup = groupIdx + 1 >= data.groups.length;
-  const title = `${data.unit_name} · 第 ${groupIdx + 1}/${data.groups.length} 组`;
+  const allSentences = data.groups.flat();
 
   const startStep = (step: number) => {
     const kinds = ['listen', 'arrange', 'speak', 'dictation', 'exam'] as const;
@@ -127,6 +183,7 @@ export default function SentenceLearning() {
     const sent = report('exam', first);
     if (score >= PASS_SCORE) {
       void sent.finally(() => submitSentenceGroupPass(uid, groupIdx, score).catch(() => {}));
+      setPassedNow(s => new Set(s).add(groupIdx));
     }
     setPhase({ kind: 'examResult', score, wrong: first.filter(r => !r.isCorrect) });
   };
@@ -144,7 +201,18 @@ export default function SentenceLearning() {
   const body = (() => {
     switch (phase.kind) {
       case 'intro':
-        return <StepIntro step={phase.step} title={STEP_NAMES[phase.step - 1]} desc={STEP_DESC[phase.step - 1]} onStart={() => startStep(phase.step)} />;
+        return (
+          <>
+            <StepIntro step={phase.step} title={STEP_NAMES[phase.step - 1]} desc={STEP_DESC[phase.step - 1]}>
+              {phase.step === 1 && <GroupPreview group={group} groupIdx={groupIdx} />}
+            </StepIntro>
+            <StageDock>
+              <PrimaryButton onClick={() => startStep(phase.step)}>
+                {phase.step === 1 ? `开始第 ${groupIdx + 1} 组` : `开始${STEP_NAMES[phase.step - 1]}`}
+              </PrimaryButton>
+            </StageDock>
+          </>
+        );
       case 'listen':
         return <ListenStage key={`l${groupIdx}`} items={group} onDone={() => setPhase({ kind: 'intro', step: 2 })} />;
       case 'arrange':
@@ -160,6 +228,8 @@ export default function SentenceLearning() {
           <ExamResult
             score={phase.score}
             wrong={phase.wrong}
+            total={group.length}
+            groupNo={groupIdx + 1}
             isLastGroup={isLastGroup}
             onNext={() => {
               if (isLastGroup) setPhase({ kind: 'readAlong' });
@@ -170,76 +240,204 @@ export default function SentenceLearning() {
           />
         );
       case 'readAlong':
-        return <ReadAlongStage sentences={data.groups.flat()} onDone={finishUnit} />;
+        return <ReadAlongStage sentences={allSentences} onDone={finishUnit} />;
       case 'summary': {
         const { correct, total } = summaryStats;
+        const rate = total > 0 ? Math.round((correct / total) * 100) : 0;
         return (
-          <div className="py-12 text-center">
-            <div className="text-5xl">🎉</div>
-            <h2 className="mt-3 font-display text-2xl font-semibold text-ink">这个单元背完了</h2>
-            <p className="mt-2 text-sm text-ink-soft">
-              {data.groups.flat().length} 句 · 第一次就做对 {total > 0 ? Math.round((correct / total) * 100) : 0}%
-            </p>
-            <div className="mx-auto mt-8 grid max-w-xs gap-3">
+          <>
+            <section className="eh-result-hero eh-great eh-sn-hero eh-fade">
+              <div className="eh-confetti" />
+              <div className="eh-art"><img src="/eh/art/result-great.webp" alt="" /></div>
+              <div className="eh-score" style={{ fontSize: 40 }}>背完了</div>
+              <div className="eh-sn-hero-t">{data.unit_name}</div>
+            </section>
+            <div className="eh-stat3">
+              <div className="eh-stat"><div className="eh-v">{allSentences.length}</div><div className="eh-k">句</div></div>
+              <div className="eh-stat"><div className="eh-v eh-c-green">{rate}%</div><div className="eh-k">第一次就做对</div></div>
+              <div className="eh-stat"><div className="eh-v">{data.groups.length}</div><div className="eh-k">组都过关</div></div>
+            </div>
+            <StageDock>
               <PrimaryButton onClick={goBack}>换一个单元</PrimaryButton>
               <SecondaryButton onClick={() => { totals.current = { correct: 0, total: 0 }; setGroupIdx(0); setPhase({ kind: 'intro', step: 1 }); }}>
-                <span className="inline-flex items-center gap-1.5"><RefreshCw className="h-4 w-4" />从头再背一遍</span>
+                <EhIcon name="history" />从头再背一遍
               </SecondaryButton>
-            </div>
-          </div>
+            </StageDock>
+          </>
         );
       }
     }
   })();
 
+  const where = phase.kind === 'readAlong' ? `${data.unit_name} · 跟读整篇`
+    : phase.kind === 'summary' ? data.unit_name
+    : `${data.unit_name} · 第 ${groupIdx + 1}/${data.groups.length} 组`;
+  const showSteps = !['readAlong', 'summary'].includes(phase.kind);
+  const curStep = phase.kind === 'intro' ? phase.step - 1
+    : phase.kind === 'examResult' ? (phase.score >= PASS_SCORE ? 5 : 4)
+    : STEP_ORDER.indexOf(phase.kind);
+  const showSide = phase.kind !== 'summary' && phase.kind !== 'readAlong';
+  // 听读之前英文都能看(开组、听读);连词成句开始英文藏起来,侧栏只列中文
+  const showEnglish = (phase.kind === 'intro' && phase.step === 1) || phase.kind === 'listen';
+
   return (
-    <Shell title={phase.kind === 'readAlong' ? `${data.unit_name} · 跟读整篇` : phase.kind === 'summary' ? data.unit_name : title} onBack={goBack}>
-      {!['readAlong', 'summary', 'examResult'].includes(phase.kind) && <StepDots phase={phase} />}
-      {body}
-      {phase.kind !== 'summary' && <FocusReminder nudge={isNudge} block={idle} />}
-    </Shell>
+    <StageSlotsContext.Provider value={slots}>
+      <div ref={rootRef} className="eh-root eh-stage eh-sn-stage">
+        <header className="eh-stage-top">
+          <div className="eh-line1">
+            <button type="button" className="eh-icon-btn" aria-label="退出" onClick={askExit}><EhIcon name="close" /></button>
+            <div className="eh-where">{where}</div>
+            <div className="eh-count" ref={setCountEl} />
+          </div>
+          {showSteps && (
+            <div className="eh-steps" aria-label={`学习步骤,现在是第 ${Math.min(curStep + 1, 5)} 步`}>
+              {STEP_NAMES.map((name, i) => (
+                <div key={name} className={`eh-s ${i < curStep ? 'eh-done' : i === curStep ? 'eh-now' : ''}`}>
+                  <i ref={i === curStep ? setBarEl : undefined}>{i < curStep && <b />}</i>
+                  <span>{name}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </header>
+
+        <main className="eh-stage-body">{body}</main>
+        <div className="eh-stage-dock" ref={setDockEl} />
+
+        {showSide && (
+          <aside className="eh-stage-side eh-sn-side" aria-label="这一组的句子和进度">
+            <SideGroup group={group} showEnglish={showEnglish} />
+            <section className="eh-side-card">
+              <h3>这个单元 <small><span className="eh-num">{allSentences.length}</span> 句 · <span className="eh-num">{data.groups.length}</span> 组</small></h3>
+              <div className="eh-wordmap">
+                {data.groups.map((_, i) => {
+                  const passed = passedNow.has(i) || i < Math.max(data.groups_passed, groupIdx) || data.groups_passed >= data.groups.length;
+                  const cur = i === groupIdx && !passedNow.has(i);
+                  return <span key={i} className={cur ? 'eh-cur' : passed ? 'eh-ok' : undefined}>{i + 1}</span>;
+                })}
+              </div>
+              <div className="eh-legend">
+                <span><i style={{ background: 'var(--green-soft)' }} />过关了</span>
+                <span><i style={{ boxShadow: 'inset 0 0 0 2px var(--orange)' }} />在背</span>
+                <span><i style={{ background: 'var(--paper-2)' }} />还没背</span>
+              </div>
+              <p className="eh-t-xs eh-muted">每组都过关后,整个单元跟读一遍。</p>
+            </section>
+            <section className="eh-side-card">
+              <h3>键盘就能背</h3>
+              <div className="eh-keys">
+                <div><span className="eh-kbd">↵</span> 下一步 / 交这一题</div>
+                <div><span className="eh-kbd">R</span> 再听一遍</div>
+                <div><span className="eh-kbd">1</span>–<span className="eh-kbd">4</span> 选意思</div>
+                <div><span className="eh-kbd">Esc</span> 先不背了(会先问一句)</div>
+              </div>
+            </section>
+          </aside>
+        )}
+
+        {phase.kind !== 'summary' && <FocusReminder nudge={isNudge} block={idle} />}
+
+        <EhSheet open={asking} onClose={() => setAsking(false)} title="先退出吗?">
+          <p className="eh-t-sm eh-muted" style={{ marginTop: 0 }}>
+            {groupIdx > 0 || data.groups_passed > 0 ? '已经过关的组都记下了;' : ''}
+            第 {groupIdx + 1} 组还没过关,下次从这一组开头来。
+          </p>
+          <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" data-autofocus onClick={() => setAsking(false)}>接着背</button>
+          <button type="button" className="eh-btn eh-btn-text eh-block eh-mt-8" onClick={() => { setAsking(false); goBack(); }}>先退出</button>
+        </EhSheet>
+      </div>
+    </StageSlotsContext.Provider>
   );
 }
 
-function StepDots({ phase }: { phase: Phase }) {
-  const order = ['listen', 'arrange', 'speak', 'dictation', 'exam'];
-  const cur = phase.kind === 'intro' ? phase.step - 1 : order.indexOf(phase.kind);
+/** 开组: 这一组有哪几句(一问一答放在一起背) */
+function GroupPreview({ group, groupIdx }: { group: LearnSentence[]; groupIdx: number }) {
+  const dialogue = group.some(s => s.is_dialogue);
   return (
-    <ol className="mb-6 flex items-center gap-1.5" aria-label="学习步骤">
-      {STEP_NAMES.map((name, i) => (
-        <li key={name} className="flex flex-1 flex-col items-center gap-1">
-          <span className={`h-1.5 w-full rounded-full ${i < cur ? 'bg-accent-warm' : i === cur ? 'bg-accent-warm/60' : 'bg-black/[0.08]'}`} />
-          <span className={`text-[11px] ${i === cur ? 'font-medium text-ink' : 'text-ink-mute'}`}>{name}</span>
-        </li>
-      ))}
-    </ol>
+    <>
+      <div className="eh-sn-label" style={{ marginTop: 16 }}>第 {groupIdx + 1} 组 · <span className="eh-num">{group.length}</span> 句</div>
+      <div className="eh-sn-sents eh-mt-8">
+        {group.map(s => (
+          <div key={s.id} className="eh-sn-sent">
+            <div className="eh-sn-en"><MarkedText text={s.english} marked={s.marked} /></div>
+            <div className="eh-sn-zh">{s.chinese}</div>
+          </div>
+        ))}
+      </div>
+      <p className="eh-t-sm eh-muted" style={{ margin: '12px 0 0' }}>
+        {dialogue ? '一问一答的几句放在一起背。' : ''}五步做完、过关 {PASS_SCORE} 分,这一组就背下来了。
+        {group.some(s => s.marked) ? '橙色的是老师标的高频词。' : ''}
+      </p>
+    </>
   );
 }
 
-function ExamResult({ score, wrong, isLastGroup, onNext, onRetry, onRelearn }: {
-  score: number; wrong: FirstResult[]; isLastGroup: boolean;
+/** 侧栏: 这一组的句子。连词成句开始只列中文(英文这时候是答案) */
+function SideGroup({ group, showEnglish }: { group: LearnSentence[]; showEnglish: boolean }) {
+  const { playAudio } = useAudio();
+  return (
+    <section className="eh-side-card">
+      <h3><span>这一组 <span className="eh-num">{group.length}</span> 句</span> <small>{showEnglish ? '点喇叭听' : '英文先藏起来'}</small></h3>
+      <div className="eh-side-words">
+        {group.map(s => (
+          <div key={s.id} className="eh-sw">
+            <div className="eh-grow">
+              {showEnglish && <div className="eh-word eh-sn-hl"><MarkedText text={s.english} marked={s.marked} /></div>}
+              <div className={showEnglish ? 'eh-m' : 'eh-sn-zhline'}>{s.chinese}</div>
+            </div>
+            {showEnglish && (
+              <button type="button" className="eh-speak eh-sm" aria-label="听这句" onClick={() => playAudio(s.tts_text || stripDialogueDash(s.english))}>
+                <EhIcon name="speaker" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {!showEnglish && <p className="eh-t-xs eh-muted">开口背、默写、过关时只给中文,英文在这里也不露。</p>}
+    </section>
+  );
+}
+
+function ExamResult({ score, wrong, total, groupNo, isLastGroup, onNext, onRetry, onRelearn }: {
+  score: number; wrong: FirstResult[]; total: number; groupNo: number; isLastGroup: boolean;
   onNext: () => void; onRetry: () => void; onRelearn: () => void;
 }) {
+  const { playAudio } = useAudio();
   const passed = score >= PASS_SCORE;
+  const tone = !passed ? 'retry' : score === 100 ? 'great' : 'good';
   return (
-    <div className="py-8 text-center">
-      <div className="text-5xl">{passed ? (score === 100 ? '🏆' : '🎉') : '💪'}</div>
-      <p className={`mt-3 font-display text-4xl font-bold ${passed ? 'text-accent-warm' : 'text-ink'}`}>{score} 分</p>
-      <p className="mt-1 text-sm text-ink-soft">{passed ? '过关了' : `还差一点,${PASS_SCORE} 分过关`}</p>
-      {wrong.length > 0 && (
-        <div className="mx-auto mt-6 max-w-md rounded-xl bg-black/[0.03] p-4 text-left">
-          <p className="text-xs text-ink-mute">这几句再记一记</p>
-          <ul className="mt-2 space-y-2">
-            {wrong.map(r => (
-              <li key={r.sentence.id} className="text-sm">
-                <span className="text-ink"><MarkedText text={r.sentence.english} marked={r.sentence.marked} /></span>
-                <span className="ml-2 text-ink-mute">{r.sentence.chinese}</span>
-              </li>
-            ))}
-          </ul>
+    <>
+      <section className={`eh-result-hero eh-${tone} eh-sn-hero eh-fade`}>
+        {passed && <div className="eh-confetti" />}
+        <div className="eh-art"><img src={`/eh/art/result-${tone}.webp`} alt="" /></div>
+        <div className="eh-score">{score}<small> 分</small></div>
+        <div className="eh-sn-hero-t">
+          {passed ? `过关了 · 第 ${groupNo} 组背下来了` : `还差一点,${PASS_SCORE} 分过关`}
         </div>
+      </section>
+      <div className="eh-stat3">
+        <div className="eh-stat"><div className="eh-v">{total}</div><div className="eh-k">道题</div></div>
+        <div className="eh-stat"><div className="eh-v eh-c-green">{total - wrong.length}</div><div className="eh-k">做对</div></div>
+        <div className="eh-stat"><div className="eh-v">{PASS_SCORE}</div><div className="eh-k">过关线</div></div>
+      </div>
+      {wrong.length > 0 && (
+        <section className="eh-card eh-list eh-sn-redo">
+          <div className="eh-li" style={{ minHeight: 0, paddingBottom: 4 }}><h2 className="eh-h3">这几句再记一记</h2></div>
+          {wrong.map(r => (
+            <div key={r.sentence.id} className="eh-li">
+              <div className="eh-grow">
+                <div className="eh-word eh-sn-hl"><MarkedText text={r.sentence.english} marked={r.sentence.marked} /></div>
+                <div className="eh-meta">{r.sentence.chinese}</div>
+              </div>
+              <button type="button" className="eh-speak eh-sm" aria-label="听这句"
+                onClick={() => playAudio(r.sentence.tts_text || stripDialogueDash(r.sentence.english))}>
+                <EhIcon name="speaker" />
+              </button>
+            </div>
+          ))}
+        </section>
       )}
-      <div className="mx-auto mt-8 grid max-w-xs gap-3">
+      <StageDock>
         {passed ? (
           <PrimaryButton onClick={onNext}>{isLastGroup ? '最后一步:跟读整篇' : '下一组'}</PrimaryButton>
         ) : (
@@ -248,24 +446,7 @@ function ExamResult({ score, wrong, isLastGroup, onNext, onRetry, onRelearn }: {
             <SecondaryButton onClick={onRelearn}>这一组从头学</SecondaryButton>
           </>
         )}
-      </div>
-    </div>
-  );
-}
-
-function Shell({ title, onBack, children }: { title: string; onBack: () => void; children: React.ReactNode }) {
-  return (
-    <div className="min-h-screen bg-paper">
-      <nav className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-2xl items-center justify-between px-5 py-3.5">
-          <button type="button" onClick={onBack} className="flex min-h-11 items-center gap-2 text-sm text-ink-soft hover:text-ink">
-            <ArrowLeft className="h-4 w-4" /> 返回
-          </button>
-          <h1 className="truncate px-2 font-display text-base font-semibold text-ink">{title}</h1>
-          <div className="w-12" />
-        </div>
-      </nav>
-      <div className="mx-auto max-w-2xl px-5 py-6">{children}</div>
-    </div>
+      </StageDock>
+    </>
   );
 }

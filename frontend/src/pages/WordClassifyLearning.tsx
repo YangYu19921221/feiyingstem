@@ -4,12 +4,11 @@
  * 支持分组学习：小学每组10个，初中/高中每组20个
  */
 import { getErrorMessage } from '../utils/errorMessage';
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, useLayoutEffect, type ReactNode } from 'react';
 import { usePreventCopy } from '../hooks/usePreventCopy';
 import {useParams, useLocation} from 'react-router-dom';
 import useGoBack from '../hooks/useGoBack';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft } from 'lucide-react';
 import { startLearning, updateProgress } from '../api/progress';
 import { homeworkGroupIndex } from '../utils/homeworkGroup';
 import apiClient from '../api/client';
@@ -48,13 +47,18 @@ import {
   pruneStaleDoneGroups, saveDoneGroups, upsertDoneGroup,
 } from '../utils/classifyDoneGroups';
 import ChaseBanner from '../components/classify/ChaseBanner';
-import { edgeTtsUrl, useAudio, preloadAudio } from '../hooks/useAudio';
+import { useAudio, preloadAudio } from '../hooks/useAudio';
 import useIdleDetector from '../hooks/useIdleDetector';
 import useNetActiveTime from '../hooks/useNetActiveTime';
 import GroupExamPhase from '../components/classify/GroupExamPhase';
 import { autopilotApi } from '../api/autopilot';
 import UnitRecapPhase from '../components/classify/recap/UnitRecapPhase';
 import { dispatchPetEvent } from '../utils/petEventBus';
+import EhIcon from '../components/eh/EhIcon';
+import EhSheet from '../components/eh/EhSheet';
+import { shortName } from '../utils/ehCover';
+import { ClassifyStageContext, type StageReport } from '../components/classify/stageContext';
+import '../styles/pages/classify.css';
 
 type Phase = 'classify' | 'speechVerify' | 'dictation' | 'exam' | 'unitRecap' | 'summary';
 type DictationSource = 'normal' | 'recap';
@@ -989,431 +993,478 @@ const WordClassifyLearning = () => {
     }
   }, [finalSummaryData]);
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-paper no-select flex items-center justify-center">
-        <div className="text-center">
-          <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-primary" />
-          <p className="text-gray-500 mt-4">加载中...</p>
-        </div>
+  // ── 学习舞台外壳 ─────────────────────────────────────────────
+  // 顶栏 ✕ / 在哪一单元第几组 / 第几个 + 步骤条 + 作业一行;下面放当前这一步(分类 / 听写 / 过关 / 复习 / 小结)
+
+  const exitBlocked = showExitDialog;
+  // 退出确认开着时,别的键都不给下面的题(数字键会把词分掉、回车会交卷);Esc 和 Tab 照常给弹层
+  useEffect(() => {
+    if (!exitBlocked) return;
+    const swallow = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Tab') return;
+      e.stopPropagation();
+    };
+    window.addEventListener('keydown', swallow, true);
+    return () => window.removeEventListener('keydown', swallow, true);
+  }, [exitBlocked]);
+
+  // Esc = 左上角 ✕(先问一句)。别的弹层(学习报告 / 成绩图 / 拍照)自己管 Esc,
+  // 等它们处理完再看(它们的监听比这里晚挂,先到这里也要让一下)
+  const handleBackRef = useRef(handleBack);
+  useEffect(() => { handleBackRef.current = handleBack; });
+  const escAllowed = !loading && !needCheckin && !error && !!learningData && phase !== 'summary'
+    && !showExitDialog && !report && !showTodayReport && !newAchievements && !isIdle;
+  useEffect(() => {
+    if (!escAllowed) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.repeat || e.isComposing) return;
+      window.setTimeout(() => {
+        if (e.defaultPrevented) return;
+        if (document.querySelector('[aria-modal="true"]')) return;
+        handleBackRef.current();
+      }, 0);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [escAllowed]);
+
+  // 阶段组件报上来的「第几个」和这一步走了多少
+  const [stageReport, setStageReport] = useState<StageReport>({});
+  const stageCtx = useMemo(() => ({ report: setStageReport, rankBadge: <LiveRankBadge /> }), []);
+
+  // 顶栏有多高(作业那一行有没有、会不会换行都不一定):给侧栏和听写那几步算「一屏放下」用
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [topEl, setTopEl] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!topEl || !root) return;
+    const put = () => {
+      const h = Math.ceil(topEl.getBoundingClientRect().height);
+      root.style.setProperty('--cl-top', `${h}px`);
+      root.style.setProperty('--eh-cs-top', `${h}px`);
+      root.style.setProperty('--eh-cs-side-top', `${h + 4}px`);
+    };
+    put();
+    const ro = new ResizeObserver(put);
+    ro.observe(topEl);
+    return () => ro.disconnect();
+  }, [topEl]);
+
+  const unitInfo = learningData?.unit_info;
+  const bookShort = unitInfo?.book_name ? shortName({ name: unitInfo.book_name, grade_level: unitInfo.grade_level }).t : '';
+  const unitName = unitInfo?.name || '分类记忆';
+  const groupText = totalGroups > 1
+    ? `· 第 ${currentGroupIndex + 1} 组(共 ${totalGroups} 组)`
+    : hwGroupIndex ? `· 第 ${hwGroupIndex} 组` : '';
+  const groupLabel = totalGroups > 1
+    ? `第 ${currentGroupIndex + 1} 组 · ${currentGroupWords.length} 个词`
+    : hwGroupIndex ? `第 ${hwGroupIndex} 组 · ${currentGroupWords.length} 个词` : `${currentGroupWords.length} 个词`;
+
+  // 步骤条: 每一组 分类 → 听写 → 过关 →(最后一组多一步复习)→ 小结。语音校验算在分类里(现在是跳过的)
+  const stepNames = isLastGroup ? ['分类', '听写', '过关', '复习', '小结'] : ['分类', '听写', '过关', '小结'];
+  const stepNow = (() => {
+    if (phase === 'classify' || phase === 'speechVerify') return 0;
+    if (phase === 'dictation') return dictationSource === 'recap' ? 3 : 1;
+    if (phase === 'exam') return 2;
+    if (phase === 'unitRecap') return 3;
+    return stepNames.length; // 小结: 全部走完
+  })();
+
+  // 进来之前的几种画面(加载 / 签到 / 出错)也用同一个舞台,只是顶栏没有步骤
+  const shell = (body: ReactNode, opts?: { where?: string; narrow?: boolean }) => (
+    <div className="eh-root eh-cl-root no-select">
+      <div className={`eh-stage eh-cl-stage${opts?.narrow ? ' is-narrow' : ''}`}>
+        <header className="eh-stage-top eh-cl-top">
+          <div className="eh-line1">
+            <button type="button" className="eh-icon-btn" aria-label="返回" onClick={() => goBack()}><EhIcon name="close" /></button>
+            <div className="eh-where eh-cl-where"><span className="eh-cl-wherename">{opts?.where ?? '分类记忆'}</span></div>
+            <div className="eh-count eh-num" aria-hidden="true" />
+          </div>
+        </header>
+        {body}
       </div>
+    </div>
+  );
+
+  if (loading) {
+    return shell(
+      <>
+        <main className="eh-stage-body eh-cl-body" aria-busy="true" aria-label="正在准备单词">
+          <div className="eh-qcard eh-cl-skelcard">
+            <div className="eh-skel" style={{ height: 6 }} />
+            <div className="eh-cl-skelrow">
+              <div className="eh-skel eh-cl-skelpic" />
+              <div className="eh-cl-skelcol">
+                <div className="eh-skel" style={{ height: 46, width: '62%' }} />
+                <div className="eh-skel" style={{ height: 18, width: '40%' }} />
+                <div className="eh-skel" style={{ height: 22, width: '52%' }} />
+                <div className="eh-skel" style={{ height: 40 }} />
+              </div>
+            </div>
+          </div>
+        </main>
+        <div className="eh-stage-dock eh-cl-dock">
+          <div className="eh-sort3 eh-cl-sort is-skel" aria-hidden="true">
+            <span className="eh-skel" /><span className="eh-skel" /><span className="eh-skel" />
+          </div>
+        </div>
+        {/* 电脑 ≥1100 才显示(eh.css): 侧栏的位置先占上 */}
+        <aside className="eh-stage-side eh-cl-side" aria-hidden="true">
+          <div className="eh-side-card eh-cl-skelside"><div className="eh-skel" style={{ height: 18, width: '58%' }} /><div className="eh-skel" style={{ height: 70 }} /></div>
+          <div className="eh-side-card eh-cl-skelside"><div className="eh-skel" style={{ height: 18, width: '42%' }} /><div className="eh-skel" style={{ height: 96 }} /></div>
+        </aside>
+      </>,
     );
   }
 
   if (needCheckin) {
-    return (
-      <div className="min-h-screen bg-paper no-select flex items-center justify-center px-4">
-        <div className="text-center max-w-sm">
-          <span className="text-6xl mb-4 block">✋</span>
-          <h2 className="text-2xl font-bold text-ink mb-2">今天还没签到</h2>
-          <p className="text-gray-500 mb-6">每天先签到再开始学习,老师会看到签到名单哦</p>
-          <button
-            onClick={handleCheckinAndStart}
-            disabled={checkinBusy}
-            className="w-full px-8 py-3.5 bg-accent-warm text-white rounded-xl text-lg font-bold shadow-md hover:scale-105 active:scale-95 transition disabled:opacity-60"
-          >
-            {checkinBusy ? '签到中…' : '📍 签到并开始学习'}
+    return shell(
+      <>
+        <main className="eh-stage-body eh-cl-body eh-cl-statebody">
+          <div className="eh-qcard eh-state eh-cl-state">
+            <img src="/eh/art/checkin.webp" alt="" width={150} height={150} />
+            <h1 className="eh-h2">今天还没签到</h1>
+            <p>先签到再开始学习,老师那边就能看到你来了。</p>
+          </div>
+        </main>
+        <div className="eh-stage-dock eh-cl-dock">
+          <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={handleCheckinAndStart} disabled={checkinBusy} data-autofocus>
+            {checkinBusy ? '签到中…' : '签到并开始学习'}
           </button>
-          <button onClick={() => goBack()} className="mt-3 px-4 py-2 text-gray-400 text-sm hover:text-gray-600">
-            返回
-          </button>
+          <button type="button" className="eh-btn eh-btn-text eh-block" onClick={() => goBack()}>返回</button>
         </div>
-      </div>
+      </>,
+      { narrow: true },
     );
   }
 
   if (error || !learningData) {
-    return (
-      <div className="min-h-screen bg-paper no-select flex items-center justify-center">
-        <div className="text-center">
-          <span className="text-6xl mb-4 block">😞</span>
-          <p className="text-gray-500">{error || '加载失败'}</p>
-          <button onClick={() => goBack()} className="mt-4 px-4 py-2 bg-primary text-white rounded-lg">
-            返回
+    const empty = error === '该单元没有单词';
+    const network = !error || error === '加载失败，请重试';
+    return shell(
+      <>
+        <main className="eh-stage-body eh-cl-body eh-cl-statebody">
+          <div className="eh-qcard eh-state eh-cl-state" role="alert">
+            <img src={empty ? '/eh/art/empty.webp' : '/eh/art/error.webp'} alt="" width={150} height={150} />
+            <h1 className="eh-h2">{empty ? '这个单元还没有单词' : network ? '没连上,单词没取到' : '这个单元现在进不去'}</h1>
+            <p>
+              {empty
+                ? '老师还没往这个单元里放词,先去学别的单元吧。'
+                : network
+                  ? '可能是网络不稳。学过的进度都还在,再试一次就好。'
+                  : error}
+            </p>
+          </div>
+        </main>
+        <div className="eh-stage-dock eh-cl-dock">
+          {network && unitId && (
+            <button
+              type="button"
+              className="eh-btn eh-btn-primary eh-block eh-lg"
+              onClick={() => { setError(''); setLoading(true); initLearning(parseInt(unitId)); }}
+            >
+              再试一次
+            </button>
+          )}
+          <button type="button" className={network && unitId ? 'eh-btn eh-btn-text eh-block' : 'eh-btn eh-btn-primary eh-block eh-lg'} onClick={() => goBack()}>
+            返回单元
           </button>
         </div>
-      </div>
+      </>,
+      { narrow: true },
     );
   }
 
-  const phaseLabels: Record<Phase, string> = {
-    classify: '分类阶段',
-    speechVerify: '语音校验',
-    dictation: '听写阶段',
-    exam: '过关检测',
-    unitRecap: '单元复习',
-    summary: '学习总结',
-  };
-
   const currentSpeechWord = speechRoundWords[speechVerifyIndex];
-  const phaseSequence: Phase[] = ['classify', 'speechVerify', 'dictation', 'exam', 'unitRecap', 'summary'];
-  const phaseIndex = phaseSequence.indexOf(phase);
-
-  // 导航栏副标题
-  const navSubtitle = totalGroups > 1
-    ? `${learningData.unit_info.name} · 第${currentGroupIndex + 1}/${totalGroups}组 · ${phaseLabels[phase]}`
-    : `${learningData.unit_info.name} · ${phaseLabels[phase]}`;
+  const stepFill = stageReport.progress == null ? null : Math.max(0.06, Math.min(1, stageReport.progress));
+  const deadlineText = unitTask?.deadline
+    ? new Date(unitTask.deadline).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
+    : '';
 
   return (
-    <div className="classify-learning-page min-h-screen bg-paper no-select">
+    <ClassifyStageContext.Provider value={stageCtx}>
+    <div ref={rootRef} className="eh-root eh-cl-root no-select">
       {/* 专注力提醒:30秒轻提醒 → 60秒全屏拦截(计时同步暂停);总结页不提醒 */}
       {phase !== 'summary' && <FocusReminder nudge={isNudge} block={isIdle} />}
       {/* 新解锁成就弹窗(后端随组末提交返回) */}
       {newAchievements && (
         <AchievementModal achievements={newAchievements} onClose={() => setNewAchievements(null)} />
       )}
-      {/* 实时班级排名浮标(激励) */}
-      <LiveRankBadge />
-      {/* 顶部导航 */}
-      <nav className="classify-learning-nav bg-white sticky top-0 z-10">
-        <div className="max-w-4xl mx-auto px-4 py-3 flex items-center gap-4">
-          <button onClick={handleBack} className="p-2 hover:bg-gray-100 rounded-lg transition">
-            <ArrowLeft className="w-5 h-5 text-gray-600" />
-          </button>
-          <div className="flex-1 min-w-0">
-            <h1 className="text-lg font-bold text-gray-800">
-              🧠 分类记忆法
-            </h1>
-            <p className="text-xs text-gray-500 truncate">
-              {navSubtitle}
-            </p>
-          </div>
-          <div className="classify-module-status shrink-0" aria-live="polite">
-            <span className="classify-module-status-label">当前模块</span>
-            <strong>{phaseLabels[phase]}</strong>
-            {totalGroups > 1 && (
-              <span className="classify-module-status-meta">第{currentGroupIndex + 1}/{totalGroups}组</span>
-            )}
-          </div>
-          {/* 阶段指示器 */}
-          <div className="classify-stage-rail flex gap-1" aria-label="学习阶段进度">
-            {phaseSequence.map((p, i) => (
-              <div
-                key={p}
-                className={`w-2 h-2 rounded-full transition ${
-                  p === phase ? 'bg-primary scale-125' : i < phaseIndex ? 'bg-green-400' : 'bg-gray-200'
-                }`}
-              />
-            ))}
-          </div>
-        </div>
-        {/* 分组进度条（多组时显示） */}
-        {totalGroups > 1 && (
-          <div className="classify-progress-track h-1 bg-gray-100">
-            <motion.div
-              className="classify-progress-value h-full bg-gradient-to-r from-primary to-yellow-400"
-              animate={{ width: `${((currentGroupIndex + (phase === 'summary' ? 1 : 0)) / totalGroups) * 100}%` }}
-              transition={{ duration: 0.3 }}
+      {/* 实时班级排名浮标(激励)。电脑上分类这一步把它放进右边侧栏,这里就不再浮一个 */}
+      {!stageReport.ownsRank && <LiveRankBadge />}
+
+      <div className="eh-stage eh-cl-stage">
+        {!stageReport.hideTop && (
+          <header ref={setTopEl} className="eh-stage-top eh-cl-top">
+            <div className="eh-line1">
+              <button type="button" className="eh-icon-btn" aria-label="退出(Esc)" onClick={handleBack}>
+                <EhIcon name="close" />
+              </button>
+              <div className="eh-where eh-cl-where" title={`${bookShort ? `${bookShort} ` : ''}${unitName}${groupText ? ` ${groupText}` : ''}`}>
+                <span className="eh-cl-wherename">{bookShort && <>{bookShort} </>}{unitName}</span>
+                {groupText && <span className="eh-cl-wheregroup">{groupText}</span>}
+              </div>
+              <div className="eh-count eh-num" aria-live="off">{stageReport.count ?? ''}</div>
+            </div>
+            <div
+              className="eh-steps eh-cl-steps"
+              role="img"
+              aria-label={`这一组${stepNames.length}步:${stepNames.join('、')},${stepNow < stepNames.length ? `现在在${stepNames[stepNow]}` : '都走完了'}`}
+            >
+              {stepNames.map((name, i) => {
+                const done = i < stepNow;
+                const now = i === stepNow;
+                return (
+                  <div key={name} className={`eh-s${done ? ' eh-done' : ''}${now ? ' eh-now' : ''}${now && stepFill == null ? ' is-open' : ''}`}>
+                    <i><b style={now && stepFill != null ? { width: `${stepFill * 100}%` } : undefined} /></i>
+                    <span>{name}</span>
+                  </div>
+                );
+              })}
+            </div>
+            {/* 本单元任务:实时写目标,达标后变绿打勾再淡出 */}
+            <AnimatePresence>
+              {unitTask && !taskDone && (
+                <motion.div
+                  key="task"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0, height: 0, marginTop: 0, paddingTop: 0, paddingBottom: 0 }}
+                  className="eh-task-strip eh-cl-task"
+                >
+                  <span aria-hidden>📌</span>
+                  <span className="eh-cl-tasktext">
+                    <b>{unitTask.title}</b>
+                    <span> · 目标 {unitTask.target_score} 分</span>
+                    {unitTask.attempts_count > 0 && (
+                      <span className="eh-cl-taskgap"> · 上次 {unitTask.best_score} 分,差 {Math.max(0, unitTask.target_score - unitTask.best_score)} 分</span>
+                    )}
+                    {deadlineText && <span> · 截止 {deadlineText}</span>}
+                  </span>
+                  {/* 必须学完**整个单元的每一组**才会交卷。只写"学完自动交卷"学生会以为做完当前这组就算完成
+                      (实际发生过:单组过关拿了 80 分,以为达标了但任务还在) */}
+                  <span className="eh-cl-taskrule">
+                    {totalGroups > 1 ? `${totalGroups} 组都学完才交卷` : `学完自动交卷,到 ${unitTask.target_score} 分任务消除`}
+                  </span>
+                </motion.div>
+              )}
+              {unitTask && taskDone && (
+                <motion.div
+                  key="task-done"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0, height: 0, marginTop: 0, paddingTop: 0, paddingBottom: 0 }}
+                  transition={{ exit: { delay: 2.5 } }}
+                  onAnimationComplete={() => setTimeout(() => setUnitTask(null), 2500)}
+                  className="eh-task-strip eh-cl-task is-done"
+                  role="status"
+                >
+                  <span aria-hidden>✅</span>
+                  <span className="eh-cl-tasktext"><b>任务完成!</b> {unitTask.title}</span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </header>
+        )}
+
+        {/* 阶段1：分类 */}
+        {phase === 'classify' && (
+          <div key={`classify-${currentGroupIndex}`} className="eh-cl-phase">
+            <ClassificationPhase
+              words={currentGroupWords}
+              groupLabel={groupLabel}
+              persistKey={progressKey ? `${progressKey}_g${currentGroupIndex}_round` : undefined}
+              onComplete={handleClassifyComplete}
+              onRoundMistakes={(wordIds) => {
+                submitMistakesRealtime(
+                  wordIds.map(id => ({ word_id: id, is_correct: false, time_spent: 0, learning_mode: 'classify' }))
+                );
+              }}
+              onRoundFamiliar={(wordIds) => {
+                // 每轮标熟悉的词实时落正确记录:教师端实时课堂的"今日词数"
+                // 才能组中就涨,不再等整组学完才批量跳变。
+                // 记录进 familiarSubmittedRef,组末 saveGroupProgress 跳过防重复计。
+                const fresh = wordIds.filter(id => !familiarSubmittedRef.current.has(id));
+                if (fresh.length === 0) return;
+                fresh.forEach(id => familiarSubmittedRef.current.add(id));
+                // ref 变化不触发存档 effect,这里手动存一次,刷新后集合不回退
+                saveLocalProgress();
+                submitCorrectRealtime(
+                  fresh.map(id => ({ word_id: id, is_correct: true, time_spent: 0, learning_mode: 'classify' }))
+                );
+              }}
+              playAudio={playAudio}
+              playAudioLoop={playAudioLoop}
+              stopAudio={stopAudio}
+              paused={isIdle}
             />
           </div>
         )}
-      </nav>
 
-      {/* 主内容 */}
-      <div className="classify-learning-main max-w-4xl mx-auto py-6">
-        {/* 本单元任务横幅:实时显示目标,达标后变绿打勾并淡出 */}
-        <AnimatePresence>
-          {unitTask && !taskDone && (
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, height: 0, marginBottom: 0 }}
-              className="mx-4 mb-4 px-4 py-2.5 rounded-xl flex items-center gap-2.5 bg-accent-warm/[0.08] border border-accent-warm/30"
-            >
-              <span className="text-base shrink-0">📣</span>
-              <p className="text-sm text-ink flex-1 min-w-0 truncate">
-                <span className="font-semibold">{unitTask.title}</span>
-                <span className="text-ink-mute"> · 目标 {unitTask.target_score} 分</span>
-                {unitTask.attempts_count > 0 && (
-                  <span className="text-accent-warm font-medium"> · 上次 {unitTask.best_score} 分,差 {Math.max(0, unitTask.target_score - unitTask.best_score)} 分达标</span>
-                )}
-                {unitTask.deadline && (
-                  <span className="text-ink-mute"> · 截止 {new Date(unitTask.deadline).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })}</span>
-                )}
-                {/* 组进度:必须学完**整个单元的每一组**才会交卷。
-                    只写"学完自动交卷"学生会以为做完当前这组就算完成
-                    (实际发生过:单组过关拿了 80 分,以为达标了但任务还在) */}
-                {totalGroups > 1 && (
-                  <span className="text-ink-mute"> · 本单元共 {totalGroups} 组,当前第 {currentGroupIndex + 1} 组</span>
-                )}
-              </p>
-              <span className="text-xs text-accent-warm font-medium shrink-0">
-                {totalGroups > 1
-                  ? `学完全部 ${totalGroups} 组才交卷`
-                  : `学完自动交卷,达到 ${unitTask.target_score} 分任务消除`}
-              </span>
-            </motion.div>
-          )}
-          {unitTask && taskDone && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, height: 0, marginBottom: 0 }}
-              transition={{ exit: { delay: 2.5 } }}
-              onAnimationComplete={() => setTimeout(() => setUnitTask(null), 2500)}
-              className="mx-4 mb-4 px-4 py-2.5 rounded-xl flex items-center gap-2.5 bg-green-50 border border-green-300"
-            >
-              <span className="text-base shrink-0">✅</span>
-              <p className="text-sm text-green-700 font-semibold flex-1">
-                任务完成!{unitTask.title}
-              </p>
-            </motion.div>
-          )}
-        </AnimatePresence>
-        <AnimatePresence mode="wait">
-          {/* 阶段1：分类 */}
-          {phase === 'classify' && (
-            <motion.div key={`classify-${currentGroupIndex}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              <ClassificationPhase
-                words={currentGroupWords}
-                persistKey={progressKey ? `${progressKey}_g${currentGroupIndex}_round` : undefined}
-                onComplete={handleClassifyComplete}
-                onRoundMistakes={(wordIds) => {
-                  submitMistakesRealtime(
-                    wordIds.map(id => ({ word_id: id, is_correct: false, time_spent: 0, learning_mode: 'classify' }))
-                  );
-                }}
-                onRoundFamiliar={(wordIds) => {
-                  // 每轮标熟悉的词实时落正确记录:教师端实时课堂的"今日词数"
-                  // 才能组中就涨,不再等整组学完才批量跳变。
-                  // 记录进 familiarSubmittedRef,组末 saveGroupProgress 跳过防重复计。
-                  const fresh = wordIds.filter(id => !familiarSubmittedRef.current.has(id));
-                  if (fresh.length === 0) return;
-                  fresh.forEach(id => familiarSubmittedRef.current.add(id));
-                  // ref 变化不触发存档 effect,这里手动存一次,刷新后集合不回退
-                  saveLocalProgress();
-                  submitCorrectRealtime(
-                    fresh.map(id => ({ word_id: id, is_correct: true, time_spent: 0, learning_mode: 'classify' }))
-                  );
-                }}
-                playAudio={playAudio}
-                playAudioLoop={playAudioLoop}
-                stopAudio={stopAudio}
-                paused={isIdle}
-              />
-            </motion.div>
-          )}
-
-          {/* 阶段2：语音校验 */}
-          {phase === 'speechVerify' && showSpeechRoundSummary && (
-            <motion.div key="speech-summary" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="flex flex-col min-h-[calc(100vh-64px)] items-center justify-center px-4"
-            >
-              <motion.div
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="bg-white rounded-3xl shadow-lg p-8 md:p-10 w-full max-w-md md:max-w-lg text-center"
-              >
-                <div className="text-5xl md:text-6xl mb-4">🔄</div>
-                <h3 className="text-xl md:text-2xl font-bold text-gray-800 mb-2">语音第 {speechRound} 轮完成</h3>
-                <div className="flex justify-center gap-6 md:gap-10 mb-4">
-                  <div className="text-center">
-                    <div className="text-2xl md:text-3xl font-bold text-green-500">{speechRoundWords.length - speechSkippedWords.length}</div>
-                    <div className="text-xs md:text-sm text-gray-400">✅ 已通过</div>
-                  </div>
-                  <div className="text-center">
-                    <div className="text-2xl md:text-3xl font-bold text-red-500">{speechSkippedWords.length}</div>
-                    <div className="text-xs md:text-sm text-gray-400">需重读</div>
-                  </div>
+        {/* 阶段2：语音校验(现在分类完直接进听写,这里留着兼容) */}
+        {phase === 'speechVerify' && showSpeechRoundSummary && (
+          <div key="speech-summary" className="eh-cl-phase">
+            <main className="eh-stage-body eh-cl-body">
+              <article className="eh-qcard eh-cl-round">
+                <img src="/eh/art/result-retry.webp" alt="" width={120} height={120} className="eh-cl-tutart" />
+                <h1 className="eh-h1">语音第 {speechRound} 轮完成</h1>
+                <div className="eh-stat3 eh-cl-stat2">
+                  <div className="eh-stat"><div className="eh-v eh-c-green">{speechRoundWords.length - speechSkippedWords.length}</div><div className="eh-k">读对了</div></div>
+                  <div className="eh-stat"><div className="eh-v eh-c-coral">{speechSkippedWords.length}</div><div className="eh-k">要再读</div></div>
                 </div>
-                <p className="text-gray-500 text-sm md:text-base mb-6">
-                  还有 <span className="font-bold text-red-500">{speechSkippedWords.length}</span> 个词未通过语音校验
-                </p>
-                <div className="flex flex-col gap-3">
-                  <motion.button
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                    onClick={handleSpeechRetry}
-                    className="w-full py-3 px-4 bg-gradient-to-r from-blue-500 to-cyan-500 text-white rounded-xl font-medium shadow-md hover:shadow-lg transition"
-                  >
-                    🎙️ 重新朗读这些词
-                  </motion.button>
-                  <motion.button
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                    onClick={handleSkipSpeechPhase}
-                    className="w-full py-3 px-4 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-xl font-medium transition"
-                  >
-                    跳过，进入听写 →
-                  </motion.button>
-                </div>
-              </motion.div>
-            </motion.div>
-          )}
-          {phase === 'speechVerify' && !showSpeechRoundSummary && currentSpeechWord && (
-            <motion.div key={`speech-${speechRound}-${currentSpeechWord.id}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className="flex flex-col min-h-[calc(100vh-64px)]"
-            >
-              <div className="flex-1 flex flex-col items-center justify-center px-4 pb-4">
-                <div className="mb-4 text-center">
-                  {speechRound > 1 && (
-                    <span className="text-xs text-orange-500 font-medium mr-2">第{speechRound}轮</span>
-                  )}
-                  <span className="text-sm md:text-base text-gray-400 font-medium">
-                    🎙️ {speechVerifyIndex + 1} / {speechRoundWords.length}
-                  </span>
-                </div>
-
-                <SpeechVerifyCard
-                  key={`${speechRound}-${currentSpeechWord.id}`}
-                  word={currentSpeechWord}
-                  onNext={handleSpeechVerifyNext}
-                  onSkip={handleSpeechSkip}
-                  playAudio={playAudio}
-                />
-              </div>
-            </motion.div>
-          )}
-
-          {/* 阶段3：听写 */}
-          {phase === 'dictation' && (
-            <motion.div key={`dictation-${currentGroupIndex}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              <DictationPhase
-                words={recapRetryWords ?? currentGroupWords}
-                onComplete={handleDictationComplete}
-                playAudioSlow={playAudioSlow}
-                copyRequired={isReviewRef.current ? 1 : 3}
-                onStuck={dictationSource === 'recap' ? undefined : handleDictationStuck}
-              />
-            </motion.div>
-          )}
-
-          {/* 阶段4：过关检测 */}
-          {phase === 'exam' && (
-            <motion.div key={`exam-${currentGroupIndex}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              <GroupExamPhase
-                key={`exam-${currentGroupIndex}-${examAttempt}`}
-                words={currentGroupWords}
-                onPass={handleExamPass}
-                onRetry={handleExamRetry}
-                onRelearn={handleExamRelearn}
-                passLine={isReviewRef.current ? 80 : (learningData?.pass_line ?? 80)}
-                onFinish={handleExamFinish}
-              />
-            </motion.div>
-          )}
-
-          {/* 阶段5：单元复习 (仅最后一组通关后) */}
-          {phase === 'unitRecap' && learningData && (
-            <motion.div key={`recap-${currentGroupIndex}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              <UnitRecapPhase
-                words={learningData.words}
-                unitName={learningData.unit_info?.name}
-                playAudio={playAudio}
-                onRetryDictation={(words) => {
-                  setRecapRetryWords(words);
-                  setDictationSource('recap');
-                  setPhase('dictation');
-                }}
-                onSkipToSummary={() => {
-                  setPhase('summary');
-                  clearLocalProgress();
-                }}
-              />
-            </motion.div>
-          )}
-
-          {/* 阶段6：总结 */}
-          {phase === 'summary' && !isLastGroup && (
-            <motion.div key={`group-summary-${currentGroupIndex}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              {/* 追赶战报: 身后的人差几个词追上我(keyed 重挂载,每组重新拉榜) */}
-              <ChaseBanner />
-              <ClassifySummary
-                dictationResults={dictationResults}
-                fillBlankResults={[]}
-                totalWords={currentGroupWords.length}
-                elapsedSeconds={unitSeconds()}
-                onBack={() => goBack()}
-                mode="groupSummary"
-                groupIndex={currentGroupIndex}
-                totalGroups={totalGroups}
-                onNextGroup={handleNextGroup}
-                taskTargetScore={unitTask?.target_score ?? null}
-                onShowReport={reportGate?.open ? openReport : undefined}
-                reportLocked={reportLocked}
-              />
-            </motion.div>
-          )}
-          {phase === 'summary' && isLastGroup && finalSummaryData && (
-            <motion.div key="final-summary" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              <ChaseBanner />
-              <ClassifySummary
-                dictationResults={finalSummaryData.allDictation}
-                fillBlankResults={[]}
-                totalWords={finalSummaryData.totalWords}
-                elapsedSeconds={unitSeconds()}
-                onBack={() => goBack()}
-                mode="finalSummary"
-                onShowReport={reportGate?.open ? openReport : undefined}
-                reportLocked={reportLocked}
-                onShowTodayReport={todayReport?.all_done ? openTodayReport : undefined}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
-        {report && (
-          <LearningReportDialog
-            report={report}
-            orgName={learningData.unit_info.org_name ?? null}
-            onClose={closeReport}
-          />
+                <p className="eh-muted eh-cl-roundnote">还有 {speechSkippedWords.length} 个词没读过关</p>
+              </article>
+            </main>
+            <div className="eh-stage-dock eh-cl-dock">
+              <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={handleSpeechRetry}>再读一遍这些词</button>
+              <button type="button" className="eh-btn eh-btn-text eh-block" onClick={handleSkipSpeechPhase}>跳过,进入听写</button>
+            </div>
+          </div>
         )}
-        {showTodayReport && todayReport && (
-          <TodayReportDialog data={todayReport} onClose={closeTodayReport} />
+        {phase === 'speechVerify' && !showSpeechRoundSummary && currentSpeechWord && (
+          <div key={`speech-${speechRound}-${currentSpeechWord.id}`} className="eh-cl-phase eh-cl-legacy">
+            <p className="eh-cl-legacycount eh-num">
+              {speechRound > 1 && <span className="eh-chip eh-orange">第 {speechRound} 轮</span>}
+              {speechVerifyIndex + 1} / {speechRoundWords.length}
+            </p>
+            <SpeechVerifyCard
+              key={`${speechRound}-${currentSpeechWord.id}`}
+              word={currentSpeechWord}
+              onNext={handleSpeechVerifyNext}
+              onSkip={handleSpeechSkip}
+              playAudio={playAudio}
+            />
+          </div>
+        )}
+
+        {/* 阶段3：听写 */}
+        {phase === 'dictation' && (
+          <div key={`dictation-${currentGroupIndex}`} className="eh-cl-phase">
+            <DictationPhase
+              words={recapRetryWords ?? currentGroupWords}
+              onComplete={handleDictationComplete}
+              playAudioSlow={playAudioSlow}
+              copyRequired={isReviewRef.current ? 1 : 3}
+              onStuck={dictationSource === 'recap' ? undefined : handleDictationStuck}
+            />
+          </div>
+        )}
+
+        {/* 阶段4：过关检测 */}
+        {phase === 'exam' && (
+          <div key={`exam-${currentGroupIndex}`} className="eh-cl-phase">
+            <GroupExamPhase
+              key={`exam-${currentGroupIndex}-${examAttempt}`}
+              words={currentGroupWords}
+              onPass={handleExamPass}
+              onRetry={handleExamRetry}
+              onRelearn={handleExamRelearn}
+              passLine={isReviewRef.current ? 80 : (learningData?.pass_line ?? 80)}
+              onFinish={handleExamFinish}
+            />
+          </div>
+        )}
+
+        {/* 阶段5：单元复习 (仅最后一组通关后) */}
+        {phase === 'unitRecap' && learningData && (
+          <div key={`recap-${currentGroupIndex}`} className="eh-cl-phase">
+            <UnitRecapPhase
+              words={learningData.words}
+              unitName={learningData.unit_info?.name}
+              playAudio={playAudio}
+              onRetryDictation={(words) => {
+                setRecapRetryWords(words);
+                setDictationSource('recap');
+                setPhase('dictation');
+              }}
+              onSkipToSummary={() => {
+                setPhase('summary');
+                clearLocalProgress();
+              }}
+            />
+          </div>
+        )}
+
+        {/* 阶段6：总结 */}
+        {phase === 'summary' && !isLastGroup && (
+          <div key={`group-summary-${currentGroupIndex}`} className="eh-cl-phase">
+            {/* 追赶战报: 身后的人差几个词追上我(keyed 重挂载,每组重新拉榜) */}
+            <ChaseBanner />
+            <ClassifySummary
+              dictationResults={dictationResults}
+              fillBlankResults={[]}
+              totalWords={currentGroupWords.length}
+              elapsedSeconds={unitSeconds()}
+              onBack={() => goBack()}
+              mode="groupSummary"
+              groupIndex={currentGroupIndex}
+              totalGroups={totalGroups}
+              onNextGroup={handleNextGroup}
+              taskTargetScore={unitTask?.target_score ?? null}
+              onShowReport={reportGate?.open ? openReport : undefined}
+              reportLocked={reportLocked}
+            />
+          </div>
+        )}
+        {phase === 'summary' && isLastGroup && finalSummaryData && (
+          <div key="final-summary" className="eh-cl-phase">
+            <ChaseBanner />
+            <ClassifySummary
+              dictationResults={finalSummaryData.allDictation}
+              fillBlankResults={[]}
+              totalWords={finalSummaryData.totalWords}
+              elapsedSeconds={unitSeconds()}
+              onBack={() => goBack()}
+              mode="finalSummary"
+              onShowReport={reportGate?.open ? openReport : undefined}
+              reportLocked={reportLocked}
+              onShowTodayReport={todayReport?.all_done ? openTodayReport : undefined}
+            />
+          </div>
         )}
       </div>
 
-      {/* 退出确认对话框 */}
-      <AnimatePresence>
-        {showExitDialog && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-4"
-            onClick={() => setShowExitDialog(false)}
-          >
-            <motion.div
-              initial={{ scale: 0.9 }}
-              animate={{ scale: 1 }}
-              exit={{ scale: 0.9 }}
-              onClick={e => e.stopPropagation()}
-              className="bg-white rounded-2xl p-6 max-w-sm w-full"
-            >
-              <h3 className="text-lg font-bold text-gray-800 mb-2">确认退出？</h3>
-              <p className="text-gray-500 text-sm mb-4">进度已保存，下次进入将从当前位置继续</p>
-              {/* 中途退出是"任务没消除"的最常见原因:必须学完全部组才会交卷,
-                  这里是学生放弃前最后一次提醒 */}
-              {unitTask && !taskDone && (
-                <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3">
-                  <p className="text-sm font-semibold text-amber-800">📣 现在退出,任务不会完成</p>
-                  <p className="mt-1 text-xs leading-relaxed text-amber-700">
-                    「{unitTask.title}」要
-                    <span className="font-semibold">学完本单元全部 {totalGroups} 组</span>
-                    才会自动交卷{totalGroups > 1 && `(当前第 ${currentGroupIndex + 1} 组,还剩 ${totalGroups - currentGroupIndex - 1} 组)`}。
-                    达到 {unitTask.target_score} 分,老师那边的任务才会消除。
-                  </p>
-                </div>
-              )}
-              <div className="flex gap-3">
-                <button
-                  onClick={() => setShowExitDialog(false)}
-                  className="flex-1 py-2 rounded-xl bg-gray-100 text-gray-700 font-medium"
-                >
-                  继续学习
-                </button>
-                <button
-                  onClick={() => goBack()}
-                  className="flex-1 py-2 rounded-xl bg-red-500 text-white font-medium"
-                >
-                  退出
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {report && (
+        <LearningReportDialog
+          report={report}
+          orgName={learningData.unit_info.org_name ?? null}
+          onClose={closeReport}
+        />
+      )}
+      {showTodayReport && todayReport && (
+        <TodayReportDialog data={todayReport} onClose={closeTodayReport} />
+      )}
+
+      {/* 退出确认(所有学习模式同一个样子) */}
+      <EhSheet open={showExitDialog} onClose={() => setShowExitDialog(false)} title="先退出吗?" label="确认退出">
+        <div className="eh-cl-exit">
+          <div className="eh-row eh-cl-exithead">
+            <img src="/eh/art/result-retry.webp" alt="" width={76} height={76} />
+            <p className="eh-t-sm eh-muted">
+              学到哪儿都记下了,24 小时内回来从这里接着学。
+              {totalGroups > 1 && `现在是第 ${currentGroupIndex + 1} 组(共 ${totalGroups} 组)。`}
+            </p>
+          </div>
+          {/* 中途退出是"任务没消除"的最常见原因:必须学完全部组才会交卷,这里是学生放弃前最后一次提醒 */}
+          {unitTask && !taskDone && (
+            <div className="eh-warnline eh-cl-exitwarn">
+              <span aria-hidden>📣</span>
+              <span>
+                <b>现在退出,任务不会完成。</b>
+                「{unitTask.title}」要<b>学完本单元全部 {totalGroups} 组</b>才会自动交卷{totalGroups > 1 && `(还剩 ${totalGroups - currentGroupIndex - 1} 组)`},达到 {unitTask.target_score} 分老师那边的任务才会消除。
+              </span>
+            </div>
+          )}
+          <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" data-autofocus onClick={() => setShowExitDialog(false)}>
+            接着学
+          </button>
+          <button type="button" className="eh-btn eh-btn-text eh-block" onClick={() => goBack()}>
+            先退出
+          </button>
+        </div>
+      </EhSheet>
     </div>
+    </ClassifyStageContext.Provider>
   );
 };
 

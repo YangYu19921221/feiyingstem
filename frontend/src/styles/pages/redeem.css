@@ -1,0 +1,73 @@
+/* 兑换码(2026-12 新设计)。原型: screens/home/redeem.html。类名一律 eh-rd- 开头。 */
+
+.eh-rd { min-height: 100dvh; background: var(--ground); }
+/* 手机: 码 → 说明 → 底部按钮(拇指区);这一页带底部导航,按钮要停在导航上面 */
+.eh-rd-wrap { max-width: 540px; margin: 0 auto; min-height: calc(100dvh - 98px); display: flex; flex-direction: column; }
+.eh-rd-grid { flex: 1; display: grid; grid-template-areas: "code" "aside" "dock"; grid-template-rows: auto auto 1fr; }
+.eh-rd-code { grid-area: code; padding: 20px 16px; }
+.eh-rd-aside { grid-area: aside; min-width: 0; }
+.eh-rd-dock { grid-area: dock; align-self: end; position: sticky; bottom: 0; z-index: 5;
+  padding: 14px 0 calc(14px + env(safe-area-inset-bottom)); background: linear-gradient(180deg, rgba(255, 248, 240, 0) 0, var(--ground) 16px); }
+@media (max-width: 899px) {
+  body.student-mobile-nav-visible .eh-rd-wrap { min-height: calc(100dvh - 98px - 80px - env(safe-area-inset-bottom)); }
+  /* 导航高 65px,中间「问老师」头像再往上凸 18px */
+  body.student-mobile-nav-visible .eh-rd-dock { bottom: calc(64px + env(safe-area-inset-bottom)); padding-bottom: 22px; }
+}
+.eh-rd-head { align-items: center; gap: 12px; }
+.eh-rd-art { width: 96px; height: 96px; object-fit: contain; flex: none; }
+.eh-rd-sub { margin: 4px 0 0; }
+.eh-rd-hint { margin: 12px 0 0; line-height: 1.55; }
+.eh-rd-left { margin: 8px 0 0; }
+.eh-rd-link { background: none; border: 0; padding: 0; cursor: pointer; }
+
+/* 4 组格子 + 盖在上面看不见的输入框(能打、能粘贴整串) */
+.eh-rd-groups { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center; gap: 4px; margin-top: 16px; cursor: text; }
+.eh-rd-grp { height: 58px; min-width: 0; border-radius: 14px; border: 2px solid var(--edge); background: var(--paper);
+  display: flex; align-items: center; justify-content: center; gap: 1px; overflow: hidden;
+  font-family: var(--font-num); font-weight: 800; font-size: 21px; letter-spacing: .04em; line-height: 1; color: var(--ink);
+  transition: border-color .12s, box-shadow .12s, background-color .12s; }
+.eh-rd-ph { color: var(--ink-3); opacity: .55; letter-spacing: .02em; }
+.eh-rd-groups:focus-within .eh-rd-grp.eh-cur { border-color: var(--orange); box-shadow: 0 0 0 4px rgba(255, 107, 53, .16); }
+.eh-rd-grp.eh-bad { border-color: var(--coral); background: var(--coral-soft); color: var(--coral-deep); }
+.eh-rd-dash { font-family: var(--font-num); font-weight: 800; color: var(--ink-3); }
+.eh-rd-shake { animation: eh-optShake .36s ease-out both; }
+.eh-rd-in { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; border: 0; font-size: 16px;
+  caret-color: transparent; color: transparent; background: transparent; cursor: text; text-transform: uppercase; }
+
+/* 兑换成功 */
+.eh-rd-won { padding: 22px 16px; text-align: center; }
+.eh-rd-won img { width: 150px; height: 150px; object-fit: contain; display: block; margin: 0 auto 4px; }
+.eh-rd-won .eh-h1:focus { outline: none; }
+.eh-rd-won-p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.eh-rd-solo { max-width: 560px; width: 100%; margin: 0 auto; }
+.eh-rd-books .eh-li { gap: 12px; }
+.eh-rd-mini { width: 44px; flex: none; }
+.eh-rd-mini .eh-jacket { width: 100%; }
+.eh-rd-mini .eh-jacket .eh-sticker { font-size: 9px; right: 2px; bottom: 4px; padding: 1px 4px; }
+.eh-rd-bname { overflow-wrap: anywhere; }
+.eh-rd-won-acts { position: sticky; bottom: 0; z-index: 5; margin-top: 16px;
+  padding: 12px 0 calc(8px + env(safe-area-inset-bottom)); background: linear-gradient(180deg, rgba(255, 248, 240, 0) 0, var(--ground) 14px); }
+@media (max-width: 899px) {
+  body.student-mobile-nav-visible .eh-rd-won-acts { bottom: calc(64px + env(safe-area-inset-bottom)); padding-bottom: 18px; }
+}
+
+@media (min-width: 900px) {
+  .eh-rd-wrap { max-width: 980px; min-height: 0; padding-top: 8px; }
+  .eh-rd-grid { flex: none; grid-template-areas: "code aside" "dock aside"; grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-rows: auto 1fr; column-gap: 24px; align-items: start; }
+  .eh-rd-aside > .eh-section:first-child { margin-top: 0; }
+  .eh-rd-dock { position: static; background: none; align-self: start; padding: 16px 0 0; }
+  .eh-rd-code { padding: 26px 28px 24px; }
+  .eh-rd-art { width: 108px; height: 108px; }
+  .eh-rd-grp { font-size: 26px; height: 70px; }
+  .eh-rd-won-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; align-items: start; }
+  .eh-rd-won-grid > .eh-section { margin-top: 0; }
+  .eh-rd-won-acts { position: static; background: none; padding: 0; }
+  .eh-rd-won { padding: 34px 24px; }
+  .eh-rd-won img { width: 190px; height: 190px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-rd-shake { animation: none; }
+}

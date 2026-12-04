@@ -6,18 +6,26 @@
  *
  * 两遍机制:第一遍全空;交卷后错的词第二遍只挖元音格(辅音由服务端回填),
  * 因为元音是拼读的教学点,辅音是送分的。
+ *
+ * 2026-12 换成学生端新设计(折纸课桌)的样子: 学习舞台外壳 + 一页 20 行 + 新样子键盘(手机在下面,电脑在右边一栏),
+ * 电脑上另有这一页 20 个的对错格子和快捷键;✕ / Esc 先问一句再退。交卷、两遍、幂等键全部原样。
+ * 物理键盘(新加,只调原来的函数): 回车 = 交卷(格子填满才交)、退格 = 删一个音、Esc = 先问一句再退;按住不连发、输入法组字时不算。
+ * 样式在 styles/pages/phonetic-practice.css(eh-pp-),原型 .impeccable/mocks/student-redesign/screens/modules/phonetic-page.html。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ArrowLeft, LoaderCircle, Check, RotateCcw } from 'lucide-react';
 import useGoBack from '../hooks/useGoBack';
 import useStudyTimeReporter from '../hooks/useStudyTimeReporter';
 import IpaKeyboard from '../components/phonetics/IpaKeyboard';
 import WordRow from '../components/phonetics/WordRow';
 import {
+  PpStageTop, PpExitSheet, PpLoading, PpError, type PpStep,
+} from '../components/phonetics/ppParts';
+import {
   fetchPhoneticLesson, checkPhoneticPage, initialSlots,
   type PhoneticLesson, type PageItemResult,
 } from '../api/phoneticPractice';
+import '../styles/pages/phonetic-practice.css';
 
 type Phase = 'loading' | 'error' | 'filling' | 'checked' | 'done';
 
@@ -187,53 +195,126 @@ export default function PhoneticFillBlank() {
     setCursor(first < 0 ? -1 : next[first].editable[0]);
   };
 
+  // ✕ / Esc 先问一句再退(学习舞台统一的规矩)。弹层开着时页面不接键盘(回车留给弹层里的按钮)
+  const [asking, setAsking] = useState(false);
+  const askingRef = useRef(false);
+  askingRef.current = asking;
+  const stay = useCallback(() => setAsking(false), []);
+
+  // 物理键盘: 回车 = 交卷(handleSubmit 自己判格子满没满)、退格删格、Esc 问一句。走 ref 拿最新闭包(与卡片版同套路)
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const submitRef = useRef(handleSubmit);
+  submitRef.current = handleSubmit;
+  const backspaceRef = useRef(handleBackspace);
+  backspaceRef.current = handleBackspace;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      // e.repeat: 按住回车不放不连交;输入法组字时的回车不算
+      if (e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (askingRef.current) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (e.key === 'Escape') {
+        if (phaseRef.current === 'filling' || phaseRef.current === 'checked') { e.preventDefault(); setAsking(true); }
+        return;
+      }
+      // 交完卷以后回车不接管: 焦点在「再填一遍 / 完成」上按回车就是点它
+      if (phaseRef.current !== 'filling') return;
+      if (e.key === 'Backspace') { e.preventDefault(); backspaceRef.current(); return; }
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      submitRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const where = lesson?.title ?? '音标';
+
   if (phase === 'loading') {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <LoaderCircle className="h-8 w-8 animate-spin text-orange-400" />
-      </div>
-    );
+    return <PpLoading onClose={goBack} where={`${where} · 看单词写音标`} kind="rows" />;
   }
 
   if (phase === 'error') {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-6">
-        <p className="text-center text-slate-600">{error}</p>
-        <button onClick={goBack} className="rounded-lg bg-orange-500 px-5 py-2 text-white">
-          返回
-        </button>
-      </div>
-    );
+    return <PpError onClose={goBack} where={`${where} · 看单词写音标`} error={error} />;
   }
 
   const total = lesson?.items.length ?? 0;
   const wrongLeft = rows.filter(r => r.result && !r.result.all_correct).length;
 
-  return (
-    <div className="flex h-screen flex-col overflow-hidden bg-gradient-to-b from-orange-50/40 to-white">
-      <header className="flex shrink-0 items-center gap-3 border-b border-slate-100
-                         bg-white/90 px-4 py-3 backdrop-blur">
-        <button onClick={goBack} aria-label="返回" className="rounded-lg p-2 hover:bg-slate-100">
-          <ArrowLeft className="h-5 w-5 text-slate-600" />
-        </button>
-        <div className="flex-1">
-          <p className="text-sm font-medium text-slate-700">{lesson?.title} · 看单词写音标</p>
-          <p className="text-xs text-slate-400">
-            {phase === 'checked'
-              ? `${total} 题做对 ${rightCount} 题`
-              : pass === 2
-                ? `第二遍 · 只填元音,还剩 ${remaining} 格`
-                : `共 ${total} 题,还剩 ${remaining} 格`}
-          </p>
-        </div>
-      </header>
+  // ---- 只管显示的几个数(不改作答状态) ----
+  // 一行写满了没有: 第二遍里锁住的对的行 editable 是空的,也算写满
+  const rowFilled = (r: RowState) => r.editable.every(j => r.slots[j] != null);
+  const filledRows = rows.filter(rowFilled).length;
+  const redoRows = rows.filter(r => r.editable.length > 0).length;
+  const slotTotal = rows.reduce((n, r) => n + r.editable.length, 0);
+  // 第二遍写对的行(第一遍错过): 黄底「第二遍对」,和一遍就对的绿底分开
+  const secondRight = (r: RowState) => pass === 2 && r.editable.length > 0 && !!r.result?.all_correct;
 
-      {/* 左右布局:词表独立滚动,键盘固定右侧不遮挡 —— 键盘压在底部会吃掉半屏词表 */}
-      <div className="flex min-h-0 flex-1 lg:flex-row flex-col">
-        {/* 左:词表 */}
-        <main className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-          <div className="mx-auto max-w-2xl divide-y divide-slate-50 rounded-2xl bg-white
-                          p-2 shadow-sm ring-1 ring-slate-100">
+  const steps: PpStep[] = [
+    {
+      label: '第一遍',
+      state: pass === 1 && phase === 'filling' ? 'now' : 'done',
+      pct: pass === 1 ? 1 - remaining / Math.max(1, slotTotal) : undefined,
+    },
+    {
+      label: '第二遍 · 只填元音',
+      state: pass === 2
+        ? (phase === 'filling' ? 'now' : 'done')
+        : phase === 'checked' && wrongLeft === 0 ? 'done' : 'todo',
+      pct: pass === 2 ? 1 - remaining / Math.max(1, slotTotal) : undefined,
+    },
+  ];
+
+  const mapTone = (i: number) => {
+    const r = rows[i];
+    if (!r) return '';
+    if (phase === 'filling' && i === activeRow) return 'eh-cur';
+    if (r.result) return r.result.all_correct ? (secondRight(r) ? 'eh-mid' : 'eh-ok') : 'eh-no';
+    if (pass === 2) return 'eh-no';
+    return rowFilled(r) ? 'eh-a' : '';
+  };
+
+  const submitBtn = (
+    <button
+      type="button"
+      onClick={handleSubmit}
+      disabled={remaining > 0 || checking}
+      className="eh-btn eh-btn-primary eh-block"
+    >
+      {checking && <span className="eh-pp-spin" aria-hidden />}
+      <span className="eh-trunc">
+        {checking ? '在判…' : remaining > 0 ? `还有 ${remaining} 格没填` : pass === 2 ? '再交一次' : '交卷'}
+      </span>
+      {!checking && remaining === 0 && <span className="eh-kbd eh-hide-m" aria-hidden>↵</span>}
+    </button>
+  );
+
+  const doneText = wrongLeft === 0
+    ? '这一页全对了'
+    : pass === 1
+      ? `${wrongLeft} 个词不对,再填一遍 —— 这次只填元音`
+      : `${wrongLeft} 个词仍不对,正确答案已经标在那一行里`;
+
+  return (
+    <div className="eh-root eh-stage eh-pp eh-pp-fixed eh-pp-wide eh-pp-fill">
+      <PpStageTop
+        onClose={() => setAsking(true)}
+        where={`${where} · 看单词写音标 · 整页版`}
+        count={`${phase === 'checked' ? rightCount : filledRows}/${total}`}
+        steps={steps}
+      />
+
+      {/* 词表独立滚动,键盘和交卷一直在(手机在下面,电脑在右边)—— 键盘压在词表上会吃掉半屏 */}
+      <div className="eh-pp-wrap">
+        <main className="eh-pp-main">
+          {phase === 'filling' && pass === 2 && (
+            <p className="eh-pp-sumline">
+              {rightCount} 个对了 · {redoRows} 个再填一遍,这次只填元音(辅音已经帮你填好),还剩 {remaining} 格
+            </p>
+          )}
+          <div className="eh-pp-rows">
             {lesson?.items.map((it, i) => (
               <WordRow
                 key={it.id}
@@ -248,66 +329,96 @@ export default function PhoneticFillBlank() {
                 answerDisplay={rows[i]?.result?.answer_display}
                 onFocusRow={() => focusRow(i)}
                 onSlotClick={c => { setActiveRow(i); setCursor(c); }}
+                second={!!rows[i] && secondRight(rows[i])}
+                tag={rows[i] && pass === 2 && rows[i].editable.length > 0 && !rows[i].result
+                  ? <span className="eh-pp-tag">只填元音</span>
+                  : rows[i] && secondRight(rows[i])
+                    ? <span className="eh-pp-tag is-ok">第二遍对</span>
+                    : null}
               />
             ))}
           </div>
         </main>
 
-        {/* 右:键盘 + 交卷。窄屏回落到底部横排 */}
-        <aside className="shrink-0 border-t border-slate-200 bg-white/95 p-3 backdrop-blur
-                          lg:w-[26rem] lg:overflow-y-auto lg:border-l lg:border-t-0">
+        <div className="eh-pp-rcol">
           {phase === 'filling' ? (
-            <>
+            <div className="eh-pp-dock">
               <IpaKeyboard
+                skin="eh"
                 onKey={handleKey}
                 onBackspace={handleBackspace}
                 onClear={handleClearRow}
                 full={cursor < 0}
                 highlight={lesson?.highlight}
-                // 平板上键盘铺在底部整宽,一行 14 个省高度;电脑上键盘在 26rem 侧栏里,回到 7 个
-                gridClassName="grid-cols-7 md:grid-cols-[repeat(14,minmax(0,1fr))] lg:grid-cols-7"
+                action={submitBtn}
               />
-              <button
-                onClick={handleSubmit}
-                disabled={remaining > 0 || checking}
-                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl
-                           bg-orange-500 py-3 text-white transition active:scale-[0.99]
-                           disabled:bg-slate-200 disabled:text-slate-400"
-              >
-                {checking
-                  ? <LoaderCircle className="h-4 w-4 animate-spin" />
-                  : <Check className="h-4 w-4" />}
-                {remaining > 0 ? `还有 ${remaining} 格没填` : '交卷'}
-              </button>
-            </>
+            </div>
           ) : (
-            <div className="flex flex-col gap-3">
-              <p className="text-center text-sm text-slate-600">
-                {wrongLeft === 0
-                  ? '这一页全对了'
-                  : pass === 1
-                    ? `${wrongLeft} 个词不对,再填一遍 —— 这次只填元音`
-                    : `${wrongLeft} 个词仍不对,正确答案已标在右边`}
-              </p>
-              {wrongLeft > 0 && pass === 1 && (
-                <button
-                  onClick={handleSecondPass}
-                  className="flex items-center justify-center gap-2 rounded-xl
-                             bg-orange-500 py-3 text-white transition active:scale-[0.99]"
-                >
-                  <RotateCcw className="h-4 w-4" /> 再填一遍
-                </button>
+            <div className="eh-pp-dock eh-pp-donebox eh-fade">
+              <p role="status">{doneText}</p>
+              {wrongLeft > 0 && pass === 1 ? (
+                <>
+                  <button type="button" onClick={handleSecondPass} className="eh-btn eh-btn-primary eh-block eh-lg">
+                    再填一遍(只填元音)
+                  </button>
+                  <button type="button" onClick={goBack} className="eh-btn eh-btn-ghost eh-block">完成</button>
+                </>
+              ) : (
+                <button type="button" onClick={goBack} className="eh-btn eh-btn-green eh-block eh-lg">完成</button>
               )}
-              <button
-                onClick={goBack}
-                className="rounded-xl bg-slate-800 py-3 text-white transition active:scale-[0.99]"
-              >
-                完成
-              </button>
             </div>
           )}
-        </aside>
+
+          <section className="eh-side-card eh-hide-m" aria-label="这一页的进度">
+            <h3>
+              这一页 {total} 个
+              <small>
+                {phase === 'checked'
+                  ? `${rightCount} 个对了`
+                  : pass === 2 ? `${redoRows} 个再填一遍` : `写了 ${filledRows} 个`}
+              </small>
+            </h3>
+            <div className="eh-wordmap">
+              {rows.map((_, i) => <span key={i} className={mapTone(i)}>{i + 1}</span>)}
+            </div>
+            {pass === 1 && phase === 'filling' ? (
+              <div className="eh-legend">
+                <span><i style={{ background: 'var(--orange-soft)' }} />写了</span>
+                <span><i style={{ background: 'var(--paper-2)' }} />还空着</span>
+                <span><i style={{ boxShadow: 'inset 0 0 0 2px var(--orange)' }} />现在</span>
+              </div>
+            ) : (
+              <div className="eh-legend">
+                <span><i style={{ background: 'var(--green-soft)' }} />对了</span>
+                <span><i style={{ background: 'var(--yellow-soft)' }} />第二遍对</span>
+                <span><i style={{ background: 'var(--coral-soft)' }} />还不对</span>
+              </div>
+            )}
+          </section>
+          {phase === 'filling' && (
+            <section className="eh-side-card eh-hide-m">
+              <h3>键盘就能写</h3>
+              <div className="eh-keys">
+                <div><span className="eh-kbd">↵</span> 交这一页(格子都填满以后)</div>
+                <div><span className="eh-kbd">⌫</span> 删一个音</div>
+                <div><span className="eh-kbd">Esc</span> 先不写了(会先问一句)</div>
+              </div>
+            </section>
+          )}
+        </div>
       </div>
+
+      <PpExitSheet
+        open={asking}
+        onStay={stay}
+        onLeave={goBack}
+        stayLabel={phase === 'filling' ? '接着写' : '再看看'}
+        text={phase !== 'filling'
+          ? '这一遍已经交了,对错都记下了。'
+          : pass === 2
+            ? '第一遍的对错已经记下了;第二遍还没交,这次填的格子不会保存。'
+            : '这一页还没交,写的格子不会保存。'}
+      />
     </div>
   );
 }

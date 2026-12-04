@@ -1,0 +1,173 @@
+/* 线上课堂(2026-12 新设计「折纸课桌」): 列表页 /student/live、看直播 /student/live/:id、看课件 /student/materials/:id。
+ * 原型: screens/modules/live.html、live-watch.html。类名 eh-lv- 开头。颜色只用 eh.css 的变量。 */
+
+/* ================= 线上课堂列表 ================= */
+.eh-lv-scene { padding-top: 58px; }
+.eh-lv-scene-back { position: absolute; left: 10px; top: 10px; z-index: 1; background: rgba(255,255,255,.92); box-shadow: 0 2px 0 rgba(0,0,0,.08); }
+.eh-lv-scene-back:hover { background: #fff; }
+.eh-lv-lay { display: flex; flex-direction: column; }
+.eh-lv-fresh { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-radius: 10px; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.eh-lv-fresh:hover { background: var(--paper-2); }
+.eh-lv-fresh .eh-ico { width: 15px; height: 15px; }
+.eh-lv-fresh[disabled] { opacity: .6; cursor: default; }
+
+/* 正在直播的课: 直播色(rose)框,最显眼 */
+.eh-lv-livecard { display: block; width: 100%; text-align: left; padding: 16px; border: 2px solid var(--rose); }
+.eh-lv-livecard .eh-btn { pointer-events: none; }
+.eh-lv-onair { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; color: var(--rose-deep); background: var(--rose-soft); border-radius: 999px; padding: 3px 10px; }
+.eh-lv-onair i { width: 8px; height: 8px; border-radius: 50%; background: var(--rose); animation: eh-lv-blink 1.4s ease-in-out infinite; }
+.eh-lv-livecard-t { font-weight: 800; font-size: 19px; line-height: 1.3; margin-top: 8px; overflow-wrap: anywhere; }
+.eh-lv-livecard-art { width: 72px; height: 72px; object-fit: contain; flex: none; }
+.eh-lv-idle { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+.eh-lv-idle img { width: 60px; height: 60px; object-fit: contain; flex: none; opacity: .9; }
+
+/* 没开始 / 下课了的课 */
+.eh-lv-sess, .eh-lv-mat { padding: 0; overflow: hidden; }
+.eh-lv-sess .eh-li { min-height: 68px; }
+.eh-lv-sess .eh-h3, .eh-lv-mat .eh-h3 { overflow-wrap: anywhere; }
+.eh-lv-wait .eh-h3 { color: var(--ink-2); }
+.eh-lv-when { font-family: var(--font-num); font-weight: 800; font-size: 13px; color: var(--ink); background: var(--paper-2); border-radius: 10px; padding: 6px 8px;
+  text-align: center; line-height: 1.2; flex: none; min-width: 66px; }
+.eh-lv-when small { display: block; font-family: var(--font-ui); font-size: 11px; font-weight: 700; color: var(--ink-2); margin-top: 1px; }
+.eh-li.eh-lv-li-tap { width: 100%; text-align: left; transition: background-color .15s; }
+.eh-li.eh-lv-li-tap:hover { background: var(--paper-2); }
+.eh-li.eh-lv-li-tap:active { background: var(--orange-soft); }
+.eh-lv-li-tap .eh-btn { pointer-events: none; }
+.eh-lv-li-tap .eh-ico { width: 18px; height: 18px; }
+
+/* 课件 */
+.eh-lv-mat .eh-li { min-height: 64px; }
+.eh-lv-pg { width: 40px; height: 52px; border-radius: 6px; background: var(--paper-2); border: 1px solid var(--line); flex: none; display: grid; place-items: center;
+  font-size: 11px; font-weight: 800; color: var(--ink-2); }
+.eh-lv-nomat { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+.eh-lv-nomat img { width: 64px; height: 64px; object-fit: contain; flex: none; }
+
+/* 骨架 */
+.eh-lv-skel-live { height: 168px; border-radius: var(--r-lg); }
+.eh-lv-skel-row { height: 68px; border-radius: var(--r-md); }
+
+@media (min-width: 900px) {
+  .eh-lv-scene { padding-top: 24px; }
+  .eh-lv-scene-back { left: 14px; top: 14px; }
+  .eh-lv-lay { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .eh-lv-side { position: sticky; top: 20px; }
+  .eh-lv-livecard { padding: 20px 22px; }
+  .eh-lv-livecard-art { width: 96px; height: 96px; }
+}
+
+/* ================= 看直播 / 看课件(深色看片台) ================= */
+.eh-lv-watch, .eh-lv-mv { background: var(--ink); color: #fff; }
+.eh-lv-watch { min-height: 100dvh; }
+.eh-lv-top { position: sticky; top: 0; z-index: 20; background: var(--ink); border-bottom: 1px solid rgba(255,255,255,.08); }
+.eh-lv-top-in { max-width: 1180px; margin: 0 auto; padding: 8px 12px; display: flex; align-items: center; gap: 10px; min-height: 60px; }
+.eh-lv-top-t { font-weight: 800; font-size: 16px; line-height: 1.3; margin: 0; color: #fff; }
+.eh-lv-top-sub { margin: 0; font-size: 12px; color: rgba(255,255,255,.72); display: flex; align-items: center; gap: 6px; }
+.eh-lv-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--rose); flex: none; animation: eh-lv-blink 1.4s ease-in-out infinite; }
+.eh-icon-btn.eh-lv-on-dark { color: #fff; }
+.eh-icon-btn.eh-lv-on-dark:hover { background: rgba(255,255,255,.1); }
+.eh-lv-watch :focus-visible, .eh-lv-mv :focus-visible { outline-color: var(--sky-brand); }
+
+.eh-lv-wrap { max-width: 1180px; margin: 0 auto; }
+/* 播放器: <video> 一直挂在同一个位置(播放器只在 playKey 变时重建,别让它随状态卸载) */
+.eh-lv-frame { position: relative; aspect-ratio: 16 / 9; background: #000; overflow: hidden; }
+.eh-lv-video { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: contain; background: #000; }
+/* 身份水印: 一直在右上角,弹幕、重连提示都不压它 */
+.eh-lv-wm { position: absolute; top: 8px; right: 8px; z-index: 6; padding: 3px 8px; border-radius: 6px; background: rgba(0,0,0,.42); color: rgba(255,255,255,.86);
+  font-size: 11px; line-height: 1.4; pointer-events: none; user-select: none; -webkit-user-select: none; max-width: calc(100% - 16px); }
+/* 弹幕层从水印下面一行开始,到原生控制条上面为止 */
+.eh-lv-dm { position: absolute; left: 0; right: 0; top: 34px; bottom: 60px; z-index: 4; pointer-events: none; }
+/* 没在放的时候盖在画面上的一层 */
+.eh-lv-ov { position: absolute; inset: 0; z-index: 7; background: rgb(43,33,24); display: grid; place-items: center; text-align: center; padding: 16px; overflow: auto; }
+.eh-lv-ov-in { display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 26em; }
+.eh-lv-ov img { width: 88px; height: 88px; object-fit: contain; margin-bottom: 2px; }
+.eh-lv-ov .eh-h2 { color: #fff; }
+.eh-lv-ov p { margin: 2px 0 12px; color: rgba(255,255,255,.82); font-size: 14px; }
+.eh-lv-ov-acts { justify-content: center; flex-wrap: wrap; }
+.eh-lv-ov .eh-btn-ghost { background: rgba(255,255,255,.1); color: #fff; border-color: rgba(255,255,255,.3); box-shadow: 0 3px 0 rgba(0,0,0,.35); }
+
+/* 断线重连: 画面下面一条 */
+.eh-lv-rebar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--amber-soft); color: var(--ink); font-size: 14px; font-weight: 700; line-height: 1.4; }
+.eh-lv-pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--yellow-deep); flex: none; animation: eh-lv-blink 1s ease-in-out infinite; }
+.eh-lv-rebar .eh-btn { flex: none; }
+
+/* 弹幕输入条 */
+.eh-lv-dmbar { padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid rgba(255,255,255,.08); }
+.eh-lv-dmtoggle { flex: none; min-height: 44px; padding: 0 12px; border-radius: 12px; font-weight: 800; font-size: 13px; background: rgba(255,255,255,.1); color: rgba(255,255,255,.72);
+  transition: background-color .15s, color .15s; }
+.eh-lv-dmtoggle.eh-on { background: rgba(31,162,224,.28); color: var(--sky-soft); }
+.eh-lv-dmin { flex: 1 1 auto; min-width: 0; min-height: 44px; border-radius: 12px; border: 0; background: rgba(255,255,255,.1); color: #fff; padding: 0 12px; font-size: 16px; }
+.eh-lv-dmin::placeholder { color: rgba(255,255,255,.55); }
+.eh-lv-dmin:disabled { opacity: .6; }
+/* index.css 给学生端所有 input 上了白底和描边(选择器优先级高),这里盖回深色 */
+body.student-interface .eh-root.eh-lv-watch input.eh-lv-dmin:not([type='checkbox']):not([type='radio']) {
+  min-height: 44px; border: 0; border-radius: 12px; background: rgba(255,255,255,.1); color: #fff; }
+body.student-interface .eh-root.eh-lv-watch input.eh-lv-dmin:focus { outline: none; background: rgba(255,255,255,.14); box-shadow: 0 0 0 3px rgba(255,107,53,.55); }
+.eh-btn.eh-lv-send { flex: none; min-height: 44px; padding: 0 16px; font-size: 15px; gap: 6px; }
+.eh-lv-send .eh-ico { width: 16px; height: 16px; }
+.eh-lv-watch .eh-btn.eh-lv-send[disabled] { background: rgba(255,255,255,.12); color: rgba(255,255,255,.5); box-shadow: 0 3px 0 rgba(0,0,0,.35); }
+.eh-lv-info { margin: 0; padding: 4px 12px 28px; font-size: 13px; color: rgba(255,255,255,.62); line-height: 1.6; }
+.eh-lv-hint { margin: 6px 0 0; font-size: 12px; color: rgba(255,255,255,.62); display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.eh-lv-hint-err { color: var(--coral-soft); font-weight: 700; }
+.eh-lv-hint-warn { color: var(--amber); font-weight: 700; }
+.eh-lv-hint-btn { margin-left: 6px; min-height: 32px; padding: 0 10px; border-radius: 8px; background: rgba(255,255,255,.12); color: #fff; font-weight: 800; }
+@media (max-width: 359px) { .eh-lv-send-t { display: none; } }
+
+@media (max-width: 639px) {
+  /* 手机上画面只有两百来像素高,没在放的时候把这块撑高一点,话和按钮放得下 */
+  .eh-lv-frame:has(.eh-lv-ov) { aspect-ratio: auto; min-height: 300px; }
+  .eh-lv-ov img { width: 72px; height: 72px; }
+}
+@media (min-width: 900px) {
+  /* 一屏放下: 画面宽度按屏幕高度收,顶栏和弹幕条都留在屏内 */
+  .eh-lv-wrap, .eh-lv-watch .eh-lv-top-in { max-width: min(1180px, calc((100dvh - 270px) * 16 / 9 + 48px)); }
+  .eh-lv-wrap { padding: 16px 24px 0; }
+  .eh-lv-watch .eh-lv-top-in { padding: 8px 14px; }
+  .eh-lv-dm { bottom: 52px; }
+  .eh-lv-info { padding: 0 0 32px; }
+  .eh-lv-frame { border-radius: 18px; }
+  .eh-lv-rebar { border-radius: 14px; margin-top: 10px; }
+  .eh-lv-dmbar { border-top: 0; padding: 12px 0 24px; }
+  .eh-lv-wm { font-size: 12px; top: 10px; right: 10px; }
+  .eh-lv-ov img { width: 108px; height: 108px; }
+}
+
+/* ---------- 看课件 ---------- */
+.eh-lv-mv { height: 100dvh; display: flex; flex-direction: column; }
+.eh-lv-mv-stage { flex: 1 1 auto; min-height: 0; overflow: auto; display: grid; justify-items: center; align-items: start; padding: 14px; overscroll-behavior: contain; }
+.eh-lv-mv-stage.eh-zoomed { justify-items: start; cursor: grab; }
+.eh-lv-mv-stage.eh-zoomed:active { cursor: grabbing; }
+.eh-lv-sheet { position: relative; width: fit-content; max-width: 100%; background: #fff; border-radius: 6px; overflow: hidden; color: var(--ink);
+  box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.eh-lv-mv-stage.eh-zoomed .eh-lv-sheet { max-width: none; }
+/* 没放大时纸在画面里上下居中;auto 外边距在纸比画面高时不会把上半截顶出去 */
+.eh-lv-mv-stage:not(.eh-zoomed) .eh-lv-sheet { margin-block: auto; }
+/* 图不能长按存、不能拖出去(和原来一样: 图本身不接收指针) */
+.eh-lv-sheet-img { display: block; max-width: 100%; height: auto; pointer-events: none; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
+.eh-lv-mv-stage.eh-zoomed .eh-lv-sheet-img { width: 100%; max-width: none; max-height: none; }
+.eh-lv-sheet-ph { width: min(86vw, 640px); aspect-ratio: 1 / 1.414; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 24px; text-align: center; color: var(--ink-2); }
+.eh-lv-sheet-ph p { margin: 0; font-size: 14px; }
+.eh-lv-sheet-skel { width: 78%; height: 62%; border-radius: 10px; }
+.eh-lv-sheet-art { width: 120px; height: 120px; object-fit: contain; }
+.eh-lv-sheet-ph .eh-h2 { color: var(--ink); }
+.eh-lv-mv-tip { margin: 0; text-align: center; font-size: 12px; color: rgba(255,255,255,.66); padding: 4px 12px 6px; }
+.eh-lv-mvbar { border-top: 1px solid rgba(255,255,255,.08); }
+.eh-lv-mvbar-in { display: flex; align-items: center; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); max-width: 1180px; margin: 0 auto; }
+.eh-btn.eh-lv-flip { min-width: 92px; min-height: 48px; padding: 0 14px; font-size: 15px; }
+.eh-lv-mv-no { min-width: 56px; text-align: center; font-size: 15px; color: #fff; }
+.eh-lv-zoom { display: flex; gap: 6px; margin-left: auto; }
+.eh-icon-btn.eh-lv-zoom-btn { background: rgba(255,255,255,.1); color: #fff; border-radius: 12px; font-weight: 800; font-size: 20px; line-height: 1; }
+.eh-icon-btn.eh-lv-zoom-btn:hover { background: rgba(255,255,255,.16); }
+.eh-icon-btn.eh-lv-zoom-btn:disabled { opacity: .35; cursor: default; }
+@media (max-width: 359px) { .eh-btn.eh-lv-flip { min-width: 0; padding: 0 10px; } }
+@media (min-width: 900px) {
+  .eh-lv-mv-stage { padding: 20px 24px; }
+  /* 电脑上一页整页放进屏幕(竖版讲义也不用滚),想看小字点放大 */
+  .eh-lv-sheet-img { max-height: calc(100dvh - 190px); }
+  .eh-lv-sheet-ph { width: min(60vw, 560px); max-height: calc(100dvh - 190px); }
+}
+
+@keyframes eh-lv-blink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) {
+  .eh-lv-onair i, .eh-lv-dot, .eh-lv-pulse { animation: none; }
+}

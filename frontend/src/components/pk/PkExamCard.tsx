@@ -1,18 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import {
-  ArrowRight,
-  CircleAlert,
-  Clock3,
-  Headphones,
-  Languages,
-  LoaderCircle,
-  PencilLine,
-  Volume2,
-  type LucideIcon,
-} from 'lucide-react';
 import { imeSafeInputProps } from '../../utils/noSuggestInput';
 import { useAudio } from '../../hooks/useAudio';
+import useAccidentalTapGuard from '../../hooks/useAccidentalTapGuard';
+import EhIcon from '../eh/EhIcon';
 
 /** 过关题型(与后端 adapters.EXAM_TYPES 对齐) */
 export type PkExamType = 'en_to_cn' | 'cn_to_en' | 'listening' | 'spelling';
@@ -32,19 +23,18 @@ interface PkExamCardProps {
   timeoutMs?: number;
 }
 
-interface TypeConfig {
-  label: string;
-  instruction: string;
-  icon: LucideIcon;
-}
-
-const TYPE_CONFIG: Record<PkExamType, TypeConfig> = {
-  en_to_cn: { label: '英译中', instruction: '选择正确的中文意思', icon: Languages },
-  cn_to_en: { label: '中译英', instruction: '选择对应的英文单词', icon: Languages },
-  listening: { label: '听音拼写', instruction: '听清发音，拼出完整单词', icon: Headphones },
-  spelling: { label: '看义拼写', instruction: '根据中文意思拼出英文单词', icon: PencilLine },
+const TYPE_CONFIG: Record<PkExamType, { label: string; instruction: string }> = {
+  en_to_cn: { label: '英译中', instruction: '选择正确的中文意思' },
+  cn_to_en: { label: '中译英', instruction: '选择对应的英文单词' },
+  listening: { label: '听音拼写', instruction: '听清发音，拼出完整单词' },
+  spelling: { label: '看义拼写', instruction: '根据中文意思拼出英文单词' },
 };
 
+/**
+ * PK 过关检测的一道题(学习舞台 eh-qcard 样子)。
+ * 判分在服务器: 选了 / 交了之后选项不变红变绿,下一题来了才换(原型「打进去的字母不变色」)。
+ * 电脑上选择题可以按 1–4 或 A–D 直接选;换题后 350ms 内的点击 / 按键不算(上一题最后那一下会点穿到这一题)。
+ */
 export default function PkExamCard({
   word,
   examType,
@@ -65,11 +55,11 @@ export default function PkExamCard({
   const inputRef = useRef<HTMLInputElement>(null);
   const reduceMotion = useReducedMotion();
   const { playAudio } = useAudio();
+  const { markShown, isAccidentalTap } = useAccidentalTapGuard(350);
 
   const isChoice = examType === 'en_to_cn' || examType === 'cn_to_en';
   const isInput = examType === 'listening' || examType === 'spelling';
   const config = TYPE_CONFIG[examType];
-  const TypeIcon = config.icon;
 
   // 切题重置(word.id 或题型变化都重置);听写题自动播一次发音。
   useEffect(() => {
@@ -83,6 +73,7 @@ export default function PkExamCard({
     setHasSubmittedText(false);
     startRef.current = Date.now();
     setRemaining(timeoutMs);
+    markShown();
 
     const tick = () => {
       const next = Math.max(0, timeoutMs - (Date.now() - startRef.current));
@@ -114,7 +105,7 @@ export default function PkExamCard({
       window.clearInterval(timer);
       if (actionTimer !== undefined) window.clearTimeout(actionTimer);
     };
-  }, [examType, isInput, playAudio, timeoutMs, word.id, word.word]);
+  }, [examType, isInput, markShown, playAudio, timeoutMs, word.id, word.word]);
 
   const replay = async () => {
     if (playCount >= 3 || isPlaying || disabled || offline) return;
@@ -139,6 +130,27 @@ export default function PkExamCard({
     onSelect(option, Date.now() - startRef.current);
   };
 
+  // 选择题键盘直选: 1–4 / A–D。输入法组字中、按住不放、焦点在输入框里都不算。
+  const pickRef = useRef(pick);
+  useEffect(() => { pickRef.current = pick; });
+  useEffect(() => {
+    if (!isChoice) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      const k = e.key.toLowerCase();
+      const idx = ['1', '2', '3', '4'].indexOf(k) >= 0 ? Number(k) - 1 : ['a', 'b', 'c', 'd'].indexOf(k);
+      if (idx < 0 || idx >= options.length) return;
+      e.preventDefault();
+      if (isAccidentalTap()) return;
+      pickRef.current(options[idx]);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isChoice, isAccidentalTap, options]);
+
   const spellingHint = word.word
     ? `${word.word[0]}${' ·'.repeat(Math.max(0, word.word.length - 1))}`
     : '';
@@ -150,186 +162,136 @@ export default function PkExamCard({
   const inputLocked = disabled || offline || timeExpired || hasSubmittedText;
   const choiceLocked = disabled || offline || timeExpired || selectedOption !== null;
   const answerSubmitted = selectedOption !== null || hasSubmittedText;
+  const tone = timeIsUrgent ? 'eh-urgent' : timeIsLow ? 'eh-low' : '';
 
   return (
-    <section className="card-soft overflow-hidden rounded-2xl" aria-busy={disabled} aria-labelledby="pk-exam-heading">
-      <h2 id="pk-exam-heading" className="sr-only">{config.label}：{config.instruction}</h2>
-      <header className="px-4 pt-4 sm:px-6 sm:pt-5">
-        <div className="flex items-center justify-between gap-3">
-          <span className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-orange-50 px-2.5 text-xs font-semibold text-accent-warm sm:text-sm">
-            <TypeIcon className="h-4 w-4" aria-hidden="true" />
-            {config.label}
-          </span>
-          <span
-            className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium sm:text-sm ${
-              timeIsUrgent
-                ? 'bg-red-50 text-red-700'
-                : timeIsLow
-                  ? 'bg-amber-50 text-amber-800'
-                  : 'bg-slate-100 text-ink-soft'
-            }`}
-            role="timer"
-            aria-label={timeExpired ? '本题时间到' : `剩余 ${secondsLeft} 秒`}
-          >
-            <Clock3 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="font-numeric">{secondsLeft}</span> 秒
-          </span>
-        </div>
-        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
-          <motion.div
-            className={`h-full w-full rounded-full ${timeIsUrgent ? 'bg-red-500' : timeIsLow ? 'bg-amber-500' : 'bg-accent-warm'}`}
-            style={{ transformOrigin: 'left center' }}
-            initial={false}
-            animate={{ scaleX: timeProgress / 100 }}
-            transition={{ duration: reduceMotion ? 0 : 0.25, ease: 'linear' }}
-          />
-        </div>
-      </header>
+    <section className="eh-qcard eh-pk-exam eh-fade" aria-busy={disabled} aria-labelledby="pk-exam-heading">
+      <h2 id="pk-exam-heading" className="eh-pk-sr">{config.label}：{config.instruction}</h2>
+      <div className="eh-row eh-between">
+        <span className="eh-chip eh-sky">{config.label}</span>
+        <span className={`eh-pk-qtime ${tone}`} role="timer" aria-label={timeExpired ? '本题时间到' : `剩余 ${secondsLeft} 秒`}>
+          <span className="eh-num">{secondsLeft}</span> 秒
+        </span>
+      </div>
+      <div className={`eh-timer eh-pk-timer ${tone}`} aria-hidden="true">
+        <motion.i
+          style={{ transformOrigin: 'left center', width: '100%' }}
+          initial={false}
+          animate={{ scaleX: timeProgress / 100 }}
+          transition={{ duration: reduceMotion ? 0 : 0.25, ease: 'linear' }}
+        />
+      </div>
 
-      <div className="px-4 pb-5 pt-5 sm:px-6 sm:pb-6">
-      <div className="mb-5 text-center">
-        <p className="text-sm text-ink-mute">{config.instruction}</p>
+      <div className="eh-pk-prompt">
+        <div className="eh-t-sm eh-b eh-muted">{config.instruction}</div>
 
-        {isChoice && (
-          <h2
-            className={`font-display mt-3 break-words font-semibold leading-tight text-ink ${
-              examType === 'en_to_cn' ? 'text-3xl sm:text-4xl' : 'text-2xl sm:text-3xl'
-            }`}
-          >
-            {examType === 'en_to_cn' ? word.word : word.translation}
-          </h2>
-        )}
+        {examType === 'en_to_cn' && <div className="eh-bigword eh-pk-word">{word.word}</div>}
+        {examType === 'cn_to_en' && <div className="eh-pk-mean">{word.translation}</div>}
 
         {examType === 'listening' && (
-          <div className="mt-4">
+          <>
             <button
               type="button"
+              className={`eh-speak eh-lg ${isPlaying ? 'eh-pk-playing' : ''}`}
               onClick={() => void replay()}
               disabled={playCount >= 3 || isPlaying || disabled || offline || timeExpired}
-              className="mx-auto inline-flex min-h-14 min-w-44 items-center justify-center gap-3 rounded-xl bg-accent-warm px-5 font-semibold text-white transition-colors hover:opacity-90 disabled:bg-slate-100 disabled:text-ink-mute"
+              aria-label={isPlaying ? '正在加载发音' : playCount >= 3 ? '播放次数已用完' : '播放发音'}
               aria-describedby="pk-listening-count"
             >
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/15">
-                {isPlaying
-                  ? <LoaderCircle className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                  : <Volume2 className="h-5 w-5" aria-hidden="true" />}
-              </span>
-              {isPlaying ? '正在加载发音' : playCount >= 3 ? '播放次数已用完' : '播放发音'}
+              <EhIcon name="speaker" size={34} />
             </button>
-            <p id="pk-listening-count" className="mt-2 text-xs text-ink-mute">
-              还可以播放 <span className="font-numeric font-semibold text-ink-soft">{Math.max(0, 3 - playCount)}</span> 次
+            <p id="pk-listening-count" className="eh-t-sm eh-muted eh-pk-tight">
+              {isPlaying ? '正在加载发音…' : playCount >= 3 ? '播放次数已用完' : <>还可以播放 <b className="eh-num eh-pk-ink">{Math.max(0, 3 - playCount)}</b> 次</>}
             </p>
-          </div>
+          </>
         )}
 
         {examType === 'spelling' && (
-          <div className="mt-3">
-            <h2 className="font-display break-words text-2xl font-semibold text-ink sm:text-3xl">
-              {word.translation}
-            </h2>
-            <p className="mt-2 text-sm text-ink-mute">
-              首字母提示：
-              <span className="ml-1 font-display font-semibold tracking-[0.12em] text-accent-warm">{spellingHint}</span>
+          <>
+            <div className="eh-pk-mean">{word.translation}</div>
+            <p className="eh-t-sm eh-muted eh-pk-tight">
+              首字母提示：<span className="eh-pk-hint">{spellingHint}</span>
             </p>
-          </div>
+          </>
         )}
       </div>
 
       {(offline || timeExpired) && !answerSubmitted && (
-        <div className={`mb-4 flex items-start gap-2 rounded-xl px-3.5 py-3 text-sm ${offline ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-ink-soft'}`} role="status">
-          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{offline ? '实时连接暂时中断，恢复后可以继续作答。' : '本题时间到，正在等待下一题。'}</span>
+        <div className="eh-warnline" role="status">
+          {offline ? '实时连接暂时中断，恢复后可以继续作答。' : '本题时间到，正在等待下一题。'}
         </div>
       )}
 
       {isChoice && (
-        <fieldset disabled={choiceLocked}>
-          <legend className="sr-only">{config.instruction}</legend>
+        <fieldset disabled={choiceLocked} className="eh-pk-fieldset">
+          <legend className="eh-pk-sr">{config.instruction}</legend>
           {options.length > 0 ? (
-            <div className="grid gap-2.5 sm:grid-cols-2">
+            <div className="eh-opts eh-two">
               {options.map((option, index) => {
                 const selected = selectedOption === option;
                 return (
-                  <motion.button
+                  <button
                     key={`${option}-${index}`}
                     type="button"
-                    whileTap={reduceMotion || choiceLocked ? undefined : { scale: 0.985 }}
-                    onClick={() => pick(option)}
+                    onClick={() => { if (isAccidentalTap()) return; pick(option); }}
                     disabled={choiceLocked}
                     aria-pressed={selected}
-                    className={`flex min-h-14 w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-left text-sm font-semibold transition-colors sm:text-base ${
-                      selected
-                        ? 'border-accent-warm bg-orange-50 text-accent-warm'
-                        : 'border-slate-200 bg-white text-ink hover:border-orange-300 hover:bg-orange-50/50'
-                    } disabled:cursor-default ${choiceLocked && !selected ? 'disabled:opacity-60' : ''}`}
+                    className={`eh-opt ${selected ? 'eh-pick' : ''} ${choiceLocked && !selected ? 'eh-dim' : ''} ${examType === 'cn_to_en' ? 'eh-pk-opt-word' : ''}`}
                   >
-                    <span className={`font-numeric flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${
-                      selected ? 'bg-accent-warm text-white' : 'bg-slate-100 text-ink-soft'
-                    }`}>
-                      {String.fromCharCode(65 + index)}
-                    </span>
-                    <span className="min-w-0 flex-1 break-words">{option}</span>
-                  </motion.button>
+                    <span className="eh-letter">{String.fromCharCode(65 + index)}</span>
+                    <span className="eh-grow eh-pk-opttext">{option}</span>
+                    {index < 4 && <span className="eh-kbd eh-hide-m">{index + 1}</span>}
+                  </button>
                 );
               })}
             </div>
           ) : (
-            <div className="flex items-start gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800" role="status">
-              <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              题目选项正在准备，请稍候。
-            </div>
+            <div className="eh-warnline" role="status">题目选项正在准备，请稍候。</div>
           )}
         </fieldset>
       )}
 
       {isInput && (
-        <div>
-          <label htmlFor={`pk-exam-answer-${word.id}`} className="sr-only">输入英文答案</label>
+        <div className="eh-col eh-gap-8">
+          <label htmlFor={`pk-exam-answer-${word.id}`} className="eh-pk-sr">输入英文答案</label>
           <input
             {...imeSafeInputProps()}
             id={`pk-exam-answer-${word.id}`}
             ref={inputRef}
             value={text}
             onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => event.key === 'Enter' && !event.nativeEvent.isComposing && submitText()}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.repeat || event.nativeEvent.isComposing) return;
+              submitText();
+            }}
             disabled={inputLocked}
             aria-describedby="pk-exam-input-help"
-            className="allow-select h-14 w-full rounded-xl border border-slate-200 bg-white px-4 text-center font-display text-xl font-semibold tracking-[0.06em] text-ink outline-none transition focus:border-accent-warm focus:ring-4 focus:ring-orange-100 disabled:bg-slate-50 disabled:text-ink-mute sm:text-2xl"
+            className="allow-select eh-field eh-pk-answer"
             placeholder="输入英文单词"
           />
-          <p id="pk-exam-input-help" className="mt-2 text-center text-xs text-ink-mute">输入完成后按回车或点击下方按钮提交</p>
           <button
             type="button"
             onClick={submitText}
             disabled={inputLocked || !text.trim()}
-            className="btn-glow mt-3 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-4 font-semibold text-white disabled:border-transparent"
+            className="eh-btn eh-btn-primary eh-block eh-lg"
           >
-            {hasSubmittedText || disabled ? (
-              <>
-                <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                提交中…
-              </>
-            ) : timeExpired ? (
-              '本题时间到'
-            ) : offline ? (
-              '等待连接恢复'
-            ) : (
-              <>
-                提交答案
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </>
-            )}
+            {hasSubmittedText || disabled
+              ? '提交中…'
+              : timeExpired
+                ? '本题时间到'
+                : offline
+                  ? '等待连接恢复'
+                  : <>提交答案 <span className="eh-kbd eh-hide-m">↵</span></>}
           </button>
+          <p id="pk-exam-input-help" className="eh-t-xs eh-faint eh-center eh-pk-tight">打完按回车或点「提交答案」· 答错不扣分</p>
         </div>
       )}
 
       {answerSubmitted && (
-        <div className="mt-4 flex items-center justify-center gap-2 rounded-xl bg-emerald-50 px-3.5 py-3 text-sm font-medium text-emerald-700" role="status" aria-live="polite">
-          <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+        <div className="eh-pk-sent" role="status" aria-live="polite">
           答案已提交，正在准备下一题…
         </div>
       )}
-      </div>
     </section>
   );
 }

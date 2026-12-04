@@ -1,44 +1,52 @@
 import React from 'react';
+import type { StepState } from './stepStates';
 
+/**
+ * 顶栏下面那条「每题一段」的进度(原型 learn/spelling.html 的 .steps.q):
+ * 绿 = 对、红 = 错、橙 = 正在做 / 已经填了、灰 = 跳过、浅 = 还没做。
+ * 原来顶上一排小圆点 + 右上正确率 + 电脑右边一整栏答题进度,三处各说一遍;现在合成这一条。
+ *
+ * 传 results(true 对 / false 错 / null 没做)就按「答题」口径画;要别的口径(填了、跳过)直接传 states。
+ */
 interface ProgressDotsProps {
   total: number;
-  results: (boolean | null)[];
+  results?: (boolean | null)[];
   currentIndex: number;
+  states?: StepState[];
+  /** 读屏念的那一句;不传按「第几题,对几个错几个」现拼 */
+  label?: string;
 }
 
-const ProgressDots: React.FC<ProgressDotsProps> = ({ total, results, currentIndex }) => {
+const CLASS: Record<StepState, string> = {
+  done: 'eh-done',
+  miss: 'eh-pr-miss',
+  now: 'eh-now',
+  fill: 'eh-pr-fill',
+  skip: 'eh-pr-skip',
+  todo: '',
+};
+
+const ProgressDots: React.FC<ProgressDotsProps> = ({ total, results, currentIndex, states, label }) => {
+  const cells: StepState[] = states ?? Array.from({ length: total }, (_, i) => {
+    const r = results?.[i];
+    if (r === true) return 'done';
+    if (r === false) return 'miss';
+    return i === currentIndex ? 'now' : 'todo';
+  });
+  const right = cells.filter((c) => c === 'done').length;
+  const wrong = cells.filter((c) => c === 'miss').length;
+  const said = label ?? `${total} 题,正在做第 ${Math.min(currentIndex + 1, total)} 题${right + wrong > 0 ? `,对 ${right} 题,错 ${wrong} 题` : ''}`;
   return (
-    <ol
-      className="mb-4 flex flex-wrap justify-center gap-1.5"
-      aria-label={`答题进度：第 ${Math.min(currentIndex + 1, total)} 题，共 ${total} 题`}
+    <div
+      className="eh-steps eh-pr-q"
+      role="img"
+      aria-label={said}
+      style={cells.length > 16 ? ({ '--pr-gap': '3px' } as React.CSSProperties) : undefined}
     >
-      {Array.from({ length: total }, (_, i) => {
-        const result = results[i];
-        let bg = 'bg-gray-200';
-        if (result === true) bg = 'bg-green-400';
-        else if (result === false) bg = 'bg-red-400';
-        else if (i === currentIndex) bg = 'bg-orange-400 scale-125';
-
-        const label = result === true
-          ? `第 ${i + 1} 题，回答正确`
-          : result === false
-            ? `第 ${i + 1} 题，回答错误`
-            : i === currentIndex
-              ? `第 ${i + 1} 题，当前题`
-              : `第 ${i + 1} 题，未作答`;
-
-        return (
-          <li
-            key={i}
-            aria-label={label}
-            aria-current={i === currentIndex ? 'step' : undefined}
-            title={label}
-          >
-            <span className={`block h-2.5 w-2.5 rounded-full transition-all duration-200 ${bg}`} aria-hidden="true" />
-          </li>
-        );
-      })}
-    </ol>
+      {cells.map((c, i) => (
+        <div key={i} className={`eh-s ${CLASS[c]}`}><i><b /></i></div>
+      ))}
+    </div>
   );
 };
 

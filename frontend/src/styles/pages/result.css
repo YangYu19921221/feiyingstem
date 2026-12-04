@@ -1,0 +1,400 @@
+/* 分类学习 结果类页面: 过关页(发给家长拍照的那张图)、组末小结、单元复习、学习报告弹层、练习完成页。
+ * 原型 frontend/.impeccable/mocks/student-redesign/screens/learn/{result,recap,report}.html。类名一律 eh-rs- 开头,
+ * 颜色、阴影、按钮都用 eh.css 的变量和组件类,这里只管这几页自己的版式。 */
+
+/* =====================================================================
+ * 过关页 = 舞台(原来的 AI 空舞台 + 孩子自己宠物的最终形态)+ 压在舞台下沿的一条成绩条。
+ * 舞台这一块就是「拍给家长的那张图」。手机上舞台下面紧跟按钮;「全屏拍照」时按钮全藏、舞台铺满屏幕。
+ * ===================================================================== */
+.eh-rs { position: fixed; inset: 0; z-index: 40; overflow-y: auto; overscroll-behavior: contain; background: var(--ground); }
+.eh-rs-wrap { min-height: 100%; display: flex; flex-direction: column; }
+
+/* --p: 舞台圆盘上沿在背景图里离底多高(按图实际铺开的高度算);--ar: 背景图 高/宽(竖版 941×1672、横版 1600×900),
+ * 两个都由页面按当前用的那张图写进 style。--band: 电脑上舞台底下那条深色带(成绩条压在上面);--certh: 成绩条占的高度 */
+.eh-rs-stage { --band: 0px; --p: .2; --ar: 1.777; --certh: 0px; position: relative; overflow: hidden; isolation: isolate; color: #fff;
+  height: max(520px, calc(100vh - 190px)); height: max(520px, calc(100dvh - 190px)); container-type: size; background: #1d1407; flex: none; }
+.eh-rs-stage.eh-rs-great { background: #0d2340; }
+.eh-rs-stage.eh-rs-retry { background: #121a2c; }
+.eh-rs-bg { position: absolute; inset: 0 0 var(--band) 0; background-size: cover; background-position: center bottom; z-index: -2; }
+.eh-rs-stage::before { content: ""; position: absolute; inset: 0 0 auto; height: 46%; z-index: -1; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(0,0,0,.42), rgba(0,0,0,.12) 55%, transparent); }
+.eh-rs-stage::after { content: ""; position: absolute; inset: auto 0 0; height: 38%; z-index: -1; pointer-events: none;
+  background: linear-gradient(to top, rgba(30,12,0,.55), transparent); }
+.eh-rs-great::after { background: linear-gradient(to top, rgba(10,22,48,.55), transparent); }
+.eh-rs-retry::after { background: linear-gradient(to top, rgba(16,22,40,.6), transparent); }
+
+.eh-rs-top { position: absolute; left: 12px; right: 12px; top: calc(10px + env(safe-area-inset-top)); display: flex; align-items: center; justify-content: space-between; gap: 8px; z-index: 3; }
+.eh-rs-brandchip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: calc(100% - 56px); padding: 5px 11px 5px 7px; border-radius: 999px;
+  background: rgba(0,0,0,.34); border: 1px solid rgba(255,255,255,.22); font-size: 12px; font-weight: 800; letter-spacing: .02em;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); white-space: nowrap; }
+.eh-rs-brandchip > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.eh-rs-brandchip .eh-brand-mark { width: 18px; height: 18px; background: #fff; flex: none; }
+.eh-rs-close.eh-icon-btn { color: #fff; background: rgba(0,0,0,.34); border: 1px solid rgba(255,255,255,.22); }
+.eh-rs-close.eh-icon-btn:hover { background: rgba(0,0,0,.5); }
+
+.eh-rs-title { position: absolute; left: 0; right: 0; top: calc(58px + env(safe-area-inset-top)); text-align: center; padding: 0 16px; z-index: 2; }
+.eh-rs-clear { margin: 0; font-size: 12px; font-weight: 800; letter-spacing: .26em; opacity: .9; }
+.eh-rs-title h1 { margin: 6px 0 0; font-size: 40px; line-height: 1.1; font-weight: 900; letter-spacing: .06em;
+  text-shadow: 0 3px 0 rgba(90,40,0,.45), 0 6px 26px rgba(0,0,0,.4); }
+.eh-rs-great .eh-rs-title h1 { text-shadow: 0 3px 0 rgba(10,40,90,.45), 0 6px 26px rgba(0,0,0,.4); }
+.eh-rs-retry .eh-rs-title h1 { text-shadow: 0 3px 0 rgba(20,30,70,.5), 0 6px 26px rgba(0,0,0,.4); }
+.eh-rs-sub { margin: 6px 0 0; font-size: 14px; font-weight: 700; opacity: .95; text-shadow: 0 1px 8px rgba(0,0,0,.45); }
+.eh-rs-rank { display: inline-block; margin-top: 10px; padding: 5px 13px; border-radius: 999px; font-size: 12px; font-weight: 800; letter-spacing: .08em;
+  background: rgba(0,0,0,.34); border: 1px solid rgba(255,255,255,.22); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+
+/* 宠物站在舞台中间:圆盘高度按背景实际铺开的大小换算,脚才踩得在台上;成绩条比圆盘高时站在成绩条上面。
+ * 先写一份不用容器单位的(iOS 15 及更早不认 cq);认 cq 的再按背景实际铺开的大小算准(放在 @supports 里:
+ * var() 里的 cq 不认时整条声明在计算时作废,不会退回上一条) */
+.eh-rs-pet { position: absolute; left: 50%; transform: translateX(-50%); z-index: 1; display: grid; place-items: end center; aspect-ratio: 1;
+  width: min(58vw, 300px); bottom: 190px; }
+@supports (width: 1cqw) {
+  .eh-rs-pet {
+    --platb: calc(var(--band) + max((100cqh - var(--band)) * var(--p), 100cqw * var(--ar) * var(--p)));
+    --petb: max(var(--platb), var(--certh));
+    bottom: var(--petb);
+    width: max(120px, min(62cqw, calc(100cqh - var(--petb) - 164px), 330px)); }
+}
+.eh-rs-pet img { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 10px 22px rgba(0,0,0,.5)); }
+.eh-rs-pet img.eh-rs-gem { filter: drop-shadow(0 10px 22px rgba(0,0,0,.5)) saturate(1.25) contrast(1.1); }
+.eh-rs-glow { position: absolute; inset: 14% 10% 6%; border-radius: 50%; background: radial-gradient(circle, rgba(255,220,130,.75), transparent 68%); filter: blur(14px); }
+.eh-rs-great .eh-rs-glow { background: radial-gradient(circle, rgba(150,210,255,.7), transparent 68%); }
+.eh-rs-retry .eh-rs-glow { background: radial-gradient(circle, rgba(150,180,255,.5), transparent 68%); }
+.eh-rs-shadow { position: absolute; bottom: 1%; left: 24%; right: 24%; height: 6%; border-radius: 50%; background: rgba(0,0,0,.55); filter: blur(6px); }
+.eh-rs-plate { position: absolute; z-index: 2; bottom: -6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 3px 12px; border-radius: 999px;
+  background: rgba(0,0,0,.5); border: 1px solid rgba(255,255,255,.22); font-size: 12px; font-weight: 700; letter-spacing: .08em; white-space: nowrap; }
+
+@container (max-height: 620px) { .eh-rs-rank { display: none; } .eh-rs-title h1 { font-size: 34px; } }
+
+/* 成绩条: 压在舞台下沿的一张卡纸(共用 .eh-cert 的纸、虚线框、分数、印章) */
+.eh-rs-cert.eh-cert { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 2; margin: 0; max-width: none; width: auto; padding: 14px 16px 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; border-radius: 20px; }
+.eh-rs-cert .eh-brandrow { min-width: 0; }
+.eh-rs-cert .eh-brandrow > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eh-rs-cert .eh-brandrow .eh-brand-mark { background: var(--orange); flex: none; }
+.eh-rs-cert .eh-who { margin-top: 8px; }
+.eh-rs-cert .eh-who b { font-size: 24px; overflow-wrap: anywhere; }
+.eh-rs-cert .eh-what { margin-top: 2px; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+.eh-rs-cert .eh-scorebox { margin: 0; align-self: end; padding-top: 30px; }
+.eh-rs-cert .eh-score { font-size: 66px; font-variant-numeric: tabular-nums; }
+.eh-rs-cert .eh-score small { font-size: 22px; }
+.eh-rs-cert .eh-stamp { width: 78px; height: 78px; font-size: 19px; right: 4px; top: -42px; }
+.eh-rs-cert .eh-stamp small { font-size: 9px; }
+.eh-rs-line { position: relative; grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; padding-top: 8px;
+  border-top: 1px dashed var(--line); font-size: 12px; color: var(--ink-2); font-weight: 700; }
+.eh-rs-line b { font-family: var(--font-num); font-size: 15px; color: var(--ink); margin-right: 3px; font-variant-numeric: tabular-nums; }
+.eh-rs-line .eh-rs-date { margin-left: auto; color: var(--ink-3); }
+
+/* 没过: 不出成绩条,只有鼓励和差几分(蓝色,不用红) */
+.eh-rs-retrybox { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 2; text-align: center; padding: 14px 16px; border-radius: 20px;
+  background: rgba(10,18,36,.62); border: 1px solid rgba(255,255,255,.16); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.eh-rs-retrybox .eh-rs-big { font-family: var(--font-num); font-weight: 800; font-size: 54px; line-height: 1; font-variant-numeric: tabular-nums; }
+.eh-rs-retrybox .eh-rs-big small { font-size: 20px; opacity: .85; margin-left: 2px; }
+.eh-rs-retrybox p { margin: 6px 0 0; font-size: 14px; font-weight: 700; opacity: .95; }
+
+/* 拍照模式: 点任意处回去;提示 3 秒后自己淡掉,不留在照片里 */
+.eh-rs-phototap { position: absolute; inset: 0; z-index: 5; display: none; background: transparent; cursor: pointer; }
+.eh-rs-photohint { position: absolute; left: 0; right: 0; top: 40%; z-index: 6; text-align: center; display: none; margin: 0; pointer-events: none; }
+.eh-rs-photohint span { display: inline-block; padding: 6px 14px; border-radius: 999px; background: rgba(0,0,0,.5); font-size: 13px; font-weight: 700; color: #fff; }
+.eh-rs-photoback.eh-btn { position: fixed; right: 12px; top: calc(10px + env(safe-area-inset-top)); z-index: 90; }
+.eh-rs.eh-rs-photo { overflow: hidden; }
+.eh-rs.eh-rs-photo .eh-rs-stage { position: fixed; inset: 0; height: auto; min-height: 0; z-index: 80; margin: 0; border-radius: 0; }
+.eh-rs.eh-rs-photo .eh-rs-body, .eh-rs.eh-rs-photo .eh-rs-close { display: none !important; }
+.eh-rs.eh-rs-photo .eh-rs-phototap, .eh-rs.eh-rs-photo .eh-rs-photohint { display: block; }
+.eh-rs.eh-rs-photo .eh-rs-photohint, .eh-rs-photoback { animation: eh-rs-hintAway .4s 2.6s both; }
+@keyframes eh-rs-hintAway { to { opacity: 0; visibility: hidden; } }
+
+.eh-rs-body { padding: 14px 16px calc(24px + env(safe-area-inset-bottom)); max-width: 720px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.eh-rs-share { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.eh-rs-share .eh-btn { white-space: normal; text-align: center; line-height: 1.2; }
+.eh-rs-retrygrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 10px; }
+.eh-rs-wrongs .eh-rs-wl { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
+.eh-rs-wrongs .eh-rs-wl + .eh-rs-wl { border-top: 1px solid var(--line); }
+.eh-rs-wrongs .eh-rs-wword { font-size: 19px; line-height: 1.2; overflow-wrap: anywhere; }
+.eh-rs-wrongs .eh-rs-yours { font-size: 13px; color: var(--ink-2); margin-top: 2px; overflow-wrap: anywhere; }
+.eh-rs-wrongs .eh-rs-yours b { color: var(--green-deep); font-weight: 800; }
+.eh-rs-wrongs .eh-rs-more { padding: 6px 14px 12px; }
+
+/* 标题入场: 4 种风格随机选一种(孩子天天看,别每次一个样),减少动态效果时全停 */
+@keyframes eh-rs-titleDrop { 0% { transform: translateY(-50px) scale(1.35); opacity: 0; } 70% { transform: scale(.97); opacity: 1; } 100% { transform: none; } }
+@keyframes eh-rs-shutter { from { clip-path: inset(0 50% 0 50%); opacity: 0; } to { clip-path: inset(0 0 0 0); opacity: 1; } }
+@keyframes eh-rs-charUp { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes eh-rs-charIn { from { opacity: 0; } to { opacity: 1; } }
+.eh-rs-title h1.eh-rs-in-stamp { animation: eh-rs-titleDrop .6s .1s var(--ease) both; }
+.eh-rs-title h1.eh-rs-in-shutter { animation: eh-rs-shutter .7s .1s var(--ease) both; }
+.eh-rs-title h1 .eh-rs-ch { display: inline-block; white-space: pre; }
+.eh-rs-title h1.eh-rs-in-up .eh-rs-ch { animation: eh-rs-charUp .5s var(--ease) both; }
+.eh-rs-title h1.eh-rs-in-type .eh-rs-ch { animation: eh-rs-charIn .06s linear both; }
+
+/* 动一下: 宠物落到台上、成绩条从下面推上来、印章盖下去、分数从 0 数上来 */
+@keyframes eh-rs-petDrop { from { transform: translateY(-34px) scale(1.1); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes eh-rs-barUp { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes eh-rs-barUpD { from { transform: translate(-50%, 40px); opacity: 0; } to { transform: translateX(-50%); opacity: 1; } }
+@keyframes eh-rs-fadeIn { from { opacity: 0; } to { opacity: 1; } }
+.eh-rs-pet img { animation: eh-rs-petDrop .7s .3s var(--ease) both; }
+.eh-rs-pet .eh-rs-glow, .eh-rs-pet .eh-rs-shadow, .eh-rs-plate { animation: eh-rs-fadeIn .6s .6s ease-out both; }
+.eh-rs-sub, .eh-rs-rank, .eh-rs-clear { animation: eh-rs-fadeIn .5s .5s ease-out both; }
+.eh-rs-cert.eh-cert, .eh-rs-retrybox { animation: eh-rs-barUp .5s .55s var(--ease) both; }
+.eh-rs-cert.eh-cert .eh-stamp { animation: eh-stampIn .45s 1.05s var(--ease) both; }
+.eh-rs-body > * { animation: eh-in .3s .7s var(--ease) both; }
+@media (prefers-reduced-motion: reduce) {
+  .eh-rs * { animation: none !important; }
+}
+
+/* 横屏的手机(高度很矮): 舞台按一屏算,成绩条和宠物一起往下收 */
+@media (max-height: 520px) and (orientation: landscape) {
+  .eh-rs-stage { height: max(360px, calc(100dvh - 20px)); }
+}
+
+/* 电脑(≥1100): 舞台在左边铺满一屏(成绩条横着压在舞台底下),右边是按钮和要多练的词 */
+@media (min-width: 1100px) {
+  .eh-rs-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 440px; align-items: start; }
+  .eh-rs-stage { --band: 150px; margin: 20px 0 20px 20px; border-radius: 34px; height: calc(100vh - 40px); height: calc(100dvh - 40px); min-height: 600px;
+    position: sticky; top: 20px; }
+  .eh-rs-pet { width: min(30vw, 340px); bottom: 230px; }
+  @supports (width: 1cqw) {
+    .eh-rs-pet { --platb: calc(var(--band) + max((100cqh - var(--band)) * var(--p), 100cqw * var(--ar) * var(--p)) - 6px);
+      width: max(140px, min(36cqw, 42cqh, calc(100cqh - var(--petb) - 190px), 360px)); }
+  }
+  .eh-rs-title { top: 64px; }
+  .eh-rs-title h1 { font-size: 52px; }
+  .eh-rs-top { left: 20px; right: 20px; top: 18px; }
+  .eh-rs-cert.eh-cert { left: 50%; right: auto; transform: translateX(-50%); width: min(680px, calc(100% - 48px)); bottom: 22px; padding: 16px 22px 14px; }
+  .eh-rs-cert.eh-cert { animation-name: eh-rs-barUpD; }
+  .eh-rs-retrybox { left: 50%; right: auto; transform: translateX(-50%); width: min(560px, calc(100% - 48px)); bottom: 28px; animation-name: eh-rs-barUpD; }
+  .eh-rs-cert .eh-score { font-size: 76px; }
+  .eh-rs-body { margin: 0; padding: 40px 32px 32px 24px; min-height: 100vh; min-height: 100dvh; justify-content: center; box-sizing: border-box; }
+}
+.eh-rs-sharetip { margin: -4px 2px 0; font-size: 12px; color: var(--ink-3); font-weight: 600; }
+
+/* =====================================================================
+ * 组末小结 / 单元学完的结算(components/classify/ClassifySummary)
+ * 放在分类学习的舞台里,顶栏和步骤条是外壳的;这里按骨架返回 eh-stage-body + eh-stage-dock。
+ * 颜色三档: eh-rs-t-great 绿 / eh-rs-t-good 橙 / eh-rs-t-retry 蓝(低分不用红)
+ * ===================================================================== */
+.eh-rs-t-great { --rs-c: var(--green-btn); --rs-deep: var(--green-deep); --rs-soft: var(--green-soft); }
+.eh-rs-t-good { --rs-c: var(--orange); --rs-deep: var(--orange-deep); --rs-soft: var(--orange-soft); }
+.eh-rs-t-retry { --rs-c: var(--sky); --rs-deep: var(--sky-deep); --rs-soft: var(--sky-soft); }
+
+.eh-rs-sum { padding-top: 12px; }
+.eh-rs-sumhero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; padding: 18px 18px 20px; overflow: hidden; }
+.eh-rs-sumhero::before { content: ""; position: absolute; inset: 0 0 auto; height: 112px; background: var(--rs-soft); z-index: 0; pointer-events: none; }
+.eh-rs-sumhero > * { position: relative; z-index: 1; }
+.eh-rs-sumart { width: 112px; height: 112px; object-fit: contain; margin: -4px auto 2px; }
+.eh-rs-sumhero .eh-h1 { margin: 0; }
+.eh-rs-sumsub { margin: 0; font-size: 14px; color: var(--ink-2); font-weight: 600; }
+.eh-rs-sumfact { margin: 2px 0 0; font-size: 14px; color: var(--ink-2); font-weight: 600; }
+.eh-rs-sumfact b { font-size: 17px; color: var(--ink); margin-right: 2px; }
+.eh-rs-rankchip { background: var(--rs-soft); color: var(--rs-deep); font-weight: 800; margin-top: 4px; }
+
+.eh-rs-ring { position: relative; width: 168px; height: 168px; margin: 8px auto 2px; }
+.eh-rs-ring svg { width: 100%; height: 100%; display: block; }
+.eh-rs-ringtrack { fill: none; stroke: var(--line); stroke-width: 7; }
+.eh-rs-ringbar { fill: none; stroke: var(--rs-c); stroke-width: 7; stroke-linecap: round; stroke-dashoffset: var(--off);
+  animation: eh-rs-ring 1s .25s var(--ease) both; }
+@keyframes eh-rs-ring { from { stroke-dashoffset: var(--full); } to { stroke-dashoffset: var(--off); } }
+.eh-rs-ringnum { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.eh-rs-ringnum b { font-size: 50px; line-height: 1; color: var(--rs-deep); font-variant-numeric: tabular-nums; }
+.eh-rs-ringnum b small { font-size: 20px; margin-left: 1px; }
+.eh-rs-ringnum span { font-size: 12px; color: var(--ink-2); font-weight: 700; margin-top: 4px; }
+
+.eh-rs-sumstats { width: 100%; margin-top: 12px; }
+.eh-rs-sumstats .eh-rs-unit { font-family: var(--font-ui); font-size: 12px; font-weight: 700; color: var(--ink-2); margin-left: 2px; }
+
+/* 「任务还没完成」: 黄纸条,深字 */
+.eh-rs-tasknote { background: var(--yellow-soft); border: 1.5px solid var(--yellow-edge); border-radius: var(--r-md); padding: 12px 14px; }
+.eh-rs-tasknote-t { margin: 0; font-size: 15px; font-weight: 800; color: var(--yellow-deep); }
+.eh-rs-tasknote-d { margin: 4px 0 0; font-size: 13px; line-height: 1.6; color: var(--yellow-deep); }
+.eh-rs-tasknote-d b { font-weight: 800; }
+
+/* 一行卡: 学习报告 / 今日报告 / 报告还不能生成 */
+.eh-rs-rowcard { display: flex; align-items: center; gap: 12px; padding: 12px 14px; text-align: left; width: 100%; }
+.eh-rs-rowbtn { cursor: pointer; font: inherit; color: inherit; transition: transform 80ms ease, box-shadow 80ms ease; }
+.eh-rs-rowbtn:active { transform: translateY(2px); box-shadow: 0 0 0 var(--edge); }
+.eh-rs-rowbtn:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+.eh-rs-rowtitle { display: block; font-size: 16px; line-height: 1.3; }
+.eh-rs-rowsub { display: block; margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+.eh-rs-rowgo { color: var(--ink-3); flex: none; }
+.eh-rs-rowgo svg { width: 20px; height: 20px; display: block; }
+.eh-rs-rowact { flex: none; margin-top: 8px; }
+.eh-rs-rowlocked { align-items: flex-start; }
+.eh-rs-rowact svg { width: 16px; height: 16px; }
+.eh-rs-tile-paper { background: var(--paper-2); }
+
+.eh-rs-sumdock .eh-kbd { margin-left: 6px; }
+.eh-rs-docknote { margin: 0; text-align: center; font-size: 12px; color: var(--ink-3); font-weight: 600; }
+
+/* 单元结算: 听写 / 句子填空两块 */
+.eh-rs-sumside { display: flex; flex-direction: column; gap: 12px; }
+.eh-rs-part { padding: 14px 16px; }
+.eh-rs-part .eh-h3 { margin: 0; }
+.eh-rs-partrate { font-size: 24px; line-height: 1; color: var(--rs-deep); }
+.eh-rs-partsub { margin: 4px 0 0; font-size: 13px; color: var(--ink-2); }
+.eh-rs-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.eh-rs-wchip { display: inline-flex; align-items: center; height: 30px; padding: 0 11px; border-radius: 999px; background: var(--paper-2); border: 1px solid var(--line);
+  font-size: 15px; color: var(--ink); }
+.eh-rs-medals { list-style: none; margin: 0; padding: 4px 0; display: flex; justify-content: center; gap: 14px; }
+.eh-rs-medals li { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--green-deep); }
+.eh-rs-medal { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-size: 20px; background: var(--green-soft);
+  border: 1.5px solid var(--green-edge); box-shadow: 0 2px 0 var(--green-edge); }
+.eh-rs-medals li:nth-child(1) .eh-rs-medal { animation-delay: .1s; }
+.eh-rs-medals li:nth-child(2) .eh-rs-medal { animation-delay: .2s; }
+.eh-rs-medals li:nth-child(3) .eh-rs-medal { animation-delay: .3s; }
+.eh-rs-medals li:nth-child(4) .eh-rs-medal { animation-delay: .4s; }
+.eh-rs-medal { animation: eh-rs-pop .4s var(--ease) both; }
+@keyframes eh-rs-pop { from { transform: scale(.5); opacity: 0; } to { transform: none; opacity: 1; } }
+.eh-rs-sum > * { animation: eh-in .28s var(--ease) both; }
+.eh-rs-sum > *:nth-child(2) { animation-delay: .08s; }
+.eh-rs-sum > *:nth-child(3) { animation-delay: .16s; }
+@media (prefers-reduced-motion: reduce) {
+  .eh-rs-ringbar, .eh-rs-medal, .eh-rs-sum > * { animation: none; }
+}
+
+@media (min-width: 900px) {
+  .eh-rs-ring { width: 184px; height: 184px; }
+  .eh-rs-ringnum b { font-size: 56px; }
+}
+/* 电脑(≥1100): 单元结算两栏 —— 左边结果卡钉住,右边明细和报告;「返回首页」跟在右栏下面 */
+@media (min-width: 1100px) {
+  .eh-rs-sumfinal { max-width: 1000px; display: grid; grid-template-columns: 400px minmax(0, 1fr); column-gap: 28px; align-items: start; }
+  .eh-rs-sumfinal .eh-rs-sumhero { position: sticky; top: calc(var(--cl-top, 96px) + 12px); }
+  .eh-rs-sumdockfinal { max-width: 1000px; display: grid; grid-template-columns: 400px minmax(0, 1fr); column-gap: 28px; }
+  .eh-rs-sumdockfinal > div { grid-column: 2; }
+  .eh-rs-sumgroup, .eh-rs-sumgroup + .eh-rs-sumdock { max-width: 640px; }
+  /* 组小结: 结果卡横过来(左边小鹰和标题,右边正确率圈),1366×768 一屏放得下「继续下一组」 */
+  .eh-rs-sumgroup .eh-rs-sumhero { display: grid; grid-template-columns: minmax(0, 1fr) 216px; column-gap: 12px; align-items: center;
+    grid-template-areas: "art ring" "title ring" "sub fact"; padding: 20px 20px 18px; }
+  .eh-rs-sumgroup .eh-rs-sumhero::before { inset: 0 auto 0 0; width: calc(100% - 240px); height: auto; }
+  .eh-rs-sumgroup .eh-rs-sumart { grid-area: art; margin: 0 auto; }
+  .eh-rs-sumgroup .eh-rs-sumhero .eh-h1 { grid-area: title; }
+  .eh-rs-sumgroup .eh-rs-sumsub { grid-area: sub; }
+  .eh-rs-sumgroup .eh-rs-ring { grid-area: ring; margin: 0 auto; }
+  .eh-rs-sumgroup .eh-rs-sumfact { grid-area: fact; margin: 0; }
+}
+
+/* =====================================================================
+ * 单元复习(components/classify/recap/*): 过一遍 → 挑一挑 → 小结
+ * ===================================================================== */
+/* 过一遍: 深色铺在舞台顶栏下面(顶栏的 ✕、步骤条照旧看得见) */
+.eh-rs-flash { position: fixed; left: 0; right: 0; bottom: 0; top: var(--cl-top, 0px); z-index: 26; background: var(--ink); color: #fff;
+  display: flex; flex-direction: column; padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); }
+.eh-rs-flashtop { display: flex; align-items: center; justify-content: space-between; gap: 8px; max-width: 760px; width: 100%; margin: 0 auto; }
+.eh-rs-flashcnt { font-size: 15px; opacity: .82; font-variant-numeric: tabular-nums; }
+.eh-rs-flashskip { display: inline-flex; align-items: center; gap: 6px; color: #fff; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.18);
+  border-radius: 999px; min-height: 44px; padding: 0 16px; font-weight: 800; font-size: 14px; cursor: pointer; transition: background 120ms ease, transform 80ms ease; }
+.eh-rs-flashskip:hover { background: rgba(255,255,255,.2); }
+.eh-rs-flashskip:active { transform: translateY(1px); }
+.eh-rs-flashskip:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
+.eh-rs-flashskip .eh-kbd { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.24); color: #fff; }
+.eh-rs-flashmid { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
+.eh-rs-flashcard { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; max-width: 100%; padding: 0 8px; }
+.eh-rs-flashword { font-size: 54px; color: #fff; overflow-wrap: anywhere; }
+.eh-rs-flashipa { font-size: 18px; opacity: .8; }
+.eh-rs-flashmn { font-size: 22px; font-weight: 800; line-height: 1.35; }
+.eh-rs-flashfoot { max-width: 420px; width: 100%; margin: 0 auto; }
+.eh-rs-flashtick { height: 4px; border-radius: 9px; background: rgba(255,255,255,.16); overflow: hidden; }
+.eh-rs-flashtick b { display: block; height: 100%; background: var(--yellow); border-radius: inherit; transition: width .4s var(--ease); }
+.eh-rs-flashcap { text-align: center; font-size: 12px; opacity: .66; margin: 8px 0 0; }
+.eh-rs-flashcurtain { align-items: center; justify-content: center; animation: eh-rs-fadeIn .3s ease-out both; }
+.eh-rs-flashcurtain p { margin: 0; font-size: 18px; font-weight: 800; opacity: .9; }
+@media (min-width: 900px) {
+  .eh-rs-flashword { font-size: 84px; }
+  .eh-rs-flashmn { font-size: 28px; }
+}
+
+/* 挑一挑: 桌上的卡排成格子(手机 2 列、电脑 4 列),每张卡上有「会了 / 再练」 */
+.eh-rs-pool { padding-top: 12px; }
+@media (min-width: 900px) { .eh-rs-pool, .eh-rs-pool + .eh-rs-pooldock { max-width: 1000px; } }
+.eh-rs-deckrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.eh-rs-deckinfo { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.eh-rs-deckinfo b { font-size: 16px; color: var(--ink); }
+.eh-rs-deckmore { color: var(--ink-3); font-weight: 600; }
+@media (max-width: 400px) { .eh-rs-deckmore { display: block; font-size: 12px; } }
+.eh-rs-table { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 4px 2px; }
+@media (min-width: 900px) { .eh-rs-table { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; } }
+.eh-rs-rc { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 10px 10px 10px; background: var(--paper); border: 1.5px solid var(--edge);
+  border-radius: 18px; box-shadow: var(--shadow-card); transform: rotate(var(--rot, 0deg)); transition: background 160ms ease, border-color 160ms ease;
+  animation: eh-rs-rcin .24s var(--ease) both; }
+@keyframes eh-rs-rcin { from { opacity: 0; transform: rotate(var(--rot, 0deg)) scale(.9); } to { opacity: 1; transform: rotate(var(--rot, 0deg)); } }
+.eh-rs-rc.is-flipped { background: var(--sky-soft); border-color: var(--sky-edge); }
+.eh-rs-rc.is-dragging { z-index: 40; }
+.eh-rs-rcface { flex: 1; min-height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center;
+  border-radius: 12px; cursor: grab; outline: none; }
+.eh-rs-rcface:active { cursor: grabbing; }
+.eh-rs-rcface:focus-visible { box-shadow: 0 0 0 3px var(--orange); }
+.eh-rs-rcw { line-height: 1.12; color: var(--ink); overflow-wrap: break-word; max-width: 100%; }
+.eh-rs-rcip { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.eh-rs-rcspeak { margin-top: 2px; }
+.eh-rs-rcspeak.is-on { animation: eh-rs-pop .35s var(--ease); }
+.eh-rs-rczh { font-size: 16px; font-weight: 800; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+.eh-rs-rceg { font-size: 12px; line-height: 1.4; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.eh-rs-rchint { font-size: 11px; color: var(--ink-3); }
+.eh-rs-rctwo { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.eh-rs-rctwo button { min-height: 44px; border-radius: 12px; font-weight: 800; font-size: 14px; border: 0; cursor: pointer;
+  transition: transform 80ms ease, box-shadow 80ms ease; }
+.eh-rs-rck { background: var(--green-soft); color: var(--green-deep); box-shadow: 0 2px 0 var(--green-edge); }
+.eh-rs-rcr { background: var(--coral-soft); color: var(--coral-deep); box-shadow: 0 2px 0 rgba(198,40,40,.35); }
+.eh-rs-rctwo button:active { transform: translateY(2px); box-shadow: none; }
+.eh-rs-rctwo button:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+
+/* 手机: 一批 5 张要连筐一起放进一屏(筐被底下按钮盖住就没法拖),音标和喇叭并成一行 */
+@media (max-width: 899px) {
+  .eh-rs-pool { gap: 10px; }
+  .eh-rs-table { gap: 8px; }
+  .eh-rs-rc { gap: 5px; padding: 8px 8px 8px; }
+  .eh-rs-rcface { min-height: 70px; flex-direction: row; flex-wrap: wrap; align-content: center; column-gap: 6px; row-gap: 2px; }
+  .eh-rs-rcw, .eh-rs-rczh, .eh-rs-rceg, .eh-rs-rchint { flex-basis: 100%; }
+  .eh-rs-rcip { max-width: calc(100% - 46px); }
+  .eh-rs-rcspeak { margin-top: 0; }
+  .eh-rs-rctwo button { min-height: 40px; }
+  .eh-rs-bin { padding: 8px 10px; }
+  .eh-rs-bin .eh-tile-ico { width: 34px; height: 34px; font-size: 18px; }
+}
+.eh-rs-bins { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.eh-rs-bin { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 18px; border: 2px dashed var(--edge); background: var(--paper);
+  transition: transform 220ms var(--ease), box-shadow 220ms var(--ease); }
+.eh-rs-bin .eh-tile-ico { width: 40px; height: 40px; font-size: 20px; background: rgba(255,255,255,.7); }
+.eh-rs-binn { font-size: 24px; line-height: 1; font-variant-numeric: tabular-nums; }
+.eh-rs-binn.is-pop { animation: eh-rs-pop .35s var(--ease); }
+.eh-rs-bink { font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.eh-rs-bin.is-know { border-color: var(--green-edge); background: var(--green-soft); }
+.eh-rs-bin.is-know .eh-rs-binn { color: var(--green-deep); }
+.eh-rs-bin.is-again { border-color: var(--coral); background: var(--coral-soft); }
+.eh-rs-bin.is-again .eh-rs-binn { color: var(--coral-deep); }
+.eh-rs-bin.is-hover { transform: scale(1.04); box-shadow: var(--shadow-lift); border-style: solid; }
+
+.eh-rs-undo { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 6px 6px 14px; border-radius: 14px; background: var(--ink);
+  color: #fff; font-size: 13px; font-weight: 600; }
+.eh-rs-undo .eh-word { font-size: 15px; }
+.eh-rs-undo .eh-btn { background: rgba(255,255,255,.14); color: #fff; box-shadow: none; min-height: 36px; flex: none; }
+
+/* 飞进筐的那张卡(portal 到 body) */
+.eh-rs-flycard { display: grid; place-items: center; border-radius: 18px; border: 1.5px solid var(--edge); background: var(--paper); box-shadow: var(--shadow-lift);
+  font-size: 20px; color: var(--ink); }
+.eh-rs-flycard.is-know { background: var(--green-soft); border-color: var(--green-edge); }
+.eh-rs-flycard.is-again { background: var(--coral-soft); border-color: var(--coral); }
+
+/* 小结 */
+.eh-rs-recapsum { padding-top: 12px; }
+@media (min-width: 900px) { .eh-rs-recapsum, .eh-rs-recapsum + .eh-rs-recapdock { max-width: 560px; } }
+.eh-rs-rsum { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; overflow: hidden; padding: 20px 18px 18px; }
+.eh-rs-rsum > * { position: relative; z-index: 1; }
+.eh-rs-rsum .eh-h2 { margin: 0; }
+.eh-rs-rsumart { width: 130px; height: 130px; object-fit: contain; }
+.eh-rs-rsumchips { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.eh-rs-rsumchips b { font-size: 16px; margin-left: 2px; }
+.eh-rs-rsumtext { margin: 0; font-size: 14px; color: var(--ink-2); font-weight: 600; }
+.eh-rs-rsumtext b { color: var(--green-deep); font-size: 17px; }
+.eh-rs-rsumtotal { margin: 0; font-size: 12px; color: var(--ink-3); }
+.eh-rs-chipscenter { justify-content: center; margin-top: 0; }
+.eh-rs-wchipmore { color: var(--ink-3); font-family: var(--font-num); font-size: 13px; }
+.eh-rs-rsum.is-perfect { background: var(--paper); }
+.eh-rs-rsumburst { position: absolute; z-index: 0; left: 50%; top: 84px; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%;
+  background: var(--yellow); opacity: 0; animation: eh-rs-burst 1.6s ease-out both; pointer-events: none; }
+@keyframes eh-rs-burst { from { transform: scale(0); opacity: .8; } to { transform: scale(4); opacity: 0; } }
+.eh-rs-pool > *, .eh-rs-recapsum > * { animation: eh-in .26s var(--ease) both; }
+@media (prefers-reduced-motion: reduce) {
+  .eh-rs-flashcurtain, .eh-rs-rsumburst, .eh-rs-binn.is-pop, .eh-rs-rc, .eh-rs-rcspeak.is-on, .eh-rs-pool > *, .eh-rs-recapsum > * { animation: none; }
+  .eh-rs-rsumburst { display: none; }
+  .eh-rs-rc, .eh-rs-bin, .eh-rs-flashtick b { transition: none; }
+  .eh-rs-rc { transform: none; }
+}

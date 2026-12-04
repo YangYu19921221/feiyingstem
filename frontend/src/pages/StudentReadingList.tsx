@@ -1,14 +1,57 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { ArrowLeft, BookOpenText, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { getStudentPassages } from '../api/reading';
 import type { StudentPassageListItem } from '../api/reading';
-import useGoBack from '../hooks/useGoBack';
+import EhIcon from '../components/eh/EhIcon';
+import EhState from '../components/eh/EhState';
+import '../styles/pages/reading.css';
+
+/**
+ * 阅读理解 · 选文章(2026-12 新设计「折纸课桌」,原型 screens/modules/reading.html)。
+ * 学习 tab 下第一层列表页: 带全局导航,不画返回。
+ * 筛选收成一排按钮(主题 / 难度 / 只看作业),点开在下面展开一排选项;接口和筛选参数照旧。
+ * 老师布置的排在前面单独一组;封面按文章 id 固定一张(原来按列表里第几篇轮换,一筛选就变)。
+ * 筛不出来和真没有文章分开写: 前者给「清空筛选」,后者才说老师还没发布。
+ */
+
+const TOPICS = ['', '故事', '科学', '历史', '日常'];
+const DIFFS = [
+  { v: 0, label: '全部' },
+  { v: 1, label: '简单' },
+  { v: 2, label: '一般' },
+  { v: 3, label: '中等' },
+  { v: 4, label: '困难' },
+  { v: 5, label: '挑战' },
+];
+const COVERS = [
+  { art: 'play', tone: 'eh-rd-cv-yellow' },
+  { art: 'pet-friend', tone: 'eh-rd-cv-sky' },
+  { art: 'classroom', tone: 'eh-rd-cv-green' },
+  { art: 'checkin', tone: 'eh-rd-cv-orange' },
+  { art: 'camera', tone: 'eh-rd-cv-paper' },
+];
+
+type Menu = 'topic' | 'difficulty' | null;
+
+const diffLabel = (d: number) => DIFFS.find((x) => x.v === d)?.label || '';
+
+function Dots({ n }: { n: number }) {
+  const v = Math.max(0, Math.min(5, n));
+  return (
+    <i className="eh-rd-dots" aria-hidden="true">
+      {[1, 2, 3, 4, 5].map((k) => <span key={k} className={k <= v ? 'eh-rd-dot-on' : undefined} />)}
+    </i>
+  );
+}
+
+function deadlineText(iso: string) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日截止`;
+}
 
 const StudentReadingList = () => {
   const navigate = useNavigate();
-  const goBack = useGoBack('/student/dashboard');
   const [passages, setPassages] = useState<StudentPassageListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -17,9 +60,15 @@ const StudentReadingList = () => {
     difficulty: 0,
     only_assigned: false,
   });
+  const [menu, setMenu] = useState<Menu>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const topicBtn = useRef<HTMLButtonElement>(null);
+  const diffBtn = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     loadPassages();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter]);
 
   const loadPassages = async () => {
@@ -41,266 +90,234 @@ const StudentReadingList = () => {
     }
   };
 
-  const getDifficultyLabel = (difficulty: number) => {
-    const labels = ['', '⭐ 简单', '⭐⭐ 一般', '⭐⭐⭐ 中等', '⭐⭐⭐⭐ 困难', '⭐⭐⭐⭐⭐ 挑战'];
-    return labels[difficulty] || '';
+  const closeMenu = (refocus: boolean) => {
+    const which = menu;
+    setMenu(null);
+    if (refocus) (which === 'topic' ? topicBtn : diffBtn).current?.focus();
   };
 
-  const getDifficultyColor = (difficulty: number) => {
-    const colors = [
-      '',
-      'from-green-400 to-emerald-500',
-      'from-lime-400 to-green-500',
-      'from-yellow-400 to-orange-500',
-      'from-orange-500 to-red-500',
-      'from-red-500 to-rose-600',
-    ];
-    return colors[difficulty] || colors[3];
+  const pickTopic = (t: string) => {
+    setFilter((f) => ({ ...f, topic: t }));
+    closeMenu(true);
+  };
+  const pickDiff = (d: number) => {
+    setFilter((f) => ({ ...f, difficulty: d }));
+    closeMenu(true);
   };
 
-  const getStatusBadge = (passage: StudentPassageListItem) => {
-    if (passage.is_completed) {
-      return (
-        <span className="px-3 py-1 bg-green-100 text-green-700 rounded-full text-xs font-medium">
-          ✅ 已完成
-        </span>
-      );
-    }
-    if (passage.is_started) {
-      return (
-        <span className="rounded-full bg-orange-100 px-3 py-1 text-xs font-medium text-orange-700">
-          📝 进行中
-        </span>
-      );
-    }
-    if (passage.is_assigned) {
-      return (
-        <span className="px-3 py-1 bg-yellow-100 text-yellow-700 rounded-full text-xs font-medium">
-          📌 已布置
-        </span>
-      );
-    }
-    return null;
+  // 展开时: 光标放到当前选中那一项;数字键直接选(主题 1–5、难度 0–5),Esc 收起不改;点别处收起
+  useEffect(() => {
+    if (!menu) return;
+    const el = menuRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
+    el?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); closeMenu(true); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (!/^[0-9]$/.test(e.key)) return;
+      const n = Number(e.key);
+      if (menu === 'topic' && n >= 1 && n <= TOPICS.length) { e.preventDefault(); pickTopic(TOPICS[n - 1]); }
+      if (menu === 'difficulty' && n <= 5) { e.preventDefault(); pickDiff(n); }
+    };
+    const onDown = (e: PointerEvent) => {
+      if (!toolbarRef.current?.parentElement?.contains(e.target as Node)) setMenu(null);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menu]);
+
+  const filtered = Boolean(filter.topic || filter.difficulty || filter.only_assigned);
+  const filterWords = [
+    filter.topic,
+    filter.difficulty ? diffLabel(filter.difficulty) : '',
+    filter.only_assigned ? '只看作业' : '',
+  ].filter(Boolean);
+  const clearFilter = () => setFilter({ topic: '', difficulty: 0, only_assigned: false });
+
+  const assigned = passages.filter((p) => p.is_assigned);
+  const others = passages.filter((p) => !p.is_assigned);
+
+  const renderCard = (passage: StudentPassageListItem) => {
+    const cover = COVERS[Math.abs(passage.id) % COVERS.length];
+    const action = passage.is_completed ? '看成绩' : passage.is_started ? '继续答题' : '开始阅读';
+    const hasBest = passage.best_score !== null && passage.best_score !== undefined;
+    const status = passage.is_completed
+      ? <span className="eh-chip eh-green eh-rd-st">做完了</span>
+      : passage.is_started
+        ? <span className="eh-chip eh-orange eh-rd-st">进行中</span>
+        : passage.is_assigned
+          ? <span className="eh-chip eh-yellow eh-rd-st">已布置</span>
+          : null;
+    return (
+      <Link
+        key={passage.id}
+        to={`/student/reading/${passage.id}`}
+        className="eh-card eh-tap eh-rd-art"
+        aria-label={`${passage.title}，${action}`}
+      >
+        <div className={`eh-rd-cv ${cover.tone}`} style={{ backgroundImage: `url(/eh/art/${cover.art}.webp)` }}>
+          {status}
+        </div>
+        <div className="eh-rd-body">
+          <div className="eh-rd-ttl">{passage.title}</div>
+          {passage.deadline && deadlineText(passage.deadline) && (
+            <div className="eh-rd-due">{deadlineText(passage.deadline)}</div>
+          )}
+          <div className="eh-rd-tags">
+            {passage.topic && <span>{passage.topic}</span>}
+            {passage.difficulty > 0 && <span>{diffLabel(passage.difficulty)} <Dots n={passage.difficulty} /></span>}
+            {passage.grade_level && <span>{passage.grade_level}</span>}
+          </div>
+          <div className="eh-rd-meta">
+            <span className="eh-num">{passage.word_count}</span> 词 · <span className="eh-num">{passage.question_count}</span> 题
+          </div>
+          <div className="eh-rd-foot">
+            <span className="eh-rd-meta">
+              {passage.is_started || passage.attempts_count > 0 ? (
+                <>
+                  做过 <span className="eh-num">{passage.attempts_count}</span> 次
+                  {hasBest && <> · 最高 <b className="eh-num eh-c-green">{passage.best_score}</b> 分</>}
+                </>
+              ) : '还没做过'}
+            </span>
+            <span className={`eh-btn eh-sm ${passage.is_completed ? 'eh-btn-green' : 'eh-btn-primary'}`}>{action}</span>
+          </div>
+        </div>
+      </Link>
+    );
   };
 
   return (
-    <div className="min-h-screen bg-paper page-warm-glow">
-      {/* 顶部导航 */}
-      <nav className="sticky top-0 z-20 mb-6 border-b border-slate-200/80 bg-white/85 shadow-sm backdrop-blur">
-        <div className="max-w-6xl mx-auto px-4 py-3.5 flex justify-between items-center">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => goBack()}
-              className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 transition hover:bg-orange-50 hover:text-orange-600"
-              aria-label="返回学生首页"
-            >
-              <ArrowLeft className="h-5 w-5" />
-            </button>
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-100 text-accent-warm">
-              <BookOpenText className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="font-display text-xl font-bold text-slate-800">阅读理解</h1>
-              <p className="hidden text-xs text-slate-500 sm:block">从短篇阅读开始积累语感</p>
-            </div>
-          </div>
-        </div>
-      </nav>
-
-      <div className="max-w-6xl mx-auto px-4 pb-12">
-        <section className="student-colorful-surface mb-6 overflow-hidden rounded-2xl border border-orange-100 p-5 shadow-md sm:p-6">
-          <div className="flex items-center justify-between gap-6">
-            <div className="max-w-xl">
-              <h2 className="font-display text-2xl font-bold text-slate-800">读懂一篇，比刷十道题更重要</h2>
-              <p className="mt-2 text-sm leading-6 text-slate-600">按主题和难度选择文章，完成后查看得分与解析。</p>
-            </div>
-            <img src="/hero-reading.jpeg" alt="" className="hidden h-28 w-40 rounded-xl object-cover shadow-sm sm:block" />
+    <div className="eh-root eh-app">
+      <main className="eh-page">
+        <section className="eh-scene" style={{ backgroundImage: 'url(/eh/art/hub-reading.jpg)' }}>
+          <div className="eh-tag">
+            <h1 className="eh-h1">阅读理解</h1>
+            <p>读懂一篇,比刷十道题更重要。读完答几道题,马上看得分和解析。</p>
           </div>
         </section>
 
-        {/* 筛选栏 */}
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="card-soft rounded-xl p-4 sm:p-5 mb-6"
-        >
-          <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
-            <SlidersHorizontal className="h-4 w-4 text-orange-500" /> 筛选文章
-          </div>
-          <div className="flex flex-wrap gap-4 items-center">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-gray-700">📚 主题:</span>
-              <select
-                value={filter.topic}
-                onChange={(e) => setFilter({ ...filter, topic: e.target.value })}
-                className="min-h-11 rounded-lg border border-gray-300 px-4 py-2 outline-none focus:ring-2 focus:ring-accent-warm/30"
-              >
-                <option value="">全部</option>
-                <option value="故事">故事</option>
-                <option value="科学">科学</option>
-                <option value="历史">历史</option>
-                <option value="日常">日常</option>
-              </select>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-gray-700">🎯 难度:</span>
-              <select
-                value={filter.difficulty}
-                onChange={(e) => setFilter({ ...filter, difficulty: Number(e.target.value) })}
-                className="min-h-11 rounded-lg border border-gray-300 px-4 py-2 outline-none focus:ring-2 focus:ring-accent-warm/30"
-              >
-                <option value={0}>全部</option>
-                <option value={1}>简单</option>
-                <option value={2}>一般</option>
-                <option value={3}>中等</option>
-                <option value={4}>困难</option>
-                <option value={5}>挑战</option>
-              </select>
-            </div>
-
-            <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 transition hover:bg-orange-50">
-              <input
-                type="checkbox"
-                checked={filter.only_assigned}
-                onChange={(e) => setFilter({ ...filter, only_assigned: e.target.checked })}
-                className="w-4 h-4 text-primary focus:ring-primary rounded"
-              />
-              <span className="text-sm font-medium text-gray-700">只看作业</span>
-            </label>
-          </div>
-        </motion.div>
-
-        {/* 文章列表 */}
-        {loading ? (
-          <div className="text-center py-12">
-            <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
-            <p className="mt-4 text-gray-600">加载中...</p>
-          </div>
-        ) : error ? (
-          <div className="card-soft rounded-2xl px-5 py-12 text-center" role="alert">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-accent-warm">
-              <RefreshCw className="h-7 w-7" aria-hidden="true" />
-            </div>
-            <h2 className="text-lg font-bold text-slate-700">阅读列表暂时没打开</h2>
-            <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">{error}</p>
+        <div className="eh-section eh-rd-filterwrap">
+          <div className="eh-rd-filters" role="toolbar" aria-label="筛选文章" ref={toolbarRef}>
+            <button
+              ref={topicBtn}
+              type="button"
+              className={`eh-rd-fbtn${filter.topic ? ' eh-rd-on' : ''}`}
+              aria-haspopup="listbox"
+              aria-expanded={menu === 'topic'}
+              onClick={() => setMenu((m) => (m === 'topic' ? null : 'topic'))}
+            >
+              主题 <b>{filter.topic || '全部'}</b><EhIcon name="chevron" className={menu === 'topic' ? 'eh-rd-up' : ''} />
+            </button>
+            <button
+              ref={diffBtn}
+              type="button"
+              className={`eh-rd-fbtn${filter.difficulty ? ' eh-rd-on' : ''}`}
+              aria-haspopup="listbox"
+              aria-expanded={menu === 'difficulty'}
+              onClick={() => setMenu((m) => (m === 'difficulty' ? null : 'difficulty'))}
+            >
+              难度 <b>{filter.difficulty ? diffLabel(filter.difficulty) : '全部'}</b><EhIcon name="chevron" className={menu === 'difficulty' ? 'eh-rd-up' : ''} />
+            </button>
             <button
               type="button"
-              onClick={() => void loadPassages()}
-              className="mt-5 inline-flex min-h-11 items-center justify-center rounded-xl bg-accent-warm px-5 text-sm font-semibold text-white transition hover:opacity-90"
+              role="switch"
+              aria-checked={filter.only_assigned}
+              className={`eh-rd-fbtn${filter.only_assigned ? ' eh-rd-on' : ''}`}
+              onClick={() => { setMenu(null); setFilter((f) => ({ ...f, only_assigned: !f.only_assigned })); }}
             >
-              重新加载
+              <span className="eh-rd-sw" aria-hidden="true" />只看作业
             </button>
           </div>
-        ) : passages.length === 0 ? (
-          <div className="card-soft rounded-2xl px-5 py-12 text-center">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-orange-500">
-              <BookOpenText className="h-7 w-7" />
-            </div>
-            <h2 className="text-lg font-bold text-slate-700">老师还没有发布阅读文章</h2>
-            <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
-              新文章发布后会显示在这里。现在可以先回书架继续单词学习。
-            </p>
-            <button
-              type="button"
-              onClick={() => navigate('/student/dashboard')}
-              className="mt-5 inline-flex min-h-11 items-center justify-center rounded-xl bg-accent-warm px-5 text-sm font-semibold text-white transition hover:opacity-90"
-            >
-              返回我的书架
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {passages.map((passage, index) => (
-              <motion.article
-                key={passage.id}
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: index * 0.05 }}
-                className="card-soft group overflow-hidden rounded-2xl transition-all duration-300 hover:shadow-xl"
-              >
-                <Link
-                  to={`/student/reading/${passage.id}`}
-                  className="block h-full rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-warm focus-visible:ring-offset-2"
-                  aria-label={`${passage.title}，${passage.is_completed ? '查看成绩' : passage.is_started ? '继续答题' : '开始阅读'}`}
+
+          {menu === 'topic' && (
+            <div className="eh-card eh-rd-menu eh-fade" role="listbox" aria-label="选主题" ref={menuRef}>
+              {TOPICS.map((t, i) => (
+                <button
+                  key={t || 'all'}
+                  type="button"
+                  role="option"
+                  aria-selected={filter.topic === t}
+                  className={`eh-rd-opt${filter.topic === t ? ' eh-rd-on' : ''}`}
+                  onClick={() => pickTopic(t)}
                 >
-                {/* 封面图 */}
-                <div className="h-32 relative overflow-hidden bg-slate-100">
-                  <img
-                    src={['/hero-reading.jpeg', '/hero-memory.jpeg', '/hero-challenge.jpeg'][index % 3]}
-                    alt=""
-                    className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                    loading="lazy"
-                  />
-                  <div className={`absolute inset-0 bg-gradient-to-br ${getDifficultyColor(passage.difficulty)} opacity-30 group-hover:opacity-20 transition`} />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
-                  <div className="absolute top-3 left-3">{getStatusBadge(passage)}</div>
-                  {passage.deadline && (
-                    <div className="absolute top-3 right-3 bg-white/90 backdrop-blur-sm px-3 py-1 rounded-full text-xs font-medium text-gray-700">
-                      ⏰ {new Date(passage.deadline).toLocaleDateString()}
-                    </div>
-                  )}
-                  <div className="absolute bottom-3 left-3 flex items-center gap-1.5 text-xs font-semibold text-white drop-shadow-lg">
-                    <BookOpenText className="h-4 w-4" /> 分级阅读
-                  </div>
+                  {t || '全部'}<span className="eh-rd-key" aria-hidden="true">{i + 1}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {menu === 'difficulty' && (
+            <div className="eh-card eh-rd-menu eh-fade" role="listbox" aria-label="选难度" ref={menuRef}>
+              {DIFFS.map((d) => (
+                <button
+                  key={d.v}
+                  type="button"
+                  role="option"
+                  aria-selected={filter.difficulty === d.v}
+                  className={`eh-rd-opt${filter.difficulty === d.v ? ' eh-rd-on' : ''}`}
+                  onClick={() => pickDiff(d.v)}
+                >
+                  {d.label}{d.v > 0 && <Dots n={d.v} />}<span className="eh-rd-key" aria-hidden="true">{d.v}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {loading ? (
+          <section className="eh-section" aria-busy="true">
+            <div className="eh-rd-arts">
+              {[0, 1, 2].map((i) => <div key={i} className="eh-skel eh-rd-skel" />)}
+            </div>
+            <p className="eh-rd-loading">正在取文章…</p>
+          </section>
+        ) : error ? (
+          <section className="eh-card eh-rd-state">
+            <EhState kind="error" title="阅读列表暂时没打开"
+              desc={<>{error}不是没有文章,做过的成绩都记着。</>}
+              action={<button type="button" className="eh-btn eh-btn-primary" onClick={() => void loadPassages()}>再试一次</button>} />
+          </section>
+        ) : passages.length === 0 && filtered ? (
+          <section className="eh-card eh-rd-state">
+            <EhState kind="empty" title="没有符合的文章"
+              desc={filterWords.length > 1
+                ? <>「{filterWords.join(' · ')}」一起筛,一篇都没有。放宽一点试试。</>
+                : <>「{filterWords[0]}」筛不出文章。换一个试试。</>}
+              action={<button type="button" className="eh-btn eh-btn-primary" onClick={clearFilter}>清空筛选</button>} />
+          </section>
+        ) : passages.length === 0 ? (
+          <section className="eh-card eh-rd-state">
+            <EhState kind="empty" title="老师还没有发布阅读文章"
+              desc="发布了这里就会出现。先去背今天的单词吧。"
+              action={<button type="button" className="eh-btn eh-btn-ghost" onClick={() => navigate('/student/learn')}>回到学习</button>} />
+          </section>
+        ) : (
+          <div className="eh-fade">
+            {assigned.length > 0 && (
+              <section className="eh-section">
+                <div className="eh-section-head">
+                  <h2 className="eh-h2">老师布置的</h2>
+                  <span className="eh-t-xs eh-muted"><span className="eh-num">{assigned.length}</span> 篇</span>
                 </div>
-
-                {/* 内容 */}
-                <div className="p-5">
-                  <h3 className="text-lg font-bold text-gray-800 mb-2 line-clamp-2 group-hover:text-primary transition">
-                    {passage.title}
-                  </h3>
-
-                  <div className="flex items-center gap-2 mb-3">
-                    {passage.topic && (
-                      <span className="rounded bg-orange-50 px-2 py-1 text-xs text-orange-700">
-                        {passage.topic}
-                      </span>
-                    )}
-                    <span className="rounded bg-orange-50 px-2 py-1 text-xs text-orange-700">
-                      {getDifficultyLabel(passage.difficulty)}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between text-sm text-gray-600 mb-3">
-                    <span>📝 {passage.word_count} 词</span>
-                    <span>❓ {passage.question_count} 题</span>
-                    {passage.grade_level && <span>🎓 {passage.grade_level}</span>}
-                  </div>
-
-                  {/* 进度信息 */}
-                  {passage.is_started && (
-                    <div className="pt-3 border-t border-gray-100">
-                      <div className="flex items-center justify-between text-xs text-gray-500 mb-1">
-                        <span>已尝试 {passage.attempts_count} 次</span>
-                        {passage.best_score !== null && passage.best_score !== undefined && (
-                          <span className="font-medium text-primary">最高分: {passage.best_score}</span>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 开始/继续按钮 */}
-                  <span
-                    className={`mt-4 block w-full rounded-lg py-2.5 text-center font-medium text-white transition ${
-                      passage.is_completed
-                        ? 'bg-green-500 hover:bg-green-600'
-                        : 'bg-accent-warm hover:opacity-90'
-                    }`}
-                  >
-                    {passage.is_completed
-                      ? '🎉 查看成绩'
-                      : passage.is_started
-                      ? '📝 继续答题'
-                      : '🚀 开始阅读'}
-                  </span>
+                <div className="eh-rd-arts">{assigned.map(renderCard)}</div>
+              </section>
+            )}
+            {others.length > 0 && (
+              <section className="eh-section">
+                <div className="eh-section-head">
+                  <h2 className="eh-h2">{assigned.length > 0 ? '自己挑一篇' : '挑一篇读'}</h2>
+                  <span className="eh-t-xs eh-muted"><span className="eh-num">{others.length}</span> 篇</span>
                 </div>
-                </Link>
-              </motion.article>
-            ))}
+                <div className="eh-rd-arts">{others.map(renderCard)}</div>
+              </section>
+            )}
           </div>
         )}
-      </div>
+      </main>
     </div>
   );
 };

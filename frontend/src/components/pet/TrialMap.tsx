@@ -7,10 +7,11 @@
  *
  * 场数照旧: 打一关吃一场对战场数(先做作业、做今日复习、学新词才有),这张图不绕开它 ——
  * 没场数时按钮上直接写原因。
+ *
+ * 2026-12 换成新设计(原型 screens/play/battle-hall.html 的 .mapcard): 一张图只画一个区域的 5 关,
+ * 上面一排区域按钮切换;点一关先看它是谁、几颗星,再点「开打」(以前点圆点直接开打,手一抖就吃掉一场)。
  */
-import { useEffect, useRef } from 'react';
-import { motion } from 'framer-motion';
-import { Crown, Lock, Star, Swords } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import type { TrialOverview, TrialStage } from '../../api/petBattle';
 import { getPetImage } from '../../config/petSpecies';
 
@@ -24,56 +25,11 @@ interface Props {
   onStart: (stage: number) => void;
 }
 
-function Stars({ n, size = 'sm' }: { n: number; size?: 'sm' | 'lg' }) {
-  const cls = size === 'lg' ? 'h-5 w-5' : 'h-3 w-3';
+function Stars({ n }: { n: number }) {
   return (
-    <span className="inline-flex items-center gap-0.5" aria-label={`${n} 颗星`}>
-      {[1, 2, 3].map((i) => (
-        <Star
-          key={i}
-          aria-hidden="true"
-          className={`${cls} ${i <= n ? 'fill-[#FFD23F] text-[#e0a800]' : 'fill-transparent text-black/20'}`}
-        />
-      ))}
+    <span className="eh-pt-stars" aria-label={`${n} 颗星`}>
+      {[1, 2, 3].map((i) => <span key={i} className={i <= n ? undefined : 'eh-pt-off'} aria-hidden="true">★</span>)}
     </span>
-  );
-}
-
-function StageNode({
-  s, isNext, starting, disabled, onStart,
-}: { s: TrialStage; isNext: boolean; starting: boolean; disabled: boolean; onStart: (stage: number) => void }) {
-  const locked = !s.unlocked;
-  const label = locked
-    ? `第 ${s.stage} 关,还没开放`
-    : `第 ${s.stage} 关${s.boss ? ',守关' : ''},对手 ${s.pet_name}${s.cleared ? `,已通过,${s.stars} 颗星` : ''}`;
-  return (
-    <div className="flex min-w-0 flex-1 flex-col items-center gap-1">
-      <button
-        type="button"
-        disabled={locked || disabled}
-        onClick={() => onStart(s.stage)}
-        aria-label={label}
-        title={locked ? '先通过前一关' : s.pet_name}
-        className={`relative flex items-center justify-center rounded-full border-2 font-display font-black transition-transform ${
-          s.boss ? 'h-11 w-11 text-base' : 'h-10 w-10 text-sm'
-        } ${
-          locked
-            ? 'border-black/10 bg-black/[0.04] text-black/30'
-            : s.cleared
-              ? 'border-[#e0a800] bg-[#FFE38A] text-[#6b4a00] hover:-translate-y-0.5'
-              : 'border-[#d9480f] bg-[#FF6B35] text-white hover:-translate-y-0.5'
-        } ${isNext && !disabled ? 'trial-next-pulse' : ''} disabled:cursor-not-allowed`}
-      >
-        {starting
-          ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true" />
-          : locked
-            ? <Lock className="h-4 w-4" aria-hidden="true" />
-            : s.boss ? <Crown className="h-5 w-5" aria-hidden="true" /> : s.stage}
-      </button>
-      <div className="flex h-3 items-center">
-        {s.cleared ? <Stars n={s.stars} /> : isNext ? <span className="text-[10px] font-bold leading-none text-[#c2410c]">这一关</span> : null}
-      </div>
-    </div>
   );
 }
 
@@ -84,123 +40,144 @@ export default function TrialMap({ data, starting, blockReason, error, onStart }
   const maxStars = all.length * 3;
   const busy = starting !== null;
 
-  // 进来时把「现在打到的那个区域」滚进视野(手机上 8 个区域是竖着排的)
-  const currentRef = useRef<HTMLDivElement>(null);
+  // 看的是哪个区域、选的是哪一关(默认: 现在打到的那一关)
+  const [areaIdx, setAreaIdx] = useState<number | null>(null);
+  const [picked, setPicked] = useState<number | null>(null);
+  const area = data.areas.find((a) => a.index === areaIdx) ?? nextArea;
+  const sel: TrialStage | null = all.find((s) => s.stage === picked && s.unlocked) ?? next;
+  const selArea = data.areas.find((a) => a.stages.some((s) => s.stage === sel?.stage)) ?? nextArea;
+
+  // 进来时把「现在打到的那个区域」的按钮滚进视野(手机上一排放不下 8 个)
+  const regionsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    currentRef.current?.scrollIntoView({ block: 'nearest' });
+    const el = regionsRef.current?.querySelector<HTMLElement>('.eh-pt-now');
+    if (el && regionsRef.current) regionsRef.current.scrollLeft = el.offsetLeft - 12;
   }, [nextArea?.index]);
 
+  if (!area) return null;
+
+  const pickArea = (idx: number) => {
+    setAreaIdx(idx);
+    const a = data.areas.find((x) => x.index === idx);
+    // 切到别的区域: 选它里面最靠后的一个开了的关(没开放的区域不选,底下照旧写现在这一关)
+    const open = a?.stages.filter((s) => s.unlocked) ?? [];
+    if (open.length) setPicked(open[open.length - 1].stage);
+  };
+
   return (
-    <section aria-labelledby="trial-title" className="space-y-3">
-      {/* 下一关 */}
-      <div className="relative overflow-hidden rounded-2xl bg-[#2a1a12] text-white">
-        {nextArea && (
-          <img
-            src={`/battle-arena/${nextArea.arena}.jpg`}
-            alt=""
-            draggable={false}
-            className="absolute inset-0 h-full w-full select-none object-cover opacity-70"
-          />
-        )}
-        <div className="absolute inset-0 bg-gradient-to-r from-[#1b100a]/90 via-[#1b100a]/55 to-transparent" />
-        <div className="relative flex items-center gap-3 p-4 sm:gap-5 sm:p-6">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-white/80 sm:text-sm">
-              <span id="trial-title" className="font-display text-base font-black text-white sm:text-lg">闯关</span>
-              <span>已通过 {data.cleared} 关</span>
-              <span className="inline-flex items-center gap-1">
-                <Star className="h-3.5 w-3.5 fill-[#FFD23F] text-[#FFD23F]" aria-hidden="true" />
-                {data.total_stars} / {maxStars}
-              </span>
-              {data.lap > 0 && <span className="rounded-full bg-white/15 px-2 py-0.5">第 {data.lap + 1} 圈 · 对手更强了</span>}
-            </div>
-            {next ? (
-              <>
-                <h3 className="mt-2 font-display text-2xl font-black leading-tight sm:text-3xl">
-                  {nextArea.name} · 第 {next.stage} 关
-                </h3>
-                <p className="mt-1 break-words text-sm text-white/85 sm:text-base">
-                  对手: {next.pet_name}{next.level ? ` Lv.${next.level}` : ''}{next.boss ? '(打赢它,开下一个区域)' : ''}
-                </p>
-                {(next.attempts ?? 0) >= 2 && (
-                  <p className="mt-1 text-xs font-semibold text-white/75 sm:text-sm">
-                    这一关试过 {next.attempts} 次了。答得快(3 秒内)伤害更高,连对 3 题能放大招
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onStart(next.stage)}
-                  disabled={busy || !!blockReason}
-                  className="btn-glow mt-3 inline-flex min-h-12 items-center gap-2 rounded-xl px-6 text-base font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <Swords className="h-5 w-5" aria-hidden="true" />
-                  {starting === next.stage ? '正在进场…' : blockReason ? '现在还不能打' : `挑战第 ${next.stage} 关`}
-                </button>
-                {blockReason && <p className="mt-2 text-sm font-semibold text-[#FFD23F]">{blockReason}</p>}
-              </>
-            ) : (
-              <h3 className="mt-2 font-display text-2xl font-black">这一圈全部通过了</h3>
-            )}
-            {error && <p role="alert" className="mt-2 rounded-lg bg-red-600/85 px-3 py-1.5 text-sm font-semibold">{error}</p>}
-          </div>
-          {next && (
-            <motion.img
-              src={getPetImage(next.species, next.evolution_stage ?? 1)}
-              alt=""
-              draggable={false}
-              className={`w-24 shrink-0 select-none drop-shadow-[0_8px_10px_rgba(0,0,0,0.5)] sm:w-36 ${next.boss ? 'sm:w-44' : ''}`}
-              animate={{ y: [0, -6, 0] }}
-              transition={{ duration: 2.6, repeat: Infinity, ease: 'easeInOut' }}
-            />
-          )}
-        </div>
+    <section
+      className="eh-pt-map"
+      aria-label="闯关地图"
+      style={{ backgroundImage: `url(/battle-arena/${area.arena}.jpg)` }}
+    >
+      <div className="eh-pt-map-head">
+        <span className="eh-pt-tagw"><b>闯关</b></span>
+        <span className="eh-pt-tagw">已通过 <b>{data.cleared}</b> 关</span>
+        <span className="eh-pt-tagw">★ <b>{data.total_stars}</b> / {maxStars}</span>
+        {data.lap > 0 && <span className="eh-pt-tagw">第 {data.lap + 1} 圈 · 对手更强了</span>}
       </div>
 
-      {/* 8 个区域 */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {data.areas.map((area) => {
-          const open = area.stages.some((s) => s.unlocked);
-          const done = area.stages.every((s) => s.cleared);
-          const isCurrent = area.index === nextArea?.index;
+      <div className="eh-pt-regions" ref={regionsRef} role="tablist" aria-label="区域">
+        {data.areas.map((a) => {
+          const open = a.stages.some((s) => s.unlocked);
+          const done = a.stages.every((s) => s.cleared);
+          const isNow = a.index === nextArea?.index;
+          const on = a.index === area.index;
+          const cls = [done ? 'eh-pt-done' : isNow ? 'eh-pt-now' : open ? '' : 'eh-pt-lock', on ? 'eh-on' : ''].filter(Boolean).join(' ');
           return (
-            <div
-              key={area.index}
-              ref={isCurrent ? currentRef : undefined}
-              className={`overflow-hidden rounded-2xl border bg-white ${isCurrent ? 'border-[#FF6B35]' : 'border-black/10'}`}
+            <button
+              key={a.index}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              className={cls}
+              onClick={() => pickArea(a.index)}
+              aria-label={`${a.name}${done ? ',全部通过' : open ? '' : ',还没开放'}`}
             >
-              <div className="relative h-16">
-                <img
-                  src={`/battle-arena/${area.arena}.jpg`}
-                  alt=""
-                  loading="lazy"
-                  draggable={false}
-                  className={`h-full w-full select-none object-cover ${open ? '' : 'opacity-60 grayscale'}`}
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/65 to-transparent" />
-                <div className="absolute inset-x-3 bottom-1.5 flex items-center justify-between gap-2 text-white">
-                  <span className="truncate font-display text-base font-black">{area.name}</span>
-                  <span className="shrink-0 text-[11px] font-semibold text-white/90">
-                    {done ? '全部通过' : open ? `${area.stages.filter((s) => s.cleared).length} / ${area.stages.length}` : (
-                      <span className="inline-flex items-center gap-1"><Lock className="h-3 w-3" aria-hidden="true" />打赢上一个守关后开放</span>
-                    )}
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-start gap-1 px-2.5 pb-2.5 pt-3">
-                {area.stages.map((s) => (
-                  <StageNode
-                    key={s.stage}
-                    s={s}
-                    isNext={s.stage === data.next_stage}
-                    starting={starting === s.stage}
-                    disabled={busy || !!blockReason}
-                    onStart={onStart}
-                  />
-                ))}
-              </div>
+              {a.index + 1} {a.name}{done ? ' ✓' : ''}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="eh-pt-trail">
+        {area.stages.map((s) => {
+          const isNext = s.stage === data.next_stage;
+          const isSel = s.stage === sel?.stage;
+          const cls = [
+            'eh-pt-stop',
+            s.cleared ? 'eh-pt-done' : '',
+            isNext ? 'eh-pt-now' : s.unlocked && !s.cleared ? 'eh-pt-open' : '',
+            s.boss ? 'eh-pt-boss' : '',
+            !s.unlocked ? 'eh-pt-lockd' : '',
+            isSel ? 'eh-pt-sel' : '',
+          ].filter(Boolean).join(' ');
+          const label = !s.unlocked
+            ? `第 ${s.stage} 关${s.boss ? ',守关' : ''},还没开放`
+            : `第 ${s.stage} 关${s.boss ? ',守关' : ''},对手 ${s.pet_name}${s.cleared ? `,已通过,${s.stars} 颗星` : ''}`;
+          return (
+            <div key={s.stage} className={cls}>
+              <button
+                type="button"
+                className="eh-pt-dot"
+                disabled={!s.unlocked}
+                aria-pressed={isSel}
+                aria-label={label}
+                title={s.unlocked ? s.pet_name : '先通过前一关'}
+                onClick={() => setPicked(s.stage)}
+              >
+                {starting === s.stage ? <span className="eh-pt-spin" aria-hidden="true" /> : s.stage}
+              </button>
+              {s.cleared ? (
+                <Stars n={s.stars} />
+              ) : isNext ? (
+                <span className="eh-pt-lab">{s.boss ? '守关' : '下一关'}</span>
+              ) : s.boss ? (
+                <span className="eh-pt-lab">守关</span>
+              ) : (
+                <span className="eh-pt-stars" aria-hidden="true" />
+              )}
             </div>
           );
         })}
+      </div>
+      {!area.stages.some((s) => s.unlocked) && (
+        <p className="eh-pt-maplock">打赢上一个区域的守关,这里才开放</p>
+      )}
+
+      <div className="eh-pt-mapfoot">
+        {sel ? (
+          <>
+            <img src={getPetImage(sel.species, sel.evolution_stage ?? 1)} alt="" draggable={false} />
+            <div className="eh-pt-foot-t">
+              <div className="eh-h3">{selArea?.name} · 第 {sel.stage} 关{sel.boss ? ' · 守关' : ''}</div>
+              <div className="eh-t-sm eh-muted">
+                对手 {sel.pet_name}{sel.level ? ` Lv.${sel.level}` : ''}
+                {sel.cleared ? <> · 已通过 <Stars n={sel.stars} /></> : sel.boss ? ' · 打赢它开下一个区域' : ''}
+              </div>
+              {sel.stage === data.next_stage && (sel.attempts ?? 0) >= 2 && (
+                <div className="eh-t-xs eh-muted eh-mt-4">
+                  这一关试过 {sel.attempts} 次了。答得快(3 秒内)伤害更高,连对 3 题能放大招
+                </div>
+              )}
+              {blockReason && <div className="eh-t-sm eh-pt-block-why eh-mt-4">{blockReason}</div>}
+              {error && <p role="alert" className="eh-pt-err eh-mt-4">{error}</p>}
+            </div>
+            <button
+              type="button"
+              className="eh-btn eh-btn-primary"
+              onClick={() => onStart(sel.stage)}
+              disabled={busy || !!blockReason}
+            >
+              {starting === sel.stage ? '正在进场…' : blockReason ? '现在还不能打' : sel.cleared ? '再打一次' : '开打'}
+            </button>
+          </>
+        ) : (
+          <div className="eh-pt-foot-t">
+            <div className="eh-h3">这一圈全部通过了</div>
+            {error && <p role="alert" className="eh-pt-err eh-mt-4">{error}</p>}
+          </div>
+        )}
       </div>
     </section>
   );

@@ -28,12 +28,15 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { studentLiveApi, type StudentJoinResponse } from '../api/live';
 import { useLiveSocket, type LiveWsEvent } from '../hooks/useLiveSocket';
 import DanmakuOverlay, { type DanmakuItem } from '../components/DanmakuOverlay';
+import EhIcon from '../components/eh/EhIcon';
+import '../styles/pages/live.css';
 
 const HEARTBEAT_SEC = 30;
 const MAX_DANMAKU_KEPT = 200;   // 内存里最多留这么多条,防长课堆爆
 const RECONNECT_DELAYS = [1000, 2000, 4000, 8000, 15000];
 const STALL_MS = 10000;         // 在播(没暂停)但画面 10 秒没往前走 = 卡死了
 const WAIT_RETRY_MS = 5000;     // 老师还没开播: 每 5 秒自动再试
+const NOT_CLASS_MSG = '这节课不是你的班级';
 
 type Status = 'loading' | 'waiting' | 'ended' | 'playing' | 'error';
 type ApiError = { response?: { status?: number; data?: { detail?: unknown } } };
@@ -90,7 +93,7 @@ export default function StudentLiveWatch() {
         setMessage('老师还没开始上课,开播后会自动进来');
       } else if (res?.status === 403) {
         setStatus('error');
-        setMessage('这节课不是你的班级');
+        setMessage(NOT_CLASS_MSG);
       } else {
         setStatus('error');
         setMessage('进入直播间失败,请重试');
@@ -340,30 +343,45 @@ export default function StudentLiveWatch() {
     setDraft('');
   }, [draft, muted, send]);
 
+  // ---- 画面 ----
+  // 没在放的时候画面上盖一层: 插画 + 一句话 + 一个按钮(和原来同样的几种情况)
+  const notClass = status === 'error' && message === NOT_CLASS_MSG;
+  const retryNow = () => { setStatus('loading'); void startPlayback(); };
+  const overlay = status === 'playing' ? null
+    : status === 'loading' ? { art: '/eh/art/classroom.webp', title: '正在连接…', desc: '马上就进教室。' }
+    : status === 'waiting' ? { art: '/eh/art/classroom.webp', title: '老师还没开始上课', desc: '开播后会自动进来,不用一直点。' }
+    : status === 'ended' ? { art: '/eh/art/result-good.webp', title: message || '这节课已经下课了', desc: '下课的课都在「线上课堂」里,有回放的会写「可以看回放」。' }
+    : notClass ? { art: '/eh/art/locked.webp', title: NOT_CLASS_MSG, desc: '可能是链接发错了,或者你还没进这个班。跟老师说一声就好。' }
+    : { art: '/eh/art/error.webp', title: message || '进入直播间失败,请重试', desc: '多半是网络不太好。网好了点「重新连接」。' };
+  const sub = status === 'playing' ? null
+    : status === 'waiting' ? '还没开始 · 开播后自动进来'
+    : status === 'ended' ? '已下课'
+    : status === 'error' ? (notClass ? '进不去这节课' : '没连上')
+    : '正在连接…';
+
   return (
-    <div className="min-h-screen bg-gray-900">
-      <div className="sticky top-0 z-20 bg-gray-900/95 backdrop-blur border-b border-gray-800">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center gap-3">
-          <button onClick={() => navigate(-1)} className="text-2xl" aria-label="返回">
-            ⬅️
+    <div className="eh-root eh-lv-watch">
+      <header className="eh-lv-top">
+        <div className="eh-lv-top-in">
+          <button type="button" onClick={() => navigate(-1)} className="eh-icon-btn eh-lv-on-dark" aria-label="返回">
+            <EhIcon name="back" />
           </button>
-          <div className="flex-1 min-w-0">
-            <h1 className="font-bold text-white truncate">{cred?.title || '线上课堂'}</h1>
-            {status === 'playing' && (
-              <p className="text-xs text-red-400 flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-                直播中
-              </p>
+          <div className="eh-grow">
+            <h1 className="eh-lv-top-t eh-trunc">{cred?.title || '线上课堂'}</h1>
+            {status === 'playing' ? (
+              <p className="eh-lv-top-sub"><span className="eh-lv-dot" aria-hidden />直播中</p>
+            ) : (
+              <p className="eh-lv-top-sub">{sub}</p>
             )}
           </div>
         </div>
-      </div>
+      </header>
 
-      <div className="max-w-6xl mx-auto">
-        <div className="relative bg-black aspect-video">
+      <div className="eh-lv-wrap">
+        <div className="eh-lv-frame">
           <video
             ref={videoRef}
-            className="w-full h-full"
+            className="eh-lv-video"
             controls
             playsInline
             // 禁下载按钮和画中画。挡不住抓包,但去掉最省事的那条路
@@ -372,68 +390,73 @@ export default function StudentLiveWatch() {
             onContextMenu={(e) => e.preventDefault()}
           />
 
-          {/* 身份水印。DOM 层能被删,所以录播那份是服务端烧进画面的 */}
-          {cred?.watermark && (
-            <div className="absolute top-3 right-3 px-2 py-1 rounded bg-black/40 text-white/80 text-[11px] pointer-events-none select-none">
-              {cred.watermark}
-            </div>
-          )}
-
-          {/* 弹幕层 */}
+          {/* 弹幕层: 从水印下面一行开始、到控制条上面为止,不压水印也不压进度条 */}
           {status === 'playing' && danmakuOn && (
-            <DanmakuOverlay items={danmakuList} scroll />
-          )}
-
-          {/* 自动重连提示: 不挡画面,弹幕和心跳照常 */}
-          {status === 'playing' && reconnecting > 0 && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/70 text-white text-sm" role="status">
-              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-              {reconnecting <= 2 ? '画面断了,正在重新连接…' : `还没连上,继续重试中(第 ${reconnecting} 次)`}
-              {reconnecting > 2 && (
-                <button onClick={reconnectNow} className="ml-1 underline">立即重连</button>
-              )}
+            <div className="eh-lv-dm">
+              <DanmakuOverlay items={danmakuList} scroll />
             </div>
           )}
 
-          {status !== 'playing' && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/70">
-              <div className="text-center px-6">
-                <div className="text-5xl mb-3">
-                  {status === 'waiting' ? '⏰' : status === 'ended' ? '👋' : status === 'error' ? '😕' : '📺'}
-                </div>
-                <p className="text-white mb-4">{message || '正在连接…'}</p>
+          {/* 身份水印。DOM 层能被删,所以录播那份是服务端烧进画面的。任何浮层都不压它 */}
+          {cred?.watermark && (
+            <div className="eh-lv-wm">{cred.watermark}</div>
+          )}
+
+          {overlay && (
+            <div className="eh-lv-ov eh-fade" key={status}>
+              <div className="eh-lv-ov-in">
+                <img src={overlay.art} alt="" />
+                <h2 className="eh-h2">{overlay.title}</h2>
+                <p>{overlay.desc}</p>
                 {status === 'ended' ? (
-                  <button
-                    onClick={() => navigate(-1)}
-                    className="px-5 py-2.5 rounded-xl bg-[#FF6B35] text-white font-bold"
-                  >
+                  <button type="button" onClick={() => navigate(-1)} className="eh-btn eh-btn-primary">
                     返回
                   </button>
                 ) : status !== 'loading' && (
-                  <button
-                    onClick={() => { setStatus('loading'); void startPlayback(); }}
-                    className="px-5 py-2.5 rounded-xl bg-[#FF6B35] text-white font-bold"
-                  >
-                    {status === 'waiting' ? '现在再试一次' : '重新连接'}
-                  </button>
+                  <div className="eh-row eh-gap-8 eh-lv-ov-acts">
+                    {notClass && (
+                      <button type="button" onClick={() => navigate(-1)} className="eh-btn eh-btn-primary">返回</button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={retryNow}
+                      className={`eh-btn ${notClass ? 'eh-btn-ghost' : 'eh-btn-primary'}`}
+                    >
+                      {status === 'waiting' ? '现在再试一次' : '重新连接'}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
           )}
         </div>
 
+        {/* 自动重连提示: 放在画面下面一条,不挡画面、不挡水印;弹幕和心跳照常 */}
+        {status === 'playing' && reconnecting > 0 && (
+          <div className="eh-lv-rebar eh-fade" role="status">
+            <span className="eh-lv-pulse" aria-hidden />
+            <span className="eh-grow">
+              {reconnecting <= 2 ? '画面断了,正在重新连接…' : `还没连上,继续重试中(第 ${reconnecting} 次)`}
+              {connected && ' 弹幕照常能发。'}
+            </span>
+            {reconnecting > 2 && (
+              <button type="button" onClick={reconnectNow} className="eh-btn eh-btn-white eh-sm">立即重连</button>
+            )}
+          </div>
+        )}
+
         {/* 弹幕发送区 —— 只在直播中显示 */}
         {status === 'playing' && (
-          <div className="px-4 py-3 border-t border-gray-800">
-            <div className="flex items-center gap-2">
+          <div className="eh-lv-dmbar">
+            <div className="eh-row eh-gap-8">
               <button
+                type="button"
                 onClick={() => setDanmakuOn((v) => !v)}
-                className={`shrink-0 px-3 py-2 rounded-lg text-sm font-bold ${
-                  danmakuOn ? 'bg-[#00D9FF]/20 text-[#00D9FF]' : 'bg-gray-800 text-gray-400'
-                }`}
+                className={`eh-lv-dmtoggle ${danmakuOn ? 'eh-on' : ''}`}
+                aria-pressed={danmakuOn}
                 aria-label={danmakuOn ? '关闭弹幕' : '打开弹幕'}
               >
-                {danmakuOn ? '💬 弹幕开' : '💬 弹幕关'}
+                {danmakuOn ? '弹幕开' : '弹幕关'}
               </button>
               <input
                 value={draft}
@@ -442,27 +465,36 @@ export default function StudentLiveWatch() {
                 maxLength={200}
                 disabled={muted}
                 placeholder={muted ? '老师已暂停你发言' : '说点什么…（回车发送）'}
-                className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-gray-800 text-white placeholder-gray-500 outline-none focus:ring-2 focus:ring-[#FF6B35] disabled:opacity-50"
+                aria-label={muted ? '发弹幕(老师已暂停你发言)' : '发弹幕'}
+                className="eh-lv-dmin"
               />
               <button
+                type="button"
                 onClick={sendDanmaku}
                 disabled={muted || !draft.trim()}
-                className="shrink-0 px-4 py-2 rounded-lg bg-[#FF6B35] text-white font-bold disabled:opacity-40"
+                className="eh-btn eh-btn-primary eh-lv-send"
               >
-                发送
+                <EhIcon name="send" />
+                <span className="eh-lv-send-t">发送</span>
               </button>
             </div>
-            {sendError && <p className="mt-1.5 text-xs text-red-400">{sendError}</p>}
+            {sendError && <p className="eh-lv-hint eh-lv-hint-err" role="alert">{sendError}</p>}
             {failed && (
-              <p className="mt-1.5 text-xs text-amber-400">
+              <p className="eh-lv-hint eh-lv-hint-warn">
                 弹幕连接断开
-                <button onClick={retry} className="ml-2 underline">重试</button>
+                <button type="button" onClick={retry} className="eh-lv-hint-btn">重试</button>
               </p>
             )}
             {!connected && !failed && (
-              <p className="mt-1.5 text-xs text-gray-500">弹幕连接中…</p>
+              <p className="eh-lv-hint">弹幕连接中…</p>
+            )}
+            {connected && !failed && !sendError && (
+              <p className="eh-lv-hint">{muted ? '老师暂停了你发弹幕,还能照常看课。' : '一次最多 200 个字'}</p>
             )}
           </div>
+        )}
+        {status === 'playing' && reconnecting === 0 && (
+          <p className="eh-lv-info">画面卡住会自己重新连接,不用退出再进。手机横过来看,画面更大。</p>
         )}
       </div>
     </div>

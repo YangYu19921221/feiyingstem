@@ -166,6 +166,9 @@ async def get_passage_for_student(
     # 增加阅读次数
     passage.view_count += 1
     await db.commit()
+    # updated_at 带 onupdate=func.now(),flush 后会被标成过期;不重新读一遍,
+    # 下面用 passage.__dict__ 组装响应时少了它 → 每次打开都 500(2026-12-04 修)
+    await db.refresh(passage)
 
     # 获取词汇
     result = await db.execute(

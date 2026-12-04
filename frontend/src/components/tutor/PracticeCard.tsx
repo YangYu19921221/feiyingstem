@@ -5,9 +5,10 @@
  * 交了服务器判分,判完给出正确拼写,再请小鹰老师点评(onSubmitted → 页面接着问一句,不扣次数)。
  * 不计分、不进学习记录(聊天里随手练,算进掌握度会变成刷分入口)。
  * 10-27 之前出的旧卡没有 quiz_id、带着 word: 照旧网页当场判。
+ * 2026-12 新设计「折纸课桌」: 只换了样子(styles/pages/tutor.css 的 eh-tu-icard),判分和交卷没动。
  */
 import { memo, useState } from 'react';
-import { Check, Loader2, Volume2, X } from 'lucide-react';
+import EhIcon from '../eh/EhIcon';
 import { useAudio } from '../../hooks/useAudio';
 import { noSuggestInputProps } from '../../utils/noSuggestInput';
 import { submitQuiz, type PracticeItem, type QuizItemResult, type QuizResult } from '../../api/tutor';
@@ -58,57 +59,58 @@ function PracticeCard({ mode, items, quizId, result, onSubmitted }: {
   const right = graded ? graded.filter((g) => g.ok).length : 0;
 
   return (
-    <div className="mt-3 rounded-2xl border border-orange-200 bg-orange-50/60 p-3 sm:p-4">
-      <p className="mb-2 text-sm font-semibold text-orange-800">
+    <div className="eh-tu-icard">
+      <p className="eh-tu-icard-t">
         {mode === 'listen' ? '听发音,写单词' : '看中文,写单词'}
-        <span className="ml-2 font-normal text-orange-700/80">共 {items.length} 个</span>
+        <span> · 共 {items.length} 个</span>
       </p>
-      <ol className="space-y-2">
+      <ol className="eh-tu-prows">
         {items.map((it, i) => {
           const g = graded?.[i];
           return (
-            <li key={`${it.word_id ?? it.word}-${i}`} className="flex items-start gap-2">
-              <span className="w-5 shrink-0 pt-2.5 text-right text-sm text-ink-mute">{i + 1}.</span>
+            <li key={`${it.word_id ?? it.word}-${i}`} className="eh-tu-prow">
+              <span className="eh-tu-prow-n eh-num">{i + 1}</span>
               {mode === 'listen' ? (
-                <button
-                  type="button"
-                  onClick={() => say(it)}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-orange-600 shadow-sm ring-1 ring-orange-200 hover:bg-orange-100"
-                  aria-label={`听第 ${i + 1} 个单词`}
-                >
-                  <Volume2 className="h-5 w-5" aria-hidden="true" />
-                </button>
+                <span className="eh-tu-prow-q">
+                  <button
+                    type="button"
+                    onClick={() => say(it)}
+                    className="eh-speak eh-sm"
+                    aria-label={`听第 ${i + 1} 个单词`}
+                  >
+                    <EhIcon name="speaker" />
+                  </button>
+                  {it.letters ? <span className="eh-tu-prow-len">{it.letters} 个字母</span> : null}
+                </span>
               ) : (
-                <span className="w-28 shrink-0 break-words pt-2 text-sm leading-snug text-ink sm:w-44">
+                <span className="eh-tu-prow-mean">
                   {it.meaning}
-                  {it.letters ? <span className="ml-1 text-xs text-ink-mute">({it.letters} 个字母)</span> : null}
+                  {it.letters ? <small>{it.letters} 个字母</small> : null}
                 </span>
               )}
               {/* 输入框占满剩下的宽度;判完的正确拼写放在下一行,不挤输入框 */}
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
+              <div className="eh-tu-prow-a">
+                <div className="eh-tu-prow-in">
                   <input
                     {...noSuggestInputProps()}
                     value={answers[i]}
                     disabled={checked || busy}
                     onChange={(e) => setAnswers((a) => a.map((v, j) => (j === i ? e.target.value : v)))}
                     aria-label={`第 ${i + 1} 个单词的拼写`}
-                    className={`min-h-10 w-full min-w-0 rounded-xl border bg-white px-3 text-base text-ink focus:outline-none focus:ring-2 ${
-                      g ? (g.ok ? 'border-green-400 ring-green-200' : 'border-rose-300') : 'border-black/10 focus:ring-orange-200'
-                    }`}
+                    className={`eh-field eh-tu-in ${g ? (g.ok ? 'eh-ok' : 'eh-no') : ''}`}
                   />
                   {g && (g.ok
-                    ? <Check className="h-5 w-5 shrink-0 text-green-600" aria-label="对了" />
-                    : <X className="h-5 w-5 shrink-0 text-rose-500" aria-label="不对" />)}
+                    ? <span className="eh-tu-mark eh-ok" role="img" aria-label="对了">✓</span>
+                    : <span className="eh-tu-mark eh-no" role="img" aria-label="不对">✗</span>)}
                 </div>
                 {g && (
-                  <p className={`mt-1 flex flex-wrap items-center gap-x-2 break-words text-sm ${g.ok ? 'text-green-700' : 'text-rose-600'}`}>
-                    {!g.ok && <span>正确: <span className="font-semibold">{g.answer}</span></span>}
+                  <p className={`eh-tu-right-ans ${g.ok ? 'eh-ok' : 'eh-no'}`}>
+                    {!g.ok && <span>正确: <b>{g.answer}</b></span>}
                     {it.word_id != null && (
                       <button type="button" onClick={() => void playAudio(g.answer, 1, it.word_id)}
-                        className="inline-flex min-h-8 items-center gap-1 rounded-lg px-1.5 text-sky-700 hover:bg-sky-50"
+                        className="eh-tu-listen"
                         aria-label={`听 ${g.answer} 的发音`}>
-                        <Volume2 className="h-4 w-4" aria-hidden="true" /> {g.ok ? g.answer : ''}
+                        <EhIcon name="speaker" /> {g.ok ? g.answer : '听'}
                       </button>
                     )}
                   </p>
@@ -118,24 +120,23 @@ function PracticeCard({ mode, items, quizId, result, onSubmitted }: {
           );
         })}
       </ol>
-      <div className="mt-3 flex items-center gap-3">
+      <div className="eh-tu-foot">
         {!checked ? (
           <button
             type="button"
             onClick={() => { void check(); }}
             disabled={busy || answers.every((a) => !a.trim())}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white hover:bg-orange-600 disabled:opacity-40"
+            className="eh-btn eh-btn-primary eh-sm eh-block"
           >
-            {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-            看看对不对
+            {busy ? '在交…' : quizId ? '交给小鹰老师看' : '看看对不对'}
           </button>
         ) : (
           <>
-            <span className="text-sm font-semibold text-ink">对了 {right} / {items.length}</span>
+            <span className="eh-tu-score">对了 <b>{right}</b> / <b>{items.length}</b></span>
             <button
               type="button"
               onClick={() => { setAnswers(items.map(() => '')); setGraded(null); }}
-              className="min-h-10 rounded-xl bg-white px-4 text-sm text-orange-700 ring-1 ring-orange-200 hover:bg-orange-100"
+              className="eh-btn eh-btn-ghost eh-sm"
             >
               再写一遍
             </button>

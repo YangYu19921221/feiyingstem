@@ -12,17 +12,24 @@
  * 判分两种模式同一套(服务端 /check 和 /check-page 共用 _grade_and_record): 单词和音标都对才算对,
  * 第一遍错只说哪里错、**不给答案**;第二遍单词对了就锁住,音标辅音回填只填元音;做对 / 第二遍判完 / 看答案才给答案。
  * 答案只在服务端,这一页拿不到单词(读音按题目 id 拉,网址里没有单词)。
+ *
+ * 2026-12 改版(折纸课桌,原型 .impeccable/mocks/student-redesign/screens/modules/phonetic-listening.html): 只换样子和交互,
+ * 判分、读音、两种模式、连着读都和原来同一份代码。外框和「卡片写音标」同一套(eh-pp-,phonetic-practice.css),
+ * 这一页自己的卡片 / 行在 phonetics.css(eh-pn-l)。✕ 和 Esc 先问一句再退;交卷没写完、换模式这两处原来用浏览器的确认框,改成底部弹层。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import {
-  ArrowLeft, Check, ChevronRight, Eye, LayoutGrid, List, LoaderCircle, Play, RotateCcw, Square, Volume2,
-} from 'lucide-react';
 import useGoBack from '../hooks/useGoBack';
 import useStudyTimeReporter from '../hooks/useStudyTimeReporter';
 import IpaKeyboard from '../components/phonetics/IpaKeyboard';
 import AnswerSlots from '../components/phonetics/AnswerSlots';
-import ColoredPhonetic from '../components/ColoredPhonetic';
+import EhIcon from '../components/eh/EhIcon';
+import EhSheet from '../components/eh/EhSheet';
+import EhState from '../components/eh/EhState';
+import { PpExitSheet, PpIpa, PpLoading, PpStageTop, type PpStep } from '../components/phonetics/ppParts';
+import { isControl, keepFocusOff } from '../components/phonetics/ppUtils';
+import '../styles/pages/phonetic-practice.css';
+import '../styles/pages/phonetics.css';
 import {
   checkListening, checkListeningPage, fetchAuthedAudio, getListeningSet, listeningAudioUrl,
   type ListeningCheckResult, type ListeningItemQ, type ListeningSetQ,
@@ -52,7 +59,11 @@ interface ItemState {
   startTs: number;
 }
 
-interface Outcome { id: number; firstTry: boolean; correct: boolean; word: string }
+interface Outcome {
+  id: number; firstTry: boolean; correct: boolean; word: string;
+  /** 下面三个只给结算页看(答案的音标、意思、孩子写的单词) */
+  tokens?: string[]; meaning?: string | null; wrote?: string;
+}
 
 function newState(it: ListeningItemQ, no: number): ItemState {
   const stress = new Set(it.stress_at ?? []);
@@ -109,6 +120,10 @@ export default function PhoneticListening() {
   const [playingId, setPlayingId] = useState<number | null>(null);
   const [readingIdx, setReadingIdx] = useState<number | null>(null);
   const [audioErr, setAudioErr] = useState('');
+  /** ✕ / Esc: 先问一句 */
+  const [asking, setAsking] = useState(false);
+  /** 交卷时还有没写完的 / 做了一半换模式: 底部弹层问一句(原来是浏览器的确认框) */
+  const [confirm, setConfirm] = useState<null | { kind: 'submit' } | { kind: 'mode'; mode: Mode }>(null);
 
   useStudyTimeReporter(phase === 'summary');
 
@@ -284,7 +299,8 @@ export default function PhoneticListening() {
 
   const record = (s: ItemState, r: ListeningCheckResult) =>
     setOutcomes(o => [...o, { id: s.item.id, firstTry: s.pass === 1 && r.all_correct,
-      correct: r.all_correct, word: r.answer?.word ?? '' }]);
+      correct: r.all_correct, word: r.answer?.word ?? '',
+      tokens: r.answer?.phonetic_tokens, meaning: r.answer?.meaning, wrote: s.word.trim() }]);
 
   // ---- 卡片模式: 一张一张判 ----
   const submitCard = async (giveUp = false) => {
@@ -335,10 +351,12 @@ export default function PhoneticListening() {
   const judgedRows = states.filter(s => s.status === 'judged');
   const notFilled = todoRows.filter(s => !isReady(s)).length;
 
-  const submitPage = async () => {
-    if (checking || !todoRows.length || accidental()) return;
-    if (notFilled && !window.confirm(
-      `还有 ${notFilled} 题没写完,没写完的算错${todoRows[0].pass === 1 ? '(错了还能再改一次)' : ''}。现在交吗?`)) return;
+  /** sure = 孩子在「还有几题没写完」那一问里点了「就这样交」 */
+  const submitPage = async (sure = false) => {
+    if (checking || !todoRows.length) return;
+    if (!sure && accidental()) return;
+    if (notFilled && !sure) { setConfirm({ kind: 'submit' }); return; }
+    setConfirm(null);
     stopReading();
     const pass = todoRows[0].pass;
     const startTs = Math.min(...todoRows.map(s => s.startTs));
@@ -385,10 +403,13 @@ export default function PhoneticListening() {
     else { stopReading(); setPhase('summary'); mark(); }
   };
 
-  const switchMode = (m: Mode) => {
+  const switchMode = (m: Mode, sure = false) => {
     if (m === mode) return;
-    const started = outcomes.length > 0 || states.some(s => s.status !== 'todo' || s.word || s.slots.some(Boolean));
-    if (started && !window.confirm('换模式要从这一套第一题重新开始(做过的记录都留着)。换吗?')) return;
+    // 重音符格子一开始就印着 ˈ,不算孩子填过
+    const started = outcomes.length > 0
+      || states.some(s => s.status !== 'todo' || s.word || s.editable.some(i => s.slots[i] != null));
+    if (started && !sure) { setConfirm({ kind: 'mode', mode: m }); return; }
+    setConfirm(null);
     localStorage.setItem(perUserKey('listening_mode'), m);
     setMode(m);
     setOutcomes([]);
@@ -404,6 +425,13 @@ export default function PhoneticListening() {
 
   // ---- 主按钮(回车同一个动作)----
   const primaryAction = () => {
+    if (phase === 'summary') {
+      if (accidental()) return;
+      const wrongIds = new Set(outcomes.filter(o => !o.correct).map(o => o.id));
+      if (wrongIds.size && data) return restart(data.items.filter(i => wrongIds.has(i.id)));
+      return goBack();
+    }
+    if (phase !== 'play') return;
     if (allDone) return nextPage();
     if (mode === 'cards') {
       if (st?.status === 'judged') return retryCard();
@@ -420,16 +448,29 @@ export default function PhoneticListening() {
   backRef.current = onBackspace;
   const moveRef = useRef((d: number) => { void d; });
   moveRef.current = (d: number) => { if (states.length) select((active + d + states.length) % states.length); };
+  const replayRef = useRef(() => {});
+  replayRef.current = () => { if (phase === 'play' && st) play(st.item); };
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      // 弹层(退出 / 交卷 / 换模式 / 「怎么打」)开着: 键交给弹层
+      if (document.querySelector('[aria-modal="true"]')) return;
       const t = e.target as HTMLElement | null;
       const inInput = t?.tagName === 'INPUT' || t?.tagName === 'TEXTAREA';
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        // 单词框里回车 = 写完单词,收起系统键盘去点音标(不交卷)
+      if (e.key === 'Escape') {
         if (inInput) { t?.blur(); return; }
+        if (phaseRef.current === 'play') { e.preventDefault(); setAsking(true); }
+        return;
+      }
+      if (e.key === 'Enter') {
+        // 单词框里回车 = 写完单词,收起系统键盘去点音标(不交卷)
+        if (inInput) { e.preventDefault(); t?.blur(); return; }
+        // 用 Tab 走到某个按钮上: 回车交给浏览器去点它
+        if (isControl(t)) return;
+        e.preventDefault();
         primaryRef.current();
         return;
       }
@@ -437,6 +478,7 @@ export default function PhoneticListening() {
       if (e.key === 'Backspace') { e.preventDefault(); backRef.current(); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); moveRef.current(1); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); moveRef.current(-1); }
+      else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); replayRef.current(); }
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
@@ -444,104 +486,202 @@ export default function PhoneticListening() {
 
   // ---------------------------------------------------------------- 渲染
 
+  const whereText = data ? `音标听力 · ${data.title}` : '音标听力';
+  const unit = mode === 'cards' ? '组' : '页';
+
   if (phase === 'loading') {
-    return <div className="flex min-h-screen items-center justify-center"><LoaderCircle className="h-8 w-8 animate-spin text-orange-400" /></div>;
+    return <PpLoading onClose={goBack} where={whereText} kind={mode === 'cards' ? 'cards' : 'rows'} />;
   }
   if (phase === 'error') {
+    // 没题是「空」不是出错;做到一半判分失败,写着的都还在,回去接着做就行(不用重开整页)
+    const empty = !data && error.startsWith('这套听力还没有题目');
+    const midway = !!data && states.length > 0;
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-6">
-        <p className="text-center text-slate-600">{error}</p>
-        <button onClick={goBack} className="rounded-lg bg-orange-500 px-5 py-2 text-white">返回</button>
+      <div className="eh-root eh-stage eh-pp">
+        <PpStageTop onClose={goBack} where={whereText} />
+        <main className="eh-stage-body">
+          {empty ? (
+            <EhState
+              kind="empty"
+              title="这套听力还没有题目"
+              desc="老师还没往这一套里放词,先回目录练别的。"
+              action={<button type="button" className="eh-btn eh-btn-primary" onClick={goBack}>回目录</button>}
+            />
+          ) : (
+            <EhState
+              kind="error"
+              title={midway ? '这一下没交上' : '这一页没打开'}
+              desc={error}
+              action={(
+                <>
+                  {midway ? (
+                    <button type="button" className="eh-btn eh-btn-primary" onClick={() => { setError(''); setPhase('play'); mark(); }}>
+                      回去再交一次
+                    </button>
+                  ) : (
+                    <button type="button" className="eh-btn eh-btn-primary" onClick={() => window.location.reload()}>重试</button>
+                  )}
+                  <button type="button" className="eh-btn eh-btn-ghost" onClick={goBack}>返回</button>
+                </>
+              )}
+            />
+          )}
+        </main>
       </div>
     );
   }
+
   if (phase === 'summary') {
     const wrong = outcomes.filter(o => !o.correct);
-    const right = outcomes.length - wrong.length;
+    const total = outcomes.length;
+    const right = total - wrong.length;
+    const first = outcomes.filter(o => o.firstTry).length;
+    // 结算统一样子: 全对绿、对了六成以上橙、再少蓝(没过不用红)
+    const tone = wrong.length === 0 ? 'great' : right >= total * 0.6 ? 'good' : 'retry';
+    const itemOf = new Map((data?.items ?? []).map(it => [it.id, it]));
     return (
-      <div className="min-h-screen bg-gradient-to-b from-sky-50/50 to-white px-5 py-8">
-        <div className="mx-auto max-w-md">
-          <p className="text-center text-5xl">{wrong.length ? '💪' : '🎉'}</p>
-          <h1 className="mt-3 text-center text-xl font-bold text-slate-800">
-            {wrong.length ? `对了 ${right} / ${outcomes.length} 题` : '全对了'}
-          </h1>
-          <p className="mt-1 text-center text-sm text-slate-500">
-            一遍就对 {outcomes.filter(o => o.firstTry).length} 题 · 单词和音标都对才算对
-          </p>
-          {wrong.length > 0 && (
-            <div className="mt-5 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-100">
-              <p className="mb-2 text-xs text-slate-500">这些还要再练</p>
-              <div className="flex flex-wrap gap-2">
-                {wrong.map(o => <span key={o.id} className="rounded-lg bg-rose-50 px-2.5 py-1 font-mono text-sm text-rose-600">{o.word}</span>)}
-              </div>
-            </div>
-          )}
-          <div className="mt-6 flex flex-col gap-3">
-            {wrong.length > 0 && data && (
-              <button onClick={() => restart(data.items.filter(i => wrong.some(w => w.id === i.id)))}
-                className="flex items-center justify-center gap-2 rounded-xl bg-orange-500 py-3 text-white">
-                <RotateCcw className="h-4 w-4" /> 只练错的 {wrong.length} 题
-              </button>
-            )}
-            {data && <button onClick={() => restart(data.items)} className="rounded-xl bg-white py-3 text-slate-700 ring-1 ring-slate-200">整套再来一遍</button>}
-            <button onClick={goBack} className="rounded-xl bg-slate-800 py-3 text-white">完成</button>
+      <div className="eh-root eh-result eh-pp-sum eh-pn-lsum">
+        <section className={`eh-result-hero eh-${tone}`}>
+          {tone !== 'retry' && <div className="eh-confetti" />}
+          <div className="eh-art"><img src={`/eh/art/result-${tone}.webp`} alt="" /></div>
+          <div className="eh-score" aria-label={`对了 ${right} 个,共 ${total} 个`}>{right}<small> / {total}</small></div>
+          <h1 className="eh-h2 eh-mt-8">{data?.title} {wrong.length ? '做完了' : '全对了'}</h1>
+          <p className="eh-t-sm eh-pn-lsum-sub">单词和音标都对才算对</p>
+        </section>
+
+        <div className="eh-body eh-pp-sumbody">
+          <div className="eh-stat3">
+            <div className="eh-stat"><div className="eh-v eh-c-green">{first}</div><div className="eh-k">一遍就对</div></div>
+            <div className="eh-stat"><div className="eh-v eh-c-orange">{right - first}</div><div className="eh-k">改一次对</div></div>
+            <div className="eh-stat"><div className="eh-v">{wrong.length}</div><div className="eh-k">还没对</div></div>
           </div>
+          {wrong.length > 0 ? (
+            <section className="eh-card eh-pad eh-mt-12" aria-label="还没对的">
+              <h2 className="eh-h3 eh-pn-lsum-h">这 {wrong.length} 个还要再练<small>点喇叭听一遍</small></h2>
+              <div className="eh-pn-lsum-list">
+                {wrong.map(o => (
+                  <div className="eh-pn-lsum-li" key={o.id}>
+                    <div className="eh-grow">
+                      <div className="eh-pn-lsum-w">
+                        <b className="eh-word">{o.word}</b>
+                        {o.tokens && o.tokens.length > 0 && <PpIpa tokens={o.tokens} />}
+                      </div>
+                      <div className="eh-pn-lsum-meta">
+                        {o.meaning ? `${o.meaning} · ` : ''}{o.wrote ? `你写的 ${o.wrote}` : '没写出来'}
+                      </div>
+                    </div>
+                    {itemOf.get(o.id) && (
+                      <button type="button" className="eh-speak eh-sm" aria-label={`听 ${o.word}`} onClick={() => play(itemOf.get(o.id))}>
+                        <EhIcon name="speaker" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : (
+            <p className="eh-t-md eh-muted eh-center eh-mt-12" style={{ margin: '12px 0 0' }}>
+              每个词都听写对了。想更熟就整套再来一遍,不然回目录练下一套。
+            </p>
+          )}
+        </div>
+
+        <div className="eh-stage-dock">
+          {wrong.length > 0 && data ? (
+            <>
+              <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg"
+                onClick={() => restart(data.items.filter(i => wrong.some(w => w.id === i.id)))}>
+                只练没对的 {wrong.length} 个 <span className="eh-kbd eh-hide-m" aria-hidden>↵</span>
+              </button>
+              <div className="eh-grid-2">
+                <button type="button" className="eh-btn eh-btn-ghost" onClick={() => restart(data.items)}>整套再来一遍</button>
+                <button type="button" className="eh-btn eh-btn-ghost" onClick={goBack}>完成</button>
+              </div>
+            </>
+          ) : (
+            <>
+              <button type="button" className="eh-btn eh-btn-green eh-block eh-lg" onClick={goBack}>
+                完成 <span className="eh-kbd eh-hide-m" aria-hidden>↵</span>
+              </button>
+              {data && <button type="button" className="eh-btn eh-btn-ghost eh-block" onClick={() => restart(data.items)}>整套再来一遍</button>}
+            </>
+          )}
         </div>
       </div>
     );
   }
 
   const doneHere = states.filter(s => s.status === 'done').length;
-  const btn = 'flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-semibold transition active:scale-[0.98]';
-  const orange = `${btn} bg-orange-500 text-white disabled:bg-slate-200 disabled:text-slate-500`;
-  const nextLabel = page + 1 < pages ? <>{mode === 'cards' ? '下一组' : '下一页'} <ChevronRight className="h-4 w-4" /></> : '看结果';
+  const lastPage = page + 1 >= pages;
 
+  // 主按钮排进键盘最后一行,换字不换位置;350ms 防误跳在各个动作里
   let primary: React.ReactNode;
   if (allDone) {
-    primary = <button type="button" onClick={nextPage} className={orange}>{nextLabel}</button>;
+    primary = (
+      <button type="button" onClick={nextPage} className="eh-btn eh-btn-green eh-block">
+        <span className="eh-trunc">{lastPage ? '看结果' : `下一${unit}`}</span><EhIcon name="chevron" />
+      </button>
+    );
   } else if (mode === 'cards') {
     if (st?.status === 'judged') {
-      primary = <button type="button" onClick={retryCard} className={orange}><RotateCcw className="h-4 w-4 shrink-0" /><span className="truncate">改错的再交</span></button>;
-    } else if (st?.status === 'done') {
-      primary = <button type="button" onClick={goNextOpen} className={orange}>下一个 <ChevronRight className="h-4 w-4" /></button>;
-    } else {
-      const label = !st ? '' : wordMissing(st) ? '先写单词' : slotsLeft(st) ? `音标还有 ${slotsLeft(st)} 格` : '看看对不对';
       primary = (
-        <button type="button" onClick={() => submitCard()} disabled={!st || !isReady(st) || checking} className={orange}>
-          {checking ? <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" /> : <Check className="h-4 w-4 shrink-0" />}
-          <span className="truncate">{label}</span>
+        <button type="button" onClick={retryCard} className="eh-btn eh-btn-primary eh-block">
+          <span className="eh-trunc">再改一次这张</span><span className="eh-kbd eh-hide-m" aria-hidden>↵</span>
+        </button>
+      );
+    } else if (st?.status === 'done') {
+      primary = (
+        <button type="button" onClick={goNextOpen} className="eh-btn eh-btn-primary eh-block">
+          <span className="eh-trunc">下一个</span><span className="eh-kbd eh-hide-m" aria-hidden>↵</span>
+        </button>
+      );
+    } else {
+      const ready = !!st && isReady(st);
+      const label = !st ? '' : checking ? '在看…' : wordMissing(st) ? '先写单词' : slotsLeft(st) ? `音标还有 ${slotsLeft(st)} 格` : '看看这张对不对';
+      primary = (
+        <button type="button" onClick={() => submitCard()} disabled={!ready || checking} className="eh-btn eh-btn-primary eh-block">
+          {checking && <span className="eh-pp-spin" aria-hidden />}
+          <span className="eh-trunc">{label}</span>
+          {ready && !checking && <span className="eh-kbd eh-hide-m" aria-hidden>↵</span>}
         </button>
       );
     }
   } else if (judgedRows.length) {
-    primary = <button type="button" onClick={retryPage} className={orange}><RotateCcw className="h-4 w-4 shrink-0" /><span className="truncate">改错的 {judgedRows.length} 题</span></button>;
+    primary = (
+      <button type="button" onClick={retryPage} className="eh-btn eh-btn-primary eh-block">
+        <span className="eh-trunc">改错的 {judgedRows.length} 题</span><span className="eh-kbd eh-hide-m" aria-hidden>↵</span>
+      </button>
+    );
   } else {
     const second = todoRows[0]?.pass === 2;
     primary = (
-      <button type="button" onClick={submitPage} disabled={checking || !todoRows.length} className={orange}>
-        {checking ? <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" /> : <Check className="h-4 w-4 shrink-0" />}
-        <span className="truncate">{second ? '改好了,再交一次' : '交卷'}{notFilled ? `(${notFilled} 题没写完)` : ''}</span>
+      <button type="button" onClick={() => void submitPage()} disabled={checking || !todoRows.length} className="eh-btn eh-btn-primary eh-block">
+        {checking && <span className="eh-pp-spin" aria-hidden />}
+        <span className="eh-trunc">
+          {checking ? '在判…' : second ? '改好了,再交一次' : '交卷'}{!checking && notFilled ? ` · ${notFilled} 题没写` : ''}
+        </span>
+        {!checking && <span className="eh-kbd eh-hide-m" aria-hidden>↵</span>}
       </button>
     );
   }
 
-  const secondary = mode === 'cards' ? (
-    <button type="button" onClick={() => submitCard(true)} disabled={!st || st.status !== 'todo' || checking}
-      className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 text-sm text-slate-700 ring-1 ring-slate-300 disabled:opacity-40">
-      <Eye className="h-4 w-4" aria-hidden /><span className="hidden min-[400px]:inline">不会,</span>看答案
-    </button>
-  ) : readingIdx != null ? (
-    <button type="button" onClick={stopReading}
-      className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-sky-500 px-3 text-sm font-semibold text-white">
-      <Square className="h-3.5 w-3.5" aria-hidden /> 停
-    </button>
-  ) : (
-    <button type="button" onClick={() => void startReading()} disabled={allDone || !!judgedRows.length}
-      title="像老师报听写: 按顺序每个词读两遍,停几秒给你写"
-      className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-sky-50 px-3 text-sm font-semibold text-sky-700 ring-1 ring-sky-200 disabled:opacity-40">
-      <Play className="h-4 w-4" aria-hidden /> 连着读
-    </button>
-  );
+  const steps: PpStep[] = Array.from({ length: pages }, (_, i) => ({
+    label: `第 ${i + 1} ${unit}`,
+    state: i < page ? 'done' : i === page ? 'now' : 'todo',
+    pct: i === page ? doneHere / Math.max(1, states.length) : undefined,
+  }));
+
+  // 右边「这一套 N 个」: 前几页看结果,这一页看现在的样子
+  const outcomeById = new Map(outcomes.map(o => [o.id, o]));
+  const mapTone = (k: number) => {
+    const onPage = Math.floor(k / N) === page;
+    const local = k - page * N;
+    if (onPage && local === active && states[local]?.status !== 'done') return 'eh-cur';
+    if (onPage && states[local]?.status === 'judged') return 'eh-no';
+    const o = outcomeById.get(round[k].id);
+    if (!o) return onPage && local === active ? 'eh-cur' : '';
+    return o.firstTry ? 'eh-ok' : o.correct ? 'eh-mid' : 'eh-no';
+  };
 
   const rowProps = (s: ItemState, i: number) => ({
     st: s, active: i === active, reading: i === readingIdx, playing: playingId === s.item.id,
@@ -554,61 +694,140 @@ export default function PhoneticListening() {
   const holder = (i: number) => (el: HTMLDivElement | null) => { rowRefs.current[i] = el; };
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-gradient-to-b from-sky-50/50 to-white">
-      <header className="relative shrink-0 border-b border-slate-100 bg-white/90 px-2 py-2 backdrop-blur sm:px-4">
-        <div className="mx-auto flex max-w-6xl items-center gap-2">
-          <button onClick={goBack} aria-label="返回" className="rounded-lg p-2 hover:bg-slate-100">
-            <ArrowLeft className="h-5 w-5 text-slate-600" />
-          </button>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-slate-700">{data?.title} · 音标听力</p>
-            <p className="truncate text-xs text-slate-500">
-              第 {page + 1} / {pages} {mode === 'cards' ? '组' : '页'} · 这{mode === 'cards' ? '组' : '页'}做完 {doneHere} / {states.length}
-              {audioErr && <span className="ml-1 text-rose-600">· {audioErr}</span>}
-            </p>
-          </div>
-          <div role="group" aria-label="一页几个" className="flex shrink-0 rounded-lg bg-slate-100 p-0.5">
-            {(['cards', 'page'] as Mode[]).map(m => (
-              <button key={m} type="button" onClick={() => switchMode(m)} aria-pressed={mode === m}
-                className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition ${
-                  mode === m ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'}`}>
-                {m === 'cards' ? <LayoutGrid className="h-3.5 w-3.5" aria-hidden /> : <List className="h-3.5 w-3.5" aria-hidden />}
-                <span>{MODE_LABEL[m].replace('一页 ', '')}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="absolute inset-x-0 bottom-0 h-1 bg-slate-100">
-          <div className="h-full bg-orange-400 transition-all" style={{ width: `${(outcomes.length / Math.max(1, round.length)) * 100}%` }} />
-        </div>
-      </header>
+    <div className={`eh-root eh-stage eh-pp eh-pp-fixed eh-pp-wide eh-pn-ls ${mode === 'page' ? 'is-page' : ''}`}>
+      <PpStageTop
+        onClose={() => setAsking(true)}
+        where={`${whereText} · 第 ${page + 1} ${unit}`}
+        count={`${outcomes.length}/${round.length}`}
+        steps={pages > 1 ? steps : undefined}
+      />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 sm:px-4">
-        {mode === 'cards' ? (
-          <div className="mx-auto grid w-full max-w-3xl grid-cols-3 gap-1.5 sm:gap-2">
-            {states.map((s, i) => (
-              <div key={`${page}-${s.item.id}`} ref={holder(i)}><ListenCard {...rowProps(s, i)} /></div>
-            ))}
+      <div className="eh-pp-wrap">
+        <main className="eh-pp-main" onMouseDown={keepFocusOff}>
+          <div className="eh-pn-lmode">
+            <div className="eh-pill-tabs" role="group" aria-label="一页放几个">
+              {(['cards', 'page'] as Mode[]).map(m => (
+                <button key={m} type="button" className={mode === m ? 'eh-on' : ''} aria-pressed={mode === m} onClick={() => switchMode(m)}>
+                  {MODE_LABEL[m]}
+                </button>
+              ))}
+            </div>
+            <span className={`eh-pn-lmode-t ${audioErr ? 'is-err' : ''}`} role={audioErr ? 'status' : undefined}>
+              {audioErr || (mode === 'cards' ? '点哪张就读哪张,换模式从第一题重来' : '写完整页一起交,换模式从第一题重来')}
+            </span>
           </div>
-        ) : (
-          <div className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-1.5 lg:grid-cols-2 lg:gap-x-4">
-            {states.map((s, i) => (
-              <div key={`${page}-${s.item.id}`} ref={holder(i)}><ListenRow {...rowProps(s, i)} /></div>
-            ))}
+
+          {mode === 'cards' ? (
+            <>
+              <div className="eh-pn-lgrid">
+                {states.map((s, i) => (
+                  <div key={`${page}-${s.item.id}`} ref={holder(i)}><ListenCard {...rowProps(s, i)} /></div>
+                ))}
+              </div>
+              {/* 「看答案」和主按钮隔开,手快不会点错 */}
+              <div className="eh-pp-giveup">
+                <button type="button" onClick={() => submitCard(true)} disabled={!st || st.status !== 'todo' || checking} className="eh-btn eh-btn-text">
+                  这张不会?看答案(算没写对)
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className={`eh-pn-lreadall ${readingIdx != null ? 'is-on' : ''}`}>
+                <EhIcon name="speaker" />
+                <span className="eh-grow">
+                  {readingIdx != null ? `在读第 ${states[readingIdx]?.no ?? ''} 题,每个读两遍` : '连着读: 没写的按顺序每个读两遍,中间停 3.5 秒'}
+                </span>
+                {readingIdx != null ? (
+                  <button type="button" className="eh-btn eh-btn-ghost eh-pn-lreadbtn" onClick={stopReading}>停</button>
+                ) : (
+                  <button type="button" className="eh-btn eh-btn-sky eh-pn-lreadbtn" onClick={() => void startReading()}
+                    disabled={allDone || !!judgedRows.length}>
+                    连着读
+                  </button>
+                )}
+              </div>
+              <div className="eh-pn-lrows">
+                {states.map((s, i) => (
+                  <div key={`${page}-${s.item.id}`} ref={holder(i)}><ListenRow {...rowProps(s, i)} /></div>
+                ))}
+              </div>
+            </>
+          )}
+        </main>
+
+        <div className="eh-pp-rcol">
+          <div className="eh-pp-dock">
+            <IpaKeyboard
+              skin="eh"
+              onKey={onKey}
+              onBackspace={onBackspace}
+              onClear={() => {}}
+              full={!st || st.cursor < 0}
+              disabled={!st || st.status !== 'todo'}
+              dense
+              action={primary}
+            />
           </div>
-        )}
+
+          <section className="eh-side-card eh-hide-m" aria-label="这一套的进度">
+            <h3>这一套 {round.length} 个<small>这一{unit}第 {page * N + 1}—{page * N + states.length} 个</small></h3>
+            <div className="eh-wordmap">
+              {round.map((it, k) => <span key={it.id} className={mapTone(k)}>{noOf.get(it.id) ?? k + 1}</span>)}
+            </div>
+            <div className="eh-legend">
+              <span><i style={{ background: 'var(--green-soft)' }} />一遍对</span>
+              <span><i style={{ background: 'var(--yellow-soft)' }} />改一次对</span>
+              <span><i style={{ background: 'var(--coral-soft)' }} />要再改 / 看了答案</span>
+              <span><i style={{ boxShadow: 'inset 0 0 0 2px var(--orange)' }} />现在</span>
+            </div>
+          </section>
+          <section className="eh-side-card eh-hide-m">
+            <h3>键盘就能做</h3>
+            <div className="eh-keys">
+              <div><span className="eh-kbd">↵</span> {mode === 'cards' ? '判这一张 / 下一个' : '交卷'}(单词框里回车 = 写完单词)</div>
+              <div><span className="eh-kbd">R</span> 再读一遍这个词</div>
+              <div><span className="eh-kbd">←</span><span className="eh-kbd">→</span> 换一{mode === 'cards' ? '张' : '题'}</div>
+              <div><span className="eh-kbd">Esc</span> 先不做了(会先问一句)</div>
+            </div>
+          </section>
+        </div>
       </div>
 
-      <div className="shrink-0 border-t border-slate-100 bg-white/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur sm:px-4">
-        <div className="mx-auto w-full max-w-3xl">
-          <IpaKeyboard
-            onKey={onKey} onBackspace={onBackspace} onClear={() => {}}
-            full={!st || st.cursor < 0} disabled={!st || st.status !== 'todo'} dense
-            gridClassName="grid-cols-7 md:grid-cols-[repeat(14,minmax(0,1fr))]"
-            action={<>{secondary}{primary}</>}
-          />
-        </div>
-      </div>
+      <PpExitSheet
+        open={asking}
+        onStay={() => setAsking(false)}
+        onLeave={() => { stopReading(); goBack(); }}
+        stayLabel="接着做"
+        text={outcomes.length ? `判过的 ${outcomes.length} 个都记下了。退出以后再进来,要从第一题重新做。` : '退出以后再进来,要从第一题重新做。'}
+      />
+
+      <EhSheet
+        open={confirm?.kind === 'submit'}
+        onClose={() => setConfirm(null)}
+        title={`还有 ${notFilled} 题没写完`}
+        label="确认交卷"
+      >
+        <p className="eh-t-sm eh-muted" style={{ margin: 0 }}>
+          没写完的算错{todoRows[0]?.pass === 1 ? ',错了还能再改一次' : ''}。现在交吗?
+        </p>
+        <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" onClick={() => setConfirm(null)} data-autofocus>接着写</button>
+        <button type="button" className="eh-btn eh-btn-text eh-block" onClick={() => void submitPage(true)}>就这样交</button>
+      </EhSheet>
+
+      <EhSheet
+        open={confirm?.kind === 'mode'}
+        onClose={() => setConfirm(null)}
+        title={confirm?.kind === 'mode' ? `换成${MODE_LABEL[confirm.mode]}吗?` : ''}
+        label="确认换模式"
+      >
+        <p className="eh-t-sm eh-muted" style={{ margin: 0 }}>换了要从这一套第一题重新开始,做过的记录都留着。</p>
+        <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" onClick={() => setConfirm(null)} data-autofocus>不换,接着做</button>
+        <button type="button" className="eh-btn eh-btn-text eh-block"
+          onClick={() => { if (confirm?.kind === 'mode') switchMode(confirm.mode, true); }}>
+          换,从第一题开始
+        </button>
+      </EhSheet>
     </div>
   );
 }
@@ -624,95 +843,90 @@ interface RowProps {
   onSlot: (i: number) => void;
 }
 
-/** 第几题 + 喇叭 */
-function NoAndSpeaker({ st, playing, onPlay, size = 'sm' }: Pick<RowProps, 'st' | 'playing' | 'onPlay'> & { size?: 'sm' | 'md' }) {
+function Speaker({ st, playing, onPlay }: Pick<RowProps, 'st' | 'playing' | 'onPlay'>) {
   return (
-    <>
-      <span className={`flex shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600 ${
-        size === 'md' ? 'h-6 w-6' : 'h-5 w-5'}`}>{st.no}</span>
-      <button type="button" onClick={e => { e.stopPropagation(); onPlay(); }} aria-label={`听第 ${st.no} 题`}
-        className={`flex shrink-0 items-center justify-center rounded-full bg-sky-500 text-white transition active:scale-95 ${
-          size === 'md' ? 'h-8 w-8' : 'h-7 w-7'} ${playing ? 'ring-4 ring-sky-200' : ''}`}>
-        <Volume2 className={`h-4 w-4 ${playing ? 'animate-pulse' : ''}`} />
-      </button>
-    </>
+    <button type="button" onClick={e => { e.stopPropagation(); onPlay(); }} aria-label={`听第 ${st.no} 个`}
+      className={`eh-pn-lsp ${playing ? 'is-playing' : ''}`}>
+      <EhIcon name="speaker" />
+    </button>
   );
 }
 
-function WordInput({ st, onWord, onSelect, className }: Pick<RowProps, 'st' | 'onWord' | 'onSelect'> & { className: string }) {
+function WordInput({ st, onWord, onSelect }: Pick<RowProps, 'st' | 'onWord' | 'onSelect'>) {
   const judged = st.status === 'judged';
+  const tone = judged ? (st.result?.word_ok ? 'is-ok' : 'is-bad') : st.wordLocked ? 'is-ok' : '';
   return (
     <input
       value={st.word}
       onChange={e => onWord(e.target.value)}
       onFocus={onSelect}
+      onClick={e => e.stopPropagation()}
       disabled={st.wordLocked || st.status !== 'todo'}
       autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" enterKeyHint="done"
       placeholder={st.wordLocked ? '单词对了' : '写单词'}
-      aria-label={`第 ${st.no} 题单词`}
-      className={`min-w-0 rounded-lg border px-2 text-center font-mono outline-none transition ${className} ${
-        judged ? (st.result?.word_ok ? 'border-emerald-400 bg-emerald-50' : 'border-rose-300 bg-rose-50')
-          : st.wordLocked ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-slate-300 focus:border-orange-400'}`}
+      aria-label={`第 ${st.no} 个的单词`}
+      className={`eh-field eh-pn-winp ${tone}`}
     />
   );
 }
 
+/** 第一遍错了: 只说哪样错、错几格,不给答案;第二遍提醒只改元音 */
 function JudgedNote({ st }: { st: ItemState }) {
   const r = st.result;
-  if (st.status !== 'judged' || !r) return st.pass === 2 && st.status === 'todo'
-    ? <p className="text-[11px] leading-tight text-orange-700">第二遍,音标只改元音</p> : null;
+  if (st.status !== 'judged' || !r) {
+    return st.pass === 2 && st.status === 'todo' ? <p className="eh-pn-lnote is-p2">第二遍 · 音标只改元音</p> : null;
+  }
   return (
-    <p className="text-[11px] leading-tight text-rose-600">
+    <p className="eh-pn-lnote is-bad">
       {!r.word_ok && '单词错'}{!r.word_ok && !r.phonetic_ok && ' · '}{!r.phonetic_ok && `音标错 ${r.wrong_indexes.length} 格`}
     </p>
   );
 }
 
-function AnswerShown({ st, big }: { st: ItemState; big?: boolean }) {
+/** 结束的一题: 单词 + 彩色音标 + 一遍对 / 第二遍对 / 答案,写错的带上自己写的 */
+function AnswerShown({ st }: { st: ItemState }) {
   const a = st.result?.answer;
   if (!a) return null;
+  const right = !!st.result?.all_correct;
   return (
-    <>
-      <p className={`max-w-full break-all text-center font-mono font-bold leading-tight text-slate-800 ${big ? 'text-lg md:text-2xl' : 'text-base'}`}>{a.word}</p>
-      <span className="flex max-w-full shrink-0 justify-center overflow-x-auto">
-        <ColoredPhonetic phonetic={`[${a.phonetic_tokens.join('')}]`} size="sm" delimiter="bracket" />
-      </span>
-      {!st.result?.all_correct && (
-        <p className="max-w-full truncate text-[11px] text-rose-600">写的: {st.word || '(没写)'}</p>
-      )}
-    </>
+    <div className="eh-pn-lans">
+      <div className="eh-pn-lans-w eh-word">{a.word}</div>
+      <span className="eh-pp-plate"><PpIpa tokens={a.phonetic_tokens} text={a.phonetic} /></span>
+      <div className="eh-pn-lans-m">
+        <b>{right ? (st.pass === 1 ? '一遍对' : '第二遍对') : '答案'}</b>
+        {a.meaning ? ` · ${a.meaning}` : ''}
+        {!right && <span className="eh-pn-lans-you"> · 你写的 {st.word.trim() || '(没写)'}</span>}
+      </div>
+    </div>
   );
 }
+
+const slotSize = (n: number) => (n <= 3 ? 'xs' as const : 'xxs' as const);
 
 /** 卡片模式的一张卡(一页 9 张,三列) */
 function ListenCard(p: RowProps) {
   const { st, active } = p;
   const done = st.status === 'done';
+  const judged = st.status === 'judged';
   const right = !!st.result?.all_correct;
   return (
-    <div onClick={p.onSelect}
-      className={[
-        // 三行要和键盘一起放进一屏(390×844 卡片区约 370px、1366×768 约 380px),所以不设最小高度,按内容来
-        'flex h-full cursor-pointer flex-col items-stretch gap-1 rounded-xl p-1.5 transition',
-        done ? (right ? 'bg-emerald-50 ring-1 ring-emerald-300' : 'bg-rose-50 ring-1 ring-rose-300') : 'bg-white ring-1 ring-slate-200',
-        active ? '!ring-2 !ring-[#FF6B35] shadow-md' : '',
-      ].join(' ')}>
-      {/* 题号 + 喇叭 + 提示挤一行: 单独一行提示会让三行卡片放不进一屏 */}
-      <div className="flex min-w-0 items-center gap-1">
-        <NoAndSpeaker st={st} playing={p.playing} onPlay={p.onPlay} />
-        <p className="min-w-0 flex-1 truncate text-[11px] font-semibold leading-tight text-amber-800 md:text-sm"
-           title={st.item.hint ?? ''}>{st.item.hint}</p>
-        {done && <span className="shrink-0 text-xs">{right ? (st.pass === 1 ? '🎉' : '👍') : '📖'}</span>}
+    <div
+      onClick={p.onSelect}
+      className={`eh-pn-lc ${done ? (right ? 'is-ok' : 'is-ans') : judged ? 'is-bad' : ''} ${active ? 'is-cur' : ''}`}
+    >
+      <div className="eh-pn-ltop">
+        <span className="eh-pn-lno eh-num">{st.no}</span>
+        <Speaker st={st} playing={p.playing} onPlay={p.onPlay} />
+        <span className="eh-pn-lhint" title={st.item.hint ?? ''}>{st.item.hint}</span>
       </div>
       {done ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-0.5"><AnswerShown st={st} /></div>
+        <AnswerShown st={st} />
       ) : (
         <>
-          <WordInput st={st} onWord={p.onWord} onSelect={p.onSelect} className="h-8 w-full text-sm md:text-base" />
-          <div className="flex max-w-full justify-center overflow-x-auto">
-            <AnswerSlots slots={st.slots} editable={st.editable} cursor={active && st.status === 'todo' ? st.cursor : -1}
-              correct={st.status === 'judged' ? st.result?.per_slot : undefined}
-              size={st.slots.length <= 3 ? 'xs' : 'xxs'} onSlotClick={p.onSlot} />
+          <WordInput st={st} onWord={p.onWord} onSelect={p.onSelect} />
+          <div className="eh-pn-lslots">
+            <AnswerSlots skin="eh" slots={st.slots} editable={st.editable} cursor={active && st.status === 'todo' ? st.cursor : -1}
+              correct={judged ? st.result?.per_slot : undefined} size={slotSize(st.slots.length)} onSlotClick={p.onSlot} />
           </div>
           <JudgedNote st={st} />
         </>
@@ -725,34 +939,27 @@ function ListenCard(p: RowProps) {
 function ListenRow(p: RowProps) {
   const { st, active, reading } = p;
   const done = st.status === 'done';
+  const judged = st.status === 'judged';
   const right = !!st.result?.all_correct;
   return (
-    <div onClick={p.onSelect}
-      className={[
-        'grid cursor-pointer grid-cols-[1.5rem_2rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 rounded-xl p-2 transition',
-        'md:grid-cols-[1.5rem_2rem_minmax(0,8rem)_minmax(0,1fr)]',
-        done ? (right ? 'bg-emerald-50 ring-1 ring-emerald-200' : 'bg-rose-50 ring-1 ring-rose-200')
-          : reading ? 'bg-sky-50 ring-2 ring-sky-300' : 'bg-white ring-1 ring-slate-200',
-        active && !done ? '!ring-2 !ring-[#FF6B35]' : '',
-      ].join(' ')}>
-      <NoAndSpeaker st={st} playing={p.playing} onPlay={p.onPlay} size="md" />
-      <p className="min-w-0 truncate text-sm font-semibold text-amber-800" title={st.item.hint ?? ''}>
-        {st.item.hint || <span className="font-normal text-slate-400">(没有提示)</span>}
-      </p>
-      <div className="col-span-3 flex min-w-0 items-center gap-2 md:col-span-1">
+    <div
+      onClick={p.onSelect}
+      className={`eh-pn-lrow ${done ? (right ? 'is-ok' : 'is-ans') : judged ? 'is-bad' : ''} ${active && !done ? 'is-cur' : ''} ${reading ? 'is-reading' : ''}`}
+    >
+      <span className="eh-pn-lno eh-num">{st.no}</span>
+      <Speaker st={st} playing={p.playing || reading} onPlay={p.onPlay} />
+      <span className="eh-pn-lhint">{st.item.hint || <i>(没有提示)</i>}</span>
+      <div className="eh-pn-linp">
         {done ? (
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5"><AnswerShown st={st} /></div>
+          <AnswerShown st={st} />
         ) : (
           <>
-            <WordInput st={st} onWord={p.onWord} onSelect={p.onSelect} className="h-9 w-28 shrink-0 text-base md:w-32" />
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <div className="max-w-full overflow-x-auto">
-                <AnswerSlots slots={st.slots} editable={st.editable} cursor={active && st.status === 'todo' ? st.cursor : -1}
-                  correct={st.status === 'judged' ? st.result?.per_slot : undefined}
-                  size="compact" onSlotClick={p.onSlot} />
-              </div>
-              <JudgedNote st={st} />
+            <WordInput st={st} onWord={p.onWord} onSelect={p.onSelect} />
+            <div className="eh-pn-lslots">
+              <AnswerSlots skin="eh" slots={st.slots} editable={st.editable} cursor={active && st.status === 'todo' ? st.cursor : -1}
+                correct={judged ? st.result?.per_slot : undefined} size="compact" onSlotClick={p.onSlot} />
             </div>
+            <JudgedNote st={st} />
           </>
         )}
       </div>

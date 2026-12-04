@@ -23,6 +23,11 @@ interface Props {
    * xs / xxs: 一屏 6 张卡(手机两列)用,一张卡只有约 160px 宽,不印方括号;电脑上三列放大一档
    */
   size?: Size;
+  /**
+   * 学生端新设计(折纸课桌)的样子: 元音橙字、辅音天蓝字、对的绿格、错的红格、第二遍回填的辅音虚线灰格,不印方括号。
+   * 不传 = 原来的样子(音标听力照旧)。格子的可点、禁用、读屏文字都和原来一样
+   */
+  skin?: 'eh';
 }
 
 type Size = 'xxs' | 'xs' | 'compact' | 'md' | 'lg';
@@ -37,11 +42,50 @@ const BOX: Record<Size, { box: string; wrap: string; gap: string; bracket: boole
 };
 
 import { isVowel, STRESS_MARK } from '../../utils/ipaPhonemes';
+import '../../styles/pages/phonetic-practice.css';
 
 export default function AnswerSlots({
-  slots, editable, cursor, correct, onSlotClick, compact = false, size,
+  slots, editable, cursor, correct, onSlotClick, compact = false, size, skin,
 }: Props) {
   const canEdit = new Set(editable);
+
+  if (skin === 'eh') {
+    const sz = size ?? (compact ? 'compact' : 'lg');
+    return (
+      <div className="eh-pp-slots" data-size={sz}>
+        {slots.map((v, i) => {
+          const editing = canEdit.has(i);
+          const judged = correct?.[i];
+          const isCursor = i === cursor && editing && judged == null;
+          // 重音符题目里印好了、不用填(判分也不算):不画格子,只印一个记号(见下面原来的样子那段说明)
+          if (v === STRESS_MARK && !editing) {
+            return (
+              <span key={i} role="img" aria-label="重音记号,已印好不用填" title="重音记号:已经印好,不用填" className="eh-pp-stress">
+                {STRESS_MARK}
+              </span>
+            );
+          }
+          const tone = judged === true ? 'is-ok'
+            : judged === false ? 'is-bad'
+              : !editing ? 'is-pre'
+                : isCursor ? 'is-cur' : '';
+          const kind = v == null ? '' : isVowel(v) ? 'is-v' : 'is-c';
+          return (
+            <button
+              key={i}
+              type="button"
+              onClick={e => { e.stopPropagation(); if (editing) onSlotClick?.(i); }}
+              disabled={!editing || judged != null}
+              aria-label={`第 ${i + 1} 格${v ? `:${v}` : ':空'}`}
+              className={`eh-pp-slot ${kind} ${tone}`}
+            >
+              {v ?? ''}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
   const { box, wrap, gap, bracket } = BOX[size ?? (compact ? 'compact' : 'lg')];
 
   return (

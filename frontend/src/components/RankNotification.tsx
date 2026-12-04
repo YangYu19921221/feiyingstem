@@ -1,9 +1,10 @@
 /**
  * 排名变化通知组件 - 超越/被超越提示
+ *
+ * 2026-12 换成「折纸课桌」的样子(eh-cp-note-,样式在 styles/pages/competition.css,只有单词竞赛页用它)。
  */
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { ArrowUp, Flame, RefreshCw } from 'lucide-react';
 import { competitionWS } from '../services/websocket';
 
 interface Notification {
@@ -17,8 +18,9 @@ interface Notification {
   };
 }
 
+// 服务端推来的消息 data 可能缺(类型上就是可选的),缺了这条不弹
 interface NotificationMessage {
-  data: Notification['data'] & { message: string };
+  data?: Notification['data'] & { message: string };
 }
 
 const RankNotification: React.FC = () => {
@@ -36,6 +38,7 @@ const RankNotification: React.FC = () => {
 
     // 监听超越通知
     const handleOvertake = (message: NotificationMessage) => {
+      if (!message.data) return;
       const notification: Notification = {
         id: `overtake-${Date.now()}`,
         type: 'overtake',
@@ -48,6 +51,7 @@ const RankNotification: React.FC = () => {
 
     // 监听被超越通知
     const handleOvertaken = (message: NotificationMessage) => {
+      if (!message.data) return;
       const notification: Notification = {
         id: `overtaken-${Date.now()}`,
         type: 'overtaken',
@@ -60,6 +64,7 @@ const RankNotification: React.FC = () => {
 
     // 监听连击里程碑
     const handleComboMilestone = (message: NotificationMessage) => {
+      if (!message.data) return;
       const notification: Notification = {
         id: `combo-${Date.now()}`,
         type: 'combo',
@@ -83,7 +88,7 @@ const RankNotification: React.FC = () => {
   }, []);
 
   return (
-    <div className="pointer-events-none fixed inset-x-3 top-20 z-50 space-y-2 sm:left-auto sm:right-4 sm:w-80" aria-live="polite" aria-atomic="false">
+    <div className="eh-cp-notes" aria-live="polite" aria-atomic="false">
       <AnimatePresence>
         {notifications.map((notification) => (
           <motion.div
@@ -92,41 +97,21 @@ const RankNotification: React.FC = () => {
             animate={{ opacity: 1, y: 0 }}
             exit={reduceMotion ? undefined : { opacity: 0, y: -6 }}
             transition={{ duration: reduceMotion ? 0 : 0.26, ease: [0.16, 1, 0.3, 1] }}
-            className="pointer-events-auto rounded-xl border border-orange-100 bg-white p-3 shadow-lg"
+            className={`eh-cp-note eh-cp-note-${notification.type}`}
           >
-            <div className="flex items-center gap-3">
-              <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                notification.type === 'overtake'
-                  ? 'bg-emerald-50 text-emerald-600'
-                  : notification.type === 'combo'
-                    ? 'bg-orange-50 text-accent-warm'
-                    : 'bg-slate-100 text-ink-soft'
-              }`}>
-                {notification.type === 'overtake'
-                  ? <ArrowUp className="h-5 w-5" aria-hidden="true" />
-                  : notification.type === 'combo'
-                    ? <Flame className="h-5 w-5" aria-hidden="true" />
-                    : <RefreshCw className="h-5 w-5" aria-hidden="true" />}
+            <span className="eh-cp-note-ico" aria-hidden="true">
+              {notification.type === 'overtake' ? '⬆️' : notification.type === 'combo' ? '🔥' : '🔄'}
+            </span>
+            <div className="eh-grow" style={{ minWidth: 0 }}>
+              <div className="eh-cp-note-t">
+                {notification.type === 'overtake' ? '排名上升' : notification.type === 'combo' ? '连击达成' : '排名有变化'}
               </div>
-
-              <div className="min-w-0 flex-1">
-                <div className="mb-0.5 text-sm font-semibold text-ink">
-                  {notification.type === 'overtake' ? '排名上升' : notification.type === 'combo' ? '连击达成' : '排名有变化'}
-                </div>
-                <div className="truncate text-xs text-ink-mute">
-                  {notification.message}
-                </div>
-              </div>
-
-              {/* 排名徽章 */}
-              {notification.data.new_rank > 0 && (
-                <div className="rounded-lg bg-orange-50 px-2.5 py-1">
-                  <div className="font-numeric text-sm font-semibold text-accent-warm">
-                    #{notification.data.new_rank}
-                  </div>
-                </div>
-              )}
+              <div className="eh-cp-note-m eh-trunc">{notification.message}</div>
             </div>
+            {/* 排名徽章 */}
+            {notification.data.new_rank > 0 && (
+              <span className="eh-cp-note-rk eh-num">第 {notification.data.new_rank}</span>
+            )}
           </motion.div>
         ))}
       </AnimatePresence>

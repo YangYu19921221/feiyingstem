@@ -1,0 +1,156 @@
+/* 学生端「全部任务」(pages/StudentHomework.tsx)和「教材任务」(pages/StudentAssignments.tsx)。
+ * 原型 frontend/.impeccable/mocks/student-redesign/screens/home/tasks.html。类名都以 eh-hw- 开头;颜色、阴影、圆角只用 styles/eh.css 的变量。 */
+
+/* ---- 页头: 返回 + 大标题 + 一句话 ---- */
+.eh-hw-head { display: flex; align-items: center; gap: 6px; padding: 2px 0 12px; }
+.eh-hw-head .eh-hw-back { margin-left: -8px; }
+.eh-hw-head .eh-h1 { font-size: 26px; }
+.eh-hw-sub { margin: 2px 0 0; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.eh-hw-headbtn { flex: none; }
+@media (min-width: 900px) { .eh-hw-head { padding-top: 0; } }
+
+/* ---- 没签到: 一张浅橙卡,手里拿印章的小鹰 ---- */
+.eh-hw-checkin { display: flex; align-items: center; gap: 12px; padding: 14px; margin-bottom: 12px;
+  background: var(--orange-soft); border-color: var(--orange-soft); box-shadow: 0 2px 0 #F6CDB8, 0 10px 24px -14px rgba(110, 62, 18, .28); }
+.eh-hw-checkin img { width: 64px; height: 64px; object-fit: contain; flex: none; }
+.eh-hw-checkin p { margin: 2px 0 0; }
+.eh-hw-checkin .eh-btn { flex: none; }
+@media (max-width: 479px) {
+  .eh-hw-checkin { flex-wrap: wrap; }
+  /* 小鹰和那句话并排,签到按钮单独一行铺满(不然小鹰自己占一行,话被挤到下面) */
+  .eh-hw-checkin > .eh-grow { flex: 1 1 0; min-width: 0; }
+  .eh-hw-checkin .eh-btn { width: 100%; }
+}
+
+/* ---- 两栏: 左清单,右教材任务(手机上教材任务在清单下面) ---- */
+.eh-hw-split { margin-top: 4px; }
+.eh-hw-seg { max-width: 460px; }
+.eh-hw-seg button { cursor: pointer; }
+.eh-hw-segn { margin-left: 4px; }
+@media (max-width: 899px) { .eh-hw-split > .eh-side { margin-top: 8px; } }
+@media (min-width: 900px) { .eh-hw-split > .eh-side > .eh-hw-books { margin-top: 0; } }
+
+/* ---- 分组标题(今天做完 · 还剩 5 小时) ---- */
+.eh-hw-grp { display: flex; align-items: baseline; gap: 8px; margin: 18px 2px 8px; font-size: 14px; font-weight: 800; }
+.eh-hw-grp .eh-t-xs { font-weight: 700; }
+.eh-hw-countdown { color: var(--coral-deep); }
+.eh-hw-grp-n { margin-left: auto; }
+.eh-hw-explain { margin: 14px 2px 0; font-size: 13px; color: var(--ink-2); }
+/* 头上已经写了「正在取任务…」,这里只给读屏念 */
+.eh-hw-loading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
+
+/* ---- 任务卡 ---- */
+.eh-hw-tasks { display: grid; gap: 10px; }
+.eh-hw-explain + .eh-hw-tasks { margin-top: 10px; }
+.eh-hw-task { padding: 14px; }
+.eh-hw-top { gap: 12px; }
+.eh-hw-title { overflow-wrap: anywhere; }
+.eh-hw-meta { font-size: 12px; color: var(--ink-2); margin-top: 2px; overflow-wrap: anywhere; }
+.eh-hw-meta-hot { color: var(--orange-deep); font-weight: 600; }
+.eh-hw-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+/* 标签太长时允许折行(老师起的名字、长单元名),不撑出卡片 */
+.eh-hw-tags .eh-chip { height: auto; min-height: 28px; white-space: normal; line-height: 1.3; padding-top: 4px; padding-bottom: 4px; }
+/* 老师布置时写的话,原样显示 */
+.eh-hw-note { margin: 8px 0 0; font-size: 13px; line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; white-space: pre-line; }
+.eh-hw-note b { color: var(--ink-2); font-weight: 700; }
+.eh-tile-ico.eh-hw-ico-locked { background: var(--paper-2); filter: grayscale(.4); }
+
+/* 四个数: 目标分 / 最好 / 尝试 / 累计用时 */
+.eh-hw-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 12px; background: var(--paper-2); border-radius: var(--r-md); }
+.eh-hw-facts > div { padding: 8px 4px; text-align: center; min-width: 0; }
+.eh-hw-facts > div + div { border-left: 1px solid var(--line); }
+.eh-hw-facts b { display: block; font-size: 17px; line-height: 1.15; white-space: nowrap; }
+.eh-hw-facts b small { font-size: 12px; color: var(--ink-2); font-weight: 700; }
+.eh-hw-facts span { font-size: 11px; color: var(--ink-2); font-weight: 600; }
+.eh-hw-facts b span { font-size: inherit; color: inherit; font-weight: inherit; }
+
+.eh-hw-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+.eh-hw-foot > .eh-btn { flex: none; }
+.eh-hw-foottext { min-width: 0; }
+.eh-hw-footnote { margin: 6px 2px 0; }
+.eh-hw-histbtn { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px; font-size: 13px; cursor: pointer; margin-left: -4px; }
+.eh-hw-chev { display: inline-grid; place-items: center; width: 18px; height: 18px; flex: none; color: var(--ink-3); transform: rotate(90deg);
+  transition: transform .2s var(--ease); }
+.eh-hw-chev .eh-ico { width: 18px; height: 18px; }
+.eh-hw-chev.up { transform: rotate(-90deg); }
+.eh-hw-kbd { margin-left: 2px; }
+@media (hover: none), (pointer: coarse) { .eh-hw-kbd { display: none; } }
+
+/* 还没开放: 看得见、颜色淡一点;按钮故意能点(点了提示哪天开放) */
+.eh-hw-locked .eh-hw-title { color: var(--ink-2); }
+.eh-hw-btn-locked { background: #EFE6DC; color: #7A6655; box-shadow: 0 3px 0 #E0D3C5; cursor: pointer; }
+.eh-hw-btn-locked:active { box-shadow: 0 1px 0 #E0D3C5; }
+
+/* 尝试记录 */
+.eh-hw-hist { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 4px; }
+.eh-hw-hr { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px 2px; }
+.eh-hw-hr + .eh-hw-hr { border-top: 1px solid var(--line); }
+/* 一段一段整体换行,别把「9 分 12 秒」从中间断开 */
+.eh-hw-hrtext { display: flex; flex-wrap: wrap; column-gap: 0; row-gap: 2px; }
+.eh-hw-hrtext > span { white-space: nowrap; }
+/* 点跟在前一段后面: 换行时点留在行尾,不会顶在下一行开头 */
+.eh-hw-hrtext > span:not(:last-child)::after { content: '·'; margin: 0 5px; }
+.eh-hw-sc { font-size: 18px; text-align: right; min-width: 32px; }
+.eh-hw-hist-msg { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 2px; font-size: 13px; color: var(--ink-2); }
+.eh-hw-hist-note { margin: 6px 2px 2px; font-size: 12px; color: var(--ink-2); }
+.eh-hw-skel-line { display: inline-block; width: 64px; height: 12px; border-radius: 6px; }
+.eh-hw-link { flex: none; white-space: nowrap; font-weight: 800; color: var(--orange-deep); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; min-height: 32px; }
+
+/* 骨架(版面不跳) */
+.eh-hw-skel-card { height: 168px; border-radius: var(--r-lg); }
+.eh-hw-tasks .eh-hw-skel-card:first-child { margin-top: 12px; }
+.eh-hw-skel-book { width: 100%; height: 66px; }
+
+/* 每日复习做到第几个 */
+.eh-hw-mini-progress { max-width: 180px; }
+
+/* ---- 已完成: 一张卡里一行一件 ---- */
+.eh-hw-donelist { overflow: hidden; }
+.eh-hw-doneitem + .eh-hw-doneitem { border-top: 1px solid var(--line); }
+.eh-hw-doneitem .eh-li + .eh-li { border-top: 0; }
+.eh-hw-doneli { gap: 12px; width: 100%; text-align: left; }
+.eh-hw-donebtn { cursor: pointer; transition: background-color .15s; }
+@media (hover: hover) { .eh-hw-donebtn:hover { background: #FFFBF6; } }
+.eh-hw-donesc { text-align: right; flex: none; }
+.eh-hw-donesc b { display: block; font-size: 18px; line-height: 1.1; }
+.eh-hw-donesc small { display: block; font-size: 11px; color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+.eh-hw-donehist { padding: 0 14px 10px; }
+.eh-hw-donehist .eh-hw-hist { margin-top: 0; }
+
+.eh-hw-statebtn { min-width: 200px; }
+
+/* ---- 教材任务(右边一栏) ---- */
+.eh-hw-headlink { display: inline-flex; align-items: center; gap: 2px; cursor: pointer; min-height: 32px; }
+.eh-hw-headlink .eh-ico { width: 14px; height: 14px; }
+.eh-hw-book { gap: 12px; }
+.eh-hw-book .eh-btn { flex: none; }
+.eh-hw-mini { width: 46px; flex: none; }
+/* 小书封: 飞鹰封面的纸签字跟着容器缩,品牌那一行太小就不放 */
+.eh-hw-mini .eh-jacket.eh-fy .eh-plate .eh-brandline { display: none; }
+.eh-hw-mini .eh-jacket .eh-sticker { font-size: 9px; right: 2px; bottom: 7px; padding: 1px 4px; }
+.eh-hw-mini .eh-jacket .eh-ribbon { right: 5px; width: 9px; height: 15px; }
+.eh-hw-morerow { width: 100%; min-height: 52px; text-align: left; cursor: pointer; }
+.eh-hw-morerow .eh-ico { width: 18px; height: 18px; }
+/* 句子 / 音标那一块没取到: 一行黄条,「再试一次」和字对齐(链接有 32px 点击高度,顶端对齐会往下掉半行) */
+.eh-hw-warn { align-items: center; }
+.eh-hw-inline-err { font-size: 13px; color: var(--ink-2); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+/* ---- 「教材任务」整页 ---- */
+.eh-hw-bookspage { max-width: 1080px; }
+.eh-hw-bookgrid { display: grid; gap: 10px; }
+.eh-hw-bookgrid .eh-hw-skel-card { height: 150px; }
+@media (min-width: 900px) { .eh-hw-bookgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } }
+/* 同一行两张一样高,按钮都落在卡片底边(有简介的那张不会把按钮顶得比旁边低) */
+.eh-hw-bookcard { display: flex; align-items: stretch; gap: 14px; padding: 14px; }
+.eh-hw-bookjacket { width: 64px; flex: none; align-self: flex-start; }
+@media (min-width: 640px) { .eh-hw-bookjacket { width: 76px; } }
+.eh-hw-bookbody { display: flex; flex-direction: column; min-height: 100%; }
+.eh-hw-booktitle { overflow-wrap: anywhere; padding-top: 2px; }
+.eh-hw-bookbody > .eh-row-top .eh-chip { flex: none; }
+.eh-hw-desc { margin: 6px 0 0; font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eh-hw-progress { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 12px 0 6px; font-size: 12px; color: var(--ink-2); }
+.eh-hw-progress b { font-size: 15px; color: var(--ink); }
+.eh-hw-bookcard .eh-hw-foot { margin-top: auto; padding-top: 12px; }
+.eh-hw-donesec { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 8px; }
+.eh-hw-foldbtn { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; text-align: left; cursor: pointer; padding: 0 2px; }
+.eh-hw-foldn { margin-left: 8px; }

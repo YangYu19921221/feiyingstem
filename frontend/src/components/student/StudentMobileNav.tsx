@@ -1,11 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { CircleAlert, ClipboardList, Home, RotateCcw, Trophy, type LucideIcon } from 'lucide-react';
 import { getTutorStatus } from '../../api/tutor';
+import EhIcon, { type EhIconName } from '../eh/EhIcon';
 
+/**
+ * 学生端主导航(2026-12 新设计「折纸课桌」): 今天 / 学习 / 问老师 / 乐园 / 我的。
+ * 手机在底部,电脑(≥900)变成左边 96px 的竖栏。「问老师」在中间凸起、用小鹰老师头像,本校没开放时不出现。
+ * 只在 tab 页和它们下面第一层的列表页出现;再往里(学习舞台、对战、问小鹰老师)不出现。
+ */
 const visiblePaths = new Set([
   '/dashboard',
   '/student/dashboard',
+  '/student/learn',
+  '/student/play',
+  '/student/me',
   '/student/assignments',
   '/student/homework',
   '/student/reading',
@@ -19,27 +27,34 @@ const visiblePaths = new Set([
   '/student/sentences',
   '/student/pet',
   '/student/join-class',
+  '/student/handwriting',
+  '/student/grammar',
+  '/student/live',
+  '/student/school-exams',
   '/subscription/redeem',
+  '/pk/lobby',
 ]);
 
-type NavItem = { label: string; path: string; icon?: LucideIcon; avatar?: string; active: (path: string) => boolean };
+type Tab = { id: string; label: string; path: string; icon?: EhIconName; avatar?: string; active: (p: string) => boolean };
 
-const items: NavItem[] = [
-  { label: '首页', path: '/student/dashboard', icon: Home, active: (path: string) => path === '/dashboard' || path === '/student/dashboard' },
-  { label: '作业', path: '/student/homework', icon: ClipboardList, active: (path: string) => path === '/student/homework' || path === '/student/assignments' },
-  { label: '复习', path: '/student/memory-curve', icon: RotateCcw, active: (path: string) => path === '/student/memory-curve' },
-  { label: '错题', path: '/student/mistake-book', icon: CircleAlert, active: (path: string) => path.startsWith('/student/mistake') },
-  { label: '排行', path: '/student/leaderboard', icon: Trophy, active: (path: string) => path === '/student/leaderboard' },
-];
-
-const TUTOR_ITEM: NavItem = {
-  label: '问老师', path: '/student/tutor', avatar: '/tutor-avatar.jpg', active: (path: string) => path === '/student/tutor',
-};
+const TODAY: Tab = { id: 'today', label: '今天', path: '/student/dashboard', icon: 't_today',
+  active: (p) => p === '/dashboard' || p === '/student/dashboard' || p === '/student/homework' || p === '/student/assignments' };
+const LEARN: Tab = { id: 'learn', label: '学习', path: '/student/learn', icon: 't_learn',
+  active: (p) => p === '/student/learn' || p.startsWith('/student/books') || p === '/student/memory-curve' || p.startsWith('/student/mistake')
+    || p.startsWith('/student/phonetics') || p.startsWith('/student/sentences') || p.startsWith('/student/reading') || p.startsWith('/student/grammar')
+    || p === '/student/analytics' || p.startsWith('/student/live') || p.startsWith('/student/handwriting') || p === '/student/paper-quiz'
+    || p === '/student/school-exams' || p === '/student/competition' };
+const ASK: Tab = { id: 'ask', label: '问老师', path: '/student/tutor', avatar: '/tutor-avatar.jpg',
+  active: (p) => p === '/student/tutor' || p === '/student/homework-check' };
+const PLAY: Tab = { id: 'play', label: '乐园', path: '/student/play', icon: 't_play',
+  active: (p) => p === '/student/play' || p.startsWith('/student/pet') || p === '/student/leaderboard' || p === '/student/achievements' || p.startsWith('/pk') };
+const ME: Tab = { id: 'me', label: '我的', path: '/student/me', icon: 't_me',
+  active: (p) => p === '/student/me' || p === '/student/join-class' || p === '/subscription/redeem' };
 
 export default function StudentMobileNav() {
   const location = useLocation();
   const navigate = useNavigate();
-  // 「问小鹰老师」只在本校开放时进底栏(学生第一次看到底栏时问一次,之后不再问)
+  // 「问小鹰老师」只在本校开放时进导航(学生第一次看到导航时问一次,之后不再问)
   const [tutorOn, setTutorOn] = useState(false);
   const askedTutor = useRef(false);
   const user = (() => {
@@ -49,25 +64,25 @@ export default function StudentMobileNav() {
       return null;
     }
   })();
+  const path = location.pathname;
   const studentSurfaceVisible = user?.role === 'student' && (
-    location.pathname === '/dashboard'
-    ||
-    location.pathname.startsWith('/student')
-    || location.pathname.startsWith('/learn')
-    || location.pathname.startsWith('/pk')
-    || location.pathname === '/subscription/redeem'
+    path === '/dashboard'
+    || path.startsWith('/student')
+    || path.startsWith('/learn')
+    || path.startsWith('/pk')
+    || path === '/subscription/redeem'
   );
-  const immersive = location.pathname.startsWith('/student/units/')
-    || location.pathname.startsWith('/student/exam/')
-    || location.pathname === '/student/competition'
-    || location.pathname === '/student/completion'
-    || location.pathname === '/student/mistake-practice'
-    || location.pathname === '/student/mistake-challenge'
-    || location.pathname.startsWith('/student/pet/battle')
-    || location.pathname === '/student/pet/heal'
-    || location.pathname === '/student/tutor'
-    || location.pathname.startsWith('/pk/arena');
-  const visible = studentSurfaceVisible && visiblePaths.has(location.pathname);
+  const immersive = path.startsWith('/student/units/')
+    || path.startsWith('/student/exam/')
+    || path === '/student/competition'
+    || path === '/student/completion'
+    || path === '/student/mistake-practice'
+    || path === '/student/mistake-challenge'
+    || path.startsWith('/student/pet/battle')
+    || path === '/student/pet/heal'
+    || path === '/student/tutor'
+    || path.startsWith('/pk/arena');
+  const visible = studentSurfaceVisible && visiblePaths.has(path);
 
   useEffect(() => {
     if (!visible || askedTutor.current) return;
@@ -88,39 +103,28 @@ export default function StudentMobileNav() {
 
   if (!visible) return null;
 
-  // 小鹰老师放第三格(大拇指最顺手的中间),图标用它的头像,和别的线条图标一眼分得开
-  const shown: NavItem[] = tutorOn ? [...items.slice(0, 2), TUTOR_ITEM, ...items.slice(2)] : items;
+  const tabs: Tab[] = tutorOn ? [TODAY, LEARN, ASK, PLAY, ME] : [TODAY, LEARN, PLAY, ME];
 
   return (
-    <nav
-      className="student-mobile-nav fixed inset-x-0 bottom-0 z-[60] border-t border-gray-200 bg-white/95 px-2 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur md:hidden"
-      aria-label="学生端主导航"
-    >
-      <div className={`mx-auto grid max-w-md ${shown.length === 6 ? 'grid-cols-6' : 'grid-cols-5'}`}>
-        {shown.map((item) => {
-          const active = item.active(location.pathname);
-          return (
-            <button
-              key={item.label}
-              type="button"
-              onClick={() => navigate(item.path)}
-              className={`flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg transition ${
-                item.avatar
-                  ? 'text-sky-700 hover:bg-sky-50'
-                  : active ? 'text-accent-warm' : 'text-gray-500 hover:bg-gray-50 hover:text-gray-700'
-              }`}
-              aria-current={active ? 'page' : undefined}
-            >
-              {item.avatar ? (
-                <img src={item.avatar} alt="" className="h-6 w-6 rounded-full object-cover ring-2 ring-sky-300" />
-              ) : item.icon ? (
-                <item.icon className="h-5 w-5" strokeWidth={active ? 2.4 : 2} />
-              ) : null}
-              <span className="text-xs font-semibold leading-none">{item.label}</span>
-            </button>
-          );
-        })}
-      </div>
+    <nav className="eh-root eh-tabbar student-mobile-nav" data-tabs={tabs.length} aria-label="学生端主导航">
+      <div className="eh-brand"><span className="eh-brand-mark" /></div>
+      {tabs.map((t) => {
+        const on = t.active(path);
+        return (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => navigate(t.path)}
+            className={`eh-tab ${on ? 'eh-on' : ''} ${t.avatar ? 'eh-ask' : ''}`}
+            aria-current={on ? 'page' : undefined}
+          >
+            <span className="eh-ico">
+              {t.avatar ? <img src={t.avatar} alt="" /> : t.icon ? <EhIcon name={t.icon} /> : null}
+            </span>
+            <span>{t.label}</span>
+          </button>
+        );
+      })}
     </nav>
   );
 }

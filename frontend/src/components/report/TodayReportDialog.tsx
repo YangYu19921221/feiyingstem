@@ -6,18 +6,18 @@
 import { useCallback, useMemo } from 'react';
 import ShareImageDialog from './ShareImageDialog';
 import {
-  CARD_Y, CONTENT_W, FOOTER_H, PAD, SECTION_GAP, TIER_COLOR, TITLE_H, W,
-  drawCard, drawFooter, drawHeader, drawStats, drawTips, drawWeakRows, fillRoundRect, fitText, font,
-  layoutTips, measureContext, prepareCanvas, sectionTitle, tierArt, weakBlockHeight,
+  CARD_Y, CONTENT_W, EH, FOOTER_H, PAD, SECTION_GAP, TITLE_H, W,
+  drawCard, drawFooter, drawHeader, drawPill, drawStats, drawTips, drawWeakRows, fitText, font, fontNum,
+  layoutTips, loadReportFonts, measureContext, prepareCanvas, sectionTitle, tierArt, weakBlockHeight,
 } from './canvasKit';
 import type { TodayReportData } from '../../api/todayReport';
 import { reportChildName } from '../../utils/learningReport';
 import { buildTodayReport, hasScore, todayReportText, type TodayReport } from '../../utils/todayReport';
 
-const CARD_H = 270;
+const CARD_H = 318;
 const SECTIONS_TOP = CARD_Y + CARD_H + 44;
-const TASK_H = 92;
-const TASK_GAP = 12;
+const TASK_H = 96;
+const LIST_PAD = 8;
 /** 一天十几份任务的少见,封顶防图太长 */
 const MAX_TASKS = 12;
 const MAX_WEAK_ROWS = 20;
@@ -28,7 +28,7 @@ function planReport(m: CanvasRenderingContext2D, r: TodayReport) {
   const tasksTop = y;
   const tasks = r.tasks.slice(0, MAX_TASKS);
   const tasksMore = r.tasks.length - tasks.length;
-  y += TITLE_H + tasks.length * (TASK_H + TASK_GAP) - TASK_GAP + (tasksMore > 0 ? 44 : 0) + SECTION_GAP;
+  y += TITLE_H + tasks.length * TASK_H + LIST_PAD * 2 + (tasksMore > 0 ? 48 : 0) + SECTION_GAP;
 
   // 今天一道计分题都没做(只做了分类自评)时不画「还要多练」,写「一次都没错」是瞎说
   let weakTop: number | null = null;
@@ -46,10 +46,34 @@ function planReport(m: CanvasRenderingContext2D, r: TodayReport) {
   return { height: y + FOOTER_H, tasksTop, tasks, tasksMore, weakTop, weakRows, weakMore, tipsTop, tips, footerTop: y };
 }
 
+/** 每份任务前面的小圆章: 做完了是绿底白勾,没做完是浅底空圈(只画形状,不靠 emoji 字体) */
+function drawTaskMark(ctx: CanvasRenderingContext2D, cx: number, cy: number, done: boolean) {
+  ctx.fillStyle = done ? EH.greenBtn : EH.paper2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+  ctx.fill();
+  if (!done) {
+    ctx.strokeStyle = EH.edge;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    return;
+  }
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 4.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - 10, cy + 1);
+  ctx.lineTo(cx - 3, cy + 8);
+  ctx.lineTo(cx + 11, cy - 7);
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+}
+
 async function drawTodayReport(canvas: HTMLCanvasElement, r: TodayReport, orgName: string | null) {
+  await loadReportFonts();
   const plan = planReport(measureContext(), r);
   const art = await tierArt(r.tier);
-  const tc = TIER_COLOR[r.tier];
   const ctx = prepareCanvas(canvas, plan.height);
 
   drawHeader(ctx, {
@@ -58,85 +82,88 @@ async function drawTodayReport(canvas: HTMLCanvasElement, r: TodayReport, orgNam
     lines: ['今天的任务全部完成'],
     meta: r.dateText,
     art,
+    tier: r.tier,
   });
 
-  // 成绩卡: 完成几份任务 + 三栏小数字
+  // 成绩卡: 完成几份任务 + 三格小数字
   drawCard(ctx, CARD_Y, CARD_H);
-  const sx = PAD + 36;
-  ctx.fillStyle = '#6B7280';
-  ctx.font = font(24, 600);
-  ctx.fillText('老师布置的任务', sx, CARD_Y + 50);
-  ctx.fillStyle = tc.main;
-  ctx.font = font(96, 900);
+  const sx = PAD + 34;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = EH.ink2;
+  ctx.font = font(24, 700);
+  ctx.fillText('老师布置的任务', sx, CARD_Y + 52);
+  ctx.fillStyle = EH.greenDeep;
+  ctx.font = fontNum(104);
   const big = `${r.todayDone}/${r.todayTotal}`;
-  ctx.fillText(big, sx, CARD_Y + 140);
+  ctx.fillText(big, sx, CARD_Y + 148);
   const bigW = ctx.measureText(big).width;
-  ctx.font = font(26, 800);
-  const pill = '全部完成';
-  const pillW = ctx.measureText(pill).width + 40;
-  const px = sx + bigW + 24;
-  ctx.fillStyle = tc.soft;
-  fillRoundRect(ctx, px, CARD_Y + 88, pillW, 48, 24);
-  ctx.fillStyle = tc.main;
-  ctx.fillText(pill, px + 20, CARD_Y + 121);
+  drawPill(ctx, sx + bigW + 22, CARD_Y + 100, '全部完成', EH.greenBtn);
 
-  ctx.fillStyle = '#F3F4F6';
-  ctx.fillRect(PAD + 30, CARD_Y + 168, CONTENT_W - 60, 2);
-  drawStats(ctx, CARD_Y + 220, [
+  drawStats(ctx, CARD_Y + 240, [
     [String(r.wordsLearned), ' 个', '今天学的词'],
     [r.scoredWords > 0 ? `${r.neverWrong}/${r.scoredWords}` : '—', '', '一次都没错'],
     [String(r.minutes), ' 分钟', '学习时长'],
   ]);
 
-  // 今天完成的任务
-  sectionTitle(ctx, plan.tasksTop, '今天完成的任务', '#5FD35F', `${r.tasks.length} 份`);
-  let y = plan.tasksTop + TITLE_H;
-  for (const t of plan.tasks) {
-    ctx.fillStyle = '#F0FDF4';
-    fillRoundRect(ctx, PAD, y, CONTENT_W, TASK_H, 18);
-    const right = W - PAD - 24;
+  // 今天完成的任务: 一张白卡里一行一份
+  sectionTitle(ctx, plan.tasksTop, '今天完成的任务', EH.greenBtn, `${r.tasks.length} 份`);
+  const listTop = plan.tasksTop + TITLE_H;
+  const listH = plan.tasks.length * TASK_H + LIST_PAD * 2;
+  drawCard(ctx, listTop, listH, PAD, CONTENT_W, 24);
+  let y = listTop + LIST_PAD;
+  plan.tasks.forEach((t, i) => {
+    if (i > 0) {
+      ctx.fillStyle = EH.line;
+      ctx.fillRect(PAD + 92, y, CONTENT_W - 116, 1.5);
+    }
+    const done = t.status === 'completed';
+    drawTaskMark(ctx, PAD + 50, y + TASK_H / 2, done);
+    const right = W - PAD - 26;
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#15803D';
     let scoreW: number;
     if (hasScore(t)) {
-      ctx.font = font(30, 800);
+      ctx.fillStyle = EH.greenDeep;
+      ctx.font = font(22, 700);
+      ctx.fillText('分', right, y + 58);
+      const fenW = ctx.measureText('分').width;
+      ctx.font = fontNum(36);
       const score = `${t.best_score}`;
-      ctx.fillText(score, right - 30, y + 56);
-      scoreW = ctx.measureText(score).width;
-      ctx.font = font(22, 600);
-      ctx.fillText('分', right, y + 56);
+      ctx.fillText(score, right - fenW - 4, y + 58);
+      scoreW = ctx.measureText(score).width + fenW + 4;
     } else {
       // 句子/音标/复习作业没有分数,只写做完了
-      ctx.font = font(24, 700);
-      const mark = t.status === 'completed' ? '✓ 完成' : '未完成';
-      ctx.fillText(mark, right, y + 56);
-      scoreW = ctx.measureText(mark).width - 30;
+      ctx.fillStyle = done ? EH.greenDeep : EH.ink3;
+      ctx.font = font(24, 800);
+      const mark = done ? '完成' : '未完成';
+      ctx.fillText(mark, right, y + 58);
+      scoreW = ctx.measureText(mark).width;
     }
     ctx.textAlign = 'left';
-    const leftMax = CONTENT_W - 48 - scoreW - 60;
-    ctx.fillStyle = '#1F2937';
+    const tx = PAD + 92;
+    const leftMax = W - PAD - 26 - scoreW - 24 - tx;
+    ctx.fillStyle = EH.ink;
     ctx.font = font(28, 800);
-    ctx.fillText(fitText(ctx, t.line, leftMax), PAD + 24, y + 40);
-    ctx.fillStyle = '#6B7280';
-    ctx.font = font(20);
-    ctx.fillText(fitText(ctx, t.sub, leftMax), PAD + 24, y + 72);
-    y += TASK_H + TASK_GAP;
-  }
+    ctx.fillText(fitText(ctx, t.line, leftMax), tx, y + 44);
+    ctx.fillStyle = EH.ink2;
+    ctx.font = font(21, 500);
+    ctx.fillText(fitText(ctx, t.sub, leftMax), tx, y + 76);
+    y += TASK_H;
+  });
   if (plan.tasksMore > 0) {
-    ctx.fillStyle = '#9CA3AF';
-    ctx.font = font(22);
-    ctx.fillText(`另有 ${plan.tasksMore} 份任务`, PAD + 4, y + 20);
+    ctx.fillStyle = EH.ink3;
+    ctx.font = font(22, 600);
+    ctx.fillText(`另有 ${plan.tasksMore} 份任务`, PAD + 6, listTop + listH + 36);
   }
 
   if (plan.weakTop != null) {
-    sectionTitle(ctx, plan.weakTop, '还要多练', '#FF6B35', `${r.weakTotal} 个`);
+    sectionTitle(ctx, plan.weakTop, '还要多练', EH.orange, `${r.weakTotal} 个`);
     drawWeakRows(ctx, plan.weakTop + TITLE_H, plan.weakRows, plan.weakMore, {
       empty: `今天做过的 ${r.scoredWords} 个词,一次都没错`,
       more: `另有 ${plan.weakMore} 个词,都在孩子的「错题集」里`,
     });
   }
 
-  sectionTitle(ctx, plan.tipsTop, '给家长的建议', '#FFD23F');
+  sectionTitle(ctx, plan.tipsTop, '给家长的建议', EH.yellow);
   drawTips(ctx, plan.tipsTop + TITLE_H, plan.tips);
 
   drawFooter(ctx, plan.footerTop, orgName || '今日学习报告', '数据来自孩子今天的真实作答');

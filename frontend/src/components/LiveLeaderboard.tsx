@@ -1,9 +1,10 @@
 /**
  * 实时排行榜组件
+ *
+ * 2026-12 换成「折纸课桌」的样子(类名 eh-cp-lb- 开头,样式在 styles/pages/competition.css,只有单词竞赛页用它)。
+ * WebSocket 订阅、切今日 / 本周 / 总榜都没动。只写名次和分,不写谁落后。
  */
-import React, { useEffect, useState } from 'react';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { Crown, Flame, Medal, Radio, Trophy } from 'lucide-react';
+import React, { useEffect, useState, type Ref } from 'react';
 import { competitionWS, type LeaderboardData } from '../services/websocket';
 
 interface LeaderboardMessage {
@@ -15,18 +16,27 @@ interface LiveLeaderboardProps {
   token: string;
   seasonId?: number;
   className?: string;
+  /** 标题那一行(电脑上点顶栏名次时把焦点挪到这里) */
+  titleRef?: Ref<HTMLDivElement>;
 }
+
+const TABS = [
+  { key: 'daily', label: '今日' },
+  { key: 'weekly', label: '本周' },
+  { key: 'overall', label: '总榜' },
+] as const;
+const MEDAL = ['🥇', '🥈', '🥉'];
 
 const LiveLeaderboard: React.FC<LiveLeaderboardProps> = ({
   token,
   seasonId = 1,
-  className = ''
+  className = '',
+  titleRef,
 }) => {
   const [leaderboard, setLeaderboard] = useState<LeaderboardData | null>(null);
   const [activeTab, setActiveTab] = useState<'daily' | 'weekly' | 'overall'>('daily');
   const [isConnected, setIsConnected] = useState(false);
   const [lastUpdate, setLastUpdate] = useState<Date>(new Date());
-  const reduceMotion = useReducedMotion();
 
   useEffect(() => {
     // 连接WebSocket
@@ -65,193 +75,88 @@ const LiveLeaderboard: React.FC<LiveLeaderboardProps> = ({
     competitionWS.requestLeaderboard(tab);
   };
 
-  // 获取排名颜色
-  const getRankColor = (rank: number) => {
-    if (rank === 1) return 'bg-amber-100 text-amber-800';
-    if (rank === 2) return 'bg-slate-200 text-slate-700';
-    if (rank === 3) return 'bg-orange-100 text-orange-800';
-    return 'bg-slate-100 text-ink-soft';
-  };
-
-  const getScoreColor = (rank: number) => {
-    if (rank === 1) return 'bg-amber-500';
-    if (rank === 2) return 'bg-slate-500';
-    if (rank === 3) return 'bg-orange-500';
-    return 'bg-accent-warm';
-  };
-
-  // 计算分数条宽度
-  const getScoreBarWidth = (score: number, maxScore: number) => {
-    if (maxScore === 0) return 0;
-    return Math.min((score / maxScore) * 100, 100);
-  };
+  const head = (
+    <div className="eh-cp-lb-head" ref={titleRef} tabIndex={-1}>
+      <h3 className="eh-cp-lb-title">实时排行</h3>
+      <span className={`eh-cp-live ${isConnected ? '' : 'eh-cp-live-off'}`} role="status">
+        <i aria-hidden="true" />{isConnected ? '在线' : '连接中'}
+      </span>
+    </div>
+  );
 
   if (!leaderboard) {
     return (
-      <div className={`rounded-2xl bg-white p-5 ${className}`} role="status">
-        <div className="flex items-center gap-3">
-          <div className="h-10 w-10 animate-pulse rounded-xl bg-slate-100" />
-          <div className="flex-1 space-y-2">
-            <div className="h-4 w-28 animate-pulse rounded bg-slate-100" />
-            <div className="h-3 w-40 animate-pulse rounded bg-slate-100" />
-          </div>
-        </div>
-        <p className="mt-4 text-sm text-ink-mute">正在加载排行榜...</p>
-      </div>
+      <section className={`eh-side-card eh-cp-lb ${className}`} aria-label="实时排行">
+        {head}
+        <div className="eh-skel" style={{ height: 40, marginTop: 4 }} />
+        <div className="eh-skel" style={{ height: 40 }} />
+        <div className="eh-skel" style={{ height: 40 }} />
+        <p className="eh-t-sm eh-muted" style={{ margin: 0 }} role="status">正在加载排行榜…</p>
+      </section>
     );
   }
 
-  const maxScore = leaderboard.rankings[0]?.score || 1;
+  const seconds = Math.floor((new Date().getTime() - lastUpdate.getTime()) / 1000);
 
   return (
-    <div className={`card-soft overflow-hidden rounded-2xl ${className}`}>
-      {/* 头部 */}
-      <div className="border-b border-black/[0.06] p-4">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
-            <Trophy className="h-4 w-4 text-accent-warm" aria-hidden="true" />
-            实时排行榜
-          </h2>
-          <div className={`flex items-center gap-1.5 text-xs font-medium ${isConnected ? 'text-emerald-700' : 'text-ink-mute'}`} role="status">
-            <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{isConnected ? '在线' : '连接中'}</span>
-          </div>
-        </div>
+    <section className={`eh-side-card eh-cp-lb ${className}`} aria-label="实时排行">
+      {head}
 
-        {/* 标签切换 */}
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
-          {(['daily', 'weekly', 'overall'] as const).map((tab) => (
-            <button
-              type="button"
-              key={tab}
-              onClick={() => handleTabChange(tab)}
-              className={`min-h-11 rounded-lg px-2 text-xs font-semibold transition ${
-                activeTab === tab
-                  ? 'bg-white text-accent-warm shadow-sm'
-                  : 'text-ink-soft hover:text-ink'
-              }`}
-            >
-              {tab === 'daily' && '今日'}
-              {tab === 'weekly' && '本周'}
-              {tab === 'overall' && '总榜'}
-            </button>
-          ))}
-        </div>
+      {/* 标签切换 */}
+      <div className="eh-pill-tabs eh-cp-lb-tabs" role="tablist" aria-label="排行范围">
+        {TABS.map((t) => (
+          <button
+            type="button"
+            key={t.key}
+            role="tab"
+            aria-selected={activeTab === t.key}
+            className={activeTab === t.key ? 'eh-on' : ''}
+            onClick={() => handleTabChange(t.key)}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
       {/* 我的排名 */}
       {leaderboard.my_rank && (
-        <motion.div
-          initial={reduceMotion ? false : { opacity: 0, y: -8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: reduceMotion ? 0 : 0.3, ease: [0.16, 1, 0.3, 1] }}
-          className="border-b border-orange-100 bg-orange-50 p-4"
-        >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className={`flex h-11 w-11 items-center justify-center rounded-xl ${getRankColor(leaderboard.my_rank)}`}>
-                {leaderboard.my_rank === 1
-                  ? <Crown className="h-5 w-5" aria-hidden="true" />
-                  : leaderboard.my_rank <= 3
-                    ? <Medal className="h-5 w-5" aria-hidden="true" />
-                    : <span className="font-numeric text-sm font-bold">#{leaderboard.my_rank}</span>}
-              </div>
-              <div>
-                <p className="text-sm text-ink-mute">我的排名</p>
-                <p className="font-numeric text-2xl font-semibold text-ink">#{leaderboard.my_rank}</p>
-              </div>
-            </div>
-            <div className="text-right">
-              <p className="text-sm text-ink-mute">积分</p>
-              <p className="font-numeric text-2xl font-semibold text-accent-warm">{leaderboard.my_score}</p>
-            </div>
-          </div>
-        </motion.div>
-      )}
-
-      {/* 排行榜列表 */}
-      <div className="max-h-96 overflow-y-auto">
-        <AnimatePresence>
-          {leaderboard.rankings.map((item) => (
-            <motion.div
-              key={item.user_id}
-              layout
-              initial={reduceMotion ? false : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={reduceMotion ? undefined : { opacity: 0 }}
-              transition={{ duration: reduceMotion ? 0 : 0.28, ease: [0.16, 1, 0.3, 1] }}
-              className={`border-b border-black/[0.05] p-4 transition-colors hover:bg-slate-50 ${
-                item.is_me ? 'bg-orange-50/70' : ''
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                {/* 排名 */}
-                <div className={`flex h-11 w-11 items-center justify-center rounded-xl font-bold ${getRankColor(item.rank)}`}>
-                  {item.rank === 1
-                    ? <Crown className="h-5 w-5" aria-hidden="true" />
-                    : item.rank <= 3
-                      ? <Medal className="h-5 w-5" aria-hidden="true" />
-                      : <span className="font-numeric text-sm">#{item.rank}</span>}
-                </div>
-
-                {/* 用户信息 */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate font-semibold text-ink">
-                      {item.nickname}
-                    </span>
-                    {item.is_me && (
-                      <span className="rounded-full bg-accent-warm px-2 py-0.5 text-xs text-white">
-                        我
-                      </span>
-                    )}
-                  </div>
-
-                  {/* 分数条 */}
-                  <div className="mt-2">
-                    <div className="mb-1 flex items-center justify-between text-xs text-ink-mute">
-                      <span>{item.score}分</span>
-                      <span>正确率 {item.accuracy_rate.toFixed(1)}%</span>
-                    </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-200">
-                      <motion.div
-                        initial={reduceMotion ? false : { scaleX: 0 }}
-                        animate={{ scaleX: getScoreBarWidth(item.score, maxScore) / 100 }}
-                        transition={{ duration: reduceMotion ? 0 : 0.45, ease: [0.16, 1, 0.3, 1] }}
-                        style={{ transformOrigin: 'left center' }}
-                        className={`h-full w-full rounded-full ${getScoreColor(item.rank)}`}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 连击数 */}
-                  {item.max_combo > 0 && (
-                    <div className="mt-1 flex items-center gap-1 text-xs text-ink-mute">
-                      <Flame className="h-3 w-3 text-accent-warm" aria-hidden="true" />
-                      最高连击 <span className="font-numeric">{item.max_combo}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </motion.div>
-          ))}
-        </AnimatePresence>
-      </div>
-
-      {leaderboard.rankings.length === 0 && (
-        <div className="px-5 py-10 text-center">
-          <Trophy className="mx-auto h-6 w-6 text-ink-mute" aria-hidden="true" />
-          <p className="mt-2 text-sm text-ink-soft">还没有同学上榜，答对第一题就会出现排名。</p>
+        <div className="eh-cp-lb-mine">
+          <span className="eh-b">我:第 <span className="eh-num">{leaderboard.my_rank}</span> 名</span>
+          <span className="eh-b"><span className="eh-num">{leaderboard.my_score}</span> 分</span>
         </div>
       )}
 
+      {/* 排行榜列表 */}
+      {leaderboard.rankings.length > 0 ? (
+        <ol className="eh-cp-lb-list">
+          {leaderboard.rankings.map((item) => (
+            <li key={item.user_id} className={item.is_me ? 'eh-me' : ''}>
+              <span className={`eh-cp-lb-rk ${item.rank <= 3 ? 'eh-medal' : 'eh-num'}`} aria-label={`第 ${item.rank} 名`}>
+                {item.rank <= 3 ? MEDAL[item.rank - 1] : item.rank}
+              </span>
+              <span className="eh-cp-lb-av" aria-hidden="true">{(item.nickname || '?').slice(0, 1)}</span>
+              <div className="eh-grow" style={{ minWidth: 0 }}>
+                <div className="eh-cp-lb-nm">
+                  <span className="eh-trunc">{item.nickname}</span>
+                  {item.is_me && <span className="eh-cp-lb-me">我</span>}
+                </div>
+                <div className="eh-cp-lb-sub">
+                  正确率 {item.accuracy_rate.toFixed(0)}%{item.max_combo > 0 ? ` · 最高连击 ${item.max_combo}` : ''}
+                </div>
+              </div>
+              <span className="eh-cp-lb-sc eh-num">{item.score}</span>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="eh-cp-lb-empty">还没有同学上榜,答对第一题就会出现排名。</p>
+      )}
+
       {/* 底部信息 */}
-      <div className="grid grid-cols-3 divide-x divide-black/[0.06] bg-slate-50 py-3 text-center text-xs text-ink-mute">
-        <span>{leaderboard.total_participants} 人参与</span>
-        <span>{leaderboard.online_users} 人在线</span>
-        <span>{Math.floor((new Date().getTime() - lastUpdate.getTime()) / 1000)} 秒前更新</span>
+      <div className="eh-cp-lb-foot">
+        {leaderboard.total_participants} 人参与 · {leaderboard.online_users} 人在线 · {seconds} 秒前更新
       </div>
-    </div>
+    </section>
   );
 };
 

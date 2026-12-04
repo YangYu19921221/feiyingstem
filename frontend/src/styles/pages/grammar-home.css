@@ -1,0 +1,68 @@
+/* 句子积木 · 课表(2026-12 新设计「折纸课桌」)。原型: screens/modules/grammar.html
+ * 类名 eh-gh- 开头。上课页的积木样式(gb-)不在这里,也别在这里改它们。
+ * 说明里那几块小积木的颜色照 components/grammar/BlockView.tsx 的 PALETTE 原样(颜色就是这一块在句子里干什么),不另配。 */
+
+.eh-gh-back { margin: -4px 0 6px -8px; }
+.eh-gh-back .eh-ico { width: 18px; height: 18px; }
+
+.eh-gh-banner { display: flex; gap: 12px; align-items: center; margin-top: 12px; padding: 12px 14px; border-radius: var(--r-lg); background: var(--yellow-soft); color: var(--yellow-deep); }
+.eh-gh-banner img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; flex: none; }
+
+.eh-gh-wrap { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+.eh-gh-main { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.eh-gh-side { display: flex; flex-direction: column; gap: 14px; }
+.eh-gh-pad { padding: 16px; }
+.eh-gh-lead { margin: 4px 0 12px; }
+
+.eh-gh-line { padding: 0; overflow: hidden; }
+.eh-gh-lhead { display: flex; align-items: flex-start; gap: 12px; padding: 14px; }
+.eh-gh-lhead .eh-h2 { font-size: 17px; }
+.eh-gh-bar { height: 8px; margin-top: 8px; }
+.eh-gh-list { list-style: none; margin: 0; padding: 0; }
+.eh-gh-list li + li { border-top: 1px solid var(--line); }
+.eh-gh-les { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 72px; padding: 12px 14px; text-align: left; background: none; cursor: pointer; }
+.eh-gh-les:hover { background: #FFFBF6; }
+.eh-gh-les:focus-visible { outline: 3px solid var(--sky); outline-offset: -3px; }
+.eh-gh-no { width: 44px; height: 44px; border-radius: 14px; flex: none; display: grid; place-items: center; font-family: var(--font-num); font-weight: 800; font-size: 15px;
+  background: var(--paper-2); color: var(--ink-2); }
+.eh-gh-done .eh-gh-no { background: var(--green-btn); color: #fff; font-size: 20px; }
+.eh-gh-now { background: var(--orange-soft); }
+.eh-gh-now:hover { background: var(--orange-soft); }
+.eh-gh-now .eh-gh-no { background: var(--orange-btn); color: #fff; }
+.eh-gh-les .eh-grow { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.eh-gh-name { display: block; }
+.eh-gh-en { display: block; font-family: var(--font-word); font-weight: 700; font-size: 14px; color: var(--sky-deep); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eh-gh-meta { display: block; font-size: 12px; color: var(--ink-2); }
+.eh-gh-meta b { color: var(--green-deep); }
+.eh-gh-meta b.eh-c-orange { color: var(--orange-deep); font-weight: 700; }
+.eh-gh-les .eh-ico.eh-gh-chev { width: 18px; height: 18px; color: var(--ink-3); flex: none; }
+.eh-gh-les .eh-btn { flex: none; pointer-events: none; }
+
+.eh-gh-state { margin-top: 16px; }
+.eh-gh-skel { height: 480px; }
+.eh-gh-skel-side { height: 320px; }
+
+/* 说明里的小积木 */
+.eh-gh-legend { display: grid; gap: 10px; }
+.eh-gh-it { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); }
+.eh-gh-it b { color: var(--ink); }
+.eh-gh-brow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; }
+.eh-gh-brow .eh-t-xs { margin: 0 6px; }
+.eh-gh-gb { --h: 34px; --f: #ffb56b; --e: #e2812a; --k: #5a2a00; position: relative; display: inline-flex; align-items: stretch; height: var(--h); flex: none;
+  filter: drop-shadow(0 2px 0 var(--e)); vertical-align: middle; }
+.eh-gh-gb svg { height: 100%; width: auto; flex: none; display: block; fill: var(--f); overflow: visible; }
+.eh-gh-gb svg.eh-gh-r { transform: scaleX(-1); }
+.eh-gh-m { background: var(--f); color: var(--k); font-family: var(--font-word); font-weight: 700; font-size: calc(var(--h) * .46); display: grid; place-items: center; padding: 0 2px; white-space: nowrap; }
+.eh-gh-w { --f: #ffb56b; --e: #e2812a; --k: #5a2a00; z-index: 2; }
+.eh-gh-d { --f: #8cc8ff; --e: #4a97dc; --k: #0b3a66; }
+.eh-gh-o { --f: #9be39b; --e: #52b052; --k: #14501a; }
+.eh-gh-p { --f: #ffe066; --e: #d9ae1a; --k: #5c4400; }
+.eh-gh-h { --f: #d9b8ff; --e: #a377de; --k: #43207a; }
+.eh-gh-join { margin-left: calc(var(--h) * -14 / 48); }
+
+@media (min-width: 900px) {
+  .eh-gh-wrap { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .eh-gh-side { position: sticky; top: 20px; }
+  .eh-gh-les { padding: 14px 18px; }
+  .eh-gh-lhead { padding: 18px; }
+}

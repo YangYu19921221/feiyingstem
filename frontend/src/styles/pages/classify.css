@@ -1,0 +1,296 @@
+/* 分类记忆学习页: 学习舞台外壳 + 分类这一步(2026-12-04 按「折纸课桌」原型改版)
+ * 组件: pages/WordClassifyLearning.tsx(外壳: 顶栏 / 步骤条 / 作业一行 / 退出确认 / 加载签到出错)
+ *       components/classify/ClassificationPhase.tsx(分类卡、回顾卡、玩法、一轮小结、电脑侧栏)
+ * 原型: .impeccable/mocks/student-redesign/screens/learn/{classify,states}.html
+ * 类名一律 eh-cl- 开头;颜色、阴影、按钮都用 eh.css 的,这里只管摆放。
+ *
+ * 两种阶段组件放在同一个舞台里:
+ *   1. 按骨架返回 eh-stage-body / eh-stage-dock / eh-stage-side 的(分类这一步):外层 .eh-cl-phase 变 display: contents,
+ *      三块直接排进舞台(手机: 卡片在上、按钮贴底;电脑 ≥1100: 卡片 | 侧栏,和 eh.css 的三栏同一套尺寸)
+ *   2. 自己管布局的(听写 / 过关 / 复习 / 小结):放在居中的一栏里。宽度: 手机 / 平板跟着屏幕(最宽 896),
+ *      电脑 ≥1100 给 1064 = 原型的 题目卡 720 + 间距 28 + 侧栏 316,和顶栏同宽(它们自己在这个宽度里摆侧栏)
+ *
+ * 一屏放下: 1366×768、390×844 都不滚。分类卡的配图在 ClassificationPhase 里按屏幕高度从大往小试(--cl-art)。
+ * index.css 里旧的 .classify-* 样式没删(别的页面还可能用),这个页面不再挂那些类名。 */
+
+/* ---------- 外壳 ---------- */
+.eh-cl-root { min-height: 100vh; min-height: 100dvh; background: var(--ground); }
+.eh-cl-top .eh-line1 { gap: 4px; }
+.eh-cl-where { display: flex; justify-content: center; align-items: baseline; min-width: 0; white-space: nowrap; }
+.eh-cl-wherename { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.eh-cl-wheregroup { flex: none; margin-left: .35em; }
+.eh-cl-top .eh-count { color: var(--ink); }
+
+/* 步骤条: 当前这一步不知道走了多少时(听写 / 过关没报)整段浅橙,不编一个百分比 */
+.eh-cl-steps .eh-s i b { transition: width .35s var(--ease); }
+.eh-cl-steps .eh-s.eh-now.is-open i b { width: 100%; background: rgba(255, 107, 53, .38); }
+
+/* 作业一行: 标题太长时截断,规则(几组都学完才交卷)永远露出来 */
+.eh-cl-task { min-width: 0; overflow: hidden; }
+.eh-cl-tasktext { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eh-cl-tasktext b { font-weight: 800; color: var(--ink); }
+.eh-cl-taskgap { color: var(--orange-deep); font-weight: 700; }
+.eh-cl-taskrule { flex: none; font-weight: 800; color: var(--orange-deep); }
+.eh-cl-task.is-done { background: var(--green-soft); color: var(--green-deep); }
+.eh-cl-task.is-done b { color: var(--green-deep); }
+@media (max-width: 480px) {
+  .eh-cl-task { font-size: 12px; padding: 7px 10px; gap: 6px; }
+  .eh-cl-tasktext b { display: inline-block; max-width: 7.5em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+}
+
+/* ---------- 阶段放在哪 ---------- */
+@keyframes eh-cl-in { from { opacity: 0; } to { opacity: 1; } }
+/* 外层不做动画: 透明度动画会让它变成一层「叠放上下文」,里面 fixed 铺满屏的过关页会被压在顶栏下面(实测踩到)。
+ * 这些阶段自己有进场动画 */
+.eh-cl-phase { width: 100%; max-width: 896px; margin: 0 auto; }
+/* 按骨架返回的阶段: 外层不占盒子,三块直接排进舞台(只淡入,不位移: transform 会把里面 fixed 的东西困住) */
+.eh-cl-phase:has(> .eh-stage-body) { display: contents; }
+.eh-cl-phase:has(> .eh-stage-body) > * { animation: eh-cl-in .2s var(--ease) both; }
+/* 电脑上给自己管布局的阶段 1064 宽(和顶栏、分类那一步的 720 + 316 对齐,换到听写 / 过关时左右边不跳) */
+@media (min-width: 1100px) {
+  .eh-cl-phase { max-width: 1064px; }
+}
+
+/* 进来之前只有一张卡的画面(签到 / 出错): 电脑上别拉成 760 宽一长条 */
+@media (min-width: 641px) {
+  .eh-cl-stage.is-narrow > .eh-stage-body, .eh-cl-stage.is-narrow > .eh-stage-dock { max-width: 592px; }
+}
+
+/* 旧样子的语音校验(现在跳过,留着兼容) */
+.eh-cl-legacy { padding: 12px 16px 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.eh-cl-legacycount { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; color: var(--ink-2); }
+
+/* 电脑 ≥1100: 和 eh.css「有侧栏的学习页」同一套三栏(这里侧栏隔着一层 .eh-cl-phase,eh.css 的 > 选择器够不着) */
+@media (min-width: 1100px) {
+  .eh-cl-stage:has(> .eh-cl-phase > .eh-stage-side) {
+    display: grid; grid-template-columns: 1fr minmax(0, 720px) 316px 1fr; column-gap: 28px;
+    grid-template-rows: auto auto auto 1fr; align-content: start;
+  }
+  .eh-cl-stage:has(> .eh-cl-phase > .eh-stage-side) > .eh-stage-top { grid-column: 1 / -1; }
+  .eh-cl-stage:has(> .eh-cl-phase > .eh-stage-side) > .eh-cl-phase > .eh-stage-body {
+    grid-column: 2; grid-row: 2; max-width: none; padding-left: 0; padding-right: 0;
+  }
+  .eh-cl-stage:has(> .eh-cl-phase > .eh-stage-side) > .eh-cl-phase > .eh-stage-dock {
+    grid-column: 2; grid-row: 3; max-width: none; padding-left: 0; padding-right: 0;
+  }
+  .eh-cl-stage:has(> .eh-cl-phase > .eh-stage-side) > .eh-cl-phase > .eh-stage-side {
+    grid-column: 3; grid-row: 2 / span 3; display: flex; flex-direction: column; gap: 14px;
+    position: sticky; top: var(--cl-top, 124px); align-self: start; padding: 18px 0 24px;
+    max-height: calc(100vh - var(--cl-top, 124px)); max-height: calc(100dvh - var(--cl-top, 124px));
+    overflow-y: auto; scrollbar-width: thin;
+  }
+  /* 顶栏在电脑上一律 1064 宽(换到听写 / 过关时不跳) */
+  .eh-cl-top .eh-line1, .eh-cl-top .eh-steps, .eh-cl-top .eh-task-strip { max-width: 1064px; }
+}
+
+/* 平板横放(900–1099): 听写 / 过关在 896 宽里自己摆侧栏,顶栏和分类卡也跟着 896,换步骤时左右边不跳 */
+@media (min-width: 900px) and (max-width: 1099px) {
+  .eh-cl-top .eh-line1, .eh-cl-top .eh-steps, .eh-cl-top .eh-task-strip { max-width: 896px; }
+  .eh-cl-stage > .eh-cl-phase > .eh-stage-body, .eh-cl-stage > .eh-cl-phase > .eh-stage-dock { max-width: 896px; }
+}
+
+/* ---------- 班级词量榜(LiveRankBadge) ---------- */
+/* 浮着的那个: 挪到顶栏下面,别压住 ✕ / 第几个 / 步骤条 */
+.eh-cl-root > .live-rank-badge { top: calc(var(--cl-top, 96px) + 8px); }
+/* 不到 1100 宽不浮: 手机、平板上舞台没有右边的空,浮着就压在题目卡右上角(768 宽实测盖住听写的配图和喇叭)。
+ * 原页面手机上就是藏起来的,这里把平板也算进来。只藏外壳浮着的那个(.eh-cl-root 的直接子元素);
+ * 听写 / 过关 860–1099 宽自己摆出侧栏、把榜单放进 .eh-cs-rank 的,不受这条影响 */
+@media (max-width: 1099px) {
+  .eh-cl-root > .live-rank-badge, .eh-cl-root > .live-rank-climb { display: none; }
+}
+/* 电脑侧栏里那个: 不再 fixed,铺满侧栏宽 */
+.eh-cl-rank { flex: none; }
+.eh-cl-rank .live-rank-badge { position: relative; top: auto; right: auto; z-index: auto; }
+.eh-cl-rank div.live-rank-badge { width: 100%; border-radius: var(--r-lg); border: 1px solid var(--line); box-shadow: var(--shadow-card); background: var(--paper); }
+.eh-cl-rank button.live-rank-badge { margin-left: auto; }
+
+/* ---------- 只在用鼠标键盘的屏幕上印快捷键 ---------- */
+.eh-cl-fine { display: none; }
+@media (hover: hover) and (pointer: fine) { .eh-cl-fine { display: inline-grid; } span.eh-cl-fine:not(.eh-kbd) { display: inline; } }
+
+/* ---------- 分类卡 ---------- */
+.eh-cl-body { gap: 12px; }
+.eh-cl-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 16px; }
+.eh-cl-cardtop { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.eh-cl-timer { flex: 1; }
+.eh-cl-timer > i { transition: width .1s linear, background-color .3s; }
+.eh-cl-timer.is-low > i { background: var(--amber); }
+.eh-cl-timer.is-free > i { background: var(--green-btn); }
+.eh-cl-secs { flex: none; min-width: 3.6em; text-align: right; font-size: 13px; color: var(--ink-3); }
+.eh-cl-secs.is-low { color: var(--coral-deep); }
+.eh-cl-secs.is-free { font-family: var(--font-ui); font-weight: 800; color: var(--green-deep); }
+.eh-cl-roundchip { flex: none; height: 24px; }
+.eh-cl-howto { flex: none; min-height: 28px; padding: 0 11px; border-radius: 999px; background: var(--paper-2); color: var(--ink-2); font-size: 12px; font-weight: 800; }
+.eh-cl-howto:hover { color: var(--ink); }
+
+.eh-cl-wcard { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+/* 配图: 只在分类卡上(图里画着单词)。--cl-art 由 ClassificationPhase 按屏幕高度定 */
+.eh-cl-pic { flex: none; width: var(--cl-art, 176px); height: var(--cl-art, 176px); border-radius: 20px; overflow: hidden; background: var(--paper-2);
+  box-shadow: inset 0 0 0 1px var(--line); }
+.eh-cl-pic img { display: block; width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; user-select: none; -webkit-touch-callout: none; }
+.eh-cl-info { width: 100%; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+
+/* 大字: Andika,按音节上色(ColoredWord 出的是 Tailwind 颜色,换成 eh.css .eh-syl-1…4,和听写那一步同一套) */
+.eh-cl-bigword { font-family: var(--font-word); font-weight: 700; color: var(--ink); text-align: center; letter-spacing: .01em; }
+.eh-cl-bigword > span { line-height: 1.12; padding: 2px 0; }
+.eh-cl-bigword .text-orange-500, .eh-cl-bigword .text-rose-500 { color: #E2541A; }
+.eh-cl-bigword .text-sky-500, .eh-cl-bigword .text-amber-500 { color: #1585C2; }
+.eh-cl-bigword .text-emerald-500 { color: #23934A; }
+.eh-cl-bigword .text-violet-500 { color: #B8860B; }
+
+.eh-cl-say { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; min-height: 36px; }
+.eh-cl-say .font-mono { font-family: "Charis SIL", "Doulos SIL", "Lucida Sans Unicode", "Segoe UI", sans-serif; }
+.eh-cl-mean { margin: 0; font-size: 20px; font-weight: 800; line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+.eh-cl-pos { font-size: 14px; font-weight: 700; color: var(--ink-3); margin-right: 6px; }
+
+.eh-cl-hookbtn { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 13px; border-radius: 999px;
+  background: var(--yellow-soft); color: var(--yellow-deep); font-size: 13px; font-weight: 800; }
+.eh-cl-hookbtn:disabled { opacity: .7; cursor: progress; }
+.eh-cl-hook { width: 100%; display: flex; gap: 8px; align-items: flex-start; font-size: 14px; line-height: 1.5; color: var(--ink-2); text-align: left; padding: 10px 12px; }
+.eh-cl-hook b { color: var(--ink); margin-right: 2px; }
+
+.eh-cl-eg { font-size: 15px; line-height: 1.45; text-align: center; max-width: 34em; }
+.eh-cl-en { font-weight: 600; color: var(--ink); }
+.eh-cl-zh { margin-top: 2px; font-size: 13px; color: var(--ink-2); }
+.eh-cl-eg mark { background: none; color: var(--orange-deep); font-weight: 800; }
+
+@media (min-width: 641px) {
+  .eh-cl-card { padding: 16px 22px 20px; }
+}
+/* 电脑: 有图时 图在左、字在右(原型 300px + 28 间距) */
+@media (min-width: 900px) {
+  .eh-cl-card { padding: 18px 26px 24px; gap: 14px; }
+  .eh-cl-has-art .eh-cl-wcard { flex-direction: row; align-items: center; gap: 28px; }
+  .eh-cl-has-art .eh-cl-info { align-items: flex-start; text-align: left; }
+  .eh-cl-has-art .eh-cl-bigword { text-align: left; }
+  .eh-cl-has-art .eh-cl-say { justify-content: flex-start; }
+  .eh-cl-has-art .eh-cl-eg { text-align: left; }
+  .eh-cl-pic { border-radius: 22px; }
+}
+
+/* ---------- 底部按钮 ---------- */
+.eh-cl-dock { gap: 6px; }
+.eh-cl-sort button { position: relative; transition: transform .1s var(--ease), box-shadow .1s var(--ease), opacity .15s; }
+.eh-cl-sort button:disabled { cursor: default; }
+.eh-cl-sort button:disabled:not(.is-picked) { opacity: .55; }
+.eh-cl-sort button.is-picked { transform: translateY(3px); box-shadow: none; border-color: currentColor; }
+@media (hover: hover) { .eh-cl-sort button:not(:disabled):hover { filter: brightness(.98); border-color: currentColor; } }
+.eh-cl-key.eh-kbd { position: absolute; top: 7px; right: 8px; background: rgba(255, 255, 255, .75); border-color: currentColor; color: inherit; opacity: .8; }
+.eh-cl-moretime { align-self: center; }
+.eh-cl-moretime .eh-kbd { background: var(--paper-2); border-color: var(--edge); color: var(--ink-2); }
+.eh-cl-dockhint { margin: 0; text-align: center; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.eh-cl-dockhint b { color: var(--green-deep); }
+.eh-cl-docknote { margin: 0; text-align: center; font-size: 12px; color: var(--ink-3); }
+.eh-cl-dock .eh-btn-primary .eh-kbd { margin-left: 2px; }
+/* 加载时的占位按钮 */
+.eh-cl-sort.is-skel > span { min-height: 76px; border-radius: 18px; }
+
+/* 一轮分完: 2 秒后自动进下一轮,底下一条走完的进度,不用点 */
+.eh-cl-autonext { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 6px 0 4px; font-size: 14px; font-weight: 700; color: var(--ink-2); }
+.eh-cl-autonext > i { display: block; width: min(320px, 100%); height: 6px; border-radius: 9px; background: #EFE2D4; overflow: hidden; }
+.eh-cl-autonext > i > b { display: block; height: 100%; width: 100%; background: var(--orange); border-radius: inherit; transform-origin: left center;
+  animation: eh-cl-autonext 2s linear both; }
+@keyframes eh-cl-autonext { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+/* ---------- 回顾卡(连着 3 个熟悉 / 连着 3 个陌生) ---------- */
+.eh-cl-review { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
+.eh-cl-reviewhead { display: flex; align-items: center; gap: 12px; }
+.eh-cl-reviewhead img { width: 72px; height: 72px; object-fit: contain; flex: none; }
+.eh-cl-reviewhead p { margin: 4px 0 0; }
+.eh-cl-wl { display: flex; flex-direction: column; }
+.eh-cl-wlrow { display: flex; align-items: flex-start; gap: 12px; padding: 11px 0; }
+.eh-cl-wlrow + .eh-cl-wlrow { border-top: 1px dashed var(--line); }
+.eh-cl-wlrow .eh-speak { margin-top: 2px; }
+.eh-cl-wltext { min-width: 0; }
+.eh-cl-wlword { font-size: 20px; line-height: 1.25; overflow-wrap: anywhere; }
+.eh-cl-wlhook { margin: 6px 0 0; display: flex; gap: 6px; font-size: 13px; line-height: 1.45; color: var(--yellow-deep); }
+.eh-cl-review .eh-cl-eg { text-align: left; max-width: none; }
+.eh-cl-review.is-familiar .eh-cl-wlword { color: var(--green-deep); }
+@media (min-width: 900px) { .eh-cl-review { padding: 22px 26px; } }
+
+/* ---------- 玩法 / 一轮小结 ---------- */
+.eh-cl-tut, .eh-cl-round { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding: 22px 18px; }
+.eh-cl-tutart { width: 120px; height: 120px; object-fit: contain; }
+.eh-cl-tutlead, .eh-cl-tutnote, .eh-cl-roundnote { margin: 0; max-width: 34em; text-wrap: pretty; }
+.eh-cl-tutsort { width: 100%; max-width: 520px; pointer-events: none; }
+.eh-cl-tutsort > span { min-height: 76px; border-radius: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-weight: 800; font-size: 16px; }
+.eh-cl-tutsort > span small { font-size: 11px; font-weight: 700; opacity: .8; }
+.eh-cl-tutsteps { list-style: none; margin: 0; padding: 0; width: 100%; max-width: 520px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.eh-cl-tutsteps li { background: var(--paper-2); border-radius: 12px; padding: 8px 4px; font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.eh-cl-tutsteps b { display: block; font-size: 20px; line-height: 1.2; color: var(--orange-deep); }
+.eh-cl-round .eh-stat3 { width: 100%; max-width: 420px; }
+.eh-cl-stat2 { grid-template-columns: repeat(2, 1fr); max-width: 300px; }
+@media (max-height: 700px) { .eh-cl-tutart { width: 88px; height: 88px; } .eh-cl-tut { gap: 10px; padding: 16px; } }
+
+/* ---------- 电脑侧栏 ---------- */
+.eh-cl-side h3 > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eh-cl-side h3 small { flex: none; }
+.eh-cl-swtext { min-width: 0; }
+.eh-cl-swtext .eh-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.eh-cl-more { margin: 6px 0 0; font-size: 12px; color: var(--ink-3); }
+
+/* ---------- 进来之前: 加载 / 签到 / 出错 ---------- */
+.eh-cl-statebody { justify-content: center; }
+.eh-cl-state { padding: 28px 18px; }
+.eh-cl-state h1 { margin: 6px 0 0; }
+.eh-cl-skelcard { display: flex; flex-direction: column; gap: 16px; }
+.eh-cl-skelrow { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.eh-cl-skelpic { width: 168px; height: 168px; border-radius: 20px; }
+.eh-cl-skelcol { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.eh-cl-skelside { display: flex; flex-direction: column; gap: 12px; }
+@media (min-width: 900px) {
+  .eh-cl-skelrow { flex-direction: row; gap: 28px; }
+  .eh-cl-skelpic { width: 240px; height: 240px; }
+  .eh-cl-skelcol { align-items: flex-start; }
+}
+
+/* ---------- 退出确认 ---------- */
+.eh-cl-exit { display: flex; flex-direction: column; gap: 10px; }
+.eh-cl-exithead { align-items: center; margin-bottom: 4px; }
+.eh-cl-exithead img { width: 76px; height: 76px; object-fit: contain; flex: none; }
+.eh-cl-exithead p { margin: 0; }
+.eh-cl-exitwarn { line-height: 1.5; }
+.eh-cl-exitwarn b { font-weight: 800; }
+
+/* ---------- 追赶战报(小结页上面那条,ChaseBanner) ---------- */
+.eh-cl-chase { margin: 12px auto 0; padding: 0 16px; max-width: 592px; width: 100%; }
+.eh-cl-chasecard { padding: 12px 14px; border-radius: var(--r-md); background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-card); }
+.eh-cl-chasecard.is-hot { background: var(--coral-soft); border-color: #F6C2C2; }
+.eh-cl-chasebody { display: flex; flex-direction: column; gap: 8px; }
+.eh-cl-chasefrom { margin: 0; font-size: 12px; font-weight: 700; color: var(--ink-3); }
+.eh-cl-chaseline { display: flex; align-items: center; gap: 12px; }
+.eh-cl-chaseico { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-size: 20px; background: var(--paper-2); }
+.eh-cl-chasecard.is-hot .eh-cl-chaseico { background: var(--paper); }
+.eh-cl-chasetitle { margin: 0; min-width: 0; font-size: 15px; font-weight: 800; color: var(--ink); line-height: 1.4; overflow-wrap: anywhere; }
+.eh-cl-chaseline.is-hot .eh-cl-chasetitle { color: var(--coral-deep); }
+.eh-cl-chasesub { margin: 0; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 13px; color: var(--ink-2); }
+.eh-cl-chasesub b { color: var(--orange-deep); }
+.eh-cl-chasesub b.eh-cl-chasenew { color: var(--green-deep); }
+.eh-cl-chasecard.is-hot .eh-cl-chasesub { border-top-color: #F6C2C2; }
+/* 手机上这块排在小结前面,收紧一点,别把「生成学习报告」挤到底栏下面 */
+@media (max-width: 640px) {
+  .eh-cl-chase { margin-top: 10px; }
+  .eh-cl-chasecard { padding: 10px 12px; }
+  .eh-cl-chasebody { gap: 6px; }
+  .eh-cl-chaseline { gap: 10px; }
+  .eh-cl-chaseico { width: 28px; height: 28px; border-radius: 9px; font-size: 16px; }
+  .eh-cl-chasetitle { font-size: 14px; line-height: 1.35; }
+  .eh-cl-chasesub { padding-top: 6px; font-size: 12px; }
+}
+
+/* 减少动态效果: 淡入、自动下一轮那条、计时条都不动 */
+@media (prefers-reduced-motion: reduce) {
+  .eh-cl-phase:has(> .eh-stage-body) > * { animation: none; }
+  .eh-cl-autonext > i > b { animation: none; transform: none; }
+  .eh-cl-timer > i, .eh-cl-steps .eh-s i b, .eh-cl-sort button { transition: none; }
+}
+
+/* ---------- PK 里的分类卡(PkClassifySingle) ---------- */
+.eh-cl-pk { padding: 22px 18px; }
+.eh-cl-pkword { display: flex; align-items: center; justify-content: center; gap: 12px; min-width: 0; }
+.eh-cl-pkword .eh-word { font-family: var(--font-word); font-weight: 700; }
+/* AutoFitText 外层默认 w-full: 撑满一行会把喇叭挤到最右边;让它只占单词那么宽(超长时仍会缩字号) */
+.eh-cl-pkword > .w-full { width: auto; flex: 0 1 auto; }
+.eh-cl-pkmean { margin: 0; text-align: center; font-size: 17px; font-weight: 700; color: var(--ink-2); overflow-wrap: anywhere; }
+.eh-cl-pk .eh-sort3 button[disabled] { opacity: .55; cursor: not-allowed; }

@@ -1,20 +1,39 @@
+/**
+ * 错题闯关 /student/mistake-challenge(2026-12 学生端新设计「折纸课桌」,原型 screens/learn/mistake-challenge.html)。
+ *
+ * 只换了样子和交互,逻辑照旧: 关卡由后端按 10 个词一关排好(该复习的关排最前、必须先打),
+ * 看中文拼单词,答完当场给对错,一关打完整关交给后端判(10 个全对才算通关)。
+ * 判分口径没改: 前端当场判是「和单词一模一样」(大小写也算),后端交卷时去掉首尾空格再比。
+ *
+ * 新加的只是交互: 退出先问一句;答完主按钮原地换成「下一题」,换出来 350ms 内的点击 / 回车不算(防点穿);
+ * 按住回车不连跳、输入法组字的回车不算;加载失败、交卷失败单独写原因 + 重试(原来失败了只在控制台打一行)。
+ */
 import { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import useGoBack from '../hooks/useGoBack';
-import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft } from 'lucide-react';
-import ColoredPhonetic from '../components/ColoredPhonetic';
 import FullscreenVictory from '../components/challenge-fx/FullscreenVictory';
 import { noSuggestInputProps } from '../utils/noSuggestInput';
 import { usePreventCopy } from '../hooks/usePreventCopy';
 import useStudyTimeReporter from '../hooks/useStudyTimeReporter';
+import useAccidentalTapGuard from '../hooks/useAccidentalTapGuard';
+import { useAudio } from '../hooks/useAudio';
+import { getErrorMessage } from '../utils/errorMessage';
+import { posMeaningParts } from '../utils/wordMeaning';
+import EhIcon from '../components/eh/EhIcon';
+import EhTopbar from '../components/eh/EhTopbar';
+import EhState from '../components/eh/EhState';
+import EhSheet from '../components/eh/EhSheet';
+import { EhIpaText } from '../components/review/ReviewBits';
 import {
   getChallengeLevels,
   submitChallengeLevel,
   type ChallengeLevel,
   type ChallengeLevelWord,
 } from '../api/mistakeBook';
+import '../styles/pages/mistakes.css';
 
 type Phase = 'map' | 'playing' | 'result';
+type KeyState = { primary: (() => void) | null; escape: (() => void) | null };
 
 interface ResultData {
   passed: boolean;
@@ -30,12 +49,30 @@ interface WordFeedback {
   isCorrect: boolean;
 }
 
+/** 地图上「先打哪一关」: 该复习的关优先,再是开着的那关(和后端排关的顺序一致) */
+function pickTarget(levels: ChallengeLevel[], except?: number): ChallengeLevel | null {
+  return levels.find((l) => l.status === 'review' && l.level !== except)
+    || levels.find((l) => l.status === 'unlocked' && l.level !== except)
+    || null;
+}
+
+/** 写错时把正确拼写里和孩子写的不一样的那一段标出来(只是显示,不参与判分) */
+function diffParts(typed: string, right: string): [string, string, string] {
+  let a = 0;
+  while (a < typed.length && a < right.length && typed[a] === right[a]) a += 1;
+  let b = 0;
+  while (b < typed.length - a && b < right.length - a && typed[typed.length - 1 - b] === right[right.length - 1 - b]) b += 1;
+  return [right.slice(0, a), right.slice(a, right.length - b), right.slice(right.length - b)];
+}
+
 const MistakeChallenge = () => {
   usePreventCopy();  // 防划走答案:禁右键/复制/选中(输入框内放行)
   const goBack = useGoBack('/student/dashboard');
+  const navigate = useNavigate();
   const [levels, setLevels] = useState<ChallengeLevel[]>([]);
   const [loading, setLoading] = useState(true);
   const [slowLoading, setSlowLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('map');
   const [currentLevel, setCurrentLevel] = useState<ChallengeLevel | null>(null);
   const [currentWordIndex, setCurrentWordIndex] = useState(0);
@@ -43,9 +80,12 @@ const MistakeChallenge = () => {
   const [inputValue, setInputValue] = useState('');
   const [resultData, setResultData] = useState<ResultData | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [exitOpen, setExitOpen] = useState(false);
   // 错题闯关此前一秒都不进学习日历
   useStudyTimeReporter(phase === 'result');
   const inputRef = useRef<HTMLInputElement>(null);
+  const { markShown, isAccidentalTap } = useAccidentalTapGuard();
 
   // 即时反馈
   const [showFeedback, setShowFeedback] = useState(false);
@@ -75,10 +115,12 @@ const MistakeChallenge = () => {
   const loadLevels = async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const data = await getChallengeLevels();
       setLevels(data.levels);
     } catch (error) {
       console.error('加载关卡失败:', error);
+      setLoadError(getErrorMessage(error, '关卡没加载出来,检查一下网络再试一次'));
     } finally {
       setLoading(false);
     }
@@ -93,7 +135,10 @@ const MistakeChallenge = () => {
     setShowFeedback(false);
     setCurrentFeedback(null);
     setFeedbackHistory([]);
+    setSubmitError(null);
+    setExitOpen(false);
     setPhase('playing');
+    markShown();
     setTimeout(() => inputRef.current?.focus(), 100);
   };
 
@@ -110,6 +155,7 @@ const MistakeChallenge = () => {
     setCurrentFeedback(feedback);
     setFeedbackHistory(prev => [...prev, feedback]);
     setShowFeedback(true);
+    markShown();
   };
 
   const handleNextWord = () => {
@@ -120,6 +166,7 @@ const MistakeChallenge = () => {
 
     if (currentWordIndex < currentLevel.words.length - 1) {
       setCurrentWordIndex(currentWordIndex + 1);
+      markShown();
       setTimeout(() => inputRef.current?.focus(), 50);
     } else {
       submitLevel();
@@ -129,6 +176,7 @@ const MistakeChallenge = () => {
   const submitLevel = async () => {
     if (!currentLevel) return;
     setSubmitting(true);
+    setSubmitError(null);
     try {
       const answerList = currentLevel.words.map(w => ({
         word_id: w.word_id,
@@ -137,9 +185,11 @@ const MistakeChallenge = () => {
       const result = await submitChallengeLevel(currentLevel.level, answerList);
       setResultData(result);
       setPhase('result');
+      markShown();
       if (result.passed) loadLevels();
     } catch (error) {
       console.error('提交失败:', error);
+      setSubmitError(getErrorMessage(error, '成绩没交上去,检查一下网络'));
     } finally {
       setSubmitting(false);
     }
@@ -153,80 +203,185 @@ const MistakeChallenge = () => {
     setPhase('map');
     setCurrentLevel(null);
     setResultData(null);
+    setExitOpen(false);
     loadLevels();
   };
 
-  if (loading) {
+  // ===== 按键: 回车 = 这一步的主按钮,Esc = 先退出(答题时先问一句)。结算页自己接键盘(要等庆祝动画放完)=====
+  const target = pickTarget(levels);
+  const goNext = () => {
+    if (isAccidentalTap()) return; // 判完 350ms 内的那一下是「确认」那一下点穿过来的
+    handleNextWord();
+  };
+  const shakeInput = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus();
+    el.classList.remove('eh-mk-shake');
+    void el.offsetWidth;
+    el.classList.add('eh-mk-shake');
+  };
+  const check = () => {
+    if (submitting) return;
+    if (!inputValue.trim()) { shakeInput(); return; }
+    if (isAccidentalTap()) return;
+    handleCheckWord();
+  };
+  const keys: KeyState = phase === 'map'
+    ? { primary: !loading && !loadError && target ? () => startLevel(target) : null, escape: null }
+    : phase === 'playing' && currentLevel
+      ? {
+        primary: submitting ? null : submitError ? () => { void submitLevel(); } : showFeedback ? goNext : check,
+        escape: () => setExitOpen(true),
+      }
+      : { primary: null, escape: null };
+  const keyRef = useRef<KeyState>(keys);
+  useEffect(() => { keyRef.current = keys; });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector('.eh-scrim')) return; // 弹层开着: 交给弹层自己
+      const t = e.target as HTMLElement | null;
+      const k = keyRef.current;
+      if (e.key === 'Escape') {
+        if (k.escape) { e.preventDefault(); k.escape(); }
+        return;
+      }
+      if (e.key !== 'Enter' || e.repeat) return;
+      // 输入框里的回车由输入框自己管;焦点在按钮 / 链接上时让浏览器自己点(不然点两下)
+      if (t?.closest('input, textarea, select, button, a, [role="button"], [contenteditable="true"]')) return;
+      if (k.primary) { e.preventDefault(); k.primary(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // ===================== 关卡地图 =====================
+  if (phase === 'map') {
     return (
-      <div className="min-h-screen bg-paper no-select flex items-center justify-center">
-        <div className="text-center">
-          <div className="text-5xl animate-pulse mb-4">🏰</div>
-          <p className="text-gray-600">{slowLoading ? '错题较多，正在整理关卡…' : '加载关卡中...'}</p>
-          {slowLoading && <p className="mt-2 text-xs text-gray-400">不用重复点击，准备好后会自动显示。</p>}
-        </div>
+      <div className="eh-root eh-mk-screen">
+        <EhTopbar
+          lined
+          title="错题闯关"
+          sub={levels.length > 0 ? `${levels.length} 关 · 通关了 ${levels.filter(l => l.status === 'cleared').length} 关` : undefined}
+          back={goBack}
+        />
+        <main className="eh-page eh-mk-map">
+          {loading && levels.length === 0 ? (
+            <div className="eh-split" aria-busy="true">
+              <div>
+                <div className="eh-skel" style={{ height: 72, borderRadius: 22 }} />
+                <div className="eh-skel eh-mt-12" style={{ height: 52, borderRadius: 18 }} />
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="eh-row eh-mt-16" style={{ gap: 14 }}>
+                    <div className="eh-skel" style={{ width: 64, height: 64, borderRadius: '50%', flex: 'none' }} />
+                    <div className="eh-skel eh-grow" style={{ height: 76, borderRadius: 20 }} />
+                  </div>
+                ))}
+                <p className="eh-t-sm eh-muted eh-center eh-mt-16" role="status">
+                  {slowLoading ? '错题较多，正在整理关卡…' : '正在排关卡…'}
+                </p>
+                {slowLoading && <p className="eh-t-xs eh-muted eh-center">不用重复点击，准备好后会自动显示。</p>}
+              </div>
+              <aside className="eh-side eh-hide-m">
+                <div className="eh-skel" style={{ height: 150, borderRadius: 22 }} />
+                <div className="eh-skel eh-mt-12" style={{ height: 180, borderRadius: 22 }} />
+              </aside>
+            </div>
+          ) : loadError && levels.length === 0 ? (
+            <section className="eh-card eh-mk-state">
+              <EhState
+                kind="error"
+                title="关卡没加载出来"
+                desc={<>不是没有错题,是网络没连上或者错题太多整理超时了。<br />{loadError}</>}
+                action={<>
+                  <button type="button" className="eh-btn eh-btn-primary eh-mk-state-btn" onClick={() => { void loadLevels(); }}>重新加载</button>
+                  <button type="button" className="eh-btn-text" onClick={() => navigate('/student/mistake-book')}>回错题本</button>
+                </>}
+              />
+            </section>
+          ) : levels.length === 0 ? (
+            <section className="eh-card eh-mk-state">
+              <EhState
+                kind="empty"
+                art="/eh/art/result-great.webp"
+                title="没有未解决的错题"
+                desc="错题本里的词都攻克了,继续保持!以后拼错的词会自动排进新的关卡。"
+                action={<button type="button" className="eh-btn eh-btn-primary eh-mk-state-btn" onClick={() => navigate('/student/mistake-book')}>回错题本</button>}
+              />
+            </section>
+          ) : (
+            <MapPhase
+              levels={levels}
+              target={target}
+              refreshing={loading}
+              refreshError={loadError}
+              onRetryLoad={() => { void loadLevels(); }}
+              onStart={startLevel}
+              onBook={() => navigate('/student/mistake-book')}
+            />
+          )}
+        </main>
       </div>
     );
   }
 
+  // ===================== 结算 =====================
+  if (phase === 'result' && resultData && currentLevel) {
+    return (
+      <ResultPhase
+        level={currentLevel}
+        result={resultData}
+        feedbackHistory={feedbackHistory}
+        nextLevel={loading ? null : pickTarget(levels, currentLevel.level)}
+        onRetry={retryLevel}
+        onBack={backToMap}
+        onNext={startLevel}
+        guard={{ markShown, isAccidentalTap }}
+      />
+    );
+  }
+
+  // ===================== 答题 =====================
+  if (!currentLevel) return null;
+  const word = currentLevel.words[currentWordIndex];
+  const total = currentLevel.words.length;
+  const isReview = currentLevel.status === 'review';
+  const isLast = currentWordIndex >= total - 1;
+
   return (
-    <div className="min-h-screen bg-paper no-select">
-      <nav className="bg-white/95 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-20">
-        <div className="max-w-3xl mx-auto px-4 py-3 flex items-center gap-4">
-          <button onClick={() => phase === 'map' ? goBack() : backToMap()} className="p-2 hover:bg-gray-100 rounded-lg transition">
-            <ArrowLeft className="w-5 h-5 text-gray-600" />
-          </button>
-          <div className="flex items-center gap-2">
-            <span className="text-2xl">🏰</span>
-            <h1 className="text-xl font-bold text-gray-800">错题闯关</h1>
-          </div>
+    <div className="eh-root">
+      <PlayingPhase
+        level={currentLevel}
+        word={word}
+        currentIndex={currentWordIndex}
+        total={total}
+        isReview={isReview}
+        isLast={isLast}
+        inputValue={inputValue}
+        setInputValue={setInputValue}
+        onCheck={check}
+        onNext={goNext}
+        onExit={() => setExitOpen(true)}
+        onResubmit={() => { void submitLevel(); }}
+        onLeave={backToMap}
+        showFeedback={showFeedback}
+        feedback={currentFeedback}
+        feedbackHistory={feedbackHistory}
+        submitting={submitting}
+        submitError={submitError}
+        inputRef={inputRef}
+      />
+      <EhSheet open={exitOpen} onClose={() => setExitOpen(false)} title="先退出吗?">
+        <div className="eh-mk-exit">
+          <img src="/eh/art/result-retry.webp" alt="" />
+          <p className="eh-t-sm eh-muted">
+            第 {currentLevel.level} 关打到第 {currentWordIndex + 1} 题,退出这次不算。错题都还在,下次从这关重新打。
+          </p>
         </div>
-      </nav>
-
-      {/* Hero 横幅 */}
-      <div className="relative overflow-hidden" style={{ height: 160 }}>
-        <img src="/hero-challenge.jpeg" alt="" className="absolute inset-0 w-full h-full object-cover object-top" />
-        <div className="absolute inset-0 bg-gradient-to-r from-black/65 via-black/35 to-transparent" />
-        <div className="relative z-10 h-full flex items-center px-4 max-w-3xl mx-auto">
-          <div className="text-white">
-            <h2 className="text-3xl font-bold drop-shadow">🏰 错题闯关</h2>
-            <p className="text-sm opacity-80 mt-1 drop-shadow">逐关攻克，成为英语战士</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="max-w-3xl mx-auto px-4 py-8">
-        <AnimatePresence mode="wait">
-          {phase === 'map' && (
-            <MapPhase key="map" levels={levels} onStart={startLevel} />
-          )}
-          {phase === 'playing' && currentLevel && (
-            <PlayingPhase
-              key="playing"
-              level={currentLevel}
-              currentIndex={currentWordIndex}
-              inputValue={inputValue}
-              setInputValue={setInputValue}
-              onCheck={handleCheckWord}
-              onNext={handleNextWord}
-              showFeedback={showFeedback}
-              feedback={currentFeedback}
-              feedbackHistory={feedbackHistory}
-              submitting={submitting}
-              inputRef={inputRef}
-            />
-          )}
-          {phase === 'result' && resultData && (
-            <ResultPhase
-              key="result"
-              result={resultData}
-              userAnswers={userAnswers}
-              feedbackHistory={feedbackHistory}
-              onRetry={retryLevel}
-              onBack={backToMap}
-            />
-          )}
-        </AnimatePresence>
-      </div>
+        <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" data-autofocus onClick={() => setExitOpen(false)}>接着打</button>
+        <button type="button" className="eh-btn-text eh-block" onClick={backToMap}>先退出</button>
+      </EhSheet>
     </div>
   );
 };
@@ -234,211 +389,332 @@ const MistakeChallenge = () => {
 export default MistakeChallenge;
 
 // ===== 关卡地图 =====
-function MapPhase({ levels, onStart }: { levels: ChallengeLevel[]; onStart: (l: ChallengeLevel) => void }) {
-  if (levels.length === 0) {
-    return (
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="text-center py-20">
-        <div className="text-6xl mb-4">🎉</div>
-        <h2 className="text-2xl font-bold text-gray-800 mb-2">没有未解决的错题</h2>
-        <p className="text-gray-500">太棒了，继续保持！</p>
-      </motion.div>
-    );
-  }
-
+function MapPhase({ levels, target, refreshing, refreshError, onRetryLoad, onStart, onBook }: {
+  levels: ChallengeLevel[];
+  target: ChallengeLevel | null;
+  refreshing: boolean;
+  refreshError: string | null;
+  onRetryLoad: () => void;
+  onStart: (l: ChallengeLevel) => void;
+  onBook: () => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
   const cleared = levels.filter(l => l.status === 'cleared').length;
   const reviewCount = levels.filter(l => l.status === 'review').length;
-  const hasReview = reviewCount > 0;
+  const totalWords = levels.reduce((n, l) => n + l.word_count, 0);
+  // 关卡多时(几十关)先列到第一道锁后面两关,其余收起来
+  const firstLocked = levels.findIndex(l => l.status === 'locked');
+  const cut = firstLocked === -1 ? levels.length : Math.max(firstLocked + 2, 6);
+  const shown = showAll ? levels : levels.slice(0, cut);
+  const hidden = levels.length - shown.length;
+  const pct = levels.length > 0 ? Math.round((cleared / levels.length) * 100) : 0;
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      {hasReview && (
-        <div className="mb-6 p-4 bg-red-50 border-2 border-red-300 rounded-2xl text-center">
-          <p className="text-red-600 font-bold text-lg">⏰ 有 {reviewCount} 关需要复习！</p>
-          <p className="text-red-500 text-sm mt-1">请先完成复习关卡，巩固已学内容</p>
-        </div>
-      )}
-      <div className="text-center mb-8">
-        <p className="text-gray-600">共 {levels.length} 关，已通关 <span className="font-bold text-green-600">{cleared}</span> 关</p>
-      </div>
-      <div className="space-y-4">
-        {levels.map((level) => {
-          const isCleared = level.status === 'cleared';
-          const isUnlocked = level.status === 'unlocked';
-          const isLocked = level.status === 'locked';
-          const isReview = level.status === 'review';
-          return (
-            <motion.button
-              key={level.level}
-              onClick={() => onStart(level)}
-              disabled={isLocked}
-              initial={{ opacity: 0, x: -20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: level.level * 0.05 }}
-              className={`w-full p-5 rounded-2xl text-left transition-all ${
-                isReview ? 'bg-red-50 border-2 border-red-400 shadow-lg shadow-red-100 animate-pulse'
-                : isCleared ? 'bg-green-50 border-2 border-green-300'
-                : isUnlocked ? 'bg-white border-2 border-orange-400'
-                : 'bg-gray-100 border-2 border-gray-200 opacity-60 cursor-not-allowed'
-              }`}
-            >
-              <div className="flex items-center gap-4">
-                <div className={`w-12 h-12 rounded-full flex items-center justify-center text-xl font-bold ${
-                  isReview ? 'bg-red-500 text-white' : isCleared ? 'bg-green-500 text-white' : isUnlocked ? 'bg-orange-500 text-white' : 'bg-black/[0.08] text-ink-soft'
-                }`}>
-                  {isReview ? '🔄' : isCleared ? '✓' : isLocked ? '🔒' : level.level}
-                </div>
-                <div className="flex-1">
-                  <div className="font-bold text-gray-800">{isReview ? `复习第 ${level.level} 关` : `第 ${level.level} 关`}</div>
-                  <div className="text-sm text-gray-500">{level.word_count} 个单词</div>
-                </div>
-                {isReview && <span className="text-red-600 font-bold">需复习 ⏰</span>}
-                {isCleared && <span className="text-green-600 font-bold">已通关 ✨</span>}
-                {isUnlocked && <span className="text-orange-600 font-bold">挑战 →</span>}
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {level.words.map(w => (
-                  <span key={w.word_id} className={`px-2 py-1 rounded text-xs ${
-                    isCleared ? 'bg-green-100 text-green-700' : 'bg-black/[0.05] text-ink-soft'
-                  }`}>
-                    {w.meaning}
+    <div className="eh-split eh-fade">
+      <div>
+        {refreshError && (
+          <div className="eh-inset eh-row eh-between eh-t-sm" role="alert" style={{ marginBottom: 12, gap: 8 }}>
+            <span>关卡没刷新: {refreshError}</span>
+            <button type="button" className="eh-btn eh-btn-ghost eh-sm" onClick={onRetryLoad}>再试一次</button>
+          </div>
+        )}
+        {reviewCount > 0 && (
+          <section className="eh-card eh-mk-mapdue">
+            <div className="eh-tile-ico" aria-hidden>⏰</div>
+            <div className="eh-grow">
+              <div className="eh-h3">有 {reviewCount} 关该复习了</div>
+              <p className="eh-t-sm">隔了几天再打一遍,才记得牢。先打{reviewCount > 1 ? '这几关' : '这一关'}。</p>
+            </div>
+          </section>
+        )}
+        {target ? (
+          <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-12" onClick={() => onStart(target)}>
+            {target.status === 'review' ? `复习第 ${target.level} 关` : `挑战第 ${target.level} 关`} <span className="eh-kbd eh-mk-fine">↵</span>
+          </button>
+        ) : (
+          <div className="eh-inset eh-t-sm eh-mt-12">这些关都通关了。新拼错的词会排进新的关卡。</div>
+        )}
+
+        <div className="eh-mk-path" role="list" aria-label="关卡" aria-busy={refreshing || undefined}>
+          {shown.map((level) => {
+            const isCleared = level.status === 'cleared';
+            const isLocked = level.status === 'locked';
+            const isReview = level.status === 'review';
+            const nodeCls = isReview ? 'eh-mk-review' : isCleared ? 'eh-mk-clear' : isLocked ? 'eh-mk-lock' : 'eh-mk-open';
+            const preview = level.words.slice(0, 4);
+            const label = isLocked
+              ? `第 ${level.level} 关,还锁着,过了第 ${level.level - 1} 关就开`
+              : isReview ? `复习第 ${level.level} 关,${level.word_count} 个词`
+              : isCleared ? `第 ${level.level} 关,通关了,点开再打一遍`
+              : `挑战第 ${level.level} 关,${level.word_count} 个词`;
+            return (
+              <div role="listitem" key={level.level}>
+                <button
+                  type="button"
+                  className={`eh-mk-lv ${target?.level === level.level ? 'eh-mk-lv-first' : ''}`}
+                  disabled={isLocked}
+                  onClick={() => onStart(level)}
+                  aria-label={label}
+                >
+                  <span className={`eh-mk-node ${nodeCls}`} aria-hidden>
+                    {isCleared ? '✓' : isLocked ? '🔒' : level.level}
                   </span>
-                ))}
+                  <span className="eh-card eh-mk-lv-card" aria-hidden>
+                    <span className="eh-row eh-between" style={{ gap: 8 }}>
+                      <span className="eh-h3">
+                        第 {level.level} 关 {isReview && <span className="eh-chip eh-yellow">该复习了</span>}
+                      </span>
+                      {isCleared ? <span className="eh-chip eh-green">通关了</span>
+                        : isLocked ? <span className="eh-t-xs eh-muted">过了第 {level.level - 1} 关就开</span>
+                        : <span className="eh-btn eh-btn-ghost eh-sm eh-mk-go">{isReview ? '复习' : '挑战'}</span>}
+                    </span>
+                    <span className="eh-mk-lv-zh">
+                      {preview.map(w => <span key={w.word_id}>{posMeaningParts(w).text || w.meaning}</span>)}
+                      <span>{level.word_count > preview.length ? `…共 ${level.word_count} 个` : `共 ${level.word_count} 个`}</span>
+                    </span>
+                  </span>
+                </button>
               </div>
-            </motion.button>
-          );
-        })}
+            );
+          })}
+        </div>
+        {hidden > 0 && (
+          <button type="button" className="eh-btn-text eh-mk-more" onClick={() => setShowAll(true)}>
+            后面还有 {hidden} 关,展开看看
+          </button>
+        )}
       </div>
-    </motion.div>
+
+      <aside className="eh-side">
+        <section className="eh-card eh-pad">
+          <div className="eh-row eh-between">
+            <h2 className="eh-h3">打到哪了</h2>
+            <button type="button" className="eh-link eh-t-sm" onClick={onBook}>错题本 ›</button>
+          </div>
+          <div className="eh-row eh-mt-12" style={{ alignItems: 'baseline', gap: 6 }}>
+            <span className="eh-num eh-mk-prog-big">{cleared}</span>
+            <span className="eh-t-sm eh-muted">/ {levels.length} 关通关</span>
+          </div>
+          <div className="eh-bar eh-green eh-mt-8" role="progressbar" aria-valuemin={0} aria-valuemax={levels.length} aria-valuenow={cleared} aria-label="通关进度">
+            <i style={{ width: `${pct}%` }} />
+          </div>
+          <p className="eh-t-sm eh-muted eh-mt-8" style={{ marginBottom: 0 }}>
+            一共 {totalWords} 个错题词,10 个一关。{reviewCount > 0 ? `其中 ${reviewCount} 关该复习了。` : ''}
+          </p>
+        </section>
+        <section className="eh-card eh-pad eh-mt-12">
+          <h2 className="eh-h3">怎么打</h2>
+          <ul className="eh-mk-how eh-t-sm">
+            <li>看中文拼单词,不会读就点喇叭听一遍</li>
+            <li>要和单词一模一样,大小写也算(Monday 要大写 M)</li>
+            <li>一关全对才算通关;通关的关过几天会跳出来,再打一遍才记得牢</li>
+            <li>中途退出这次不算,错题都还在</li>
+          </ul>
+        </section>
+      </aside>
+    </div>
   );
 }
 
 // ===== 答题阶段（即时反馈）=====
 function PlayingPhase({
-  level, currentIndex, inputValue, setInputValue, onCheck, onNext,
-  showFeedback, feedback, feedbackHistory, submitting, inputRef
+  level, word, currentIndex, total, isReview, isLast, inputValue, setInputValue, onCheck, onNext, onExit, onResubmit, onLeave,
+  showFeedback, feedback, feedbackHistory, submitting, submitError, inputRef,
 }: {
   level: ChallengeLevel;
+  word: ChallengeLevelWord;
   currentIndex: number;
+  total: number;
+  isReview: boolean;
+  isLast: boolean;
   inputValue: string;
   setInputValue: (v: string) => void;
   onCheck: () => void;
   onNext: () => void;
+  onExit: () => void;
+  onResubmit: () => void;
+  onLeave: () => void;
   showFeedback: boolean;
   feedback: WordFeedback | null;
   feedbackHistory: WordFeedback[];
   submitting: boolean;
+  submitError: string | null;
   inputRef: React.RefObject<HTMLInputElement | null>;
 }) {
-  const word = level.words[currentIndex];
-  const total = level.words.length;
+  const { playAudio } = useAudio();
+  const say = (w: ChallengeLevelWord) => { void playAudio(w.word, 1, w.word_id); };
+  const { pos, text } = posMeaningParts(word);
+  const answered = feedbackHistory.length;
+  const right = feedbackHistory.filter(f => f.isCorrect).length;
+  const fb = showFeedback ? feedback : null;
+  const [pre, mid, post] = fb && !fb.isCorrect ? diffParts(fb.userAnswer, word.word) : ['', '', ''];
+  const caseOnly = !!fb && !fb.isCorrect && fb.userAnswer.toLowerCase() === word.word.toLowerCase();
 
   return (
-    <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -20 }}>
-      {/* 进度指示器 — 词数多时圆点自适应缩小, 并允许换行兜底窄屏 */}
-      <div className={`flex flex-wrap items-center justify-center mb-8 ${total > 6 ? 'gap-2' : 'gap-3'}`}>
-        {level.words.map((_, i) => {
-          const fb = feedbackHistory[i];
-          const dot = total > 6 ? 'w-3 h-3' : 'w-4 h-4';
-          return (
-            <div
-              key={i}
-              className={`${dot} rounded-full transition-all ${
-                fb ? (fb.isCorrect ? 'bg-green-500' : 'bg-red-500') :
-                i === currentIndex ? 'bg-orange-500 scale-125 animate-pulse' : 'bg-gray-300'
-              }`}
-            />
-          );
-        })}
-      </div>
-
-      <div className="text-center mb-4 text-sm text-gray-500">
-        第 {level.level} 关 · {currentIndex + 1} / {total}
-      </div>
-
-      {/* 单词卡片 */}
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={`${word.word_id}-${showFeedback}`}
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 mb-8 text-center"
-        >
-          {!showFeedback ? (
-            <>
-              <div className="text-4xl mb-4">📝</div>
-              <div className="text-2xl font-bold text-gray-800 mb-2">{word.meaning}</div>
-              {word.part_of_speech && <div className="text-sm text-gray-400 mb-1">{word.part_of_speech}</div>}
-              {word.phonetic && <div className="flex justify-center"><ColoredPhonetic phonetic={word.phonetic} size="sm" /></div>}
-            </>
-          ) : feedback ? (
-            feedback.isCorrect ? (
-              <motion.div initial={{ scale: 0.5 }} animate={{ scale: 1 }}>
-                <div className="text-5xl mb-3">✅</div>
-                <div className="text-2xl font-bold text-green-600 mb-1">正确！</div>
-                <div className="text-xl text-gray-800 font-bold">{word.word}</div>
-                <div className="text-sm text-gray-500 mt-1">{word.meaning}</div>
-              </motion.div>
-            ) : (
-              <motion.div initial={{ scale: 0.5 }} animate={{ scale: 1 }}>
-                <div className="text-5xl mb-3">❌</div>
-                <div className="text-lg text-red-500 mb-3">
-                  你的答案：<span className="line-through font-medium">{feedback.userAnswer}</span>
-                </div>
-                <div className="text-sm text-gray-400 mb-1">正确答案：</div>
-                <div className="text-3xl font-bold text-green-600 mb-2">{word.word}</div>
-                <div className="text-sm text-gray-500">{word.meaning}</div>
-                {word.phonetic && <div className="flex justify-center mt-2"><ColoredPhonetic phonetic={word.phonetic} size="sm" /></div>}
-              </motion.div>
-            )
-          ) : null}
-        </motion.div>
-      </AnimatePresence>
-
-      {/* 输入框 / 下一题按钮 */}
-      {!showFeedback ? (
-        <div className="flex gap-3">
-          <input
-            {...noSuggestInputProps()}
-            ref={inputRef}
-            type="text"
-            value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && onCheck()}
-            placeholder="输入英文单词..."
-            disabled={submitting}
-            className="flex-1 px-6 py-4 text-lg rounded-2xl border-2 border-gray-200 focus:border-orange-400 focus:outline-none transition"
-          />
-          <button
-            onClick={onCheck}
-            disabled={!inputValue.trim() || submitting}
-            className="px-8 py-4 bg-orange-500 text-white font-bold rounded-2xl hover:bg-orange-600 disabled:opacity-50 disabled:cursor-not-allowed transition"
-          >
-            确认
-          </button>
+    <div className="eh-stage eh-mk-stage">
+      <header className="eh-stage-top">
+        <div className="eh-line1">
+          <button type="button" className="eh-icon-btn" aria-label="先退出" onClick={onExit}><EhIcon name="close" /></button>
+          <div className="eh-where">错题闯关 · 第 {level.level} 关{isReview ? '(复习)' : ''}</div>
+          <div className="eh-count eh-num">{Math.min(currentIndex + 1, total)}/{total}</div>
         </div>
-      ) : (
-        <motion.button
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          onClick={onNext}
-          className="w-full py-4 bg-orange-500 hover:bg-orange-600 text-white font-bold text-lg rounded-xl transition-colors"
-        >
-          {currentIndex < total - 1 ? '下一题 →' : '查看成绩'}
-        </motion.button>
-      )}
-    </motion.div>
+        <div className="eh-steps" role="img" aria-label={`第 ${currentIndex + 1} 题,前面答对 ${right} 个`}>
+          {level.words.map((w, i) => {
+            const h = feedbackHistory[i];
+            const cls = h ? (h.isCorrect ? 'eh-done' : 'eh-mk-bad') : i === currentIndex ? 'eh-now' : '';
+            return <div key={w.word_id} className={`eh-s ${cls}`}><i><b /></i></div>;
+          })}
+        </div>
+      </header>
+
+      <main className="eh-stage-body">
+        {submitError ? (
+          <section className="eh-qcard">
+            <EhState
+              kind="error"
+              title="成绩没交上去"
+              desc={<>{submitError}<br />你答的都还在,点「再交一次」就行。</>}
+            />
+          </section>
+        ) : (
+          <>
+            <article className="eh-qcard eh-mk-ask eh-fade" key={word.word_id}>
+              <div className="eh-mk-zh">{pos && <span className="eh-mk-pos">{pos}</span>}{text || word.meaning}</div>
+              <div className="eh-mk-say">
+                {word.phonetic && <EhIpaText ipa={word.phonetic} />}
+                <button type="button" className="eh-speak eh-sm" aria-label="听读音" onClick={() => say(word)}><EhIcon name="speaker" /></button>
+              </div>
+              <input
+                {...noSuggestInputProps()}
+                ref={inputRef}
+                type="text"
+                value={inputValue}
+                onChange={(e) => setInputValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
+                  // 输入法组字时的回车是在选字,不算交卷
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  e.preventDefault();
+                  if (e.repeat) return; // 按住回车不连跳
+                  if (showFeedback) onNext(); else onCheck();
+                }}
+                readOnly={showFeedback}
+                disabled={submitting}
+                placeholder="拼出这个英文单词"
+                aria-label={showFeedback ? '你写的' : '输入英文单词'}
+                className={`eh-field eh-mk-in ${fb ? (fb.isCorrect ? 'eh-mk-ok' : 'eh-mk-no') : ''}`}
+              />
+              {!fb && <p className="eh-t-xs eh-muted eh-mk-hint">拼完按回车 · 大小写也要和单词一样</p>}
+            </article>
+
+            {fb && (fb.isCorrect ? (
+              <div className="eh-fb eh-ok" role="status">
+                <div className="eh-title">对了!</div>
+                <div className="eh-mk-fbline">
+                  <span className="eh-mk-ans">{word.word}</span>
+                  <button type="button" className="eh-speak eh-sm" aria-label={`听 ${word.word}`} onClick={() => say(word)}><EhIcon name="speaker" /></button>
+                </div>
+              </div>
+            ) : (
+              <div className="eh-fb eh-no" role="status">
+                <div className="eh-title">差一点</div>
+                <div className="eh-t-sm">
+                  你写的 <span className="eh-strike eh-word">{fb.userAnswer}</span>
+                  {caseOnly ? ',只差大小写。正确是' : ',正确是'}
+                </div>
+                <div className="eh-mk-fbline">
+                  <span className="eh-mk-ans">{pre}{mid && <b style={{ color: 'var(--coral-deep)' }}>{mid}</b>}{post}</span>
+                  <button type="button" className="eh-speak eh-sm" aria-label={`听 ${word.word}`} onClick={() => say(word)}><EhIcon name="speaker" /></button>
+                </div>
+              </div>
+            ))}
+          </>
+        )}
+      </main>
+
+      <div className="eh-stage-dock">
+        {submitError ? (
+          <>
+            <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" disabled={submitting} onClick={onResubmit}>
+              {submitting ? '正在交成绩…' : <>再交一次 <span className="eh-kbd eh-mk-fine">↵</span></>}
+            </button>
+            <button type="button" className="eh-btn-text eh-block" onClick={onLeave}>先回地图(这次不算)</button>
+          </>
+        ) : submitting ? (
+          <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" disabled>正在交成绩…</button>
+        ) : fb ? (
+          <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={onNext}>
+            {isLast ? '看成绩' : '下一题'} <span className="eh-kbd eh-mk-fine">↵</span>
+          </button>
+        ) : (
+          <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={onCheck}>
+            确认 <span className="eh-kbd eh-mk-fine">↵</span>
+          </button>
+        )}
+      </div>
+
+      <aside className="eh-stage-side" aria-label="这一关的词和快捷键">
+        <div className="eh-side-card">
+          <h3>第 {level.level} 关 · {total} 个词 <small>答了 {answered} 个</small></h3>
+          <div className="eh-wordmap">
+            {level.words.map((w, i) => {
+              const h = feedbackHistory[i];
+              const cls = h ? (h.isCorrect ? 'eh-ok' : 'eh-no') : i === currentIndex ? 'eh-cur' : '';
+              return <span key={w.word_id} className={cls}>{i + 1}</span>;
+            })}
+          </div>
+          <div className="eh-legend">
+            <span><i style={{ background: 'var(--green-soft)' }} />对了</span>
+            <span><i style={{ background: 'var(--coral-soft)' }} />错了</span>
+            <span><i style={{ boxShadow: 'inset 0 0 0 2px var(--orange)' }} />现在</span>
+          </div>
+        </div>
+        <div className="eh-side-card">
+          <h3>答过的词 <small>点喇叭再听</small></h3>
+          {answered === 0 ? (
+            <p className="eh-t-sm eh-muted" style={{ margin: 0 }}>答过的词会出现在这里。</p>
+          ) : (
+            <div className="eh-side-words">
+              {[...feedbackHistory].reverse().map((h) => (
+                <div className="eh-sw" key={h.word.word_id}>
+                  <button type="button" className="eh-speak eh-sm" aria-label={`听 ${h.word.word}`} onClick={() => say(h.word)}><EhIcon name="speaker" /></button>
+                  <div className="eh-grow">
+                    <div className="eh-word">{h.word.word}</div>
+                    <div className="eh-m">
+                      {h.isCorrect ? <span className="eh-mk-side-ok">✓</span> : <span className="eh-mk-side-no">✗</span>}{' '}
+                      {posMeaningParts(h.word).text || h.word.meaning}
+                      {!h.isCorrect && <> · 你写成 <span className="eh-strike">{h.userAnswer}</span></>}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="eh-side-card">
+          <h3>键盘就能打</h3>
+          <div className="eh-keys">
+            <div><span className="eh-kbd">↵</span> 确认 / 下一题</div>
+            <div><span className="eh-kbd">Esc</span> 先退出(会先问一句)</div>
+          </div>
+        </div>
+      </aside>
+    </div>
   );
 }
 
 // ===== 结果阶段（评分+彩蛋）=====
 function ResultPhase({
-  result, userAnswers, feedbackHistory, onRetry, onBack
+  level, result, feedbackHistory, nextLevel, onRetry, onBack, onNext, guard,
 }: {
+  level: ChallengeLevel;
   result: ResultData;
-  userAnswers: Record<number, string>;
   feedbackHistory: WordFeedback[];
+  nextLevel: ChallengeLevel | null;
   onRetry: () => void;
   onBack: () => void;
+  onNext: (l: ChallengeLevel) => void;
+  guard: { markShown: () => void; isAccidentalTap: () => boolean };
 }) {
   const score = result.total_count > 0 ? Math.round(result.correct_count / result.total_count * 100) : 0;
   const isPerfect = score === 100;
@@ -451,103 +727,149 @@ function ResultPhase({
     return (
       <FullscreenVictory
         featureWord={featureWord}
-        onComplete={() => setVictoryDone(true)}
+        onComplete={() => { guard.markShown(); setVictoryDone(true); }}
       />
     );
   }
+  return (
+    <ResultPanel
+      level={level}
+      result={result}
+      score={score}
+      isPerfect={isPerfect}
+      feedbackHistory={feedbackHistory}
+      nextLevel={nextLevel}
+      onRetry={onRetry}
+      onBack={onBack}
+      onNext={onNext}
+      guard={guard}
+    />
+  );
+}
+
+function ResultPanel({
+  level, result, score, isPerfect, feedbackHistory, nextLevel, onRetry, onBack, onNext, guard,
+}: {
+  level: ChallengeLevel;
+  result: ResultData;
+  score: number;
+  isPerfect: boolean;
+  feedbackHistory: WordFeedback[];
+  nextLevel: ChallengeLevel | null;
+  onRetry: () => void;
+  onBack: () => void;
+  onNext: (l: ChallengeLevel) => void;
+  guard: { markShown: () => void; isAccidentalTap: () => boolean };
+}) {
+  const { playAudio } = useAudio();
+  // 下一关只在结算页出来那一刻定下来(关卡还在刷新就不给),免得按钮的字在手指底下变
+  const [next] = useState<ChallengeLevel | null>(() => (isPerfect ? nextLevel : null));
+  const wrongCount = result.total_count - result.correct_count;
+  const tone = isPerfect ? 'eh-great' : score >= 80 ? 'eh-good' : 'eh-retry';
+  const art = isPerfect ? '/eh/art/result-great.webp' : score >= 80 ? '/eh/art/result-good.webp' : '/eh/art/result-retry.webp';
+  const isReview = level.status === 'review';
+  const title = isPerfect
+    ? (isReview ? `第 ${level.level} 关全对,复习过了` : `第 ${level.level} 关全对,通关了!`)
+    : score >= 80 ? '差一点就通关了'
+    : `拼对了 ${result.correct_count} 个,再来一次`;
+  const line = isPerfect
+    ? '这一关的词过几天会再考一次,再对一遍就记牢了'
+    : `还有 ${wrongCount} 个没拼对,一关全对才算通关`;
+  // 没全对时写错的排前面(先看要再练的)
+  const list = isPerfect ? feedbackHistory : [...feedbackHistory].sort((a, b) => Number(a.isCorrect) - Number(b.isCorrect));
+
+  const primary = isPerfect ? (next ? () => onNext(next) : onBack) : onRetry;
+  const tap = (fn: () => void) => () => { if (guard.isAccidentalTap()) return; fn(); };
+  const act = useRef<KeyState>({ primary: null, escape: null });
+  useEffect(() => { act.current = { primary: tap(primary), escape: onBack }; });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      if (document.querySelector('.eh-scrim')) return;
+      const t = e.target as HTMLElement | null;
+      if (e.key === 'Escape') { e.preventDefault(); act.current.escape?.(); return; }
+      if (e.key !== 'Enter') return;
+      if (t?.closest('input, textarea, select, button, a, [role="button"]')) return;
+      e.preventDefault();
+      act.current.primary?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   return (
-    <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} className="text-center">
-      {/* 满分彩蛋 — 暖橙系，去六色 */}
-      {isPerfect && (
-        <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
-          {Array.from({ length: 30 }).map((_, i) => (
-            <motion.div
-              key={i}
-              initial={{
-                x: Math.random() * window.innerWidth,
-                y: -20,
-                rotate: 0,
-                scale: Math.random() * 0.5 + 0.5,
-              }}
-              animate={{
-                y: window.innerHeight + 50,
-                rotate: Math.random() * 720 - 360,
-              }}
-              transition={{
-                duration: Math.random() * 2 + 2,
-                delay: Math.random() * 1.5,
-                ease: 'easeIn',
-              }}
-              className={`absolute w-2 h-6 rounded-sm ${['bg-accent-warm', 'bg-amber-400', 'bg-accent-warm/60'][i % 3]}`}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* 结果插图 + 分数 */}
-      <motion.img
-        src={
-          isPerfect ? '/result-victory.jpeg'
-          : score >= 80 ? '/result-good.jpeg'
-          : score >= 60 ? '/result-pass.jpeg'
-          : '/result-retry.jpeg'
-        }
-        alt=""
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.5 }}
-        className="w-36 h-36 md:w-44 md:h-44 mx-auto mb-5 rounded-2xl object-cover"
-      />
-
-      <p className="text-ink-mute text-sm mb-2">
-        {isPerfect ? '满分通关' : score >= 80 ? '表现优秀' : score >= 60 ? '继续加油' : '需要多练习'}
-      </p>
-      <h2 className="font-display text-5xl font-semibold text-ink leading-none tracking-tight mb-3 font-numeric">
-        {score}<span className="text-2xl text-ink-soft"> 分</span>
-      </h2>
-      <p className="text-ink-soft text-base mb-8">
-        {result.correct_count}/{result.total_count} 正确
-      </p>
-
-      {/* 每题回顾 */}
-      {feedbackHistory.length > 0 && (
-        <div className="bg-white rounded-2xl p-6 shadow-lg text-left mb-8">
-          <h3 className="font-bold text-gray-800 mb-4">答题回顾</h3>
-          <div className="space-y-3">
-            {feedbackHistory.map((fb, i) => (
-              <div key={i} className={`p-3 rounded-xl ${fb.isCorrect ? 'bg-green-50' : 'bg-red-50'}`}>
-                <div className="flex items-center gap-3">
-                  <span className={fb.isCorrect ? 'text-green-500' : 'text-red-500'}>
-                    {fb.isCorrect ? '✓' : '✗'}
-                  </span>
-                  <span className="font-bold text-gray-800">{fb.word.word}</span>
-                  <span className="text-gray-400">—</span>
-                  <span className="text-gray-600 text-sm">{fb.word.meaning}</span>
-                </div>
-                {!fb.isCorrect && (
-                  <div className="ml-8 mt-1 text-sm">
-                    <span className="text-red-400 line-through">{fb.userAnswer}</span>
-                    <span className="text-gray-400 mx-2">→</span>
-                    <span className="text-green-600 font-bold">{fb.word.word}</span>
-                  </div>
-                )}
-              </div>
-            ))}
+    <div className="eh-root">
+      <div className="eh-result eh-mk-res">
+        <section className={`eh-result-hero ${tone}`}>
+          {isPerfect && <div className="eh-confetti" aria-hidden />}
+          <div className="eh-topline">
+            <span style={{ width: 44 }} />
+            <span className="eh-t-sm eh-b">错题闯关 · 第 {level.level} 关</span>
+            <button type="button" className="eh-icon-btn" aria-label="回地图" onClick={onBack}><EhIcon name="close" /></button>
           </div>
+          <div className="eh-art"><img src={art} alt="" /></div>
+          <div className="eh-score eh-num" aria-label={`拼对 ${result.correct_count} 个,一共 ${result.total_count} 个`}>
+            {result.correct_count}<small>/{result.total_count}</small>
+          </div>
+          <h1 className="eh-h1">{title}</h1>
+          <div className="eh-line">{line}</div>
+        </section>
+        <div className="eh-body">
+          <div className="eh-stat3">
+            <div className="eh-stat"><div className="eh-v eh-c-green">{result.correct_count}</div><div className="eh-k">拼对</div></div>
+            <div className="eh-stat"><div className="eh-v">{wrongCount}</div><div className="eh-k">拼错</div></div>
+            <div className="eh-stat"><div className="eh-v">{score}</div><div className="eh-k">得分</div></div>
+          </div>
+          {list.length > 0 && (
+            <>
+              <div className="eh-section-head eh-mt-24"><h2 className="eh-h3">这一关的词</h2><span className="eh-t-xs eh-muted">点喇叭再听</span></div>
+              <div className="eh-card eh-list eh-mk-rv">
+                {list.map((fb) => (
+                  <div className="eh-li" key={fb.word.word_id}>
+                    {fb.isCorrect
+                      ? <span className="eh-check eh-on" aria-label="拼对了">✓</span>
+                      : <span className="eh-check eh-mk-check-no" aria-label="拼错了">✗</span>}
+                    <div className="eh-grow">
+                      <span className="eh-word">{fb.word.word}</span>{' '}
+                      <span className="eh-t-sm eh-muted">{posMeaningParts(fb.word).text || fb.word.meaning}</span>
+                      {!fb.isCorrect && (
+                        <div className="eh-mk-rv-fix eh-muted">你写成 <span className="eh-strike">{fb.userAnswer}</span></div>
+                      )}
+                    </div>
+                    <button type="button" className="eh-speak eh-sm" aria-label={`听 ${fb.word.word}`}
+                      onClick={() => { void playAudio(fb.word.word, 1, fb.word.word_id); }}>
+                      <EhIcon name="speaker" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
-      )}
-
-      <div className="flex gap-4 justify-center">
-        {!isPerfect && (
-          <button onClick={onRetry} className="px-8 py-3 bg-orange-500 text-white font-bold rounded-2xl hover:bg-orange-600 transition">
-            🔄 重新挑战
-          </button>
-        )}
-        <button onClick={onBack} className="px-8 py-3 bg-gray-200 text-gray-700 font-bold rounded-2xl hover:bg-gray-300 transition">
-          返回关卡
-        </button>
+        <div className="eh-stage-dock eh-mk-res-dock">
+          {isPerfect ? (
+            next ? (
+              <>
+                <button type="button" className="eh-btn eh-btn-green eh-block eh-lg" onClick={tap(() => onNext(next))}>
+                  {next.status === 'review' ? `复习第 ${next.level} 关` : `挑战第 ${next.level} 关`} <span className="eh-kbd eh-mk-fine">↵</span>
+                </button>
+                <button type="button" className="eh-btn-text eh-block" onClick={onBack}>回地图</button>
+              </>
+            ) : (
+              <button type="button" className="eh-btn eh-btn-green eh-block eh-lg" onClick={tap(onBack)}>
+                回地图 <span className="eh-kbd eh-mk-fine">↵</span>
+              </button>
+            )
+          ) : (
+            <>
+              <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={tap(onRetry)}>
+                再挑战一次 <span className="eh-kbd eh-mk-fine">↵</span>
+              </button>
+              <button type="button" className="eh-btn-text eh-block" onClick={onBack}>回地图</button>
+            </>
+          )}
+        </div>
       </div>
-    </motion.div>
+    </div>
   );
 }

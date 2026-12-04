@@ -4,16 +4,19 @@
  * 直到全部标为熟悉才结束
  * 每连续标记3个熟悉，插入快速回顾卡确认
  */
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, type ReactNode, type MouseEvent as ReactMouseEvent } from 'react';
 import { posMeaning, posMeaningParts } from '../../utils/wordMeaning';
-import { motion } from 'framer-motion';
-import { AlertCircle, CheckCircle2, Clock3, HelpCircle, Lightbulb, Volume2 } from 'lucide-react';
 import type { WordData } from '../../api/progress';
 import client from '../../api/client';
 import { getErrorMessage } from '../../utils/errorMessage';
+import { findBlankRange } from '../../utils/blankSentence';
+import useAccidentalTapGuard from '../../hooks/useAccidentalTapGuard';
 import ColoredWord from '../ColoredWord';
 import ColoredPhonetic from '../ColoredPhonetic';
 import AutoFitText from '../AutoFitText';
+import EhIcon from '../eh/EhIcon';
+import '../../styles/pages/classify.css';
+import { useClassifyStage, useMinWidth, useStageReport } from './stageContext';
 
 export type WordCategory = 'familiar' | 'semi' | 'unknown';
 
@@ -39,7 +42,30 @@ interface ClassificationPhaseProps {
    *  传了就把 轮次/本轮词表/已分类结果/当前词 实时存档,刷新原地恢复;
    *  分类阶段完成时自动清档。不传(PK/无需续学场景)则不落盘 */
   persistKey?: string;
+  /** 电脑侧栏单词地图的标题,例如「第 2 组 · 20 个词」(不传就写「这一组」) */
+  groupLabel?: string;
 }
+
+/** 记忆妙招按钮上的小灯泡(按钮用线条图标,emoji 只放内容里) */
+const BULB = (
+  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M9 18h6M10 21h4" />
+    <path d="M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3z" fill="currentColor" fillOpacity=".16" />
+  </svg>
+);
+
+/** 例句里把这个词标出来(和填句挖空同一个找词办法,helps / moved 这类变形也认得) */
+function markedSentence(sentence: string, word: string): ReactNode {
+  const r = findBlankRange(sentence, word);
+  if (!r) return sentence;
+  return <>{sentence.slice(0, r.start)}<mark>{sentence.slice(r.start, r.end)}</mark>{sentence.slice(r.end)}</>;
+}
+
+const CHOICES: Array<{ category: WordCategory; label: string; hint: string; key: string; em: string; tone: string }> = [
+  { category: 'familiar', label: '熟悉', hint: '一看就懂', key: '1', em: '😎', tone: 'eh-k1' },
+  { category: 'semi', label: '夹生', hint: '有点印象', key: '2', em: '🤔', tone: 'eh-k2' },
+  { category: 'unknown', label: '陌生', hint: '没见过', key: '3', em: '😵', tone: 'eh-k3' },
+];
 
 const CLASSIFY_TIME_SHORT = 10;       // 单词
 const CLASSIFY_TIME_MAX = 30;         // 上限:再长也不给发呆空间
@@ -105,21 +131,8 @@ interface ClassifyOpts {
   studied?: boolean;
 }
 
-export default function ClassificationPhase({
-  words,
-  onComplete,
-  onRoundMistakes,
-  onRoundFamiliar,
-  playAudio,
-  playAudioLoop,
-  stopAudio,
-  paused = false,
-  mode,
-  pkCurrentWord,
-  pkOnAnswer,
-  pkDisabled,
-  persistKey,
-}: ClassificationPhaseProps) {
+export default function ClassificationPhase(props: ClassificationPhaseProps) {
+  const { mode, pkCurrentWord, pkOnAnswer, pkDisabled, playAudio } = props;
   // PK mode: render a controlled single-word card; skip solo loop entirely.
   if (mode === 'pk' && pkCurrentWord && pkOnAnswer) {
     return (
@@ -131,7 +144,22 @@ export default function ClassificationPhase({
       />
     );
   }
+  return <SoloClassification {...props} />;
+}
 
+/** 自己学(分类记忆页):一轮一轮分,直到全组都熟悉。拆成单独组件是为了 hooks 不跟在 PK 的提前返回后面 */
+function SoloClassification({
+  words,
+  onComplete,
+  onRoundMistakes,
+  onRoundFamiliar,
+  playAudio,
+  playAudioLoop,
+  stopAudio,
+  paused = false,
+  persistKey,
+  groupLabel,
+}: ClassificationPhaseProps) {
   // 挂载时读一次轮次断点(刷新续学):恢复 轮次/本轮词表/已分类/当前词
   const [restored] = useState(() => tryRestoreRound(persistKey, words));
   const [roundWords, setRoundWords] = useState<WordData[]>(restored ? restored.roundWords : words);
@@ -163,6 +191,9 @@ export default function ClassificationPhase({
   const [memoryHook, setMemoryHook] = useState<{ wordId: number; text: string } | null>(null);
   const [hookLoading, setHookLoading] = useState(false);
 
+  // 刚分的那一下是哪颗按钮(只给按钮亮一下用,和分类结果无关)
+  const [lastPick, setLastPick] = useState<{ c: WordCategory; at: string } | null>(null);
+
   // 不限时学习态("时间不够"按钮/长条目超时进入): 进度条停住,发音照常无限循环,
   // 学生点"继续"才记陌生并切词。倒计时只负责催"判断",记忆时刻不设闹钟
   const [studyMode, setStudyMode] = useState(false);
@@ -190,25 +221,29 @@ export default function ClassificationPhase({
   const artUrl = currentWord?.image_url && !brokenArt.has(currentWord.image_url) ? currentWord.image_url : null;
   // 用 state 当 ref: 看完玩法 / 回顾卡回来时卡片是重新挂上的,artUrl 没变也要重新算一次尺寸
   const [artBox, setArtBox] = useState<HTMLDivElement | null>(null);
-  // 电脑上图在中间,按屏幕高度定大小: 从 300px 往下缩,缩到整页不用滚动为止(最小 96px)。
-  // 手机 / 平板图在中文左边,尺寸写在 CSS 里不用算
+  // 图最后定下来的边长: 换了尺寸单词那一栏变宽 / 变窄,大字要重新量一次
+  const [artPx, setArtPx] = useState(0);
+  // 图按屏幕高度定大小: 从最大往下缩,缩到整页不用滚动为止(一屏放下: 1366×768、390×844 都不滚)。
+  // 电脑上图在单词左边(最大 300),手机 / 平板图在单词上面(最大 208 / 240)
   useLayoutEffect(() => {
     const box = artBox;
     if (!box) return;
     const fit = () => {
-      if (!window.matchMedia('(min-width: 1024px)').matches) {
-        box.style.removeProperty('--classify-art');
-        return;
-      }
-      // 以最下面那排按钮(熟悉/夹生/陌生 + 不限时)整个露出来为准,按钮下面的留白滚不滚无所谓
-      const panel = box.closest('.classify-study-grid')?.querySelector('.classify-decision-panel');
-      const fits = () => panel
-        ? panel.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight - 4
+      const desk = window.matchMedia('(min-width: 900px)').matches;
+      const max = desk ? 300 : window.matchMedia('(min-width: 641px)').matches ? 240 : 208;
+      const min = desk ? 120 : 92;
+      // 以最下面那排按钮(熟悉/夹生/陌生 + 不限时)整个露出来为准,按钮下面的留白滚不滚无所谓。
+      // 手机上按钮贴在屏幕底(sticky),那就看整页滚不滚
+      const dock = box.closest('.eh-cl-stage')?.querySelector<HTMLElement>('.eh-cl-dock');
+      const fits = () => (dock && getComputedStyle(dock).position !== 'sticky')
+        ? dock.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight - 4
         : document.documentElement.scrollHeight <= window.innerHeight;
-      for (let px = 300; px >= 96; px -= 4) {
-        box.style.setProperty('--classify-art', `${px}px`);
+      let px = max;
+      for (; px >= min; px -= 4) {
+        box.style.setProperty('--cl-art', `${px}px`);
         if (fits()) break;
       }
+      setArtPx(Math.max(px, min));
     };
     fit();
     // 任务横幅晚到、妙招展开都会让页面变高;放到下一帧再算,免得在 ResizeObserver 回调里改尺寸报循环
@@ -322,6 +357,7 @@ export default function ClassificationPhase({
     if (lockRef.current || !currentWord) return;
     lockRef.current = true;
     setIsTransitioning(true);
+    setLastPick({ c: category, at: `${round}-${currentIndex}` });
 
     if (timerRef.current) clearInterval(timerRef.current);
     if (audioTimerRef.current) clearInterval(audioTimerRef.current);
@@ -389,7 +425,7 @@ export default function ClassificationPhase({
       setIsTransitioning(false);
       lockRef.current = false;
     }, 200);
-  }, [currentWord, currentIndex, roundWords.length, results, handleRoundEnd, familiarBuffer]);
+  }, [currentWord, currentIndex, roundWords.length, results, handleRoundEnd, familiarBuffer, round]);
 
   // 卸载时清理飞行中的过渡 timeout
   useEffect(() => () => {
@@ -437,7 +473,7 @@ export default function ClassificationPhase({
     try {
       const r = await client.post<{ hook: string }>(`/ai/memory-hook/${wordId}`);
       setMemoryHook({ wordId, text: r.hook });
-    } catch (e: any) {
+    } catch (e: unknown) {
       // 后端会说清为什么(欠费 / 太忙…),detail 现在是 {code, message}
       setMemoryHook({ wordId, text: getErrorMessage(e, '妙招获取失败,先靠自己记~') });
     } finally {
@@ -445,7 +481,7 @@ export default function ClassificationPhase({
     }
   }, [currentWord, hookLoading]);
 
-  // 键盘快捷键: 1=熟悉, 2=夹生, 3=陌生, 空格=播放发音
+  // 键盘快捷键: 1=熟悉, 2=夹生, 3=陌生, 4=不限时, 空格=播放发音
   useEffect(() => {
     if (showTutorial || showRoundSummary || showFamiliarReview) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -456,6 +492,8 @@ export default function ClassificationPhase({
           e.preventDefault();
           if (currentWord) playAudio(currentWord.word, 1, currentWord.id);
         } else if (e.key === 'Enter') {
+          if (e.isComposing) return;
+          e.preventDefault();
           classifyRef.current('unknown', { studied: true });
         }
         return;
@@ -508,348 +546,318 @@ export default function ClassificationPhase({
   }, [currentIndex, isTransitioning, showRoundSummary, showFamiliarReview, showTutorial, paused, studyMode]);
 
   // 关闭教程
-  const dismissTutorial = () => {
+  const dismissTutorial = useCallback(() => {
     setShowTutorial(false);
     localStorage.setItem('classify_tutorial_done', '1');
-  };
+  }, []);
 
   // ── 熟悉词快速回顾卡 ──────────────────────────────────────
   // 关卡恢复主流程;若弹卡的是本轮最后一词(索引已越界),这里负责收轮——
   // results 此时已 commit(弹卡到手点之间隔了渲染),handleRoundEnd 自带防重入
-  const dismissReviewCard = () => {
+  const dismissReviewCard = useCallback(() => {
     setShowFamiliarReview(false);
     if (currentIndex >= roundWords.length && !roundEndedRef.current) {
       handleRoundEnd(results);
     }
+  }, [currentIndex, roundWords.length, results, handleRoundEnd]);
+
+  // ── 学习舞台(外壳画顶栏,这里画题目卡 / 底部按钮 / 电脑侧栏)────────────
+  const stage = useClassifyStage();
+  const wide = useMinWidth(1100);     // 电脑: 右边侧栏(这一组的词、陌生词、快捷键)
+  const twoCol = useMinWidth(900);    // 有配图时 图在左、字在右
+  // 防误触(350ms,与听写 / 过关同口径): 换一种卡(回顾卡 / 玩法 / 一轮小结 / 不限时)之后,
+  // 上一下手指还落在底部同一个位置,会直接点穿到新出来的按钮上
+  const { markShown, isAccidentalTap } = useAccidentalTapGuard();
+  useEffect(() => { markShown(); }, [showFamiliarReview, showTutorial, showRoundSummary, studyMode, markShown]);
+
+  // 回顾卡 / 玩法: 回车 = 底部那个大按钮(按住不放不连跳、输入法组字的回车不算)
+  useEffect(() => {
+    if (!showFamiliarReview && !showTutorial) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.repeat || e.isComposing) return;
+      e.preventDefault();
+      if (showFamiliarReview) dismissReviewCard();
+      else dismissTutorial();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showFamiliarReview, showTutorial, dismissReviewCard, dismissTutorial]);
+
+  // 大字用 Andika(按需下载):字体到了再量一次宽度,不然先按后备字体量的字号会偏
+  const [fontTick, setFontTick] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    document.fonts?.load?.('700 46px Andika').then(() => { if (alive) setFontTick(t => t + 1); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+
+  // 刚分的那颗按钮亮一下(换词有 200ms 过渡,孩子要看见自己按的是哪个;时间到自动判陌生也亮「陌生」)
+  const pickKey = `${round}-${currentIndex}`;
+  const pickedNow = isTransitioning && lastPick && lastPick.at === pickKey ? lastPick.c : null;
+  const pick = (c: WordCategory) => {
+    if (isAccidentalTap()) return;
+    handleClassify(c);
   };
+  // 按钮点了不留焦点: 焦点留在「熟悉」上时,回车会把下一个词也点成熟悉
+  const noFocus = (e: ReactMouseEvent) => e.preventDefault();
+
+  // 顶栏右上角「第几个」和步骤条「分类」那一段走了多少(按全组已熟悉的词算,走到满才进听写)
+  let familiarAll = 0;
+  results.forEach(v => { if (v === 'familiar') familiarAll++; });
+  const roundLen = roundWords.length;
+  const countText = showTutorial
+    ? null
+    : showRoundSummary
+      ? `${roundLen}/${roundLen}`
+      : `${Math.min(currentIndex + (showFamiliarReview ? 0 : 1), roundLen)}/${roundLen}`;
+  useStageReport({
+    count: countText,
+    progress: words.length ? familiarAll / words.length : 0,
+    ownsRank: wide && !!stage.rankBadge,
+  });
+
+  // ── 电脑侧栏 ──
+  const seen = results.size;
+  const tally = { familiar: 0, semi: 0, unknown: 0 };
+  results.forEach(v => { tally[v]++; });
+  const weakWords = [
+    ...words.filter(w => results.get(w.id) === 'unknown'),
+    ...words.filter(w => results.get(w.id) === 'semi'),
+  ];
+  const WEAK_MAX = 6;
+  const cardOpen = !showFamiliarReview && !showTutorial && !showRoundSummary;
+  const side = wide ? (
+    <aside className="eh-stage-side eh-cl-side" aria-label="这一组的词和快捷键">
+      {stage.rankBadge && <div className="eh-cl-rank">{stage.rankBadge}</div>}
+      <div className="eh-side-card">
+        <h3>
+          <span>{groupLabel || `这一组 · ${words.length} 个词`}</span>
+          <small>{round > 1 ? `熟悉 ${familiarAll}/${words.length}` : `分完 ${seen} 个`}</small>
+        </h3>
+        <div className="eh-wordmap">
+          {words.map((w, i) => {
+            const r = results.get(w.id);
+            const cur = cardOpen && w.id === currentWord?.id;
+            const cls = cur ? 'eh-cur' : r === 'familiar' ? 'eh-ok' : r === 'semi' ? 'eh-mid' : r === 'unknown' ? 'eh-no' : '';
+            return <span key={w.id} className={cls} title={r ? w.word : undefined}>{i + 1}</span>;
+          })}
+        </div>
+        <div className="eh-legend">
+          <span><i style={{ background: 'var(--green-soft)' }} />熟悉 {tally.familiar}</span>
+          <span><i style={{ background: 'var(--yellow-soft)' }} />夹生 {tally.semi}</span>
+          <span><i style={{ background: 'var(--coral-soft)' }} />陌生 {tally.unknown}</span>
+        </div>
+      </div>
+      {/* 回顾卡那一屏主卡片已经把这几个词列出来了,侧栏不再重复一遍 */}
+      {weakWords.length > 0 && !showFamiliarReview && (
+        <div className="eh-side-card">
+          <h3>陌生的,听写前再看一遍</h3>
+          <div className="eh-side-words">
+            {weakWords.slice(0, WEAK_MAX).map(w => (
+              <div className="eh-sw" key={w.id}>
+                <button type="button" className="eh-speak eh-sm" aria-label={`听 ${w.word}`} onMouseDown={noFocus} onClick={() => playAudio(w.word, 1, w.id)}>
+                  <EhIcon name="speaker" />
+                </button>
+                <div className="eh-grow eh-cl-swtext">
+                  <div className="eh-word">{w.word}</div>
+                  <div className="eh-m">{posMeaning(w)}{results.get(w.id) === 'semi' ? ' · 夹生' : ''}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          {weakWords.length > WEAK_MAX && <p className="eh-cl-more">还有 {weakWords.length - WEAK_MAX} 个,下一轮会再出来</p>}
+        </div>
+      )}
+      <div className="eh-side-card">
+        <h3>{cardOpen ? '键盘就能分' : '用键盘'}</h3>
+        <div className="eh-keys">
+          {/* 写的是这一屏真能按的键(回顾卡 / 玩法只认回车,一轮小结不用按) */}
+          {showFamiliarReview ? (
+            <div><span className="eh-kbd">↵</span> {reviewKind === 'struggle' ? '记住了,继续' : '认识,继续'}</div>
+          ) : showTutorial ? (
+            <div><span className="eh-kbd">↵</span> 知道了,开始</div>
+          ) : showRoundSummary ? (
+            <div>2 秒后自动开始下一轮,不用按</div>
+          ) : studyMode ? (
+            <>
+              <div><span className="eh-kbd">↵</span> 记住了,继续</div>
+              <div><span className="eh-kbd">空格</span> 再听一遍</div>
+            </>
+          ) : (
+            <>
+              <div><span className="eh-kbd">1</span> 熟悉 <span className="eh-kbd">2</span> 夹生 <span className="eh-kbd">3</span> 陌生</div>
+              <div><span className="eh-kbd">4</span> 不限时慢慢记</div>
+              <div><span className="eh-kbd">空格</span> 再听一遍</div>
+            </>
+          )}
+          <div><span className="eh-kbd">Esc</span> 先退出(会先问一句)</div>
+        </div>
+      </div>
+    </aside>
+  ) : null;
+
+  const enterKey = <span className="eh-kbd eh-cl-fine" aria-hidden>↵</span>;
 
   if (showFamiliarReview) {
     const isStruggle = reviewKind === 'struggle';
     const single = reviewWords.length === 1 ? reviewWords[0] : null;
+    const n = reviewWords.length;
     return (
-      <div className="flex flex-col min-h-[calc(100vh-64px)] items-center justify-center px-4">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="classify-learning-card bg-white rounded-3xl shadow-lg p-6 w-full max-w-md"
-        >
-          <div className="text-center mb-4">
-            <div className="text-4xl mb-2">{isStruggle ? '🍵' : '👀'}</div>
-            <h3 className="text-lg font-bold text-gray-800">{isStruggle ? '别急,先记一记' : '快速回顾一下'}</h3>
-            <p className="text-sm text-gray-400 mt-1">
-              {isStruggle
-                ? single
-                  ? `这个${isPhrase(single.word) ? '词组' : '词'}有点难,这里不限时,记牢了再继续`
-                  : `这 ${reviewWords.length} 个词有点难,看一眼意思再继续`
-                : `你标记了 ${reviewWords.length} 个熟悉的词，确认都认识吗？`}
-            </p>
-          </div>
-
-          <div className="space-y-3 mb-6">
-            {reviewWords.map(w => (
-              <div key={w.id} className={`rounded-xl px-4 py-3 ${isStruggle ? 'bg-orange-50' : 'bg-green-50'}`}>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-gray-800 text-lg break-words min-w-0">{w.word}</span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-gray-500 text-sm">{posMeaning(w)}</span>
-                    <button
-                      onClick={() => playAudio(w.word, 1, w.id)}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-white/70 text-gray-500 transition hover:text-gray-700 active:scale-95"
-                      title="播放发音"
-                    >
-                      <Volume2 className="h-3.5 w-3.5" />
-                    </button>
+      <>
+        <main className="eh-stage-body eh-cl-body">
+          <article className={`eh-qcard eh-cl-review ${isStruggle ? 'is-struggle' : 'is-familiar'}`}>
+            <div className="eh-cl-reviewhead">
+              <img src={isStruggle ? '/eh/art/result-retry.webp' : '/eh/art/result-good.webp'} alt="" width={72} height={72} />
+              <div className="eh-grow">
+                <h2 className="eh-h2">{isStruggle ? (single ? '先把这个记一记' : `先把这 ${n} 个记一记`) : '快速回顾一下'}</h2>
+                <p className="eh-t-sm eh-muted">
+                  {isStruggle
+                    ? single
+                      ? `这个${isPhrase(single.word) ? '词组' : '词'}有点难,这里不限时,记牢了再继续`
+                      : `连着 ${n} 个都没见过,不着急,慢慢看`
+                    : `你标记了 ${n} 个熟悉的词,确认都认识吗?`}
+                </p>
+              </div>
+            </div>
+            <div className="eh-cl-wl">
+              {reviewWords.map(w => (
+                <div key={w.id} className="eh-cl-wlrow">
+                  <button type="button" className="eh-speak eh-sm" aria-label={`听 ${w.word}`} onMouseDown={noFocus} onClick={() => playAudio(w.word, 1, w.id)}>
+                    <EhIcon name="speaker" />
+                  </button>
+                  <div className="eh-grow eh-cl-wltext">
+                    <div className="eh-word eh-cl-wlword">{w.word}</div>
+                    <div className="eh-t-sm eh-muted">{posMeaning(w)}</div>
+                    {memoryHook?.wordId === w.id && (
+                      <p className="eh-cl-wlhook"><span aria-hidden>💡</span><span>{memoryHook.text}</span></p>
+                    )}
                   </div>
                 </div>
-                {memoryHook?.wordId === w.id && (
-                  <p className="mt-2 flex items-start gap-1.5 text-xs text-amber-700">
-                    <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>{memoryHook.text}</span>
-                  </p>
-                )}
-              </div>
-            ))}
+              ))}
+            </div>
             {isStruggle && single?.example_sentence && (
-              <div className="rounded-xl bg-slate-50 px-4 py-3">
-                <p className="text-sm leading-relaxed text-slate-600">{single.example_sentence}</p>
-                {single.example_translation && <p className="mt-1 text-xs text-slate-400">{single.example_translation}</p>}
+              <div className="eh-inset eh-cl-eg">
+                <div className="eh-cl-en">{markedSentence(single.example_sentence, single.word)}</div>
+                {single.example_translation && <div className="eh-cl-zh">{single.example_translation}</div>}
               </div>
             )}
-          </div>
-
-          <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.97 }}
-            onClick={dismissReviewCard}
-            className="w-full py-3 bg-primary text-white rounded-2xl font-bold text-lg shadow-lg"
+          </article>
+        </main>
+        <div className="eh-stage-dock eh-cl-dock">
+          <button
+            type="button"
+            className="eh-btn eh-btn-primary eh-block eh-lg"
+            onClick={() => { if (!isAccidentalTap()) dismissReviewCard(); }}
           >
-            {isStruggle ? '记住了,继续 →' : '认识，继续 →'}
-          </motion.button>
-        </motion.div>
-      </div>
+            {isStruggle ? '记住了,继续' : '认识,继续'} {enterKey}
+          </button>
+        </div>
+        {side}
+      </>
     );
   }
 
-  // 使用教程
+  // 使用教程(第一次进来自动出;卡片上「玩法」随时再看)
   if (showTutorial) {
     return (
-      <div className="flex flex-col min-h-[calc(100vh-64px)] items-center justify-start px-4 py-8 pb-12">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="classify-learning-card bg-white rounded-3xl shadow-lg p-5 md:p-7 w-full max-w-3xl"
-        >
-          <h3 className="text-2xl font-bold text-gray-800 mb-5">
-            🧠 分类记忆法
-          </h3>
-
-          <div className="grid gap-5 md:grid-cols-[1.08fr_0.92fr]">
-            <div className="min-w-0">
-              <img
-                src="/classify-memory-v2.png"
-                alt="分类记忆法学习路径"
-                className="h-48 md:h-64 w-full rounded-2xl border border-orange-100 object-cover shadow-sm"
-              />
-
-              <div className="bg-gray-50 border border-gray-100 rounded-xl p-4 mt-4">
-                <h4 className="font-bold text-gray-700 text-sm mb-2">学习流程</h4>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
-                  {['分类', '语音', '听写', '过关', '总结'].map((step, index) => (
-                    <span key={step} className="contents">
-                      <span className="px-2 py-1 bg-white border border-gray-100 rounded-lg">{step}</span>
-                      {index < 4 && <span className="text-gray-300">→</span>}
-                    </span>
-                  ))}
-                </div>
-                <p className="text-xs text-gray-500 mt-2">未标熟悉的词会反复出现，直到全部掌握</p>
-              </div>
+      <>
+        <main className="eh-stage-body eh-cl-body">
+          <article className="eh-qcard eh-cl-tut">
+            <img src="/eh/art/exam.webp" alt="" width={120} height={120} className="eh-cl-tutart" />
+            <h1 className="eh-h1">分类记忆怎么玩</h1>
+            <p className="eh-muted eh-cl-tutlead">每个词看一眼,马上分三类。不认识的会一直回来,直到你说「熟悉」为止。</p>
+            <div className="eh-sort3 eh-cl-tutsort" aria-hidden="true">
+              {CHOICES.map(c => (
+                <span key={c.category} className={c.tone}>
+                  <span className="eh-em">{c.em}</span>{c.label}<small>{c.hint}</small>
+                </span>
+              ))}
             </div>
-
-            <div className="flex min-w-0 flex-col">
-              <div className="space-y-3">
-                <div className="flex items-start gap-3 p-3 bg-green-50 rounded-xl">
-                  <span className="text-2xl">😊</span>
-                  <div>
-                    <div className="font-bold text-green-700">熟悉
-                      <kbd className="ml-2 px-2 py-0.5 bg-green-100 text-green-600 rounded text-xs font-mono">1</kbd>
-                    </div>
-                    <p className="text-sm text-gray-500">看到就知道意思，直接过</p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3 p-3 bg-orange-50 rounded-xl">
-                  <span className="text-2xl">🤔</span>
-                  <div>
-                    <div className="font-bold text-orange-700">夹生
-                      <kbd className="ml-2 px-2 py-0.5 bg-orange-100 text-orange-600 rounded text-xs font-mono">2</kbd>
-                    </div>
-                    <p className="text-sm text-gray-500">有点印象但不确定，需要再记一记</p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3 p-3 bg-red-50 rounded-xl">
-                  <span className="text-2xl">😰</span>
-                  <div>
-                    <div className="font-bold text-red-700">陌生
-                      <kbd className="ml-2 px-2 py-0.5 bg-red-100 text-red-600 rounded text-xs font-mono">3</kbd>
-                    </div>
-                    <p className="text-sm text-gray-500">完全不认识，需要重点学习</p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-auto pt-4 text-xs text-gray-400">
-                <kbd className="px-1.5 py-0.5 bg-gray-100 rounded font-mono">空格</kbd> 播放发音
-                <span className="mx-2">·</span>
-                <span>{CLASSIFY_TIME_SHORT}-{CLASSIFY_TIME_MAX} 秒自动计时</span>
-                <span className="mx-2">·</span>
-                <span>时间不够按 <kbd className="px-1.5 py-0.5 bg-gray-100 rounded font-mono">4</kbd> 不限时慢慢记</span>
-              </div>
-
-              <motion.button
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
-                onClick={dismissTutorial}
-                className="mt-4 w-full py-3 bg-orange-500 hover:bg-orange-600 text-white rounded-2xl font-bold text-lg shadow-md transition"
-              >
-                开始学习
-              </motion.button>
-            </div>
-          </div>
-        </motion.div>
-      </div>
+            <ol className="eh-cl-tutsteps" aria-label="每一组的四步">
+              <li><b className="eh-num">1</b>分类</li>
+              <li><b className="eh-num">2</b>听写</li>
+              <li><b className="eh-num">3</b>过关</li>
+              <li><b className="eh-num">4</b>小结</li>
+            </ol>
+            <p className="eh-t-sm eh-muted eh-cl-tutnote">
+              单词有 {CLASSIFY_TIME_SHORT} 秒,词组和句子最多 {CLASSIFY_TIME_MAX} 秒。时间到了单词算「陌生」,词组转成不限时慢慢记。
+              <span className="eh-cl-fine"> 电脑上按 1 / 2 / 3 分类,4 不限时,空格再听一遍。</span>
+            </p>
+          </article>
+        </main>
+        <div className="eh-stage-dock eh-cl-dock">
+          <button
+            type="button"
+            className="eh-btn eh-btn-primary eh-block eh-lg"
+            onClick={() => { if (!isAccidentalTap()) dismissTutorial(); }}
+          >
+            知道了,开始 {enterKey}
+          </button>
+        </div>
+        {side}
+      </>
     );
   }
 
-  // 轮次间过渡画面
+  // 轮次间过渡画面(2 秒后自动进下一轮,不用点)
   if (showRoundSummary) {
-    const familiarCount = roundWords.length - roundErrors;
+    const familiarCount = roundWords.filter(w => results.get(w.id) === 'familiar').length;
+    const semiCount = roundWords.filter(w => results.get(w.id) === 'semi').length;
+    const unknownCount = roundWords.filter(w => results.get(w.id) === 'unknown').length;
     return (
-      <div className="flex flex-col min-h-[calc(100vh-64px)] items-center justify-center px-4">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="classify-learning-card bg-white rounded-3xl shadow-lg p-8 w-full max-w-md text-center"
-        >
-          <div className="text-5xl mb-4">🔄</div>
-          <h3 className="text-xl font-bold text-gray-800 mb-2">
-            {round === 1 ? '第一遍完成' : `第 ${round - 1} 次补遍完成`}
-          </h3>
-          <div className="flex justify-center gap-6 mb-4">
-            <div className="text-center">
-              <div className="text-2xl font-bold text-green-500">{familiarCount}</div>
-              <div className="text-xs text-gray-400">😊 已掌握</div>
+      <>
+        <main className="eh-stage-body eh-cl-body">
+          <article className="eh-qcard eh-cl-round">
+            <img src="/eh/art/result-good.webp" alt="" width={120} height={120} className="eh-cl-tutart" />
+            <h1 className="eh-h1">第 {round} 轮分完了</h1>
+            <div className="eh-stat3">
+              <div className="eh-stat"><div className="eh-v eh-c-green">{familiarCount}</div><div className="eh-k">熟悉</div></div>
+              <div className="eh-stat"><div className="eh-v eh-c-yellow">{semiCount}</div><div className="eh-k">夹生</div></div>
+              <div className="eh-stat"><div className="eh-v eh-c-coral">{unknownCount}</div><div className="eh-k">陌生</div></div>
             </div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-red-500">{roundErrors}</div>
-              <div className="text-xs text-gray-400">需复习</div>
-            </div>
+            <p className="eh-muted eh-cl-roundnote">夹生和陌生的 {roundErrors} 个再来一轮,直到都熟悉</p>
+          </article>
+        </main>
+        <div className="eh-stage-dock eh-cl-dock">
+          <div className="eh-cl-autonext" role="status">
+            <span>马上开始第 {round + 1} 轮</span>
+            <i aria-hidden="true"><b /></i>
           </div>
-          <p className="text-gray-500 text-sm">
-            还有 <span className="font-bold text-red-500">{roundErrors}</span> 个词需要再过一遍...
-          </p>
-        </motion.div>
-      </div>
+        </div>
+        {side}
+      </>
     );
   }
 
   if (!currentWord) return null;
 
   const currentMaxTime = getClassifyTime(currentWord.word);
-  const progress = timeLeft / currentMaxTime;
-  const timerColor = timeLeft > currentMaxTime * 0.7 ? '#5FD35F' : timeLeft > currentMaxTime * 0.3 ? '#FFD23F' : '#FF5757';
-
-  const classifyChoices = [
-    {
-      category: 'familiar' as WordCategory,
-      label: '熟悉',
-      hint: '看到就懂',
-      key: '1',
-      icon: CheckCircle2,
-      tone: 'classify-choice-familiar',
-    },
-    {
-      category: 'semi' as WordCategory,
-      label: '夹生',
-      hint: '有印象但不稳',
-      key: '2',
-      icon: HelpCircle,
-      tone: 'classify-choice-semi',
-    },
-    {
-      category: 'unknown' as WordCategory,
-      label: '陌生',
-      hint: '需要重点学习',
-      key: '3',
-      icon: AlertCircle,
-      tone: 'classify-choice-unknown',
-    },
-  ];
-
+  const progress = Math.max(0, Math.min(1, timeLeft / currentMaxTime));
+  const timerTone = studyMode ? ' is-free' : progress <= 0.3 ? ' is-low' : '';
   const meaningParts = posMeaningParts(currentWord);
-  const meaningPanel = (cls: string) => (meaningParts.pos || meaningParts.text) && (
-    <div className={`classify-meaning-panel w-full px-3.5 py-2.5 text-left ${cls}`}>
-      <p className="text-base font-semibold text-slate-700 sm:text-lg">
-        {meaningParts.pos && <span className="mr-2 text-sm font-medium text-slate-400">{meaningParts.pos}</span>}
-        {meaningParts.text}
-      </p>
-    </div>
-  );
-  const memoryHookRow = (cls: string) => (
-    <div className={`flex min-h-8 items-center ${cls}`}>
-      {memoryHook?.wordId === currentWord.id ? (
-        <div className="classify-memory-tip flex max-w-lg items-start gap-2 px-3 py-2 text-left text-xs sm:text-sm">
-          <Lightbulb className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{memoryHook.text}</span>
-        </div>
-      ) : (
-        <button
-          onClick={fetchMemoryHook}
-          disabled={hookLoading}
-          className="classify-memory-button inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition disabled:opacity-60"
-        >
-          <Lightbulb className="h-3.5 w-3.5" />
-          {hookLoading ? '妙招生成中…' : '记忆妙招'}
-        </button>
-      )}
-    </div>
-  );
-  const examplePanel = (cls: string) => currentWord.example_sentence && (
-    <div className={`classify-example-panel w-full px-3.5 py-2.5 text-left ${cls}`}>
-      <p className="text-sm leading-relaxed text-slate-600">{currentWord.example_sentence}</p>
-      {currentWord.example_translation && <p className="mt-1 text-xs text-slate-400">{currentWord.example_translation}</p>}
-    </div>
-  );
+  const hasHook = memoryHook?.wordId === currentWord.id;
 
   return (
-    <div className="classify-study-flow flex flex-col gap-3 px-3 pb-4 sm:px-4">
-      <div className="classify-study-grid">
-        {/* 单词卡片：将进度、词汇信息和操作收在同一个稳定工作区内 */}
-        <motion.section
+    <>
+      <main className="eh-stage-body eh-cl-body">
+        <article
           key={`${round}-${currentWord.id}`}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          className={`classify-word-card mx-auto flex w-full max-w-2xl flex-col overflow-hidden rounded-lg bg-white ${artUrl ? 'classify-has-art lg:max-w-4xl' : ''}`}
+          className={`eh-qcard eh-cl-card${artUrl ? ' eh-cl-has-art' : ''}${studyMode ? ' is-study' : ''}`}
         >
-        <div className="h-1.5 w-full bg-slate-100">
-          <motion.div
-            className="h-full rounded-r-full"
-            style={{ backgroundColor: studyMode ? '#5FD35F' : timerColor }}
-            animate={{ width: studyMode ? '100%' : `${progress * 100}%` }}
-            transition={{ duration: 0.1 }}
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-2.5 sm:px-5">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="classify-stage-label">分类识别</span>
-            <span className="text-xs text-slate-400">{currentIndex + 1}/{roundWords.length}</span>
-            {round > 1 && <span className="classify-round-badge">补遍 {round - 1}</span>}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="classify-timer-chip" style={{ color: studyMode ? '#5FD35F' : timerColor }}>
-              <Clock3 className="h-3.5 w-3.5" />
-              {studyMode ? '不限时' : `${Math.ceil(timeLeft)}s`}
-            </span>
-            <button
-              onClick={() => setShowTutorial(true)}
-              className="classify-help-chip inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs transition"
-              title="重看分类记忆法玩法说明"
-            >
-              <HelpCircle className="h-3.5 w-3.5" />玩法
+          <div className="eh-cl-cardtop">
+            <div className={`eh-timer eh-cl-timer${timerTone}`} aria-hidden="true">
+              <i style={{ width: `${(studyMode ? 1 : progress) * 100}%` }} />
+            </div>
+            <span className={`eh-cl-secs eh-num${timerTone}`}>{studyMode ? '不限时' : `${Math.ceil(timeLeft)} 秒`}</span>
+            {round > 1 && <span className="eh-chip eh-orange eh-cl-roundchip">第 {round} 轮</span>}
+            <button type="button" className="eh-cl-howto" onMouseDown={noFocus} onClick={() => setShowTutorial(true)} title="重看分类记忆怎么玩">
+              玩法
             </button>
           </div>
-        </div>
 
-        <div className="flex flex-col items-center px-4 py-4 text-center sm:px-8 sm:py-5">
-          <p className="classify-tip-line mb-2 text-[11px] font-semibold tracking-[0.12em] text-slate-400">先想意思，再看提示</p>
-          <AutoFitText maxPx={44} minPx={22} fitKey={currentWord.word} className="mb-2 w-full">
-            <ColoredWord
-              word={currentWord.word}
-              syllables={currentWord.syllables}
-              className="classify-word-title font-bold"
-            />
-          </AutoFitText>
-
-          {currentWord.phonetic && (
-            <div className="mb-3 flex items-center justify-center gap-2">
-              <ColoredPhonetic phonetic={currentWord.phonetic} size="sm" />
-              <button
-                onClick={() => {
-                  playAudio(currentWord.word, 1, currentWord.id);
-                }}
-                className="classify-audio-button inline-flex h-8 w-8 items-center justify-center rounded-md transition active:scale-95"
-                title="播放发音"
-              >
-                <Volume2 className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-
-          {artUrl ? (
-            // 有配图: 手机 / 平板图在中文左边;电脑上 单词 → 图 → 中文和例句左右并排
-            <div className="classify-art-info">
-              <div ref={setArtBox} className="classify-word-art">
+          <div className="eh-cl-wcard">
+            {artUrl && (
+              <div ref={setArtBox} className="eh-cl-pic">
                 <img
                   src={artUrl}
                   alt={`配图:${posMeaning(currentWord) || currentWord.word}`}
@@ -859,92 +867,105 @@ export default function ClassificationPhase({
                   onError={() => setBrokenArt(prev => new Set(prev).add(artUrl))}
                 />
               </div>
-              <div className={`classify-art-txt${currentWord.example_sentence ? '' : ' no-ex'}`}>
-                {meaningPanel('classify-art-mean')}
-                {memoryHookRow('classify-art-hook justify-start')}
-                {examplePanel('classify-art-ex')}
+            )}
+            <div className="eh-cl-info">
+              <AutoFitText
+                maxPx={twoCol ? 58 : 44}
+                minPx={22}
+                fitKey={`${currentWord.word}|${fontTick}|${twoCol ? 1 : 0}|${artUrl ? artPx : 0}`}
+                className="eh-cl-bigword"
+              >
+                <ColoredWord word={currentWord.word} syllables={currentWord.syllables} />
+              </AutoFitText>
+              <div className="eh-cl-say">
+                {currentWord.phonetic && <ColoredPhonetic phonetic={currentWord.phonetic} size="sm" />}
+                <button
+                  type="button"
+                  className="eh-speak eh-sm"
+                  aria-label="再听一遍(空格)"
+                  onMouseDown={noFocus}
+                  onClick={() => playAudio(currentWord.word, 1, currentWord.id)}
+                >
+                  <EhIcon name="speaker" />
+                </button>
               </div>
+              {(meaningParts.pos || meaningParts.text) && (
+                <p className="eh-cl-mean">
+                  {meaningParts.pos && <span className="eh-cl-pos">{meaningParts.pos}</span>}
+                  {meaningParts.text}
+                </p>
+              )}
+              {hasHook ? (
+                <div className="eh-inset eh-cl-hook">
+                  <span aria-hidden>💡</span>
+                  <span><b>记忆妙招</b> {memoryHook.text}</span>
+                </div>
+              ) : (
+                <button type="button" className="eh-cl-hookbtn" onMouseDown={noFocus} onClick={fetchMemoryHook} disabled={hookLoading}>
+                  {BULB}{hookLoading ? '妙招生成中…' : '记忆妙招'}
+                </button>
+              )}
+              {currentWord.example_sentence && (
+                <div className="eh-cl-eg">
+                  <div className="eh-cl-en">{markedSentence(currentWord.example_sentence, currentWord.word)}</div>
+                  {currentWord.example_translation && <div className="eh-cl-zh">{currentWord.example_translation}</div>}
+                </div>
+              )}
             </div>
-          ) : (
-            <>
-              {meaningPanel('mb-3 max-w-lg')}
-              {memoryHookRow('justify-center')}
-              {examplePanel('mt-3 max-w-lg')}
-            </>
-          )}
-        </div>
-        </motion.section>
+          </div>
+        </article>
+      </main>
 
-        {/* 三个分类卡：不再用大块高饱色，让学生依靠图标、文案和边框做快速判断 */}
-        <section className={`classify-decision-panel mx-auto w-full max-w-2xl ${artUrl ? 'lg:max-w-4xl' : ''}`}>
+      <div className="eh-stage-dock eh-cl-dock">
         {studyMode ? (
           <>
-            <div className="mb-2 flex items-end justify-between gap-3 px-1">
-              <div>
-                <h2 className="text-base font-bold text-slate-800">不限时慢慢记</h2>
-                <p className="mt-0.5 text-xs text-slate-400">跟着发音多读几遍,记牢为止(空格再听一遍)</p>
-              </div>
-            </div>
-            <motion.button
-              whileHover={{ scale: 1.01 }}
-              whileTap={{ scale: 0.98 }}
-              onClick={() => handleClassify('unknown', { studied: true })}
+            <p className="eh-cl-dockhint"><b>不限时慢慢记</b> · 跟着发音多读几遍,记牢为止</p>
+            <button
+              type="button"
+              className="eh-btn eh-btn-primary eh-block eh-lg"
+              onMouseDown={noFocus}
+              onClick={() => { if (!isAccidentalTap()) handleClassify('unknown', { studied: true }); }}
               disabled={isTransitioning}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-3.5 text-base font-bold text-white shadow-md transition disabled:cursor-not-allowed disabled:opacity-55"
             >
-              记住了,继续 →
-              <kbd className="rounded bg-white/20 px-1.5 py-0.5 text-[10px] font-semibold">回车</kbd>
-            </motion.button>
-            <p className="mt-2 px-1 text-center text-[11px] text-slate-400">这个词会进补遍再考一次,记牢再走不吃亏</p>
+              记住了,继续 {enterKey}
+            </button>
+            <p className="eh-cl-docknote">这个词会进下一轮再考一次,记牢再走不吃亏</p>
           </>
         ) : (
-        <>
-        <div className="mb-2 flex items-end justify-between gap-3 px-1">
-          <div>
-            <h2 className="text-base font-bold text-slate-800">选择熟悉程度</h2>
-            <p className="mt-0.5 text-xs text-slate-400">凭第一反应判断</p>
-          </div>
-        </div>
-        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-          {classifyChoices.map((choice) => {
-            const Icon = choice.icon;
-            return (
-              <motion.button
-                key={choice.category}
-                whileHover={{ y: -2 }}
-                whileTap={{ scale: 0.98 }}
-                onClick={() => handleClassify(choice.category)}
-                disabled={isTransitioning}
-                className={`classify-decision-card ${choice.tone} group relative flex min-h-[4.5rem] flex-col items-start justify-between rounded-lg p-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-55 sm:min-h-[4.5rem] sm:p-3`}
-              >
-                <span className="flex w-full items-center justify-between">
-                  <span className="classify-choice-icon inline-flex h-7 w-7 items-center justify-center rounded-md">
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <kbd className="classify-choice-key rounded px-1.5 py-0.5 text-[10px] font-semibold">{choice.key}</kbd>
-                </span>
-                <span className="mt-1.5 block text-sm font-bold sm:text-base">{choice.label}</span>
-                <span className="mt-0.5 hidden truncate text-[11px] opacity-75 sm:block sm:text-xs">{choice.hint}</span>
-              </motion.button>
-            );
-          })}
-        </div>
-        {/* 时间不够:停表进不限时学习态,点"继续"记陌生并切词(补遍照常再考,统计口径不变) */}
-        <motion.button
-          whileTap={{ scale: 0.98 }}
-          onClick={enterStudyMode}
-          disabled={isTransitioning}
-          className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-white/70 px-3 py-2.5 text-sm font-medium text-slate-500 transition hover:border-slate-400 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-55"
-        >
-          <Clock3 className="h-4 w-4" />
-          时间不够?点这里不限时慢慢记
-          <kbd className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-400">4</kbd>
-        </motion.button>
-        </>
+          <>
+            <div className="eh-sort3 eh-cl-sort" role="group" aria-label="这个词熟不熟">
+              {CHOICES.map(c => (
+                <button
+                  key={c.category}
+                  type="button"
+                  className={`${c.tone}${pickedNow === c.category ? ' is-picked' : ''}`}
+                  onMouseDown={noFocus}
+                  onClick={() => pick(c.category)}
+                  disabled={isTransitioning}
+                  aria-keyshortcuts={c.key}
+                >
+                  <span className="eh-kbd eh-cl-key eh-cl-fine" aria-hidden>{c.key}</span>
+                  <span className="eh-em" aria-hidden>{c.em}</span>
+                  {c.label}
+                  <small>{c.hint}</small>
+                </button>
+              ))}
+            </div>
+            {/* 时间不够:停表进不限时学习态,点"继续"记陌生并切词(下一轮照常再考,统计口径不变) */}
+            <button
+              type="button"
+              className="eh-btn eh-btn-text eh-cl-moretime"
+              onMouseDown={noFocus}
+              onClick={enterStudyMode}
+              disabled={isTransitioning}
+            >
+              时间不够?不限时慢慢记 <span className="eh-kbd eh-cl-fine" aria-hidden>4</span>
+            </button>
+          </>
         )}
-        </section>
       </div>
-    </div>
+      {side}
+    </>
   );
 }
 
@@ -959,7 +980,10 @@ function PkClassifySingle({
   disabled: boolean;
   playAudio: (word: string, rate?: number, wordId?: number) => void;
 }) {
-  const startRef = useRef<number>(Date.now());
+  // 点喇叭不抢焦点(和分类卡同一处理)
+  const noFocus = (e: ReactMouseEvent) => e.preventDefault();
+  // 开始计时的时刻在出题那一下(effect 里)记,渲染时不读时钟
+  const startRef = useRef<number>(0);
 
   useEffect(() => {
     startRef.current = Date.now();
@@ -971,33 +995,27 @@ function PkClassifySingle({
     onAnswer(cat, Date.now() - startRef.current);
   };
 
+  // PK 里的分类(2026-12 换成「折纸课桌」的样子): 三个按钮和自学的分类卡同一套颜色,文字仍是 PK 原来的「熟悉 / 学过 / 陌生」
   return (
-    <div className="flex flex-col items-center justify-center p-8 bg-white rounded-2xl shadow-md min-h-[300px]">
-      <AutoFitText maxPx={40} minPx={20} fitKey={word.word} className="mb-2 text-center">
-        <ColoredWord word={word.word} className="font-bold" />
-      </AutoFitText>
-      <p className="text-base text-gray-500 mb-8">{word.translation}</p>
-      <div className="flex gap-3">
-        <button
-          onClick={() => handle('familiar')}
-          disabled={disabled}
-          className="px-5 py-2.5 bg-green-500 text-white rounded-lg font-medium disabled:opacity-50"
-        >
-          熟悉
+    <div className="eh-qcard eh-col eh-gap-16 eh-cl-pk">
+      <div className="eh-cl-pkword">
+        <AutoFitText maxPx={44} minPx={20} fitKey={word.word} className="eh-center">
+          <ColoredWord word={word.word} className="eh-word" />
+        </AutoFitText>
+        <button type="button" className="eh-speak eh-sm" aria-label={`听 ${word.word}`} onMouseDown={noFocus} onClick={() => playAudio(word.word, 1, word.id)}>
+          <EhIcon name="speaker" />
         </button>
-        <button
-          onClick={() => handle('semi')}
-          disabled={disabled}
-          className="px-5 py-2.5 bg-yellow-500 text-white rounded-lg font-medium disabled:opacity-50"
-        >
-          学过
+      </div>
+      <p className="eh-cl-pkmean">{word.translation}</p>
+      <div className="eh-sort3" role="group" aria-label="这个词熟不熟">
+        <button type="button" className="eh-k1" onClick={() => handle('familiar')} disabled={disabled}>
+          <span className="eh-em" aria-hidden>😎</span>熟悉
         </button>
-        <button
-          onClick={() => handle('unknown')}
-          disabled={disabled}
-          className="px-5 py-2.5 bg-red-500 text-white rounded-lg font-medium disabled:opacity-50"
-        >
-          陌生
+        <button type="button" className="eh-k2" onClick={() => handle('semi')} disabled={disabled}>
+          <span className="eh-em" aria-hidden>🤔</span>学过
+        </button>
+        <button type="button" className="eh-k3" onClick={() => handle('unknown')} disabled={disabled}>
+          <span className="eh-em" aria-hidden>😵</span>陌生
         </button>
       </div>
     </div>

@@ -1,5 +1,7 @@
 /**
  * 句子填空阶段(循环模式)—— 2026-10-23 重做,用户「填错没有提示,正确答案也没有」
+ * 2026-12-04 按「折纸课桌」原型(learn/sentencefill.html)换样子: 外面是学习舞台(✕ / 在哪 / 第几个 + 每个词一段的进度),
+ * 一张题卡,底部主按钮在同一个位置换字,电脑右边题号格 + 快捷键。下面这些规矩一条没改。
  *
  * 显示例句(目标词挖空)+ 中文翻译,学生填入该词。没有例句/挖不出空的词自动跳过。
  *
@@ -13,6 +15,7 @@
  *            → 错 / 任何时候点「不会,看答案」: 正确的词绿色填回句子 + 逐字母对比 + 自动朗读句子,
  *              **照着写对一遍才能下一个**(订正)
  *   第一次没写对的词收进下一轮,全对才结束。
+ *   一轮结束停在小结上,点「继续」才开始下一轮(原来 2.5 秒自己跳走,孩子还没看清)。
  *
  * 防误跳(以前判完再按一下回车就跳走,答案一闪而过):
  *   出答案后 1 秒、判对后 0.4 秒、换题后 0.35 秒内的回车和点击都不算;按住回车不连跳;中文输入法组字时的回车不算提交。
@@ -23,13 +26,20 @@
  * 第一轮里第一次写错、进了「再写一次」的词,结果交给 onRetryOutcome(2026-11-29,只给老师的「填句学情」):
  * 看了提示自己改对了(fixed)/ 还是看了答案。第一次就点「看答案」的不报(学习记录里已经是放弃)。
  */
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
 import type { WordData } from '../../api/progress';
 import ColoredWord from '../ColoredWord';
 import ColoredPhonetic from '../ColoredPhonetic';
+import EhIcon from '../eh/EhIcon';
+import PracticeStage from '../practice/PracticeStage';
+import ProgressDots from '../practice/ProgressDots';
+import { Kbd, SideKeysCard, SideMapCard } from '../practice/SideCards';
+import type { MapCell, StepState } from '../practice/stepStates';
+import { vibrateWrong } from '../practice/stageKeys';
+import { useAudioPlaying } from '../../hooks/useAudio';
 import { blankAnswer, checkFill, letterCount, letterDiff, type BlankAnswer } from '../../utils/sentenceFill';
 import { imeSafeInputProps } from '../../utils/noSuggestInput';
+import { posMeaning } from '../../utils/wordMeaning';
 
 export interface FillBlankResult {
   wordId: number;
@@ -64,6 +74,10 @@ interface SentenceFillPhaseProps {
   onFirstAnswer?: (answer: FirstAnswer) => void;
   /** 第一轮里第一次写错之后: 看提示改对了 / 还是看了答案 */
   onRetryOutcome?: (outcome: RetryOutcome) => void;
+  /** 顶栏中间写在哪(「七上 Unit 3 · 句子填空」) */
+  where?: ReactNode;
+  /** 点 ✕ 确认退出以后;不传 = 返回上一页 */
+  onExit?: () => void;
 }
 
 type Stage = 'answer' | 'retry' | 'correct' | 'revealed';
@@ -83,6 +97,8 @@ export default function SentenceFillPhase({
   playAudio,
   onFirstAnswer,
   onRetryOutcome,
+  where = '句子填空',
+  onExit,
 }: SentenceFillPhaseProps) {
   // 只取能正确挖空的词,避免出现没有横线的坏句
   const items = useMemo<Item[]>(() => words.flatMap((w) => {
@@ -101,7 +117,9 @@ export default function SentenceFillPhase({
   const [copyInput, setCopyInput] = useState('');
   const [copyMiss, setCopyMiss] = useState(false);
   const [showRoundSummary, setShowRoundSummary] = useState(false);
-  const [summary, setSummary] = useState({ correct: 0, missed: 0 });
+  const [summary, setSummary] = useState<{ correct: number; missed: number; words: Item[] }>({ correct: 0, missed: 0, words: [] });
+  // 这一轮每个词的样子(只管显示: 进度条和电脑侧栏的题号格)。ok = 这一轮第一次就写对,no = 要再练
+  const [marks, setMarks] = useState<Record<number, 'ok' | 'no'>>({});
 
   // 跨渲染累积的数据放 ref: 轮次结束时要读到最新值,state 会读到旧闭包
   const resultsRef = useRef<FillBlankResult[]>([]);
@@ -110,6 +128,7 @@ export default function SentenceFillPhase({
   const guardUntil = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const copyRef = useRef<HTMLInputElement>(null);
+  const audioPlaying = useAudioPlaying();
 
   const current = roundItems[currentIndex];
   const expected = current?.blank.expected ?? '';
@@ -158,6 +177,7 @@ export default function SentenceFillPhase({
 
   const markMissed = (item: Item) => {
     if (!missRef.current.some((m) => m.word.id === item.word.id)) missRef.current = [...missRef.current, item];
+    setMarks((m) => (m[item.word.id] ? m : { ...m, [item.word.id]: 'no' }));
   };
 
   const reveal = useCallback((wrongInput: string) => {
@@ -183,6 +203,7 @@ export default function SentenceFillPhase({
     if (stage === 'answer') {
       recordFirst(current, result.correct, userInput);
       if (result.correct) {
+        setMarks((m) => (m[current.word.id] ? m : { ...m, [current.word.id]: 'ok' }));
         setStage('correct');
         guardFor(CORRECT_GUARD_MS);
         playAudio(current.word.word, 1, current.word.id);
@@ -193,6 +214,7 @@ export default function SentenceFillPhase({
       setHint(result.baseForm ? 'base' : 'wrong');
       setUserInput('');
       setStage('retry');
+      vibrateWrong();
       return;
     }
     // 第二次
@@ -203,6 +225,7 @@ export default function SentenceFillPhase({
       playAudio(current.word.word, 1, current.word.id);
       return;
     }
+    vibrateWrong();
     reveal(userInput);
   }, [current, stage, userInput, recordFirst, reportRetry, reveal, playAudio]);
 
@@ -212,18 +235,24 @@ export default function SentenceFillPhase({
       onComplete(resultsRef.current);
       return;
     }
-    setSummary({ correct: roundItems.length - missed.length, missed: missed.length });
+    setSummary({ correct: roundItems.length - missed.length, missed: missed.length, words: [...missed] });
     setShowRoundSummary(true);
-    setTimeout(() => {
-      setRound((r) => r + 1);
-      setRoundItems([...missed]);
-      missRef.current = [];
-      setCurrentIndex(0);
-      resetWord();
-      setShowRoundSummary(false);
-      guardFor(NEW_WORD_GUARD_MS);
-    }, 2500);
+    // 小结出来 0.4 秒内的回车 / 点击不算(上一题的「下一个」和「继续」在同一个位置)
+    guardFor(CORRECT_GUARD_MS);
   }, [roundItems.length, onComplete]);
+
+  /** 小结上点「继续」: 开始下一轮(只练这一轮没一次写对的词) */
+  const startNextRound = () => {
+    if (guarded() || !showRoundSummary) return;
+    setRound((r) => r + 1);
+    setRoundItems([...missRef.current]);
+    missRef.current = [];
+    setMarks({});
+    setCurrentIndex(0);
+    resetWord();
+    setShowRoundSummary(false);
+    guardFor(NEW_WORD_GUARD_MS);
+  };
 
   function resetWord() {
     setStage('answer');
@@ -263,41 +292,116 @@ export default function SentenceFillPhase({
     else handleSubmit();
   };
 
-  // 判对后没有输入框,用全局回车进下一题(按住不连跳、组字时不算)
+  // 判对后没有输入框,用全局回车进下一题(按住不连跳、组字时不算);一轮小结开着时这里不接,交给小结的「继续」
   useEffect(() => {
-    if (stage !== 'correct') return;
+    if (stage !== 'correct' || showRoundSummary) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Enter' && !e.repeat && !e.isComposing) handleNext();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [stage, handleNext]);
+  }, [stage, handleNext, showRoundSummary]);
+
+  // ---------- 下面只管样子 ----------
+  const total = roundItems.length;
+  const okCount = roundItems.filter((it) => marks[it.word.id] === 'ok').length;
+  const answeredCount = Object.keys(marks).length;
+
+  const stepStates: StepState[] = roundItems.map((it, i) => {
+    const m = marks[it.word.id];
+    if (m === 'ok') return 'done';
+    if (m === 'no') return 'miss';
+    return i === currentIndex && !showRoundSummary ? 'now' : 'todo';
+  });
+  const mapCells: MapCell[] = roundItems.map((it, i) => {
+    const m = marks[it.word.id];
+    if (m) return m;
+    return i === currentIndex && !showRoundSummary ? 'cur' : '';
+  });
+
+  const exitText = !onFirstAnswer
+    ? '这是错词再练,不记成绩。退出后这一轮不保留。'
+    : round > 1
+      ? '第一轮写的都已经记下了。现在是错词再练,退出后不保留。'
+      : answeredCount > 0
+        ? `写过的 ${answeredCount} 个词已经记下了。退出后这一轮不保留,下次从头写。`
+        : '退出后这一轮不保留,下次从头写。';
+
+  const side = (
+    <>
+      <SideMapCard
+        title={`第 ${round} 轮 ${total} 句`}
+        small={`一次写对 ${okCount} 句`}
+        cells={mapCells}
+        legend={[
+          { swatch: 'var(--green-soft)', text: round === 1 ? '一次写对' : '这轮写对' },
+          { swatch: 'var(--coral-soft)', text: '要再练' },
+          { swatch: 'cur', text: '现在' },
+        ]}
+        note={round > 1 ? '错词再练这一轮不算成绩,全写对就完成了' : undefined}
+      />
+      <SideKeysCard rows={[
+        <>直接打字,<Kbd>↵</Kbd> 提交</>,
+        '中文输入法选字时的回车不算提交',
+        <><Kbd>Esc</Kbd> 先退出(会先问一句)</>,
+      ]} />
+    </>
+  );
+
+  const stageProps = {
+    where,
+    sub: round > 1 ? `第 ${round} 轮 · 错词再练(不算成绩)` : undefined,
+    steps: (
+      <ProgressDots
+        total={total}
+        currentIndex={currentIndex}
+        states={stepStates}
+        label={showRoundSummary
+          ? `第 ${round} 轮写完: ${summary.correct} 个一次写对,${summary.missed} 个要再练`
+          : `这一轮 ${total} 个词,正在写第 ${currentIndex + 1} 个`}
+      />
+    ),
+    side,
+    exitText,
+    onExit,
+  };
 
   if (showRoundSummary) {
     return (
-      <div className="flex min-h-[70vh] flex-col items-center justify-center px-4 py-8">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.94 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="w-full max-w-xl rounded-[28px] border border-[#f0e2d6] bg-white p-7 text-center shadow-[0_8px_30px_rgba(189,82,39,0.08)] sm:p-10"
-        >
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-orange-50 text-3xl" aria-hidden="true">🔄</div>
-          <h3 className="font-display text-2xl font-semibold text-ink sm:text-3xl">填空第 {round} 轮完成</h3>
-          <div className="mx-auto mt-6 grid max-w-sm grid-cols-2 gap-3">
-            <div className="rounded-2xl bg-green-50 px-4 py-4">
-              <div className="font-numeric text-3xl font-bold text-green-600">{summary.correct}</div>
-              <div className="mt-1 text-sm text-green-700/80">一次写对</div>
+      <PracticeStage
+        {...stageProps}
+        count={`${total}/${total}`}
+        dock={(
+          <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" data-key="enter" onClick={startNextRound}>
+            继续,再练 {summary.missed} 个 <span className="eh-kbd">↵</span>
+          </button>
+        )}
+      >
+        <article className="eh-qcard eh-pr-card eh-pr-round eh-center eh-fade" role="status">
+          <img src="/eh/art/result-good.webp" alt="" />
+          <h2 className="eh-h1">第 {round} 轮写完了</h2>
+          <div className="eh-grid-2">
+            <div className="eh-stat">
+              <div className="eh-v eh-c-green">{summary.correct}</div>
+              <div className="eh-k">{round === 1 ? '一次写对' : '这轮写对'}</div>
             </div>
-            <div className="rounded-2xl bg-orange-50 px-4 py-4">
-              <div className="font-numeric text-3xl font-bold text-accent-warm">{summary.missed}</div>
-              <div className="mt-1 text-sm text-accent-warm/80">要再练</div>
+            <div className="eh-stat">
+              <div className="eh-v eh-c-orange">{summary.missed}</div>
+              <div className="eh-k">要再练</div>
             </div>
           </div>
-          <p className="mt-6 text-base text-ink-soft">
-            还有 <span className="font-bold text-accent-warm">{summary.missed}</span> 个词再练一遍...
-          </p>
-        </motion.div>
-      </div>
+          <p className="eh-muted">这 {summary.missed} 个再写一遍,全写对就完成了。再练的这一轮不算成绩。</p>
+          {/* 错得多时只摆前 12 个(一整单元 59 个词错 48 个,全摆出来要往下翻两屏,「继续」被挡在后面) */}
+          <div className="eh-pr-chips">
+            {summary.words.slice(0, 12).map((it) => (
+              <span key={it.word.id} className="eh-chip eh-lg eh-orange eh-word">{it.word.word}</span>
+            ))}
+            {summary.words.length > 12 && (
+              <span className="eh-chip eh-lg">还有 {summary.words.length - 12} 个</span>
+            )}
+          </div>
+        </article>
+      </PracticeStage>
     );
   }
 
@@ -310,271 +414,224 @@ export default function SentenceFillPhase({
   const sameAsBase = expected.toLowerCase() === current.word.word.trim().toLowerCase();
   const wrongShown = lastWrong || firstWrong;
   const diff = stage === 'revealed' && wrongShown ? letterDiff(wrongShown, expected) : null;
-  const progressPct = ((currentIndex + (filled ? 1 : 0)) / roundItems.length) * 100;
+  const meaningLine = posMeaning(current.word);
 
   // 句子里的空按字母画成一个个格子,边打边填进去(孩子不用在句子和输入框之间来回看)。
   // 一个词一组不断行,词与词之间的空格可以断行 —— 长短语在手机上也不会撑破
   const typed = filled ? '' : userInput.replace(/[^A-Za-z]/g, '');
   let letterIdx = 0;
   const blankSlots = expected.split(' ').map((part, wi) => (
-    <span key={wi}>
-      {wi > 0 && ' '}
-      <span className="inline-flex whitespace-nowrap align-baseline">
-        {[...part].map((ch, ci) => {
-          if (!/[A-Za-z]/.test(ch)) {
-            return <span key={ci} className={filled ? 'text-green-700' : 'text-ink-mute'}>{ch}</span>;
-          }
-          const i = letterIdx++;
-          let shown = '';
-          let tone = 'border-[#e6cdb9] text-transparent';
-          if (filled) {
-            shown = ch;
-            tone = 'border-green-500 text-green-700';
-          } else if (i < typed.length) {
-            shown = typed[i];
-            tone = 'border-accent-warm text-ink';
-          } else if (i === 0 && hint === 'wrong') {
-            shown = ch;
-            tone = 'border-amber-300 text-amber-500/80';
-          }
-          return (
-            <span
-              key={ci}
-              className={`mx-[0.035em] inline-block w-[0.7em] border-b-[3px] text-center font-mono font-bold transition-colors duration-150 ${tone}`}
-            >
-              {shown || '\u00a0'}
-            </span>
-          );
-        })}
-      </span>
+    <span key={wi} className="eh-pr-gw">
+      {[...part].map((ch, ci) => {
+        if (!/[A-Za-z]/.test(ch)) {
+          return <span key={ci} className="eh-pr-lc eh-pr-punct">{ch}</span>;
+        }
+        const i = letterIdx++;
+        let shown = '';
+        let cls = '';
+        if (filled) {
+          shown = ch;
+        } else if (i < typed.length) {
+          shown = typed[i];
+          cls = ' eh-pr-typed';
+        } else if (i === 0 && hint === 'wrong') {
+          shown = ch;
+          cls = ' eh-pr-faint';
+        } else if (i === typed.length) {
+          cls = ' eh-pr-cur';
+        }
+        return <span key={ci} className={`eh-pr-lc${cls}`}>{shown || ' '}</span>;
+      })}
     </span>
   ));
 
+  const answering = stage === 'answer' || stage === 'retry';
+
+  const dock = answering ? (
+    <>
+      <button
+        type="button"
+        className="eh-btn eh-btn-primary eh-block eh-lg"
+        data-key="enter"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={handleSubmit}
+        disabled={userInput.trim().length === 0}
+      >
+        提交 <span className="eh-kbd">↵</span>
+      </button>
+      <button
+        type="button"
+        className="eh-btn eh-btn-text"
+        onClick={() => { if (!guarded()) reveal(stage === 'retry' ? '' : userInput); }}
+      >
+        {stage === 'answer' && round === 1 && onFirstAnswer ? '不会,看答案(算没写对)' : '不会,看答案'}
+      </button>
+    </>
+  ) : stage === 'revealed' ? (
+    <>
+      <button
+        type="button"
+        className="eh-btn eh-btn-primary eh-block eh-lg"
+        data-key={copyOk ? 'enter' : undefined}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={handleCopySubmit}
+        disabled={!copyOk}
+      >
+        {copyOk ? <>下一个 <span className="eh-kbd">↵</span></> : '照着写对才能下一个'}
+      </button>
+      {!copyOk && <p className="eh-pr-dock-hint">写对了按钮才亮<span className="eh-pr-fine"> · 刚出答案 1 秒内的回车不算</span></p>}
+    </>
+  ) : (
+    // 判对了: 回车由上面挂在 window 上的那个接(这里不写 data-key,不然一下回车会推两次)
+    <button type="button" className="eh-btn eh-btn-green eh-block eh-lg" onClick={handleNext}>
+      下一个 <span className="eh-kbd">↵</span>
+    </button>
+  );
+
   return (
-    <div className="flex min-h-[72vh] flex-col items-center justify-center px-3 py-6 sm:px-6 sm:py-10">
-      {/* 进度 */}
-      <div className="mb-5 w-full max-w-2xl sm:mb-7">
-        <div className="mb-2 flex items-center justify-between text-sm">
-          <span className="font-medium text-ink-soft">
-            句子填空 {currentIndex + 1} / {roundItems.length}
+    <PracticeStage {...stageProps} count={`${currentIndex + 1}/${total}`} dock={dock}>
+      <article key={`${round}-${current.word.id}`} className="eh-qcard eh-pr-card eh-fade" aria-label={`第 ${currentIndex + 1} 个`}>
+        {/* 顶栏: 题型 + 朗读 */}
+        <div className="eh-pr-qhead">
+          <span className="eh-chip eh-orange">把句子补完整</span>
+          <button type="button" className="eh-pr-readbtn" onClick={() => playAudio(sentence)}>
+            <span className="eh-speak" aria-hidden="true"><EhIcon name="speaker" /></span>
+            朗读句子
+          </button>
+        </div>
+
+        {/* 例句: 空里按字母画格子,边打边填;判对/出答案后变绿 */}
+        <p className="eh-pr-sent">
+          {before}
+          <span
+            className={`eh-pr-gap${filled ? ' eh-pr-done' : ''}`}
+            aria-label={filled ? expected : `${expectedLetters} 个字母的空`}
+          >
+            {blankSlots}
           </span>
-          {round > 1 && (
-            <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-semibold text-accent-warm">第{round}轮 · 错题再练</span>
-          )}
-        </div>
-        <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#efe6dd]">
-          <motion.div
-            className="h-full rounded-full bg-gradient-to-r from-[#ff8a4c] to-[#bd5227]"
-            animate={{ width: `${progressPct}%` }}
-            transition={{ type: 'spring', stiffness: 120, damping: 20 }}
-          />
-        </div>
-      </div>
+          {after}
+        </p>
 
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={`${round}-${current.word.id}`}
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -24 }}
-          transition={{ duration: 0.28 }}
-          className="w-full max-w-2xl rounded-[28px] border border-[#f0e2d6] bg-white p-5 shadow-[0_10px_40px_rgba(189,82,39,0.08)] sm:p-10"
-        >
-          {/* 顶栏: 题型 + 朗读 */}
-          <div className="mb-5 flex items-center justify-between gap-3 sm:mb-7">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-3.5 py-1.5 text-sm font-semibold text-accent-warm">
-              <span aria-hidden="true">📝</span> 把句子补完整
-            </span>
-            <button
-              type="button"
-              onClick={() => playAudio(sentence)}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-orange-200 bg-white px-4 text-sm font-semibold text-accent-warm transition hover:bg-orange-50 active:scale-95"
-            >
-              <span aria-hidden="true">🔊</span> 朗读句子
-            </button>
+        {current.word.example_translation && (
+          <div className="eh-inset eh-pr-zh">
+            <span className="eh-pr-tag">中文</span>
+            <p>{current.word.example_translation}</p>
           </div>
+        )}
 
-          {/* 例句: 空里按字母画格子,边打边填;判对/出答案后变绿 */}
-          <p className="font-display text-[22px] leading-[1.75] text-ink sm:text-[30px] sm:leading-[1.7]">
-            {before}
-            <span
-              className={`mx-1 rounded-xl px-1.5 py-0.5 transition-colors duration-200 ${filled ? 'bg-green-50' : 'bg-[#fff4ea]'}`}
-              aria-label={filled ? expected : `${expectedLetters} 个字母的空`}
-            >
-              {blankSlots}
-            </span>
-            {after}
-          </p>
+        {/* 作答 / 再写一次 */}
+        {answering && (
+          <div className="eh-col eh-gap-8">
+            {stage === 'retry' && (
+              <div className="eh-pr-tip eh-fade" role="status">
+                <span className="eh-pr-em" aria-hidden="true">{hint === 'base' ? '🧩' : '💡'}</span>
+                <span>
+                  {hint === 'base' ? (
+                    <>单词没错!放进这句话里要<b>变个样子</b>(看看前面是谁、是什么时候),再改一下。</>
+                  ) : (
+                    <>还差一点。首字母是 <b className="eh-word" style={{ fontSize: 18 }}>{expected[0]}</b>,一共 <b>{expectedLetters}</b> 个字母,再写一次。</>
+                  )}
+                  <span className="eh-pr-was">
+                    你刚才写的:<span className="eh-strike eh-word">{firstWrong}</span>
+                  </span>
+                </span>
+              </div>
+            )}
+            <input
+              {...imeSafeInputProps()}
+              ref={inputRef}
+              value={userInput}
+              onChange={(e) => setUserInput(cleanInput(e.target.value))}
+              onKeyDown={handleKeyDown}
+              maxLength={capLength}
+              placeholder={stage === 'retry' ? '再写一次…' : '在这里写单词…'}
+              aria-label={stage === 'retry' ? '再写一次' : '填入单词'}
+              className="eh-field eh-pr-input"
+              autoFocus
+            />
+            <p className="eh-pr-count">
+              一共 {expectedLetters} 个字母 · 已写 <b className="eh-num">{letterCount(userInput)}</b>
+            </p>
+          </div>
+        )}
 
-          {current.word.example_translation && (
-            <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#faf6f1] px-4 py-3 sm:mt-6 sm:px-5 sm:py-4">
-              <span className="mt-0.5 shrink-0 rounded-md bg-white px-1.5 py-0.5 text-[11px] font-semibold text-ink-mute ring-1 ring-black/5">中文</span>
-              <p className="text-base leading-7 text-ink-soft sm:text-lg">{current.word.example_translation}</p>
-            </div>
-          )}
+        {/* 写对了 */}
+        {stage === 'correct' && (
+          <div className="eh-col eh-gap-8 eh-center eh-fade" role="status">
+            <div className="eh-pr-okmark" aria-hidden="true">✓</div>
+            <div className="eh-h2 eh-c-green">{firstWrong ? '改对了!' : '正确!'}</div>
+            {current.word.phonetic && (
+              <div className="eh-row" style={{ justifyContent: 'center' }}>
+                <ColoredPhonetic phonetic={current.word.phonetic} size="sm" />
+              </div>
+            )}
+            {meaningLine && <p className="eh-t-sm eh-muted" style={{ margin: 0 }}>{meaningLine}</p>}
+          </div>
+        )}
 
-          {/* 作答 / 再写一次 */}
-          {(stage === 'answer' || stage === 'retry') && (
-            <div className="mt-6 sm:mt-8">
-              {stage === 'retry' && (
-                <motion.div
-                  initial={{ opacity: 0, y: -6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="mb-4 flex gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3.5 text-left text-[15px] leading-7 text-amber-900"
-                  role="status"
-                >
-                  <span className="text-xl leading-7" aria-hidden="true">{hint === 'base' ? '🧩' : '💡'}</span>
-                  <div>
-                    {hint === 'base' ? (
-                      <>单词没错！放进这句话里要<strong>变个样子</strong>（看看前面是谁、是什么时候），再改一下。</>
-                    ) : (
-                      <>还差一点。首字母是 <strong className="font-mono text-lg">{expected[0]}</strong>，一共 <strong>{expectedLetters}</strong> 个字母，再写一次。</>
-                    )}
-                    <span className="mt-0.5 block text-sm text-amber-800/70">
-                      你刚才写的：<span className="font-mono line-through">{firstWrong}</span>
+        {/* 出答案 + 订正 */}
+        {stage === 'revealed' && (
+          <div className="eh-col eh-gap-12 eh-fade">
+            <div className="eh-pr-ans">
+              <div className="eh-pr-k">正确答案</div>
+              <div className="eh-bigword">
+                {sameAsBase
+                  ? <ColoredWord word={expected} syllables={current.word.syllables} />
+                  : expected}
+              </div>
+              <div className="eh-row eh-wrap" style={{ justifyContent: 'center', gap: 8, marginTop: 4 }}>
+                {current.word.phonetic && <ColoredPhonetic phonetic={current.word.phonetic} size="sm" />}
+                {audioPlaying && (
+                  <span className="eh-pr-playing">
+                    <span className="eh-pr-bars eh-pr-on" aria-hidden="true"><i /><i /><i /></span>
+                    正在读这一句
+                  </span>
+                )}
+              </div>
+              {!sameAsBase && (
+                <p className="eh-pr-base">
+                  原形 <b className="eh-word">{current.word.word}</b>,放进这句话里要写成 <b className="eh-word eh-c-green">{expected}</b>
+                </p>
+              )}
+
+              {diff && (
+                <div className="eh-pr-diff" aria-label={`你写的 ${wrongShown},应该是 ${expected}`}>
+                  <div className="eh-pr-r">
+                    <span className="eh-pr-k2">你写的</span>
+                    <span className="eh-pr-w">
+                      {diff.got.map((d, i) => (
+                        <span key={i} className={d.ok ? undefined : 'eh-pr-x'}>{d.ch}</span>
+                      ))}
                     </span>
                   </div>
-                </motion.div>
+                  <div className="eh-pr-r">
+                    <span className="eh-pr-k2">应该是</span>
+                    <span className="eh-pr-w">
+                      {diff.want.map((d, i) => (
+                        <span key={i} className={d.ok ? undefined : 'eh-pr-add'}>{d.ch}</span>
+                      ))}
+                    </span>
+                  </div>
+                </div>
               )}
-              <input
-                {...imeSafeInputProps()}
-                ref={inputRef}
-                value={userInput}
-                onChange={(e) => setUserInput(cleanInput(e.target.value))}
-                onKeyDown={handleKeyDown}
-                maxLength={capLength}
-                placeholder={stage === 'retry' ? '再写一次…' : '在这里写单词…'}
-                aria-label="填入单词"
-                className="h-16 w-full rounded-2xl border-2 border-[#ecd9ca] bg-[#fffcf9] px-5 text-center font-mono text-[26px] font-bold tracking-wide text-ink outline-none transition placeholder:font-sans placeholder:text-lg placeholder:font-normal placeholder:tracking-normal placeholder:text-ink-mute/70 focus:border-accent-warm focus:bg-white focus:ring-4 focus:ring-orange-100 sm:h-[72px] sm:text-3xl"
-                autoFocus
-              />
-              <p className="mt-2 text-center text-sm text-ink-mute">
-                一共 {expectedLetters} 个字母 · 已写 <span className="font-numeric font-semibold text-ink-soft">{letterCount(userInput)}</span>
-              </p>
-              <div className="mt-5 flex flex-col items-center gap-2 sm:flex-row sm:justify-center sm:gap-4">
-                <button
-                  type="button"
-                  onClick={handleSubmit}
-                  disabled={userInput.trim().length === 0}
-                  className="btn-glow h-14 w-full rounded-2xl px-10 text-lg font-bold text-white sm:w-auto sm:min-w-[220px]"
-                >
-                  提交 (Enter)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { if (!guarded()) reveal(stage === 'retry' ? '' : userInput); }}
-                  className="min-h-11 px-4 text-[15px] font-medium text-ink-mute underline-offset-4 transition hover:text-ink-soft hover:underline"
-                >
-                  不会，看答案
-                </button>
-              </div>
             </div>
-          )}
 
-          {/* 写对了 */}
-          {stage === 'correct' && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="mt-6 flex flex-col items-center rounded-2xl border border-green-200 bg-green-50 px-5 py-6 text-center sm:mt-8"
-            >
-              <motion.div
-                initial={{ scale: 0.4, rotate: -20 }}
-                animate={{ scale: 1, rotate: 0 }}
-                transition={{ type: 'spring', stiffness: 320, damping: 14 }}
-                className="flex h-14 w-14 items-center justify-center rounded-full bg-green-500 text-2xl text-white"
-                aria-hidden="true"
-              >
-                ✓
-              </motion.div>
-              <div className="mt-3 font-display text-2xl font-semibold text-green-700">{firstWrong ? '改对了！' : '正确！'}</div>
-              {current.word.phonetic && (
-                <div className="mt-2 flex justify-center">
-                  <ColoredPhonetic phonetic={current.word.phonetic} size="sm" />
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={handleNext}
-                className="btn-glow mt-5 h-14 w-full rounded-2xl px-10 text-lg font-bold text-white sm:w-auto sm:min-w-[220px]"
-              >
-                下一个 (Enter)
-              </button>
-            </motion.div>
-          )}
-
-          {/* 出答案 + 订正 */}
-          {stage === 'revealed' && (
-            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="mt-6 sm:mt-8">
-              <div className="rounded-2xl border border-green-200 bg-green-50/70 px-5 py-5 text-center">
-                <p className="text-sm font-medium text-green-700/80">正确答案</p>
-                <div className="mt-1 flex justify-center">
-                  {sameAsBase
-                    ? <ColoredWord word={expected} syllables={current.word.syllables} className="font-display text-4xl font-bold sm:text-5xl" />
-                    : <span className="font-display text-4xl font-bold text-green-700 sm:text-5xl">{expected}</span>}
-                </div>
-                {current.word.phonetic && (
-                  <div className="mt-2 flex justify-center">
-                    <ColoredPhonetic phonetic={current.word.phonetic} size="sm" />
-                  </div>
-                )}
-                {!sameAsBase && (
-                  <p className="mt-2 text-sm text-ink-soft">
-                    原形 <span className="font-semibold text-ink">{current.word.word}</span>，放进这句话里要写成 <span className="font-semibold text-green-700">{expected}</span>
-                  </p>
-                )}
-
-                {diff && (
-                  <div className="mx-auto mt-4 max-w-sm rounded-xl bg-white px-4 py-3 text-left text-[15px] ring-1 ring-black/5">
-                    <p className="flex items-baseline gap-2 text-ink-mute">
-                      <span className="w-14 shrink-0 text-sm">你写的</span>
-                      <span className="font-mono text-lg">
-                        {diff.got.map((d, i) => (
-                          <span key={i} className={d.ok ? 'text-ink-soft' : 'font-bold text-red-500 line-through'}>{d.ch}</span>
-                        ))}
-                      </span>
-                    </p>
-                    <p className="mt-1 flex items-baseline gap-2 text-ink-mute">
-                      <span className="w-14 shrink-0 text-sm">应该是</span>
-                      <span className="font-mono text-lg">
-                        {diff.want.map((d, i) => (
-                          <span key={i} className={d.ok ? 'text-ink-soft' : 'font-bold text-green-600 underline decoration-2 underline-offset-4'}>{d.ch}</span>
-                        ))}
-                      </span>
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <p className="mt-6 text-center text-base font-semibold text-ink">照着写一遍再继续</p>
-              <input
-                {...imeSafeInputProps()}
-                ref={copyRef}
-                value={copyInput}
-                onChange={(e) => { setCopyInput(cleanInput(e.target.value)); setCopyMiss(false); }}
-                onKeyDown={handleKeyDown}
-                maxLength={capLength}
-                placeholder={expected}
-                aria-label="照着写一遍"
-                className={`mt-3 h-16 w-full rounded-2xl border-2 bg-[#fffcf9] px-5 text-center font-mono text-[26px] font-bold tracking-wide text-ink outline-none transition placeholder:text-ink-mute/40 focus:bg-white focus:ring-4 sm:h-[72px] sm:text-3xl ${
-                  copyOk ? 'border-green-400 focus:ring-green-100' : copyMiss ? 'border-red-300 focus:ring-red-100' : 'border-[#ecd9ca] focus:border-accent-warm focus:ring-orange-100'
-                }`}
-              />
-              {copyMiss && !copyOk && <p className="mt-2 text-center text-sm text-red-500">再对照上面的答案看一看</p>}
-              <div className="mt-5 flex justify-center">
-                <button
-                  type="button"
-                  onClick={handleCopySubmit}
-                  disabled={!copyOk}
-                  className="btn-glow h-14 w-full rounded-2xl px-10 text-lg font-bold text-white sm:w-auto sm:min-w-[220px]"
-                >
-                  下一个 (Enter)
-                </button>
-              </div>
-            </motion.div>
-          )}
-        </motion.div>
-      </AnimatePresence>
-    </div>
+            <p className="eh-pr-copylabel">照着写一遍再继续</p>
+            <input
+              {...imeSafeInputProps()}
+              ref={copyRef}
+              value={copyInput}
+              onChange={(e) => { setCopyInput(cleanInput(e.target.value)); setCopyMiss(false); }}
+              onKeyDown={handleKeyDown}
+              maxLength={capLength}
+              placeholder={expected}
+              aria-label="照着写一遍"
+              className={`eh-field eh-pr-input eh-pr-copyinput${copyOk ? ' eh-pr-good' : copyMiss ? ' eh-pr-bad' : ''}`}
+            />
+            {copyMiss && !copyOk && <p className="eh-pr-misstext" role="status">再对照上面的答案看一看</p>}
+          </div>
+        )}
+      </article>
+    </PracticeStage>
   );
 }

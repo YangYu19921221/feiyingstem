@@ -1,0 +1,10 @@
+/* 复习 / 错题本 / 错题闯关 / 错题练习共用的小件(components/review/ReviewBits.tsx)。类名 eh-rvb- 开头 */
+.eh-rvb-ipa { white-space: nowrap; }
+.eh-rvb-ipa .eh-rvb-v { color: var(--orange-deep); }
+.eh-rvb-ipa .eh-rvb-c { color: var(--sky-deep); }
+
+.eh-rvb-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.eh-rvb-who-av { width: 36px; height: 36px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  background: var(--orange-soft); color: var(--orange-deep); font-weight: 800; font-size: 15px; }
+.eh-rvb-who-sm .eh-rvb-who-av { width: 30px; height: 30px; font-size: 13px; }
+.eh-rvb-who-sm .eh-sb { font-size: 14px; line-height: 1.25; }

@@ -1,18 +1,80 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { gsap } from 'gsap';
-import { useGSAP } from '@gsap/react';
-import { BookMarked, BookOpenCheck, KeyRound, ShieldCheck, Sparkles } from 'lucide-react';
 import { redeemCode } from '../api/subscription';
 import { getErrorMessage } from '../utils/errorMessage';
-import StudentPageHeader from '../components/student/StudentPageHeader';
+import useGoBack from '../hooks/useGoBack';
+import EhTopbar from '../components/eh/EhTopbar';
+import EhJacket from '../components/eh/EhJacket';
+import '../styles/pages/redeem.css';
 
-gsap.registerPlugin(useGSAP);
+/**
+ * 兑换码(2026-12 新设计,原型 screens/home/redeem.html,样式 styles/pages/redeem.css)。
+ * 接口、格式化、校验照旧(handleCodeChange / handleRedeem 的判断一行没改): 只认 2–9 和大写字母,4 位一组补「-」,满 19 位才能兑;
+ * 兑完去哪儿以后端返回的 scope 为准(码是哪种只有后端知道),?for=phonetic 只换兑换前的文案。
+ * 改了交互的一处: 原来成功后 2–3 秒自动跳走,孩子还没看清开了哪几本;现在停在成功页,列出每本是新开、续期还是本来就有,
+ * 自己点「去书架看看」/「去看音标视频」(只开一节的音标码照旧带上 openVideoId,音标页到了直接打开那一节)。
+ */
+
+const SHELF = '/student/learn';
+const CODE_GROUPS = 4;
+
+type BookStatus = 'new' | 'renew' | 'owned' | 'skip' | null;
+
+/** POST /subscription/redeem 的返回(api/client 已经解包,拿到的就是 body) */
+interface RedeemResult {
+  success: boolean;
+  message: string;
+  scope?: string;
+  video_ids?: number[] | null;
+  books?: { id: number; name: string }[] | null;
+  granted?: string[] | null;
+  renewed?: string[] | null;
+  skipped?: string[] | null;
+}
+
+/** 一码多书: 后端逐本给一句话(都带《书名》),从里面认出这一本是新开、续期还是跳过,和后面那半句说明 */
+function bookOutcome(name: string, granted: string[], renewed: string[], skipped: string[]): { status: BookStatus; detail: string } {
+  const mark = `《${name}》`;
+  const rest = (t: string) => t.slice(t.indexOf(mark) + mark.length).replace(/^[，,。\s]+/, '').trim();
+  const g = granted.find((t) => t.includes(mark));
+  if (g) return { status: 'new', detail: rest(g) ? `新开通 · ${rest(g)}` : '新开通' };
+  const r = renewed.find((t) => t.includes(mark));
+  if (r) return { status: 'renew', detail: rest(r) || '续期了' };
+  const s = skipped.find((t) => t.includes(mark));
+  if (s) return /已拥有/.test(s) ? { status: 'owned', detail: '你本来就有,没有重复开通' } : { status: 'skip', detail: rest(s) || s };
+  return { status: null, detail: '' };
+}
+const STATUS_CHIP: Record<Exclude<BookStatus, null>, { text: string; tone: string }> = {
+  new: { text: '新', tone: 'eh-green' },
+  renew: { text: '续上了', tone: 'eh-orange' },
+  owned: { text: '本来就有', tone: '' },
+  skip: { text: '这次没开', tone: 'eh-yellow' },
+};
+
+/** 后端报错 → 一句标题(原话照样显示在下面) */
+const errorTitle = (msg: string) => {
+  if (/完整/.test(msg)) return '码还没输完';
+  if (/已被使用/.test(msg)) return '这个码已经被用过了';
+  if (/禁用|作废/.test(msg)) return '这张卡被停用了';
+  if (/过期/.test(msg)) return '这张卡过期了';
+  if (/不是你所在学校/.test(msg)) return '这张卡不是你们学校的';
+  if (/兑换码不存在/.test(msg)) return '这个码不存在';
+  if (/删除|不存在|下架/.test(msg)) return '这张卡开的内容没有了';
+  if (/已拥有|已经开通|本来就能看/.test(msg)) return '这些你本来就有';
+  if (/续期/.test(msg)) return '现在还续不上';
+  return '没兑换成功';
+};
+const errorTip = (msg: string) => {
+  if (/兑换码不存在/.test(msg)) return '检查一下有没有看错字母,或者把卡片拍给发码的老师看看。';
+  if (/已被使用/.test(msg)) return '如果不是你兑的,把卡片拍给发码的老师看看。';
+  if (/已被禁用/.test(msg)) return '老师停用了这张卡,找老师换一张。';
+  if (/兑换码已过期/.test(msg)) return '找发码的老师换一张。';
+  return null;
+};
 
 const RedeemSubscription = () => {
   const navigate = useNavigate();
-  const pageRef = useRef<HTMLDivElement>(null);
+  const goBack = useGoBack('/student/dashboard');
   // 从音标页 🔒 弹窗进来带 ?for=phonetic:页面文案换成「开通音标视频」。
   // 只影响兑换前的文案;兑换后去哪儿一律以后端返回的 scope 为准(码是哪种只有后端知道)
   const [searchParams] = useSearchParams();
@@ -25,6 +87,13 @@ const RedeemSubscription = () => {
   // 一码多书:兑换成功后把拿到的书与"已拥有未重复开通"的部分显示出来
   const [gotBooks, setGotBooks] = useState<{ id: number; name: string }[]>([]);
   const [skippedNotes, setSkippedNotes] = useState<string[]>([]);
+  const [grantedNotes, setGrantedNotes] = useState<string[]>([]);
+  const [renewedNotes, setRenewedNotes] = useState<string[]>([]);
+  // 音标码这次开的那几节: 只开一节时「去看」直接打开它
+  const [videoIds, setVideoIds] = useState<number[]>([]);
+  const [shake, setShake] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const wonRef = useRef<HTMLHeadingElement>(null);
 
   // 自动格式化兑换码输入
   const handleCodeChange = (value: string) => {
@@ -38,6 +107,7 @@ const RedeemSubscription = () => {
 
   const handleRedeem = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     if (code.length !== 19) {
       setError('请输入完整的兑换码（格式：XXXX-XXXX-XXXX-XXXX）');
       return;
@@ -47,194 +117,246 @@ const RedeemSubscription = () => {
     setLoading(true);
 
     try {
-      const res: any = await redeemCode(code);
+      const res = (await redeemCode(code)) as unknown as RedeemResult;
       if (res.success) {
         setSuccess(res.message);
-        // 音标码(scope=phonetic)开的是音标视频,不进书架 —— 跳回音标页,不然学生
+        // 音标码(scope=phonetic)开的是音标视频,不进书架 —— 成功页的按钮回音标页,不然学生
         // 被送回首页还以为没开成。只开一节的码带上那一节,音标页到了直接打开它;
         // 开了好几节的不替学生挑,成功文案里已列出是哪几节,回到列表它们就是解锁的
         if (res.scope === 'phonetic') {
           setSuccessScope('phonetic');
-          const ids: number[] = res.video_ids || [];
-          const state = ids.length === 1 ? { openVideoId: ids[0] } : undefined;
-          setTimeout(() => navigate('/student/phonetics', { state }), ids.length > 1 ? 3200 : 2000);
+          setVideoIds(res.video_ids || []);
           return;
         }
         setSuccessScope('book');
         setGotBooks(res.books || []);
         setSkippedNotes(res.skipped || []);
-        // 多书卡要多留一会儿让学生看清开了哪些书
-        const delay = (res.books?.length || 1) > 1 ? 3200 : 2000;
-        setTimeout(() => navigate('/student/dashboard'), delay);
+        setGrantedNotes(res.granted || []);
+        setRenewedNotes(res.renewed || []);
       } else {
         setError(res.message);
+        setShake(true);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(getErrorMessage(err, '兑换失败，请稍后重试'));
+      setShake(true);
     } finally {
       setLoading(false);
     }
   };
 
-  useGSAP(() => {
-    const root = pageRef.current;
-    if (!root) return;
+  // 输错了格子晃两下(不重挂输入框,焦点留在原处)
+  useEffect(() => {
+    if (!shake) return;
+    const t = window.setTimeout(() => setShake(false), 420);
+    return () => window.clearTimeout(t);
+  }, [shake]);
 
-    const media = gsap.matchMedia();
-    media.add(
-      { reduceMotion: '(prefers-reduced-motion: reduce)' },
-      (context) => {
-        if (context.conditions?.reduceMotion) return;
-        gsap.from(root.querySelectorAll<HTMLElement>('[data-redeem-reveal]'), {
-          autoAlpha: 0,
-          y: 16,
-          duration: 0.46,
-          stagger: 0.07,
-          ease: 'power2.out',
-          clearProps: 'transform,opacity,visibility',
-        });
-      },
-    );
+  useEffect(() => {
+    // 电脑上进来就能直接打字;手机上不抢着弹键盘
+    if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) inputRef.current?.focus();
+  }, []);
 
-    return () => media.revert();
-  }, { scope: pageRef });
+  useEffect(() => {
+    if (success) wonRef.current?.focus();
+  }, [success]);
+
+  const openPhonetics = () => {
+    const state = videoIds.length === 1 ? { openVideoId: videoIds[0] } : undefined;
+    navigate('/student/phonetics', { state });
+  };
+
+  const again = () => {
+    setSuccess('');
+    setSuccessScope(null);
+    setError('');
+    setCode('');
+    setGotBooks([]);
+    setSkippedNotes([]);
+    setGrantedNotes([]);
+    setRenewedNotes([]);
+    setVideoIds([]);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  };
+
+  // 光标永远放在最后: 4 组是按顺序填的,点中间也从最后接着打
+  const caretToEnd = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    // 长度在下一帧再取: 点下去马上打字时,这一帧之前已经多了一个字
+    requestAnimationFrame(() => { const n = el.value.length; el.setSelectionRange(n, n); });
+  };
+
+  const raw = code.replace(/-/g, '');
+  const left = 16 - raw.length;
+  const full = code.length === 19;
+  const bad = Boolean(error) && full;
+  const phoneticPage = forPhonetic || successScope === 'phonetic';
+  const title = phoneticPage ? '开通音标视频' : '兑换教材';
+  const onBack = () => (forPhonetic ? navigate('/student/phonetics') : goBack());
+
+  // ---------- 开通了书 ----------
+  const okCount = grantedNotes.length + renewedNotes.length;
+  const booksTitle = gotBooks.length === 0 ? '兑换成功'
+    : grantedNotes.length > 0 ? `开通了 ${okCount} 本书`
+      : `续上了 ${okCount} 本书`;
+
+  const renderBooksWon = () => (
+    <div className="eh-rd-won-grid eh-fade">
+      <section className="eh-card eh-rd-won" aria-live="polite">
+        <img src="/eh/art/result-great.webp" alt="" />
+        <h1 className="eh-h1" ref={wonRef} tabIndex={-1}>{booksTitle}</h1>
+        <p className="eh-t-sm eh-muted eh-rd-won-p">{success}</p>
+      </section>
+      <section className="eh-section eh-rd-after">
+        {gotBooks.length > 0 && (
+          <div className="eh-card eh-list eh-rd-books" aria-label="这张卡开的书">
+            {gotBooks.map((b) => {
+              const o = bookOutcome(b.name, grantedNotes, renewedNotes, skippedNotes);
+              const chip = o.status ? STATUS_CHIP[o.status] : null;
+              return (
+                <div key={b.id} className="eh-li">
+                  <div className="eh-rd-mini"><EhJacket book={{ name: b.name }} locked={o.status === 'skip'} /></div>
+                  <div className="eh-grow">
+                    <div className="eh-h3 eh-rd-bname">{b.name}</div>
+                    {o.detail && <div className="eh-meta">{o.detail}</div>}
+                  </div>
+                  {chip && <span className={`eh-chip ${chip.tone}`}>{chip.text}</span>}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {gotBooks.length === 0 && skippedNotes.length > 0 && (
+          <p className="eh-t-xs eh-muted">其中 {skippedNotes.length} 本你已经拥有，没有重复开通</p>
+        )}
+        {/* 手机上书一多按钮会掉到屏幕外,这两个按钮停在底部导航上面 */}
+        <div className="eh-rd-won-acts">
+          <button type="button" className="eh-btn eh-btn-primary eh-block" onClick={() => navigate(SHELF)}>去书架看看</button>
+          <button type="button" className="eh-btn eh-btn-text eh-block" onClick={again}>再兑一张</button>
+        </div>
+      </section>
+    </div>
+  );
+
+  // ---------- 开通了音标视频 ----------
+  const renderPhoneticWon = () => (
+    <section className="eh-card eh-rd-won eh-rd-solo eh-fade" aria-live="polite">
+      <img src="/eh/art/result-great.webp" alt="" />
+      <h1 className="eh-h1" ref={wonRef} tabIndex={-1}>音标视频开通了</h1>
+      <p className="eh-t-sm eh-muted eh-rd-won-p">{success}</p>
+      <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" onClick={openPhonetics}>
+        {videoIds.length === 1 ? '去看这一节' : '去看音标视频'}
+      </button>
+      <button type="button" className="eh-btn eh-btn-text eh-block" onClick={again}>再兑一张</button>
+    </section>
+  );
 
   return (
-    <div ref={pageRef} className="min-h-screen bg-paper page-warm-glow">
-      <StudentPageHeader
-        title={forPhonetic ? '开通音标视频' : '兑换教材'}
-        subtitle={forPhonetic ? '输入老师给的音标兑换码，开通音标视频' : '输入兑换码，把新教材加入书架'}
-        icon={KeyRound}
-        backTo={forPhonetic ? '/student/phonetics' : '/student/dashboard'}
-        maxWidth="5xl"
-      />
-
-      <main className="mx-auto max-w-5xl px-4 py-6 sm:px-5 sm:py-10">
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.82fr)]">
-          <section
-            data-redeem-reveal
-            className="student-colorful-surface order-2 overflow-hidden rounded-2xl border border-orange-100 lg:order-1"
-          >
-            <div className="relative flex h-36 items-center justify-center overflow-hidden bg-[#fff1df] sm:h-48" aria-hidden="true">
-              <div className="absolute -left-10 top-3 h-24 w-24 rounded-full bg-amber-200/35" />
-              <div className="absolute -right-8 bottom-0 h-28 w-28 rounded-full bg-orange-200/40" />
-              <div className="absolute inset-x-8 bottom-5 h-3 rounded-full bg-orange-200/70 shadow-[0_6px_0_rgba(255,255,255,0.8)] sm:inset-x-16" />
-              <div className="relative flex items-end gap-2 text-accent-warm">
-                <div className="flex h-20 w-16 -rotate-3 items-center justify-center rounded-lg border border-orange-200 bg-white shadow-sm sm:h-24 sm:w-20">
-                  <BookMarked className="h-9 w-9 sm:h-11 sm:w-11" />
-                </div>
-                <div className="flex h-16 w-14 rotate-2 items-center justify-center rounded-lg border border-amber-200 bg-amber-50 text-amber-600 shadow-sm sm:h-20 sm:w-16">
-                  <BookOpenCheck className="h-8 w-8 sm:h-9 sm:w-9" />
-                </div>
-                <Sparkles className="absolute -right-7 -top-4 h-6 w-6 text-amber-500" />
-              </div>
-            </div>
-            <div className="p-5 sm:p-7">
-              <h1 className="font-display text-2xl font-bold text-ink sm:text-3xl">把新教材放进书架</h1>
-              <p className="mt-2 max-w-xl text-sm leading-6 text-ink-soft sm:text-base">
-                兑换成功后，教材会立即出现在首页“我的书架”中，可以直接选择单元开始学习。
-              </p>
-
-              <div className="mt-6 grid gap-3 sm:grid-cols-2">
-                <div data-redeem-reveal className="rounded-xl bg-white/85 p-4">
-                  <BookOpenCheck className="h-5 w-5 text-accent-warm" />
-                  <p className="mt-2 font-semibold text-ink">兑换后自动入架</p>
-                  <p className="mt-1 text-xs leading-5 text-ink-mute">不用重新登录，也不会影响已有教材和学习进度。</p>
-                </div>
-                <div data-redeem-reveal className="rounded-xl bg-white/85 p-4">
-                  <ShieldCheck className="h-5 w-5 text-accent-warm" />
-                  <p className="mt-2 font-semibold text-ink">一人一码更安全</p>
-                  <p className="mt-1 text-xs leading-5 text-ink-mute">如果提示已使用或无效，请联系发放兑换码的老师。</p>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section
-            data-redeem-reveal
-            className="card-soft order-1 rounded-2xl p-5 sm:p-7 lg:order-2"
-          >
-            <div className="mb-6">
-              <p className="text-xs font-semibold text-accent-warm">{forPhonetic ? '音标视频开通' : '教材兑换'}</p>
-              <h2 className="mt-1 font-display text-xl font-bold text-ink">输入 16 位兑换码</h2>
-              <p className="mt-1 text-sm text-ink-soft">系统会自动补上分隔符，直接粘贴也可以。</p>
-            </div>
-
-            <form onSubmit={handleRedeem} className="space-y-4" aria-busy={loading}>
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  role="alert"
-                  className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm leading-5 text-red-700"
-                >
-                  {error}
-                </motion.div>
-              )}
-              {success && (
-                <motion.div
-                  initial={{ opacity: 0, y: -4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  role="status"
-                  className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm leading-5 text-green-700"
-                >
-                  <p>{success}，{successScope === 'phonetic' ? '正在打开音标视频…' : '正在返回书架…'}</p>
-                  {/* 一码多书:把拿到的书列出来,学生能当场核对开了几本、是哪几本 */}
-                  {gotBooks.length > 1 && (
-                    <ul className="mt-2 grid grid-cols-1 gap-x-3 gap-y-0.5 text-xs text-green-800/80 sm:grid-cols-2">
-                      {gotBooks.map((b) => (
-                        <li key={b.id} className="truncate">· {b.name}</li>
-                      ))}
-                    </ul>
-                  )}
-                  {skippedNotes.length > 0 && (
-                    <p className="mt-2 text-xs text-amber-700">
-                      其中 {skippedNotes.length} 本你已经拥有，没有重复开通
+    <div className="eh-root eh-rd">
+      <EhTopbar title={title} back={onBack} lined />
+      <main className="eh-page eh-rd-page">
+        <div className="eh-rd-wrap">
+          {success && successScope === 'phonetic' ? renderPhoneticWon() : success ? renderBooksWon() : (
+            <div className="eh-rd-grid">
+              <section className="eh-card eh-rd-code" aria-labelledby="eh-rd-title">
+                <div className="eh-row eh-rd-head">
+                  <img className="eh-rd-art" src="/eh/art/locked.webp" alt="" />
+                  <div className="eh-grow">
+                    <h1 className="eh-h2" id="eh-rd-title">输入 16 位兑换码</h1>
+                    <p className="eh-t-sm eh-muted eh-rd-sub">
+                      {forPhonetic ? '输入老师给的音标兑换码,开通音标视频。分隔符会自己补上,直接粘贴也行。' : '卡片背面那串,分隔符会自己补上,直接粘贴也行。'}
                     </p>
-                  )}
-                </motion.div>
-              )}
+                  </div>
+                </div>
+                <form id="eh-rd-form" onSubmit={handleRedeem} aria-busy={loading}>
+                  <label className={`eh-rd-groups ${shake ? 'eh-rd-shake' : ''}`} htmlFor="redeem-code">
+                    {Array.from({ length: CODE_GROUPS }, (_, i) => {
+                      const part = raw.slice(i * 4, i * 4 + 4);
+                      const cur = !full && Math.floor(raw.length / 4) === i;
+                      return [
+                        <span key={`g${i}`} aria-hidden className={`eh-rd-grp ${cur ? 'eh-cur' : ''} ${bad ? 'eh-bad' : ''}`}>
+                          {part}
+                          {part.length < 4 && <span className="eh-rd-ph">{'····'.slice(part.length)}</span>}
+                        </span>,
+                        i < CODE_GROUPS - 1 ? <span key={`d${i}`} aria-hidden className="eh-rd-dash">-</span> : null,
+                      ];
+                    })}
+                    <input
+                      ref={inputRef}
+                      id="redeem-code"
+                      className="eh-rd-in"
+                      type="text"
+                      value={code}
+                      onChange={(e) => { handleCodeChange(e.target.value); if (error) setError(''); }}
+                      onFocus={caretToEnd}
+                      onClick={caretToEnd}
+                      onKeyDown={(e) => {
+                        // 按住回车不连发、输入法组字时的回车不算
+                        if (e.key === 'Enter' && (e.repeat || e.nativeEvent.isComposing)) e.preventDefault();
+                      }}
+                      maxLength={19}
+                      autoCapitalize="characters"
+                      autoComplete="off"
+                      spellCheck={false}
+                      readOnly={loading}
+                      aria-label="兑换码,16 位"
+                      aria-invalid={bad || undefined}
+                      aria-describedby={error ? 'redeem-code-err' : 'redeem-code-help'}
+                    />
+                  </label>
+                </form>
+                {error ? (
+                  <div className="eh-fb eh-no eh-mt-12" role="alert" id="redeem-code-err">
+                    <div className="eh-title">{errorTitle(error)}</div>
+                    <div className="eh-t-sm">{error}{errorTip(error) ? `。${errorTip(error)}` : ''}</div>
+                  </div>
+                ) : (
+                  <p className="eh-t-xs eh-muted eh-rd-hint" id="redeem-code-help">
+                    只有数字 2–9 和大写字母,没有 0、1、I、O,免得看错。打小写也会自动变大写。
+                  </p>
+                )}
+              </section>
 
-              <div>
-                <label htmlFor="redeem-code" className="mb-2 block text-sm font-medium text-ink">
-                  兑换码
-                </label>
-                <input
-                  id="redeem-code"
-                  type="text"
-                  value={code}
-                  onChange={(e) => handleCodeChange(e.target.value)}
-                  placeholder="XXXX-XXXX-XXXX-XXXX"
-                  className="font-numeric w-full rounded-xl border-2 border-gray-200 px-3 py-3.5 text-center text-base font-semibold uppercase tracking-[0.12em] outline-none sm:px-4 sm:text-lg sm:tracking-[0.18em]"
-                  maxLength={19}
-                  autoCapitalize="characters"
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={loading || Boolean(success)}
-                  aria-describedby="redeem-code-help"
-                />
-                <p id="redeem-code-help" className="mt-2 text-xs leading-5 text-ink-mute">
-                  兑换码不包含数字 0、1 和字母 I、O，避免看错。
+              <div className="eh-rd-aside">
+                <section className="eh-section">
+                  <div className="eh-card eh-list">
+                    {forPhonetic ? (
+                      <div className="eh-li"><div className="eh-tile-ico eh-amber" aria-hidden>🎬</div><div className="eh-grow"><div className="eh-h3">开通后回音标页就能看</div><div className="eh-meta">有的卡开整个音标视频库,有的只开几节,成功后会写清楚</div></div></div>
+                    ) : (
+                      <div className="eh-li"><div className="eh-tile-ico eh-amber" aria-hidden>🎁</div><div className="eh-grow"><div className="eh-h3">兑换后自动放进书架</div><div className="eh-meta">一张卡可能开好几本书,成功后会列出来;已有的书和进度不受影响</div></div></div>
+                    )}
+                    <div className="eh-li"><div className="eh-tile-ico eh-sky" aria-hidden>🙋</div><div className="eh-grow"><div className="eh-h3">一人一码,别发给同学</div><div className="eh-meta">提示用过了或者无效,找发码的老师</div></div></div>
+                    <div className="eh-li eh-hide-m"><div className="eh-tile-ico eh-green" aria-hidden>📅</div><div className="eh-grow"><div className="eh-h3">天数从兑换那天开始算</div><div className="eh-meta">{forPhonetic ? '永久卡不算天数;再兑一张同样的卡会接着往后加' : '永久卡不算天数;同一本书再兑一张会接着往后加'}</div></div></div>
+                  </div>
+                </section>
+                <section className="eh-section eh-hide-m">
+                  <div className="eh-section-head">
+                    <h2 className="eh-h2">{forPhonetic ? '音标视频' : '我的书架'}</h2>
+                    <button type="button" className="eh-link eh-rd-link" onClick={() => navigate(forPhonetic ? '/student/phonetics' : SHELF)}>去看 ›</button>
+                  </div>
+                  <div className="eh-card eh-pad eh-t-sm eh-muted">
+                    {forPhonetic ? '兑换成功后,锁着的视频马上就能点开看。' : '兑换成功的书马上就能在书架上看到,选单元就能开始学。'}
+                  </div>
+                </section>
+              </div>
+
+              <div className="eh-rd-dock">
+                <button
+                  type="submit"
+                  form="eh-rd-form"
+                  disabled={loading || Boolean(success) || code.length !== 19}
+                  className="eh-btn eh-btn-primary eh-block eh-lg"
+                >
+                  {loading ? '正在兑换…' : forPhonetic ? '兑换并开通' : '兑换并加入书架'}
+                  {!loading && <span className="eh-kbd eh-hide-m" aria-hidden>↵</span>}
+                </button>
+                <p className="eh-t-xs eh-muted eh-center eh-rd-left" aria-live="polite">
+                  {loading ? '正在兑换…' : error ? '改一下再兑' : left > 0 ? `还差 ${left} 位` : '码写好了'}
                 </p>
               </div>
-
-              <button
-                type="submit"
-                disabled={loading || Boolean(success) || code.length !== 19}
-                className="btn-glow w-full rounded-xl py-3.5 font-semibold text-white disabled:cursor-not-allowed"
-              >
-                {loading ? '正在兑换…' : success ? '兑换成功' : forPhonetic ? '兑换并开通' : '兑换并加入书架'}
-              </button>
-            </form>
-
-            <button
-              type="button"
-              onClick={() => navigate(forPhonetic ? '/student/phonetics' : '/student/dashboard')}
-              className="mt-4 flex min-h-11 w-full items-center justify-center rounded-xl text-sm font-medium text-accent-warm transition hover:bg-orange-50"
-            >
-              {forPhonetic ? '返回音标视频' : '返回我的书架'}
-            </button>
-          </section>
+            </div>
+          )}
         </div>
       </main>
     </div>

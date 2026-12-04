@@ -1,0 +1,170 @@
+/* 学习数据(2026-12 新设计「折纸课桌」)。原型: screens/learn/analytics.html。类名都以 eh-an- 开头。 */
+
+.eh-an-page { padding-top: 12px; }
+.eh-root .eh-topbar .eh-icon-btn[disabled] { opacity: .4; cursor: default; }
+
+/* 身份条: 家长拍照发群里一眼知道是谁、哪天几点 */
+.eh-an-who { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.eh-an-avatar { width: 44px; height: 44px; display: grid; place-items: center; font-weight: 800; font-size: 18px; color: var(--orange-deep); }
+
+/* 两栏。手机上一栏,按「今天 → 走势 → 一共 → 学过的词 → 各种练习 → 拼写 → 最近 → 记忆曲线」排(和电脑上的左右两栏是同一份内容) */
+.eh-an-split { display: flex; flex-direction: column; margin-top: 12px; }
+.eh-an-col { display: contents; }
+.eh-an-blk { margin-top: 14px; }
+.eh-an-o1 { order: 1; margin-top: 0; } .eh-an-o2 { order: 2; } .eh-an-o3 { order: 3; margin-top: 22px; } .eh-an-o4 { order: 4; }
+.eh-an-o5 { order: 5; } .eh-an-o6 { order: 6; } .eh-an-o7 { order: 7; margin-top: 22px; } .eh-an-o8 { order: 8; }
+.eh-an-side-sk { margin-top: 12px; }
+.eh-an-p { margin: 4px 0 0; }
+.eh-an-none { margin: 10px 0 0; }
+.eh-an-wide { min-width: 200px; }
+.eh-an-err-actions { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+
+/* 今天 */
+.eh-an-k4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 12px; }
+.eh-an-k4 > div { padding: 2px 4px; text-align: center; min-width: 0; }
+.eh-an-k4 > div + div { border-left: 1px solid var(--line); }
+.eh-an-v { font-size: 26px; line-height: 1.1; }
+.eh-an-v small, .eh-an-tv small { font-family: var(--font-ui); font-size: 13px; color: var(--ink-2); font-weight: 700; margin-left: 2px; }
+.eh-an-k { font-size: 12px; color: var(--ink-2); font-weight: 600; display: flex; align-items: center; justify-content: inherit; }
+.eh-an-k4 .eh-an-k { justify-content: center; }
+.eh-an-today-empty { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.eh-an-today-empty img { width: 72px; height: 72px; object-fit: contain; flex: none; }
+
+/* 走势 */
+.eh-an-tabs { padding: 3px; flex: 1 1 100%; }
+.eh-an-tabs button { min-height: 38px; padding: 0 10px; font-size: 14px; }
+.eh-an-nav { display: flex; align-items: center; gap: 4px; margin-top: 10px; flex-wrap: wrap; }
+.eh-an-navbtn { width: 40px; height: 40px; border-radius: 12px; background: var(--paper-2); }
+.eh-an-navbtn[disabled] { opacity: .35; cursor: default; }
+.eh-an-navl { min-width: 104px; text-align: center; font-size: 15px; }
+.eh-an-up { margin-left: auto; min-height: 40px; font-size: 13px; color: var(--orange-deep); }
+
+.eh-an-chart { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); align-items: end; height: 190px; margin-top: 14px;
+  border-bottom: 1.5px solid var(--line); position: relative; gap: 8px; }
+.eh-an-chart.eh-an-mid { gap: 5px; }
+.eh-an-chart.eh-an-many { gap: 2px; }
+.eh-an-c { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 4px;
+  min-width: 0; padding: 0; border-radius: 10px 10px 0 0; cursor: pointer; }
+.eh-an-future { cursor: default; }
+.eh-an-n { font-size: 14px; line-height: 1; white-space: nowrap; color: var(--ink); position: relative; z-index: 2; }
+.eh-an-mid .eh-an-n { font-size: 12px; }
+.eh-an-many .eh-an-n { visibility: hidden; font-size: 12px; }
+.eh-an-many .eh-pick .eh-an-n { visibility: visible; background: var(--paper); border-radius: 6px; padding: 1px 4px; box-shadow: 0 1px 0 var(--edge); }
+.eh-an-c.eh-zero .eh-an-n { color: var(--ink-3); }
+.eh-an-c.eh-now .eh-an-n { color: var(--orange-deep); }
+.eh-an-b { display: block; width: 100%; max-width: 44px; border-radius: 10px 10px 4px 4px; background: var(--sky); transform-origin: bottom;
+  animation: eh-an-grow .45s var(--ease) both; animation-delay: calc(var(--i, 0) * 18ms); transition: background-color .12s; }
+.eh-an-mid .eh-an-b { border-radius: 7px 7px 3px 3px; }
+.eh-an-many .eh-an-b { border-radius: 3px 3px 1px 1px; }
+.eh-an-c.eh-now .eh-an-b { background: var(--orange-btn); }
+.eh-an-c.eh-zero .eh-an-b { background: var(--line); height: 3px; border-radius: 2px; animation: none; }
+.eh-an-c.eh-pick .eh-an-b { background: var(--sky-deep); }
+.eh-an-c.eh-now.eh-pick .eh-an-b { background: var(--orange-deep); }
+@media (hover: hover) { .eh-an-c:hover .eh-an-b { background: var(--sky-deep); } .eh-an-c.eh-now:hover .eh-an-b { background: var(--orange-deep); } }
+.eh-an-c:focus-visible { outline: 3px solid var(--sky); outline-offset: 2px; }
+/* 记住的词: 柱子里的一个绿点 */
+.eh-an-md { position: absolute; left: 50%; width: 9px; height: 9px; border-radius: 50%; background: var(--green-btn); border: 2px solid #fff;
+  transform: translate(-50%, 50%); z-index: 1; pointer-events: none; }
+.eh-an-avg { position: absolute; left: 0; right: 0; border-top: 1.5px dashed var(--ink-3); pointer-events: none; z-index: 1; }
+
+.eh-an-days { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
+.eh-an-days.eh-an-mid { gap: 5px; }
+.eh-an-days.eh-an-many { gap: 2px; }
+.eh-an-days span { display: flex; justify-content: center; white-space: nowrap; font-size: 12px; color: var(--ink-2); font-weight: 600; min-width: 0; height: 18px; }
+.eh-an-days span.eh-now { color: var(--orange-deep); font-weight: 800; }
+
+.eh-an-read { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-height: 44px; margin-top: 8px; font-size: 13px; }
+.eh-an-drill { min-height: 36px; gap: 2px; padding: 0 10px 0 12px; font-size: 13px; }
+.eh-an-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 4px; font-size: 12px; color: var(--ink-2); font-weight: 600; }
+.eh-an-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.eh-an-lavg { width: 18px; border-top: 1.5px dashed var(--ink-3); }
+.eh-an-lb { width: 10px; height: 10px; border-radius: 3px; background: var(--sky); }
+.eh-an-lm { width: 9px; height: 9px; border-radius: 50%; background: var(--green-btn); }
+.eh-an-lt { width: 18px; border-top: 2px dashed var(--ink-3); }
+.eh-an-la { width: 18px; height: 3px; border-radius: 2px; background: var(--sky); }
+.eh-an-dim { opacity: .45; transition: opacity .2s; pointer-events: none; }
+
+.eh-an-chart-msg { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 16px; padding: 14px; border-radius: 16px; background: var(--paper-2); }
+.eh-an-chart-msg img { width: 72px; height: 72px; object-fit: contain; flex: none; }
+.eh-an-chart-msg .eh-grow { min-width: 160px; }
+
+.eh-an-sum { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.eh-an-cells { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.eh-an-cells > div { background: var(--paper-2); border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; min-width: 0; }
+.eh-an-cells b { font-size: 19px; line-height: 1.2; }
+.eh-an-cells b.eh-an-cellt { font-family: var(--font-ui); font-size: 15px; font-weight: 800; }
+.eh-an-cells span { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+.eh-an-msgs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; }
+.eh-an-chg { font-family: var(--font-num); font-size: 13px; }
+
+/* 各种练习 */
+.eh-an-modes { margin-top: 6px; }
+.eh-an-m { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.eh-an-m + .eh-an-m { border-top: 1px solid var(--line); }
+.eh-an-mico { width: 36px; height: 36px; border-radius: 12px; font-size: 18px; }
+.eh-an-mmain { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.eh-an-mv { font-size: 16px; flex: none; }
+.eh-an-msub { font-size: 12px; color: var(--ink-2); }
+
+/* 最近练过的 */
+.eh-an-rec { min-height: 60px; padding: 10px 14px; }
+.eh-an-sc { text-align: right; font-size: 16px; flex: none; line-height: 1.2; }
+.eh-an-sc small { display: block; font-family: var(--font-ui); font-size: 11px; color: var(--ink-2); font-weight: 600; }
+
+/* 一共 */
+.eh-an-tot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.eh-an-tot .eh-inset { min-width: 0; }
+.eh-an-tv { font-size: 22px; line-height: 1.15; }
+.eh-an-qual { padding: 12px 14px; margin-top: 10px; }
+.eh-an-qg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 8px; }
+.eh-an-qg > div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.eh-an-qg b { font-size: 19px; line-height: 1.1; flex: none; }
+.eh-an-qg b small { font-family: var(--font-ui); font-size: 12px; color: var(--ink-2); font-weight: 700; }
+.eh-an-qg span { font-size: 12px; color: var(--ink-2); font-weight: 600; min-width: 0; }
+
+/* 学过的词现在怎么样 */
+.eh-an-stack { display: flex; height: 18px; border-radius: 999px; overflow: hidden; margin-top: 12px; background: var(--paper-2); }
+.eh-an-stack i { display: block; height: 100%; }
+.eh-an-stack i + i { box-shadow: -2px 0 0 #fff; }
+.eh-an-leg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.eh-an-leg > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.eh-an-leg .eh-an-k { justify-content: flex-start; }
+.eh-an-lv { font-size: 20px; line-height: 1.1; }
+.eh-an-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-right: 6px; flex: none; }
+
+/* 拼写上的老习惯 */
+.eh-an-diag { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; }
+.eh-an-diag + .eh-an-diag { border-top: 1px dashed var(--line); }
+.eh-an-pair { font-family: var(--font-word); font-weight: 700; font-size: 17px; }
+.eh-an-ex { font-family: var(--font-word); font-weight: 700; color: var(--ink-2); }
+
+/* 记忆曲线 */
+.eh-an-curve { display: block; width: 100%; height: auto; margin-top: 10px; overflow: visible; }
+
+@keyframes eh-an-grow { from { transform: scaleY(0); } to { transform: none; } }
+
+@media (min-width: 640px) {
+  .eh-an-cells { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 639px) {
+  .eh-an-mid .eh-an-n { visibility: hidden; }
+  .eh-an-mid .eh-pick .eh-an-n { visibility: visible; background: var(--paper); border-radius: 6px; padding: 1px 4px; box-shadow: 0 1px 0 var(--edge); }
+}
+@media (min-width: 900px) {
+  .eh-an-page { padding-top: 22px; }
+  .eh-an-split { display: grid; margin-top: 14px; }
+  .eh-an-col { display: block; }
+  .eh-an-col > .eh-an-blk:first-child { margin-top: 0; }
+  .eh-an-side-sk { margin-top: 0; }
+  .eh-an-tabs { flex: 0 1 auto; }
+  .eh-an-chart { height: 220px; }
+  .eh-an-chart.eh-an-few, .eh-an-days.eh-an-few { gap: 14px; }
+  .eh-an-chart.eh-an-many, .eh-an-days.eh-an-many { gap: 4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-an-b { animation: none; }
+  .eh-an-dim, .eh-an-b { transition: none; }
+}
+.eh-an-whoname { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.eh-an-whoname .eh-h3 { flex: 0 1 auto; min-width: 0; }

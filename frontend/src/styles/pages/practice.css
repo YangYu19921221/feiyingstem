@@ -1,0 +1,303 @@
+/* 单词的几种单独练习(拼写 / 选择题 / 选词填空 / 听写 / 句子填空 / 例句跟读)—— 2026-12-04 按「折纸课桌」原型改版
+ * 组件: components/practice/*、components/classify/SentenceFillPhase.tsx、
+ *       pages/{Spelling,Quiz,FillBlank,Dictation,SentenceFill,ReadAloud}Practice.tsx
+ * 原型: .impeccable/mocks/student-redesign/screens/learn/{spelling,quiz,fillblank,sentencefill,read-aloud,states}.html
+ *
+ * 骨架全用 eh.css 的学习舞台(.eh-stage / .eh-stage-top / .eh-stage-body / .eh-stage-dock / .eh-stage-side),
+ * 这里只放这几页自己的东西,类名一律 eh-pr- 开头。系统开了「减少动态效果」时 eh.css 已经把 .eh-root 里的动画全停了。 */
+
+/* ---------- 舞台外壳 ---------- */
+.eh-pr-stage .eh-stage-top .eh-where small { display: block; font-size: 11px; font-weight: 600; color: var(--ink-3); }
+.eh-pr-where-main { display: block; }
+.eh-pr-topright { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: none; min-width: 44px; }
+.eh-pr-topright .eh-count { min-width: 0; }
+.eh-pr-exit img { width: 76px; height: 76px; object-fit: contain; flex: none; }
+.eh-pr-exit p { margin: 0; }
+.eh-pr-card { display: flex; flex-direction: column; gap: 16px; }
+.eh-pr-dock-hint { text-align: center; font-size: 12px; color: var(--ink-3); margin: 0; }
+/* 键盘提示只给有鼠标的电脑看;手机上不印 ↵ 1 2 3 */
+.eh-pr-fine { display: none; }
+@media (hover: hover) and (pointer: fine) { .eh-pr-fine { display: initial; } }
+@media (hover: none), (pointer: coarse) {
+  .eh-pr-stage .eh-stage-dock .eh-kbd, .eh-pr-stage .eh-opt .eh-kbd, .eh-pr-result .eh-stage-dock .eh-kbd { display: none; }
+}
+@media (min-width: 900px) { .eh-pr-card { padding: 28px 32px; } }
+/* 听写练习: 题目区整块交给 DictationPhase(它自己管宽窄和侧栏),只告诉它顶栏多高 */
+.eh-pr-bare { flex: 1 0 auto; display: flex; flex-direction: column; --eh-cs-top: 64px; --eh-cs-side-top: 84px; }
+@media (min-width: 900px) { .eh-pr-bare { --eh-cs-top: 70px; } }
+/* 听写练习: 侧栏在 DictationPhase 自己里面,顶栏也要跟着加宽到 1064,✕ 才和下面的卡片左边对齐 */
+@media (min-width: 1100px) {
+  .eh-pr-stage:has(.eh-cs-side) > .eh-stage-top .eh-line1 { max-width: 1064px; }
+}
+
+/* 每题一段的进度(绿对、红错、橙正在做 / 已经填了、灰跳过) */
+.eh-pr-q { gap: var(--pr-gap, 6px); }
+.eh-pr-q .eh-s span { display: none; }
+.eh-pr-q .eh-s.eh-now i b, .eh-pr-q .eh-s.eh-pr-fill i b { width: 100%; }
+.eh-pr-q .eh-s.eh-pr-miss i b { width: 100%; background: var(--coral); }
+.eh-pr-q .eh-s.eh-pr-skip i b { width: 100%; background: var(--edge); }
+.eh-pr-q .eh-s i b { transition: width .3s var(--ease), background-color .2s; }
+
+/* 连对(选择题右上角,只换数字不挪版面) */
+.eh-pr-combo { height: 28px; padding: 0 9px; font-size: 12px; white-space: nowrap; }
+.eh-pr-combo.eh-pr-off { background: var(--paper-2); color: var(--ink-3); }
+.eh-pr-combo.eh-pr-bump { animation: eh-pr-bump .34s var(--ease); }
+@keyframes eh-pr-bump { 40% { transform: scale(1.14); } }
+
+/* ---------- 题面(拼写 / 选择) ---------- */
+.eh-pr-prompt { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 4px; text-align: center; }
+.eh-pr-mean { font-size: 26px; line-height: 1.3; font-weight: 800; text-wrap: balance; overflow-wrap: anywhere; max-width: 100%; }
+.eh-pr-mean .eh-pr-pos { font-size: 15px; color: var(--ink-3); margin-right: 6px; font-weight: 700; }
+.eh-pr-len { font-size: 13px; color: var(--ink-2); margin: 0; }
+.eh-pr-ask { font-size: 14px; color: var(--ink-2); font-weight: 600; margin: 0; }
+.eh-pr-prompt .eh-ipa { font-size: 15px; }
+@media (min-width: 900px) { .eh-pr-mean { font-size: 32px; } }
+
+/* ---------- 拼写: 字母格 ---------- */
+/* 格子的宽度跟着卡片宽度走(容器查询): 一个字母一格,最窄 30;一行放不下先在词和词之间换行,长单词自己再折一行 */
+.eh-pr-slotwrap { position: relative; container-type: inline-size; width: 100%; padding: 4px 0; cursor: text; }
+.eh-pr-slots { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px 0; }
+.eh-pr-sp { flex: none; width: 14px; text-align: center; font-family: var(--font-word); font-weight: 800; font-size: 18px; color: var(--coral-deep); }
+.eh-pr-grp { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 5px; flex: 0 1 auto; max-width: 100%; }
+.eh-pr-slots .eh-slot { flex: none; width: 34px; height: 44px; font-size: 22px; transition: background-color .12s, border-color .12s, color .12s; }
+@supports (width: 1cqw) {
+  .eh-pr-slots .eh-slot {
+    --w: clamp(30px, calc((100cqw - (var(--n, 6) - 1) * 5px - var(--g, 0) * 14px) / var(--n, 6)), var(--pr-max, 46px));
+    width: var(--w); height: calc(var(--w) * 1.22); font-size: calc(var(--w) * .58); border-radius: calc(var(--w) * .27);
+  }
+}
+@media (min-width: 900px) { .eh-pr-slots { --pr-max: 56px; } }
+.eh-pr-slots .eh-slot.eh-cur:empty::after { content: ""; width: 2px; height: 46%; border-radius: 2px; background: var(--orange); animation: eh-pr-blink 1s steps(2) infinite; }
+@keyframes eh-pr-blink { 50% { opacity: 0; } }
+.eh-pr-slots .eh-slot.eh-pr-hint { background: var(--yellow-soft); border-color: var(--yellow-edge); color: var(--yellow-deep); }
+.eh-pr-slots .eh-slot.eh-pr-miss { background: var(--paper-2); border-style: dashed; color: var(--ink-3); }
+.eh-pr-slots .eh-slot.eh-ghost { color: #C9B29E; }
+.eh-pr-slots .eh-slot.eh-ok { animation: eh-pr-okpop .28s var(--ease) both; }
+@keyframes eh-pr-okpop { 40% { transform: scale(1.08); } }
+.eh-pr-shake { animation: eh-pr-shake .36s ease-out; }
+@keyframes eh-pr-shake { 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(4px); } }
+/* 透明输入框盖在格子上: 点哪里都能打字,读屏读输入框;16px 防 iPhone 聚焦时放大整页 */
+body.student-interface .eh-pr-type-input, .eh-pr-type-input {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0 !important; opacity: 0; cursor: text; z-index: 1;
+  background: transparent !important; border: 0 !important; box-shadow: none !important; caret-color: transparent; color: transparent; font-size: 16px;
+}
+
+.eh-pr-tip { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 14px; background: var(--yellow-soft); color: var(--yellow-deep); font-size: 13px; font-weight: 600; }
+.eh-pr-tip .eh-pr-em { font-size: 18px; line-height: 1.25; flex: none; }
+.eh-pr-tip .eh-pr-was { display: block; font-size: 13px; font-weight: 600; opacity: .9; margin-top: 2px; }
+.eh-pr-answer { text-align: center; padding: 12px; border-radius: 18px; background: var(--paper); border: 2px dashed var(--edge); }
+.eh-pr-answer .eh-pr-k { font-size: 12px; color: var(--ink-2); font-weight: 700; }
+.eh-pr-answer .eh-bigword { font-size: 40px; overflow-wrap: anywhere; color: var(--ink); }
+.eh-pr-answer .eh-ipa { font-size: 15px; margin-top: 2px; }
+.eh-pr-yours { display: inline-flex; flex-wrap: wrap; font-family: var(--font-word); font-weight: 700; font-size: 20px; letter-spacing: .02em; }
+.eh-pr-yours .eh-pr-x { color: var(--coral-deep); text-decoration: line-through; text-decoration-thickness: 2px; }
+.eh-pr-yours .eh-pr-o { color: var(--ink-2); }
+.eh-pr-copydots { display: flex; gap: 6px; justify-content: center; align-items: center; font-size: 12px; color: var(--ink-2); font-weight: 700; }
+.eh-pr-copydots i { width: 12px; height: 12px; border-radius: 50%; background: var(--line); transition: background-color .2s; }
+.eh-pr-copydots i.eh-pr-on { background: var(--green-btn); }
+.eh-pr-copydots span { margin-left: 4px; }
+.eh-pr-wordline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.eh-pr-wordline .eh-word { font-size: 22px; overflow-wrap: anywhere; }
+.eh-pr-fb-center { align-items: center; text-align: center; }
+.eh-pr-fb-center .eh-title { justify-content: center; }
+.eh-pr-fb-center .eh-pr-wordline { justify-content: center; }
+.eh-pr-fb p { margin: 0; }
+
+/* ---------- 选择题 ---------- */
+.eh-pr-opts .eh-opt { min-height: 60px; }
+.eh-pr-optword { font-family: var(--font-word); font-weight: 700; font-size: 18px; overflow-wrap: anywhere; min-width: 0; }
+.eh-opt .eh-pr-mark { margin-left: auto; font-weight: 900; font-size: 18px; flex: none; }
+.eh-opt .eh-pr-optkbd { margin-left: auto; }
+.eh-opt.eh-right .eh-pr-mark { color: var(--green-deep); }
+.eh-opt.eh-wrong .eh-pr-mark { color: var(--coral-deep); }
+.eh-opt:disabled { cursor: default; }
+
+/* ---------- 选词填空 ---------- */
+.eh-pr-lead { font-size: 13px; color: var(--ink-2); margin: 0; }
+.eh-pr-list.eh-qcard { padding: 6px 16px; }
+.eh-pr-sl { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 8px; padding: 14px 0; align-items: start; }
+.eh-pr-sl + .eh-pr-sl { border-top: 1px dashed var(--line); }
+.eh-pr-sl .eh-pr-n { font-family: var(--font-num); font-weight: 800; color: var(--ink-3); font-size: 14px; padding-top: 8px; }
+.eh-pr-sl .eh-pr-en { font-size: 17px; line-height: 2.2; overflow-wrap: anywhere; }
+.eh-pr-sl .eh-pr-zh { font-size: 12px; color: var(--ink-2); }
+.eh-pr-sl .eh-pr-mk { font-weight: 900; font-size: 18px; padding-top: 8px; }
+.eh-pr-sl .eh-pr-mk.eh-pr-ok { color: var(--green-deep); }
+.eh-pr-sl .eh-pr-mk.eh-pr-no { color: var(--coral-deep); }
+.eh-pr-sl .eh-pr-fix { font-size: 13px; color: var(--coral-deep); font-weight: 700; margin-top: 2px; }
+.eh-pr-sl .eh-pr-fix .eh-word { font-size: 15px; }
+.eh-pr-blank { display: inline-flex; align-items: center; justify-content: center; min-width: 78px; min-height: 40px; padding: 0 12px; margin: 0 3px;
+  border-radius: 12px; border: 2px dashed var(--edge); background: var(--paper-2); color: var(--ink-3); font-weight: 800; font-size: 16px; vertical-align: middle; line-height: 1;
+  transition: background-color .15s, border-color .15s, box-shadow .15s; }
+.eh-pr-blank.eh-pr-filled { border-style: solid; background: var(--orange-soft); color: var(--orange-deep); font-family: var(--font-word); }
+.eh-pr-blank.eh-pr-active { border-style: solid; border-color: var(--orange); background: var(--paper); box-shadow: 0 0 0 4px rgba(255,107,53,.16); color: var(--orange-deep); }
+.eh-pr-blank.eh-pr-filled.eh-pr-active { background: var(--orange-soft); }
+.eh-pr-blank.eh-pr-ok { border-style: solid; border-color: var(--green-btn); background: var(--green-soft); color: var(--green-deep); font-family: var(--font-word); }
+.eh-pr-blank.eh-pr-no { border-style: solid; border-color: var(--coral); background: var(--coral-soft); color: var(--coral-deep); font-family: var(--font-word); text-decoration: line-through; }
+.eh-pr-blank:disabled { cursor: default; }
+.eh-pr-bank { background: var(--paper); border: 1px solid var(--line); border-radius: 20px; padding: 10px 12px 12px; box-shadow: 0 -10px 24px -18px rgba(110,62,18,.35); }
+.eh-pr-bank .eh-pr-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--ink-2); font-weight: 700; margin-bottom: 8px; }
+.eh-pr-bank .eh-pr-words { display: flex; flex-wrap: wrap; gap: 8px; }
+.eh-pr-bank.eh-pr-side { background: none; border: 0; padding: 0; box-shadow: none; }
+.eh-pr-bw { min-height: 44px; padding: 0 14px; border-radius: 12px; background: var(--orange-soft); color: var(--orange-deep); border: 1.5px solid var(--edge);
+  box-shadow: 0 3px 0 var(--edge); font-family: var(--font-word); font-weight: 700; font-size: 16px; transition: transform .08s var(--ease), box-shadow .08s var(--ease); }
+.eh-pr-bw:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 0 0 var(--edge); }
+.eh-pr-bw:disabled:not(.eh-pr-used) { opacity: .6; }
+.eh-pr-bw.eh-pr-used { background: var(--paper-2); color: var(--ink-3); border-color: var(--line); box-shadow: none; text-decoration: line-through; }
+.eh-pr-undo { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 12px; background: var(--ink); color: #fff; font-size: 13px; font-weight: 600; }
+.eh-pr-undo .eh-grow { min-width: 0; }
+.eh-pr-undo button { min-height: 36px; padding: 0 12px; border-radius: 10px; background: rgba(255,255,255,.16); color: #fff; font-weight: 800; font-size: 13px; flex: none; }
+.eh-stage-side .eh-pr-undo { margin-top: 10px; }
+.eh-pr-sum { display: flex; flex-direction: row; align-items: center; gap: 12px; }
+.eh-pr-sum .eh-pr-big { font-family: var(--font-num); font-weight: 800; font-size: 30px; line-height: 1; color: var(--green-deep); flex: none; }
+.eh-pr-sum.eh-no .eh-pr-big { color: var(--coral-deep); }
+/* 电脑(有侧栏)词库挪进侧栏,舞台底下只留主按钮;手机和 1099 以下词库钉在主按钮上面 */
+@media (min-width: 1100px) { .eh-pr-dockbank { display: none !important; } }
+@media (min-width: 900px) {
+  .eh-pr-list.eh-qcard { padding: 10px 28px; }
+  .eh-pr-sl .eh-pr-en { font-size: 20px; }
+  .eh-pr-sl { grid-template-columns: 28px minmax(0, 1fr) auto; }
+}
+
+/* ---------- 句子填空 ---------- */
+.eh-pr-qhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.eh-pr-readbtn { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px 0 5px; border-radius: 999px; background: var(--sky-soft); color: var(--sky-deep); font-weight: 800; font-size: 13px; }
+.eh-pr-readbtn .eh-speak { width: 30px; height: 30px; box-shadow: none; }
+.eh-pr-readbtn .eh-speak svg { width: 16px; height: 16px; }
+.eh-pr-sent { margin: 0; font-family: var(--font-word); font-size: 24px; line-height: 1.8; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.eh-pr-gap { display: inline-flex; flex-wrap: wrap; gap: 0 .3em; padding: 2px 6px; margin: 0 2px; border-radius: 12px; background: var(--orange-soft); vertical-align: baseline; transition: background-color .2s; }
+.eh-pr-gap .eh-pr-gw { display: inline-flex; gap: 3px; white-space: nowrap; }
+.eh-pr-gap.eh-pr-done { background: var(--green-soft); }
+.eh-pr-lc { display: inline-block; min-width: .72em; text-align: center; border-bottom: 3px solid var(--edge); color: var(--ink); line-height: 1.25; transition: border-color .15s, color .15s; }
+.eh-pr-lc.eh-pr-typed { border-color: var(--orange); }
+.eh-pr-lc.eh-pr-cur { border-color: var(--orange); animation: eh-pr-lcblink 1s steps(2) infinite; }
+.eh-pr-lc.eh-pr-faint { color: var(--yellow-deep); opacity: .6; border-color: var(--yellow-edge); }
+.eh-pr-lc.eh-pr-punct { border-color: transparent; color: var(--ink-3); min-width: 0; }
+.eh-pr-gap.eh-pr-done .eh-pr-lc { border-color: var(--green-btn); color: var(--green-deep); }
+.eh-pr-gap.eh-pr-done .eh-pr-lc.eh-pr-punct { border-color: transparent; }
+@keyframes eh-pr-lcblink { 50% { border-color: transparent; } }
+.eh-pr-zh { display: flex; gap: 8px; align-items: flex-start; }
+.eh-pr-zh .eh-pr-tag { flex: none; font-size: 11px; font-weight: 800; color: var(--ink-3); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; margin-top: 3px; }
+.eh-pr-zh p { margin: 0; font-size: 15px; color: var(--ink-2); }
+.eh-pr-count { text-align: center; font-size: 13px; color: var(--ink-2); margin: 0; }
+.eh-pr-stage input.eh-pr-input, body.student-interface .eh-root input.eh-field.eh-pr-input { text-align: center; font-family: var(--font-word); font-weight: 700; font-size: 22px; letter-spacing: .03em; min-height: 58px; }
+body.student-interface .eh-root input.eh-field.eh-pr-input.eh-pr-good { border-color: var(--green-btn); box-shadow: 0 0 0 4px rgba(47,168,79,.16); }
+body.student-interface .eh-root input.eh-field.eh-pr-input.eh-pr-bad { border-color: var(--coral); box-shadow: 0 0 0 4px rgba(255,87,87,.14); }
+.eh-pr-input::placeholder { font-family: var(--font-ui); font-size: 16px; font-weight: 600; letter-spacing: 0; color: #B9A794; }
+.eh-pr-copyinput::placeholder { font-family: var(--font-word); font-size: 22px; font-weight: 700; color: #D9C8B6; letter-spacing: .03em; }
+.eh-pr-ans { text-align: center; padding: 14px; border-radius: 18px; background: var(--green-soft); }
+.eh-pr-ans .eh-pr-k { font-size: 12px; font-weight: 800; color: var(--green-deep); }
+.eh-pr-ans .eh-bigword { font-size: 40px; overflow-wrap: anywhere; color: var(--green-deep); }
+.eh-pr-ans .eh-pr-base { margin: 6px 0 0; font-size: 13px; color: var(--ink-2); }
+.eh-pr-diff { margin-top: 10px; background: var(--paper); border-radius: 12px; padding: 10px 12px; text-align: left; font-size: 13px; color: var(--ink-2); }
+.eh-pr-diff .eh-pr-r { display: flex; gap: 10px; align-items: baseline; }
+.eh-pr-diff .eh-pr-r + .eh-pr-r { margin-top: 4px; }
+.eh-pr-diff .eh-pr-k2 { width: 44px; flex: none; }
+.eh-pr-diff .eh-pr-w { font-family: var(--font-word); font-size: 20px; font-weight: 700; color: var(--ink-2); letter-spacing: .04em; overflow-wrap: anywhere; min-width: 0; }
+.eh-pr-diff .eh-pr-x { color: var(--coral-deep); text-decoration: line-through; text-decoration-thickness: 2px; }
+.eh-pr-diff .eh-pr-add { color: var(--green-deep); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.eh-pr-copylabel { text-align: center; font-weight: 800; font-size: 15px; margin: 0; }
+.eh-pr-misstext { text-align: center; font-size: 13px; color: var(--coral-deep); font-weight: 700; margin: 0; }
+.eh-pr-playing { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--sky-deep); }
+.eh-pr-bars { display: inline-flex; gap: 2px; align-items: flex-end; height: 12px; }
+.eh-pr-bars i { width: 3px; border-radius: 2px; background: currentColor; height: 35%; }
+.eh-pr-bars.eh-pr-on i { animation: eh-pr-bars .9s ease-in-out infinite; }
+.eh-pr-bars.eh-pr-on i:nth-child(2) { animation-delay: .15s; }
+.eh-pr-bars.eh-pr-on i:nth-child(3) { animation-delay: .3s; }
+@keyframes eh-pr-bars { 0%, 100% { height: 35%; } 50% { height: 100%; } }
+.eh-pr-okmark { width: 64px; height: 64px; margin: 0 auto; border-radius: 50%; background: var(--green-btn); color: #fff; display: grid; place-items: center;
+  font-size: 34px; font-weight: 900; box-shadow: 0 4px 0 var(--green-edge); animation: eh-pr-tick .32s var(--ease) both; }
+@keyframes eh-pr-tick { from { transform: scale(.4) rotate(-20deg); opacity: 0; } to { transform: none; opacity: 1; } }
+.eh-pr-chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.eh-pr-round img { width: 120px; height: 120px; object-fit: contain; margin: 0 auto; }
+.eh-pr-round .eh-grid-2 { max-width: 320px; margin: 0 auto; width: 100%; }
+.eh-pr-round p { margin: 0; }
+@media (min-width: 900px) { .eh-pr-sent { font-size: 32px; } }
+
+/* ---------- 例句跟读 ---------- */
+.eh-pr-three { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--ink-3); flex-wrap: wrap; margin: 0; padding: 0; list-style: none; }
+.eh-pr-three .eh-pr-st { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: 999px; background: var(--paper-2); transition: background-color .2s, color .2s; }
+.eh-pr-three .eh-pr-st.eh-pr-on { background: var(--orange-soft); color: var(--orange-deep); }
+.eh-pr-three .eh-pr-st.eh-pr-ok { background: var(--green-soft); color: var(--green-deep); }
+.eh-pr-rsent { margin: 0; font-family: var(--font-word); font-size: 26px; line-height: 1.55; font-weight: 600; overflow-wrap: anywhere; }
+.eh-pr-hl { background: var(--orange-soft); color: var(--orange-deep); border-radius: 8px; padding: 0 5px; }
+.eh-pr-rzh { margin: 0; font-size: 15px; color: var(--ink-2); }
+.eh-pr-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+.eh-pr-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 999px; font-weight: 800; font-size: 14px; transition: transform .08s var(--ease); }
+.eh-pr-pill:active { transform: scale(.96); }
+.eh-pr-pill .eh-ico { width: 18px; height: 18px; }
+.eh-pr-pill.eh-pr-sky { background: var(--sky-soft); color: var(--sky-deep); }
+.eh-pr-pill.eh-pr-mine { background: var(--orange-soft); color: var(--orange-deep); }
+.eh-pr-now { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; color: var(--sky-deep); margin: 0; min-height: 20px; }
+.eh-pr-micwrap { display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 4px; }
+.eh-pr-mic { position: relative; width: 96px; height: 96px; border-radius: 50%; background: var(--orange-btn); color: #fff; display: grid; place-items: center;
+  box-shadow: 0 5px 0 var(--orange-edge); transition: transform .08s var(--ease), box-shadow .08s var(--ease), background-color .2s; flex: none; }
+.eh-pr-mic:active, .eh-pr-mic.eh-pressed { transform: translateY(4px); box-shadow: 0 1px 0 var(--orange-edge); }
+.eh-pr-mic .eh-ico { position: relative; width: 42px; height: 42px; }
+.eh-pr-mic .eh-pr-halo { position: absolute; inset: 0; border-radius: 50%; background: var(--orange); opacity: .22; transform: scale(1.18); animation: eh-pr-halo 2.4s ease-out infinite; }
+@keyframes eh-pr-halo { 0% { transform: scale(1); opacity: .32; } 100% { transform: scale(1.4); opacity: 0; } }
+.eh-pr-mic.eh-pr-rec { background: var(--rose); box-shadow: 0 5px 0 var(--rose-deep); }
+.eh-pr-mic.eh-pr-rec .eh-pr-halo { background: var(--rose); opacity: .28; animation: none; transition: transform 75ms linear; }
+.eh-pr-mic .eh-pr-stop { width: 30px; height: 30px; border-radius: 8px; background: #fff; position: relative; }
+.eh-pr-miclabel { font-weight: 800; font-size: 16px; margin-top: 8px; }
+.eh-pr-micsub { font-size: 12px; color: var(--ink-3); text-align: center; margin: 0; }
+.eh-pr-micsub.eh-pr-warnsub { color: var(--orange-deep); font-weight: 700; }
+.eh-pr-meter { display: flex; gap: 4px; align-items: flex-end; height: 26px; }
+.eh-pr-meter i { width: 6px; border-radius: 3px; background: var(--rose); transition: height 75ms linear; }
+.eh-pr-meter i.eh-pr-off { background: var(--line); }
+.eh-pr-warn { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 16px; background: var(--amber-soft); color: var(--yellow-deep); font-size: 14px; font-weight: 600; }
+.eh-pr-warn small { display: block; font-size: 13px; font-weight: 600; margin-top: 2px; }
+.eh-pr-heardok { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; font-weight: 700; color: var(--green-deep); text-align: center; margin: 0; }
+.eh-pr-heardok b { width: 24px; height: 24px; border-radius: 50%; background: var(--green-soft); display: grid; place-items: center; font-size: 13px; flex: none; }
+.eh-pr-heardrow { display: flex; gap: 8px; }
+.eh-pr-heardrow .eh-btn-ghost { flex: none; }
+.eh-pr-heardrow .eh-btn-primary { flex: 1 1 auto; }
+.eh-pr-rl { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; padding: 10px 0; align-items: start; font-size: 15px; }
+.eh-pr-rl + .eh-pr-rl { border-top: 1px solid var(--line); }
+.eh-pr-rl .eh-pr-c { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 900; background: var(--green-soft); color: var(--green-deep); margin-top: 1px; }
+.eh-pr-rl .eh-pr-c.eh-pr-no { background: var(--paper-2); color: var(--ink-3); }
+.eh-pr-rl .eh-pr-hl { border-radius: 6px; padding: 0 4px; }
+.eh-pr-privacy { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--ink-2); padding: 10px 12px; border-radius: 12px; background: var(--paper-2); margin: 0; }
+.eh-pr-donehead img { width: 84px; height: 84px; object-fit: contain; flex: none; }
+@media (min-width: 900px) { .eh-pr-rsent { font-size: 34px; } .eh-pr-mic { width: 104px; height: 104px; } }
+
+/* 电脑侧栏题号格: 一轮多于 30 个时 10 列小格(SideMapCard 自动加) */
+.eh-pr-densemap .eh-wordmap { grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; }
+.eh-pr-densemap .eh-wordmap span { height: 24px; border-radius: 7px; font-size: 11px; }
+
+/* ---------- 加载 / 出错 / 空 / 没签到 ---------- */
+.eh-pr-skelcard { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.eh-pr-statecard .eh-state { padding: 16px 4px 8px; }
+.eh-pr-statecard .eh-state img { width: 140px; height: 140px; }
+
+/* ---------- 统一结算页(听写 / 句子填空用;拼写、选择、选词填空去 /student/completion) ---------- */
+.eh-pr-result .eh-result-hero { padding-top: 12px; }
+.eh-pr-topline { display: flex; align-items: center; gap: 8px; min-height: 44px; text-align: left; }
+.eh-pr-topline .eh-icon-btn { color: #fff; background: rgba(0,0,0,.14); }
+.eh-pr-topline .eh-icon-btn:hover { background: rgba(0,0,0,.22); }
+.eh-pr-topline span { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 700; opacity: .95; }
+.eh-pr-result .eh-result-hero .eh-art img { object-fit: contain; padding: 6px; box-sizing: border-box; }
+.eh-pr-result .eh-result-hero h1 { color: #fff; margin-top: 10px; }
+.eh-pr-result .eh-result-hero .eh-pr-sub { margin: 6px 0 0; font-size: 14px; font-weight: 700; opacity: .94; }
+.eh-pr-result .eh-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; max-width: 720px; width: 100%; margin: 0 auto; }
+.eh-pr-result .eh-stage-dock { position: static; background: none; }
+.eh-pr-wl { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.eh-pr-wl + .eh-pr-wl { border-top: 1px solid var(--line); }
+.eh-pr-wl .eh-word { font-size: 17px; overflow-wrap: anywhere; }
+.eh-pr-wl .eh-pr-yourline { font-size: 12px; color: var(--ink-2); margin-top: 1px; }
+.eh-pr-wl .eh-pr-sentline { font-size: 14px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
+.eh-pr-wl .eh-pr-sentline b { color: var(--green-deep); }
+.eh-pr-wrongs h2 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.eh-pr-wrongs h2 small { font-size: 12px; font-weight: 700; color: var(--ink-3); }
+.eh-pr-wrongs .eh-pr-scroll { max-height: 46vh; overflow-y: auto; margin-top: 4px; scrollbar-width: thin; }
+@media (min-width: 1100px) {
+  .eh-pr-result .eh-body { max-width: 640px; }
+  .eh-pr-topline { position: absolute; left: 24px; right: 24px; top: 22px; }
+  .eh-pr-wrongs .eh-pr-scroll { max-height: 40vh; }
+}
+
+/* eh.css 里 .eh-ico 固定 22×22,而 .eh-speak.eh-lg svg 是 34px —— 图标会溢出那个小框、偏到右下。这几页把框跟着按钮大小走
+ * (更好的做法是在 eh.css 里统一改,已在交付说明里提) */
+.eh-pr-stage .eh-speak .eh-ico, .eh-pr-result .eh-speak .eh-ico, .eh-pr-fb .eh-speak .eh-ico { width: 22px; height: 22px; }
+.eh-pr-stage .eh-speak.eh-lg .eh-ico { width: 34px; height: 34px; }
+.eh-pr-stage .eh-speak.eh-sm .eh-ico, .eh-pr-result .eh-speak.eh-sm .eh-ico, .eh-pr-fb .eh-speak.eh-sm .eh-ico { width: 18px; height: 18px; }
+.eh-pr-readbtn .eh-speak .eh-ico { width: 16px; height: 16px; }

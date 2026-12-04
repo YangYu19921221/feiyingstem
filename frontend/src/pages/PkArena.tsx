@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { BookOpen, Check, CheckCircle2, CircleAlert, Clipboard, Clock3, Eye, Flag, LoaderCircle, MonitorCog, PlugZap, RotateCcw, Swords, Trophy, UserRound, Users } from 'lucide-react';
+import { BookOpen, Check, CheckCircle2, CircleAlert, Clipboard, Clock3, Eye, LoaderCircle, MonitorCog, PlugZap, RotateCcw, Swords, UserRound, Users } from 'lucide-react';
 import { usePkSocket, type PkServerEvent } from '../hooks/usePkSocket';
 import {
   pkApi,
@@ -19,6 +19,8 @@ import PkResultBoard from '../components/pk/PkResultBoard';
 import PkTeacherLiveBoard from '../components/pk/PkTeacherLiveBoard';
 import PkTeacherResultBoard from '../components/pk/PkTeacherResultBoard';
 import { teamLabel, topMembersByTeam } from '../utils/pkTeam';
+import EhIcon from '../components/eh/EhIcon';
+import '../styles/pages/pk.css';
 
 interface CurrentQuestion {
   q_seq: number;           // 服务端下发的题号(提交时回显,幂等校验)
@@ -44,6 +46,42 @@ function getMeId(): number {
     // fall through — invalid/missing token. Auth guard will handle navigation.
   }
   return 0;
+}
+
+/** 当前账号是不是教职工(老师 / 管理员)。连上房间之前不知道是不是房主,这几屏老师照旧看原来的样子。 */
+function isStaffRole(): boolean {
+  try {
+    const role = JSON.parse(localStorage.getItem('user') || '{}').role;
+    return role === 'teacher' || role === 'admin';
+  } catch {
+    return false;
+  }
+}
+
+/** 学生端各阶段的叫法(和 PkPhaseStepper 同一套) */
+const STAGE_NAME: Record<string, string> = { classify: '分类', dictation: '听写', exam: '过关检测', done: '做完了' };
+/** 分组赛的组色(只用来区分,不表示好坏) */
+const TEAM_TONE = ['sky', 'rose', 'green', 'amber', 'navy', 'orange'];
+/** 等开局时玩家格子先放这么多个(我排第一个),其余点「看全部」 */
+const PLAYERS_PREVIEW = 12;
+
+/** 这个房间的规则说明跟着房间设置写(原来写死「每人各考自己背过的词」,而老师默认开的是同一套词) */
+function roomRuleText(sameWords: boolean | undefined): { title: string; body: string } {
+  if (sameWords === false) {
+    return { title: '这个房间:各考各的。', body: '每人考自己背过的词(题量全场统一),走分类 → 听写 → 过关三关,掌握得越多、做完得越快分越高。' };
+  }
+  if (sameWords === true) {
+    return { title: '这个房间:同一套词。', body: '大家做的是同一张卷子,满分 = 词数 × 100;走分类 → 听写 → 过关三关,记住得越多、做完得越快分越高。' };
+  }
+  return { title: '', body: '每人各考自己背过的词(题量全场统一),走分类→听写→过关全流程,掌握得越多越快分越高' };
+}
+
+/** 房间被关时说清楚为什么(原来 1.6 秒自己跳回大厅,孩子没看清原因) */
+function closedCopy(message: string, status: string | undefined): { title: string; desc: string } {
+  if (message.includes('判定')) return { title: '老师已经判定了这场的结果', desc: '结果以老师判定的为准,回大厅看下一场对局。' };
+  const title = message.includes('解散') ? '房间解散了' : '老师把房间关了';
+  if (status === 'playing') return { title, desc: '这一场没比完,不出名次。等老师发新的邀请码再来。' };
+  return { title, desc: '这一场没开始就结束了,不算成绩。等老师发新的邀请码再来。' };
 }
 
 const noOp = () => {};
@@ -77,6 +115,13 @@ function rankingFromSnapshot(snap: PkRoomSnapshot): PkLiveRankItem[] {
 export default function PkArena() {
   const { roomId } = useParams<{ roomId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+  // 从大厅点「观战」进来时带着邀请码。服务端在观众断线时立刻把他移除,
+  // 第一条连接还没收到房间就断了(手机网络抖一下、开发环境 StrictMode 挂两遍)
+  // 下一条连接就会收到 ROOM_NOT_FOUND —— 这时用它补登观战,别直接显示「房间不存在」
+  const spectateCodeRef = useRef<string | null>((location.state as { spectateCode?: string } | null)?.spectateCode ?? null);
+  const spectateRetryRef = useRef(0);
+  const gotRoomRef = useRef(false);
   const reduceMotion = useReducedMotion();
   const meId = getMeId();
   const token = localStorage.getItem('access_token') || '';
@@ -96,12 +141,18 @@ export default function PkArena() {
   const [errorBanner, setErrorBanner] = useState('');
   const [roomMissing, setRoomMissing] = useState(false);
   const [copied, setCopied] = useState(false);
+  // 学生 / 观众: 房间被关了停在说明页,自己点「回 PK 大厅」(老师控制台照旧 1.6 秒后自己跳)
+  const [roomClosed, setRoomClosed] = useState<string | null>(null);
+  const [showAllPlayers, setShowAllPlayers] = useState(false);
+  const hostConsoleRef = useRef(false);
+  const isStaff = isStaffRole();
 
   const handleEvent = useCallback(
     (event: PkServerEvent) => {
       switch (event.type) {
         case 'room_state': {
           const room = event.room as PkRoomSnapshot;
+          gotRoomRef.current = true;
           setRoomMissing(false);
           setSnapshot(room);
           setLiveRanking((cur) => cur ?? rankingFromSnapshot(room));
@@ -164,10 +215,24 @@ export default function PkArena() {
           if (event.team_ranking) setTeamFinal(event.team_ranking as PkTeamRankItem[]);
           break;
         case 'room_closed':
-          setErrorBanner(event.message || '房间已解散');
-          window.setTimeout(() => navigate('/pk/lobby'), 1600);
+          if (hostConsoleRef.current) {
+            setErrorBanner(event.message || '房间已解散');
+            window.setTimeout(() => navigate('/pk/lobby'), 1600);
+          } else {
+            setRoomClosed(event.message || '房间已解散');
+          }
           break;
         case 'error':
+          if (event.code === 'ROOM_NOT_FOUND' && !gotRoomRef.current && spectateCodeRef.current && spectateRetryRef.current < 3) {
+            spectateRetryRef.current += 1;
+            const code = spectateCodeRef.current;
+            pkApi.spectateByCode(code).catch(() => {
+              spectateCodeRef.current = null;
+              setRoomMissing(true);
+              setErrorBanner('比赛房间不存在或已结束');
+            });
+            break;
+          }
           setErrorBanner(event.message || event.code || 'Error');
           if (event.code === 'ROOM_NOT_FOUND') {
             setRoomMissing(true);
@@ -232,6 +297,7 @@ export default function PkArena() {
 
   // 教师控制台(组织者):我是房主且房主不下场
   const isHostConsole = !!snapshot && snapshot.host_id === meId && snapshot.host_is_player === false;
+  useEffect(() => { hostConsoleRef.current = isHostConsole; }, [isHostConsole]);
   const isTeamMode = snapshot?.mode === 'team';
   // 我在哪队(分组赛柱状图高亮自己那根柱)
   const myTeam = snapshot?.players?.find((p) => p.user_id === meId)?.team ?? null;
@@ -315,8 +381,73 @@ export default function PkArena() {
     );
   }
 
+  // 房间被老师关了 / 解散了(只有学生和观众会走到这里,老师控制台照旧自己跳回大厅)
+  if (roomClosed !== null) {
+    const copy = closedCopy(roomClosed, snapshot?.status);
+    return (
+      <div className="eh-root eh-pk-room">
+        <main className="eh-pk-center">
+          <section className="eh-card eh-pad-lg eh-pk-endcard eh-fade" role="status">
+            <img src="/eh/art/empty.webp" alt="" />
+            <h1 className="eh-h1">{copy.title}</h1>
+            <p className="eh-muted">{copy.desc}</p>
+            <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={() => navigate('/pk/lobby')} autoFocus>
+              回 PK 大厅
+            </button>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   // 连接/加载中。⚠️ 连不上时必须给出口:重连预算耗尽后转成错误态,
   // 不能继续转圈 —— 转圈对学生等于"卡死",对老师等于"这几个人进不来"。
+  if (!snapshot && !isStaff) {
+    if (roomMissing) {
+      return (
+        <div className="eh-root eh-pk-room">
+          <main className="eh-pk-center">
+            <section className="eh-card eh-pad-lg eh-pk-endcard eh-fade" role="alert">
+              <img src="/eh/art/empty.webp" alt="" />
+              <h1 className="eh-h1">比赛房间不存在</h1>
+              <p className="eh-muted">这个房间可能已经结束，或者邀请链接已经失效。</p>
+              <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={() => navigate('/pk/lobby')}>
+                返回 PK 大厅
+              </button>
+            </section>
+          </main>
+        </div>
+      );
+    }
+    if (failed) {
+      return (
+        <div className="eh-root eh-pk-room">
+          <main className="eh-pk-center">
+            <section className="eh-card eh-pad-lg eh-pk-endcard eh-fade" role="alert">
+              <img src="/eh/art/error.webp" alt="" />
+              <h1 className="eh-h1">连不上比赛房间</h1>
+              <p className="eh-muted">网络或浏览器挡住了实时连接。请确认用的是 <b className="eh-pk-ink">https 域名</b> 打开的网址,再点重试。</p>
+              <p className="eh-t-sm eh-faint">若仍进不去,把手机/电脑连的网络换一个再试</p>
+              <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={retry}>重试连接</button>
+              <button type="button" className="eh-btn eh-btn-ghost eh-block" onClick={() => navigate('/pk/lobby')}>返回大厅</button>
+            </section>
+          </main>
+        </div>
+      );
+    }
+    return (
+      <div className="eh-root eh-pk-room">
+        <main className="eh-pk-center" aria-busy="true">
+          <section className="eh-pk-loading" role="status">
+            <div className="eh-skel" style={{ height: 96 }} />
+            <div className="eh-skel" style={{ height: 160 }} />
+            <p className="eh-muted eh-center">{connected ? '加载中…' : '连接中…'}</p>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   if (!snapshot) {
     if (roomMissing) {
       return (
@@ -390,6 +521,176 @@ export default function PkArena() {
     const specCount = snapshot.spectators?.length ?? 0;
     const emptySlotCount = Math.max(0, snapshot.max_players - snapshot.players.length);
     const teamColors = ['bg-blue-50 ring-blue-200', 'bg-rose-50 ring-rose-200', 'bg-emerald-50 ring-emerald-200', 'bg-amber-50 ring-amber-200'];
+
+    // ===== 学生 / 观众的等开局(2026-12 新设计,原型 screens/play/pk-arena.html?s=waiting)=====
+    // 选组、退出、复制、(晋级赛里学生房主)开局都还是上面那几个函数;老师控制台走下面原来那套。
+    if (!isHostConsole) {
+      const meRow = snapshot.players.find((p) => p.user_id === meId);
+      const ordered = meRow ? [meRow, ...snapshot.players.filter((p) => p.user_id !== meId)] : snapshot.players;
+      const shownPlayers = showAllPlayers ? ordered : ordered.slice(0, PLAYERS_PREVIEW);
+      const rule = roomRuleText(snapshot.same_words);
+      const needTeam = isTeamMode && !isSpectator && allTeams.length > 0 && !myTeam;
+      const modeLine = `${isTeamMode ? `分组赛 · ${allTeams.length} 组` : '个人赛'} · 最多 ${snapshot.word_count} 词`;
+      return (
+        <div className="eh-root eh-pk-room">
+          <header className="eh-topbar eh-lined">
+            <button
+              type="button"
+              className="eh-icon-btn"
+              onClick={leaveRoom}
+              disabled={!connected}
+              aria-label={isSpectator ? '退出观战' : '退出房间'}
+            >
+              <EhIcon name="back" />
+            </button>
+            <div className="eh-title">
+              {isSpectator ? '观战 · 等老师开局' : canStart ? '人到齐了就开局' : '等老师开局'}
+              <small>{modeLine}</small>
+            </div>
+            <div className="eh-topbar-right" />
+          </header>
+
+          <main className="eh-page eh-pk-wait">
+            <div className="eh-pk-wait-main">
+              {(errorBanner || !connected) && (
+                <div className="eh-warnline" role="alert">
+                  <span className="eh-grow">{errorBanner || '实时连接中断，正在自动重连…'}</span>
+                  {failed && <button type="button" className="eh-btn eh-btn-ghost eh-sm" onClick={retry}>重新连接</button>}
+                </div>
+              )}
+
+              <section className="eh-card eh-pad-lg eh-fade" aria-labelledby="pk-room-code-label">
+                <div className="eh-row eh-between eh-wrap eh-gap-8">
+                  <div>
+                    <div id="pk-room-code-label" className="eh-t-sm eh-muted">邀请码 · 发给同学一起 PK</div>
+                    <div className="eh-pk-code eh-num eh-mt-4">{snapshot.invite_code}</div>
+                  </div>
+                  <button type="button" className="eh-btn eh-btn-ghost eh-sm" onClick={() => copyInvite(snapshot.invite_code)}>
+                    {copied ? '已复制' : '复制邀请码'}
+                  </button>
+                </div>
+                <span className="eh-pk-sr" aria-live="polite">{copied ? '邀请码已复制' : ''}</span>
+                {snapshot.scope_desc && (
+                  <div className="eh-inset eh-t-sm eh-mt-12">考试范围:<b>{snapshot.scope_desc}</b>(只考范围里你背过的词)</div>
+                )}
+              </section>
+
+              {/* 分组赛先选组:老师建好组,学生自己点一个加入 */}
+              {isTeamMode && !isSpectator && allTeams.length > 0 && (
+                <section className={`eh-card eh-pad eh-fade eh-pk-teampick ${needTeam ? 'eh-pk-need' : ''}`} aria-labelledby="pk-team-pick-title">
+                  <div className="eh-row eh-between">
+                    <h2 id="pk-team-pick-title" className="eh-h3">选你的组</h2>
+                    {myTeam ? <span className="eh-chip eh-green">已加入</span> : <span className="eh-chip eh-orange">请先选组</span>}
+                  </div>
+                  <div className="eh-t-sm eh-muted eh-mt-4">{myTeam ? '想换组直接点别的组名' : '开局前必须选一个组,不然老师开不了赛'}</div>
+                  <div className="eh-pk-teams eh-mt-12">
+                    {allTeams.map(([t, name]) => {
+                      const mine = myTeam === t;
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => pickTeam(t)}
+                          disabled={!connected}
+                          aria-pressed={mine}
+                          className={`eh-pk-team eh-pk-t-${TEAM_TONE[(t - 1) % TEAM_TONE.length]} ${mine ? 'eh-on' : ''}`}
+                        >
+                          <span className="eh-h3 eh-trunc">{name}</span>
+                          <small>{teamSizes.get(t) ?? 0} 人{mine ? ' · 我在这组' : ''}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              <section className="eh-card eh-pad eh-fade" aria-labelledby="pk-players-title">
+                <div className="eh-row eh-between eh-wrap eh-gap-8">
+                  <h2 id="pk-players-title" className="eh-h3">玩家 {snapshot.players.length} 人</h2>
+                  <span className="eh-t-sm eh-muted">
+                    <span className="eh-num">{onlineCount}/{snapshot.players.length}</span> 人在线{specCount > 0 ? ` · 观战 ${specCount} 人` : ''}
+                  </span>
+                </div>
+                {snapshot.players.length > 0 ? (
+                  <ul className="eh-pk-players eh-mt-12">
+                    {shownPlayers.map((p) => {
+                      const isMe = p.user_id === meId;
+                      const tone = isTeamMode && p.team ? TEAM_TONE[(p.team - 1) % TEAM_TONE.length] : '';
+                      const sub = !p.online
+                        ? '掉线了'
+                        : isTeamMode
+                          ? (p.team ? teamLabel(p.team, teamNames) : '未选组')
+                          : '在房间里';
+                      return (
+                        <li key={p.user_id} className={`eh-pk-pl ${isMe ? 'eh-me' : ''} ${!p.online ? 'eh-off' : ''} ${tone ? `eh-pk-t-${tone}` : ''}`}>
+                          <span className="eh-pk-av" aria-hidden="true">
+                            {isMe ? <img src="/eh/art/me.webp" alt="" /> : (p.nickname || '?').slice(0, 1)}
+                          </span>
+                          <span className="eh-pk-pl-name eh-trunc">{p.nickname}{isMe ? ' · 我' : ''}</span>
+                          <small className="eh-trunc">{tone && <i className="eh-pk-dot" aria-hidden="true" />}{sub}</small>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="eh-t-sm eh-muted eh-mt-8">还没有同学进来</p>
+                )}
+                {ordered.length > PLAYERS_PREVIEW && (
+                  <button type="button" className="eh-btn eh-btn-text eh-block eh-mt-8" onClick={() => setShowAllPlayers((v) => !v)} aria-expanded={showAllPlayers}>
+                    {showAllPlayers ? '收起' : `看全部 ${ordered.length} 人`}
+                  </button>
+                )}
+                {emptySlotCount > 0 && <div className="eh-pk-slotsleft">还可加入 <span className="eh-num">{emptySlotCount}</span> 人</div>}
+
+                {/* 观战名单:点名字,不只报人数 */}
+                {specCount > 0 && (
+                  <div className="eh-pk-specs">
+                    <div className="eh-row eh-between">
+                      <span className="eh-t-sm eh-b">观战</span>
+                      <span className="eh-t-xs eh-faint">{specCount} 人 · 没进场比赛</span>
+                    </div>
+                    <div className="eh-row eh-wrap eh-gap-6 eh-mt-8">
+                      {(snapshot.spectators ?? []).map((sp) => (
+                        <span key={sp.user_id} className={`eh-chip ${sp.user_id === meId ? 'eh-orange' : ''}`}>
+                          {sp.nickname}{sp.user_id === meId ? ' · 我' : ''}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            </div>
+
+            <aside className="eh-pk-wait-side">
+              <section className="eh-card eh-pad eh-pk-waitcard eh-fade" aria-live="polite">
+                <img src="/eh/art/pk.webp" alt="" />
+                {canStart ? (
+                  <>
+                    <div className="eh-h2">你来开局</div>
+                    <div className="eh-t-sm eh-muted">两个人都在线就能开始,大家一起出第一题</div>
+                    <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg eh-mt-4" onClick={startGame} disabled={onlineCount < 2 || !connected}>
+                      {!connected ? '等待连接恢复' : onlineCount < 2 ? '至少需要 2 名在线玩家' : `开始 PK（${onlineCount} 人在线）`}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="eh-h2">等老师开局</div>
+                    <div className="eh-t-sm eh-muted">
+                      {isSpectator ? '开局后在这里看大家的实时排名' : needTeam ? '先选好你的组,老师才能开局' : '老师点了开始,大家一起出第一题'}
+                    </div>
+                    <div className="eh-pk-waitdots" aria-hidden="true"><i /><i /><i /></div>
+                  </>
+                )}
+              </section>
+              <div className="eh-inset eh-t-sm">{rule.title && <b>{rule.title}</b>}{rule.body}</div>
+              <button type="button" className="eh-btn eh-btn-ghost eh-block" onClick={leaveRoom} disabled={!connected}>
+                {isSpectator ? '退出观战' : '退出房间'}
+              </button>
+            </aside>
+          </main>
+        </div>
+      );
+    }
     return (
       <div className="min-h-screen bg-paper">
         <div className="mx-auto max-w-2xl p-4 sm:py-8">
@@ -669,71 +970,93 @@ export default function PkArena() {
     );
   }
 
+  // ===== 学生 / 观众比赛中(2026-12 新设计,原型 screens/play/pk-arena.html?s=playing / watch)=====
+  // 答题区走学习舞台骨架(eh-stage);电脑上实时排名在右边(eh-stage-side),手机上排在题目下面。
+  // 出题、交卷、计时、排名刷新全是上面原来的逻辑,这里只摆位置。
+  const pct = Math.round(myProgress * 100);
+  const rule = roomRuleText(snapshot.same_words);
+  const playerCount = Math.max(totalPlayers, snapshot.players.length);
+  const whereLine = isSpectator
+    ? `观战 · ${playerCount} 人在比`
+    : isFinished
+      ? '你的题都做完了'
+      : `第 ${Math.min(Math.max(1, groupTotal || 1), groupIdx + 1)}/${Math.max(1, groupTotal || 1)} 组 · ${STAGE_NAME[stage] ?? '分类'}`;
+  const whereSub = isSpectator ? '只看排名,不答题' : isFinished ? '等大家做完,名次会自己出来' : `本局掌握 ${pct}%`;
+  const showSide = !isSpectator || (isTeamMode && !!teamRanking);
   return (
-    <div className="min-h-screen flex flex-col bg-paper">
-      {isSpectator ? (
-        <section className="border-b border-orange-100 bg-white px-4 py-3" aria-label="观战状态">
-          <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-accent-warm">
-                <Eye className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <p className="font-display text-sm font-semibold text-ink sm:text-base">观战模式</p>
-                <p className="text-xs text-ink-mute"><span className="sm:hidden">查看实时排名</span><span className="hidden sm:inline">每位选手题目不同，排名按实时总分更新</span></p>
-              </div>
-            </div>
-            <span className="font-numeric shrink-0 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-ink-soft">
-              {Math.max(totalPlayers, snapshot.players.length)} 人参赛
-            </span>
+    <div className="eh-root eh-stage eh-pk-arena">
+      <header className="eh-stage-top">
+        <div className="eh-line1">
+          {isSpectator ? (
+            <button type="button" className="eh-icon-btn" onClick={leaveRoom} disabled={!connected} aria-label="退出观战">
+              <EhIcon name="back" />
+            </button>
+          ) : (
+            <span className="eh-pk-spacer" aria-hidden="true" />
+          )}
+          <div className="eh-where">
+            {whereLine}
+            <small>{whereSub}</small>
           </div>
-        </section>
-      ) : (
-        <PkPhaseStepper
-          stage={stage}
-          groupIdx={groupIdx}
-          groupTotal={groupTotal}
-          progress={myProgress}
-          currentPoints={currentQ?.points}
-        />
-      )}
-      {snapshot.deadline_at && <CountdownBar deadlineIso={snapshot.deadline_at} />}
-      <div className="mx-auto grid w-full max-w-5xl flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
+          {snapshot.deadline_at ? <CountdownBar deadlineIso={snapshot.deadline_at} /> : <span className="eh-pk-spacer" aria-hidden="true" />}
+        </div>
+        {!isSpectator && (
+          <PkPhaseStepper
+            stage={stage}
+            groupIdx={groupIdx}
+            groupTotal={groupTotal}
+            progress={myProgress}
+            currentPoints={currentQ?.points}
+          />
+        )}
+      </header>
+
+      <main className="eh-stage-body eh-pk-body">
         {isPlayer && liveMe && (
-          <section className="card-soft grid grid-cols-3 divide-x divide-black/[0.06] overflow-hidden rounded-xl lg:hidden" aria-label="我的实时战况">
-            {[
-              { label: '当前排名', value: `#${liveMe.rank}` },
-              { label: '当前总分', value: (liveMe.points ?? 0).toLocaleString('zh-CN') },
-              { label: '掌握进度', value: `${Math.round(myProgress * 100)}%` },
-            ].map((item) => (
-              <div key={item.label} className="px-2 py-3 text-center">
-                <p className="font-numeric text-base font-semibold text-ink">{item.value}</p>
-                <p className="mt-0.5 text-[10px] text-ink-mute">{item.label}</p>
-              </div>
-            ))}
+          <section className="eh-card eh-pk-mine3" aria-label="我的实时战况">
+            <div><div className="eh-v eh-num eh-c-orange">#{liveMe.rank}</div><div className="eh-k">我的名次</div></div>
+            <div><div className="eh-v eh-num">{(liveMe.points ?? 0).toLocaleString('zh-CN')}</div><div className="eh-k">总分</div></div>
+            <div><div className={`eh-v eh-num ${isFinished ? 'eh-c-green' : ''}`}>{pct}%</div><div className="eh-k">进度</div></div>
           </section>
         )}
-        <main className="relative min-w-0">
-          {(errorBanner || !connected) && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-red-50 px-3.5 py-3 text-sm text-error" role="alert">
-              <CircleAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="min-w-0 flex-1">{errorBanner || '实时连接中断，正在自动重连…'}</span>
-              {failed && (
-                <button type="button" onClick={retry} className="min-h-11 rounded-lg bg-white px-3 font-semibold text-error transition hover:bg-red-100">
-                  重新连接
-                </button>
-              )}
-            </div>
-          )}
-          {/* 观众:并行竞速下无统一题目,看右侧实时榜 */}
-          {isSpectator && (
-            <div className="card-soft flex items-center justify-center gap-2 rounded-2xl p-8 text-center text-ink-mute">
-              <Eye className="h-5 w-5 shrink-0" aria-hidden="true" />
-              观战中 · 各人各答各的词，请看实时榜
-            </div>
-          )}
-          {/* 分类:标 熟悉/学过/陌生;夹生+陌生循环重来直到全熟(服务端状态机驱动) */}
-          {isPlayer && currentQ && wordDataStub && currentQ.stage === 'classify' && (
+
+        {(errorBanner || !connected) && (
+          <div className="eh-warnline" role="alert">
+            <span className="eh-grow">{errorBanner || '实时连接中断，正在自动重连…'}</span>
+            {failed && <button type="button" className="eh-btn eh-btn-ghost eh-sm" onClick={retry}>重新连接</button>}
+          </div>
+        )}
+
+        {/* 观众:并行竞速下无统一题目,看实时榜(电脑上放大到中间) */}
+        {isSpectator && (
+          <>
+            <section className="eh-card eh-pad eh-pk-watchhead">
+              <span className="eh-tile-ico eh-sky" aria-hidden="true">👀</span>
+              <div className="eh-grow">
+                <div className="eh-h3">观战中</div>
+                <div className="eh-t-sm eh-muted">各人各答各的词,排名按实时总分更新{specCount > 0 ? ` · ${specCount} 人观战` : ''}</div>
+              </div>
+              <button type="button" className="eh-btn eh-btn-ghost eh-sm" onClick={leaveRoom} disabled={!connected}>退出观战</button>
+            </section>
+            {liveRanking ? (
+              <div className="eh-pk-watchbig">
+                <PkLiveRanking
+                  items={liveRanking}
+                  meId={meId}
+                  totalPlayers={totalPlayers}
+                  gains={lastGains}
+                  settleSeq={settleSeq}
+                />
+              </div>
+            ) : (
+              <div className="eh-skel" style={{ height: 260 }} />
+            )}
+          </>
+        )}
+
+        {/* 分类:标 熟悉/学过/陌生;夹生+陌生循环重来直到全熟(服务端状态机驱动) */}
+        {isPlayer && currentQ && wordDataStub && currentQ.stage === 'classify' && (
+          <div className="eh-pk-q">
             <ClassificationPhase
               key={`classify-${currentQ.q_seq}`}
               words={[]}
@@ -744,9 +1067,11 @@ export default function PkArena() {
               pkOnAnswer={(category, ms) => submit({ category }, ms)}
               pkDisabled={submitting || !connected}
             />
-          )}
-          {/* 听写:听音拼写;拼错进入抄写态(copies_left),抄对 N 遍才过 */}
-          {isPlayer && currentQ && wordDataStub && currentQ.stage === 'dictation' && (
+          </div>
+        )}
+        {/* 听写:听音拼写;拼错进入抄写态(copies_left),抄对 N 遍才过 */}
+        {isPlayer && currentQ && wordDataStub && currentQ.stage === 'dictation' && (
+          <div className="eh-pk-q">
             <DictationSingle
               key={`dictation-${currentQ.q_seq}`}
               word={wordDataStub}
@@ -755,45 +1080,43 @@ export default function PkArena() {
               timeoutMs={60_000}
               copiesLeft={currentQ.copies_left ?? 0}
             />
-          )}
-          {/* 过关:4 题型(英译中/中译英/听音/拼写),服务端权威判分,≥60% 过关 */}
-          {isPlayer && currentQ && wordDataStub && currentQ.stage === 'exam' && (
-            <PkExamCard
-              key={`exam-${currentQ.q_seq}`}
-              word={wordDataStub}
-              examType={currentQ.exam_type ?? 'spelling'}
-              options={currentQ.options}
-              onSelect={(selected, ms) => submit({ selected }, ms)}
-              onText={(text, ms) => submit({ text }, ms)}
-              disabled={submitting}
-              offline={!connected}
-              timeoutMs={30_000}
-            />
-          )}
-          {/* 完成:全部组过关,等其他人/结算 */}
-          {isPlayer && isFinished && (
-            <div className="card-soft rounded-2xl p-7 text-center sm:p-9">
-              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-50 text-amber-700">
-                <Trophy className="h-7 w-7" aria-hidden="true" />
-              </div>
-              <p className="font-display text-xl font-semibold text-ink">本局题目已完成</p>
-              <p className="mt-2 text-sm leading-6 text-ink-soft">正在等待其他同学完成或倒计时结束，成绩会自动公布。</p>
-            </div>
-          )}
-          {isPlayer && !currentQ && !isFinished && (
-            <div className="card-soft rounded-2xl p-8 text-center text-ink-mute" role="status">
-              <LoaderCircle className="mx-auto mb-3 h-6 w-6 animate-spin text-accent-warm motion-reduce:animate-none" aria-hidden="true" />
-              正在准备第一题…
-            </div>
-          )}
-        </main>
+          </div>
+        )}
+        {/* 过关:4 题型(英译中/中译英/听音/拼写),服务端权威判分,≥60% 过关 */}
+        {isPlayer && currentQ && wordDataStub && currentQ.stage === 'exam' && (
+          <PkExamCard
+            key={`exam-${currentQ.q_seq}`}
+            word={wordDataStub}
+            examType={currentQ.exam_type ?? 'spelling'}
+            options={currentQ.options}
+            onSelect={(selected, ms) => submit({ selected }, ms)}
+            onText={(text, ms) => submit({ text }, ms)}
+            disabled={submitting}
+            offline={!connected}
+            timeoutMs={30_000}
+          />
+        )}
+        {/* 完成:全部组过关,等其他人/结算 */}
+        {isPlayer && isFinished && (
+          <article className="eh-qcard eh-pk-donecard eh-fade" role="status">
+            <img src="/eh/art/result-good.webp" alt="" />
+            <h2 className="eh-h1">你的题都做完了</h2>
+            <p className="eh-muted">正在等其他同学做完或倒计时结束,成绩会自动公布,不用刷新。</p>
+          </article>
+        )}
+        {isPlayer && !currentQ && !isFinished && (
+          <article className="eh-qcard eh-pk-donecard" role="status" aria-busy="true">
+            <div className="eh-pk-waitdots" aria-hidden="true"><i /><i /><i /></div>
+            <p className="eh-muted">正在准备第一题…</p>
+          </article>
+        )}
+      </main>
 
-        <aside className="space-y-3 lg:sticky lg:top-24" aria-label="实时排名">
-          {specCount > 0 && (
-            <p className="flex items-center justify-end gap-1.5 text-xs text-ink-mute"><Eye className="h-3.5 w-3.5" aria-hidden="true" />{specCount} 人观战</p>
-          )}
+      {showSide && (
+        <aside className="eh-stage-side eh-pk-side" aria-label="实时排名">
+          {!isSpectator && specCount > 0 && <p className="eh-t-xs eh-faint eh-pk-speccount">👀 {specCount} 人观战</p>}
           {isTeamMode && teamRanking && <TeamRankingPanel items={teamRanking} members={liveRanking} meId={meId} />}
-          {liveRanking && (
+          {!isSpectator && liveRanking && (
             <PkLiveRanking
               items={liveRanking}
               meId={meId}
@@ -802,15 +1125,14 @@ export default function PkArena() {
               settleSeq={settleSeq}
             />
           )}
+          {!isSpectator && <div className="eh-inset eh-t-sm">{rule.title && <b>{rule.title}</b>}答案在服务器判,答错不扣分;满分 = 词数 × 100,做完了才有速度分。</div>}
         </aside>
-      </div>
+      )}
     </div>
   );
 }
 
-const TEAM_DOT = ['bg-sky-500', 'bg-rose-500', 'bg-emerald-500', 'bg-amber-500', 'bg-cyan-500', 'bg-orange-500'];
-
-/** 全场倒计时条:每秒刷新,剩余时间越少越红。到 0 显示"结算中"(服务端会推 game_finished)。 */
+/** 全场倒计时(顶栏右上角):每秒刷新,剩 30 秒变红。到 0 显示"结算中"(服务端会推 game_finished)。计时逻辑和原来一样。 */
 function CountdownBar({ deadlineIso }: { deadlineIso: string }) {
   const deadline = new Date(deadlineIso).getTime();
   const [now, setNow] = useState(0);
@@ -825,19 +1147,21 @@ function CountdownBar({ deadlineIso }: { deadlineIso: string }) {
   const left = now === 0 ? 0 : Math.max(0, Math.floor((deadline - now) / 1000));
   const mm = String(Math.floor(left / 60)).padStart(2, '0');
   const ss = String(left % 60).padStart(2, '0');
-  const urgent = left <= 30;
+  const urgent = now !== 0 && left <= 30;
+  const text = now === 0 ? '--:--' : left > 0 ? `${mm}:${ss}` : '结算中…';
   return (
-    <div className={`flex items-center justify-center gap-2 py-1.5 text-sm font-semibold ${
-      urgent ? 'text-red-500' : 'text-ink-soft'
-    }`}>
-      <Clock3 className="h-4 w-4" aria-hidden="true" />
-      <span className="font-numeric tabular-nums">{now === 0 ? '--:--' : left > 0 ? `${mm}:${ss}` : '结算中…'}</span>
-      {left > 0 && <span className="text-xs font-normal text-ink-mute">全场倒计时</span>}
-    </div>
+    <span
+      className={`eh-pk-clock ${urgent ? 'eh-urgent' : ''}`}
+      role="timer"
+      aria-label={now === 0 ? '全场倒计时' : left > 0 ? `全场还剩 ${Math.floor(left / 60)} 分 ${left % 60} 秒` : '时间到,正在结算'}
+    >
+      <small>{left > 0 || now === 0 ? '全场' : ''}</small>
+      <b className="eh-num">{text}</b>
+    </span>
   );
 }
 
-/** 分组赛队伍榜：按人均分排名，每队展开队内前三，和学生端暖色学习界面保持一致。 */
+/** 分组赛队伍榜:按人均分排名,每队展开队内前三。 */
 function TeamRankingPanel({ items, members, meId }: {
   items: PkTeamRankItem[];
   members: PkLiveRankItem[] | null;
@@ -845,70 +1169,43 @@ function TeamRankingPanel({ items, members, meId }: {
 }) {
   const topByTeam = topMembersByTeam(members);
   return (
-    <section className="card-soft overflow-hidden rounded-2xl" aria-labelledby="pk-team-ranking-title">
-      <div className="flex items-center justify-between gap-3 border-b border-black/[0.06] px-4 py-3.5">
-        <div className="flex items-center gap-2">
-          <Flag className="h-4 w-4 text-accent-warm" aria-hidden="true" />
-          <h2 id="pk-team-ranking-title" className="font-display text-base font-semibold text-ink">队伍排名</h2>
-        </div>
-        <span className="text-xs text-ink-mute">按人均分</span>
+    <section className="eh-side-card eh-pk-rankcard" aria-labelledby="pk-team-ranking-title">
+      <div className="eh-pk-rankhead">
+        <h2 id="pk-team-ranking-title" className="eh-h3">队伍排名</h2>
+        <span className="eh-t-xs eh-faint">按人均分</span>
       </div>
-      <div className="divide-y divide-black/[0.05]">
+      <ol className="eh-pk-rows">
         {items.map((it) => {
-          const isLeader = it.rank === 1 && it.points > 0;
           const progress = Math.min(100, Math.max(0, Math.round((it.avg_progress ?? 0) * 100)));
           const top = topByTeam.get(it.team) ?? [];
+          const name = teamLabel(it.team, undefined, it.team_name);
+          const tone = TEAM_TONE[(it.team - 1) % TEAM_TONE.length];
           return (
-            <div
-              key={it.team}
-              className={`px-3 py-3 ${isLeader ? 'bg-amber-50/70' : 'bg-white'}`}
-            >
-              <div className="flex items-center gap-2.5">
-                <span className={`font-numeric flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold ${isLeader ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-ink-soft'}`}>
-                  {isLeader ? <Trophy className="h-4 w-4" aria-label="第 1 名" /> : `#${it.rank}`}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className={`inline-block h-2.5 w-2.5 rounded-full ${TEAM_DOT[(it.team - 1) % TEAM_DOT.length]}`} />
-                    <span className="truncate text-sm font-semibold text-ink">
-                      {teamLabel(it.team, undefined, it.team_name)}
-                    </span>
-                    <span className="shrink-0 text-[10px] text-ink-mute">{it.online_count}/{it.member_count} 人在线</span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                    <div className={`h-full rounded-full ${TEAM_DOT[(it.team - 1) % TEAM_DOT.length]}`} style={{ width: `${progress}%` }} />
-                  </div>
+            <li key={it.team} className={`eh-pk-trow eh-pk-t-${tone}`}>
+              <div className="eh-pk-rk">
+                <span className={`eh-pk-no eh-num ${it.rank === 1 && it.points > 0 ? 'eh-gold' : ''}`}>{it.rank === 1 && it.points > 0 ? '🏆' : it.rank}</span>
+                <div className="eh-grow">
+                  <div className="eh-pk-rk-name"><i className="eh-pk-dot" aria-hidden="true" /><span className="eh-trunc">{name}</span></div>
+                  <div className="eh-pk-rk-sub"><span>{it.online_count}/{it.member_count} 人在线</span><span className="eh-num">{progress}%</span></div>
+                  <div className="eh-bar eh-thin eh-pk-tbar"><i style={{ width: `${progress}%` }} /></div>
                 </div>
-                <div className="shrink-0 text-right">
-                  <span className="font-numeric block text-base font-semibold leading-none text-ink">{it.avg_points}</span>
-                  <span className="mt-1 block text-[10px] text-ink-mute">人均分</span>
-                </div>
+                <div className="eh-pk-pts"><span className="eh-num">{it.avg_points}</span><small>人均分</small></div>
               </div>
               {top.length > 0 && (
-                <ol
-                  className="mt-2 space-y-1 pl-[46px]"
-                  aria-label={`${teamLabel(it.team, undefined, it.team_name)}前三名`}
-                >
+                <ol className="eh-pk-tops" aria-label={`${name}前三名`}>
                   {top.map((m, i) => (
-                    <li key={m.user_id} className="flex items-center gap-2 text-xs">
-                      <span className={`font-numeric w-4 shrink-0 text-center font-bold ${i === 0 ? 'text-amber-700' : 'text-ink-mute'}`}>
-                        {i + 1}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-ink-soft">
-                        {m.nickname}
-                        {m.user_id === meId && (
-                          <span className="ml-1.5 rounded bg-accent-warm px-1 py-px text-[10px] font-semibold text-white">我</span>
-                        )}
-                      </span>
-                      <span className="font-numeric shrink-0 font-semibold text-ink">{m.points}</span>
+                    <li key={m.user_id}>
+                      <span className="eh-num">{i + 1}</span>
+                      <span className="eh-grow eh-trunc">{m.nickname}{m.user_id === meId && <span className="eh-pk-me">我</span>}</span>
+                      <span className="eh-num eh-b">{m.points}</span>
                     </li>
                   ))}
                 </ol>
               )}
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ol>
     </section>
   );
 }

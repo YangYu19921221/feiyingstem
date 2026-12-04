@@ -1,0 +1,76 @@
+/* 加入班级(2026-12 新设计)。原型: screens/home/join-class.html。类名一律 eh-jc- 开头。 */
+
+.eh-jc { min-height: 100dvh; background: var(--ground); }
+/* 手机: 码 → 我现在的班 → 底部按钮(拇指区);这一页带底部导航,按钮要停在导航上面 */
+.eh-jc-wrap { max-width: 520px; margin: 0 auto; min-height: calc(100dvh - 98px); display: flex; flex-direction: column; }
+.eh-jc-grid { flex: 1; display: grid; grid-template-areas: "code" "aside" "dock"; grid-template-rows: auto auto 1fr; }
+.eh-jc-code { grid-area: code; padding: 20px 16px; }
+.eh-jc-aside { grid-area: aside; min-width: 0; }
+.eh-jc-dock { grid-area: dock; align-self: end; position: sticky; bottom: 0; z-index: 5;
+  padding: 14px 0 calc(14px + env(safe-area-inset-bottom)); background: linear-gradient(180deg, rgba(255, 248, 240, 0) 0, var(--ground) 16px); }
+@media (max-width: 899px) {
+  body.student-mobile-nav-visible .eh-jc-wrap { min-height: calc(100dvh - 98px - 80px - env(safe-area-inset-bottom)); }
+  /* 导航高 65px,中间「问老师」头像再往上凸 18px */
+  body.student-mobile-nav-visible .eh-jc-dock { bottom: calc(64px + env(safe-area-inset-bottom)); padding-bottom: 22px; }
+}
+.eh-jc-sub { margin: 4px 0 0; }
+.eh-jc-hint { margin: 12px 0 0; line-height: 1.55; }
+.eh-jc-left { margin: 8px 0 0; }
+
+/* 6 个格子 + 盖在上面看不见的输入框(手机弹数字键盘,电脑直接打,能粘贴) */
+.eh-jc-digits { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-top: 16px; cursor: text; }
+.eh-jc-cell { position: relative; height: 60px; border-radius: 14px; border: 2px solid var(--edge); background: var(--paper);
+  display: grid; place-items: center; font-family: var(--font-num); font-weight: 800; font-size: 28px; line-height: 1; color: var(--ink);
+  font-variant-numeric: tabular-nums; transition: border-color .12s, box-shadow .12s, background-color .12s; }
+.eh-jc-digits:focus-within .eh-jc-cell.eh-cur { border-color: var(--orange); box-shadow: 0 0 0 4px rgba(255, 107, 53, .16); }
+.eh-jc-digits:focus-within .eh-jc-cell.eh-cur::after { content: ""; width: 2px; height: 26px; border-radius: 2px; background: var(--orange);
+  animation: eh-jc-blink 1.05s steps(1) infinite; }
+@keyframes eh-jc-blink { 50% { opacity: 0; } }
+.eh-jc-cell.eh-bad { border-color: var(--coral); background: var(--coral-soft); color: var(--coral-deep); }
+.eh-jc-shake { animation: eh-optShake .36s ease-out both; }
+.eh-jc-in { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; border: 0; font-size: 16px;
+  caret-color: transparent; color: transparent; background: transparent; cursor: text; }
+
+/* 我现在的班 */
+.eh-jc-klass { display: flex; align-items: center; gap: 12px; padding: 14px; }
+.eh-jc-ico-empty { background: var(--paper-2); }
+.eh-jc-err-art { width: 64px; height: 64px; object-fit: contain; flex: none; }
+.eh-jc-skel-ico { width: 44px; height: 44px; flex: none; }
+.eh-jc-skel-line { height: 14px; width: 70%; border-radius: 8px; }
+.eh-jc-skel-line + .eh-jc-skel-line { margin-top: 8px; }
+.eh-jc-skel-short { width: 45%; }
+.eh-jc-note { margin: 8px 2px 0; }
+
+/* 加入后会怎样 */
+.eh-jc-why { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; }
+.eh-jc-why + .eh-jc-why { border-top: 1px dashed var(--line); }
+.eh-jc-why > span { width: 26px; font-size: 18px; text-align: center; flex: none; line-height: 1.3; }
+
+/* 加好了 */
+.eh-jc-won { padding: 26px 18px; text-align: center; }
+.eh-jc-won img { width: 150px; height: 150px; object-fit: contain; display: block; margin: 0 auto 6px; }
+.eh-jc-won .eh-h1:focus { outline: none; }
+.eh-jc-won-p { margin: 6px 0 0; }
+.eh-jc-move { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; margin-top: 14px; }
+.eh-jc-move .eh-inset { text-align: center; padding: 10px 8px; min-width: 0; overflow-wrap: anywhere; }
+.eh-jc-move .eh-jc-now { background: var(--green-soft); }
+.eh-jc-arrow { font-family: var(--font-num); font-weight: 800; font-size: 22px; color: var(--orange-deep); }
+
+@media (min-width: 900px) {
+  .eh-jc-wrap { max-width: 960px; min-height: 0; padding-top: 8px; }
+  .eh-jc-grid { flex: none; grid-template-areas: "code aside" "dock aside"; grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-rows: auto 1fr; column-gap: 24px; align-items: start; }
+  .eh-jc-aside > .eh-section:first-child { margin-top: 0; }
+  .eh-jc-dock { position: static; background: none; align-self: start; padding: 16px 0 0; }
+  .eh-jc-code { padding: 28px 28px 24px; }
+  .eh-jc-digits { gap: 12px; }
+  .eh-jc-cell { height: 76px; font-size: 34px; }
+  .eh-jc-digits:focus-within .eh-jc-cell.eh-cur::after { height: 32px; }
+  .eh-jc-done { max-width: 560px; width: 100%; margin: 8px auto 0; }
+  .eh-jc-won { padding: 34px 28px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-jc-shake { animation: none; }
+  .eh-jc-digits:focus-within .eh-jc-cell.eh-cur::after { animation: none; }
+}

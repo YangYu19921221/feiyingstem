@@ -1,57 +1,47 @@
-import { motion } from 'framer-motion';
+import type { ReactNode } from 'react';
 import type { ClozeBankWord } from '../../api/cloze';
 
-const EASE = [0.16, 1, 0.3, 1] as const;
-
 /**
- * 选词填空的共享词库。每个词只能用一次，被填进句子后在这里淡出并打勾。
- * 点一个可用的词 → 填入当前选中的空格。
+ * 选词填空的共享词库(原型 learn/fillblank.html 的 .bank)。每个词只能用一次,被填进句子后在这里划掉打勾。
+ * 点一个还没用的词 → 填入当前选中的空格。
+ *
+ * 手机和 1099 以下钉在主按钮上面(variant="dock",拇指够得着,填第 5 句不用滑回顶上挑词);
+ * 电脑上放进右边侧栏(variant="side",侧栏卡片本身就是框,这里不再画框)。
  */
 export default function ClozeBank({
-  bank, usedIds, onPick, disabled,
+  bank, usedIds, onPick, disabled, variant = 'dock', head,
 }: {
   bank: ClozeBankWord[];
   usedIds: Set<number>;
   onPick: (wordId: number) => void;
   disabled: boolean;
+  variant?: 'dock' | 'side';
+  /** 词库上面那一行(「词库 · 现在填第 3 句」「还剩 2 个词」);侧栏里不传 */
+  head?: [ReactNode, ReactNode];
 }) {
   return (
-    <div
-      className="rounded-2xl bg-white p-4 md:p-5"
-      style={{
-        border: '1px solid oklch(0.68 0.185 40 / 0.12)',
-        boxShadow: '0 10px 30px -18px oklch(0.6 0.16 60 / 0.4)',
-      }}
-    >
-      <div className="flex items-baseline justify-between mb-3">
-        <p className="font-display text-sm font-semibold text-ink">词库</p>
-        <p className="text-xs text-ink-mute">点单词，填进句子的空格里</p>
-      </div>
-      <div className="flex flex-wrap gap-2">
+    <div className={`eh-pr-bank${variant === 'side' ? ' eh-pr-side' : ' eh-pr-dockbank'}`} role="group" aria-label="词库">
+      {head && (
+        <div className="eh-pr-head">
+          <span>{head[0]}</span>
+          <span>{head[1]}</span>
+        </div>
+      )}
+      <div className="eh-pr-words">
         {bank.map((b) => {
           const used = usedIds.has(b.word_id);
           return (
-            <motion.button
+            <button
               key={b.word_id}
               type="button"
               onClick={() => !used && !disabled && onPick(b.word_id)}
               disabled={used || disabled}
-              whileTap={!used && !disabled ? { scale: 0.94 } : {}}
-              transition={{ duration: 0.18, ease: EASE }}
-              className="min-h-11 px-4 py-2 rounded-xl font-semibold text-base transition-colors"
-              style={used ? {
-                background: 'oklch(0.96 0.006 55)',
-                color: 'oklch(0.78 0.008 55)',
-                border: '1px solid oklch(0.9 0.006 55)',
-              } : {
-                background: 'oklch(0.97 0.03 60)',
-                color: 'oklch(0.5 0.16 50)',
-                border: '1px solid oklch(0.85 0.07 60)',
-              }}
+              className={`eh-pr-bw${used ? ' eh-pr-used' : ''}`}
+              aria-label={used ? `${b.word},已经用了` : `把 ${b.word} 填进去`}
             >
-              {used && <span className="mr-1 opacity-70">✓</span>}
-              <span className={used ? 'line-through' : ''}>{b.word}</span>
-            </motion.button>
+              {used && <span aria-hidden="true">✓ </span>}
+              {b.word}
+            </button>
           );
         })}
       </div>

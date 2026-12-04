@@ -1,48 +1,47 @@
-import { ArrowLeft, RefreshCw, WifiOff } from 'lucide-react';
-import useGoBack from '../../hooks/useGoBack';
+import type { ReactNode } from 'react';
+import PracticeStatus from './PracticeStatus';
+import { looksLikeNeedCheckin } from './stageKeys';
+import { NET_DOWN_MSG, NOT_FOUND_MSG, NO_PERMISSION_MSG } from '../../utils/errorMessage';
 
 interface PracticeLoadErrorProps {
   title?: string;
   message: string;
   onRetry: () => void;
+  /** 顶栏写在哪(单元名 · 哪种练法);不传只写「练习」 */
+  where?: ReactNode;
 }
 
+/** axios 没拿到后端的中文原因时只有一句英文(Request failed with status code 500 / Network Error),换成孩子看得懂的话 */
+function plainReason(message: string): string {
+  const m = /^Request failed with status code (\d{3})/.exec(message);
+  if (m) {
+    const code = Number(m[1]);
+    if (code >= 500) return `服务器刚才出了点问题(${code}),过一会儿再试一次。`;
+    if (code === 401) return '登录过期了,重新登录一下。';
+    if (code === 403) return '这个单元现在还打不开,问问老师。';
+    if (code === 404) return '没找到这个单元,可能已经被老师换掉了。';
+    return `没取到题目(${code}),再试一次。`;
+  }
+  // getErrorMessage 已把 axios 的英文换成了通用中文,这里换成练习页上更具体的说法
+  if (message === NO_PERMISSION_MSG) return '这个单元现在还打不开,问问老师。';
+  if (message === NOT_FOUND_MSG) return '没找到这个单元,可能已经被老师换掉了。';
+  if (message === NET_DOWN_MSG || /^Network Error$/i.test(message)) return '网络好像断了,连上网再试一次。';
+  if (/timeout/i.test(message) || message.startsWith('网络太慢')) return '网络太慢,没等到题目,再试一次。';
+  return message;
+}
+
+/**
+ * 题目没取到。照样是学习舞台的样子(顶栏 ✕),写原因 + 再试一次;
+ * 后端说的是「今天还没签到」就换成签到那一屏,签上了自动重取。
+ */
 export default function PracticeLoadError({
   title = '题目暂时没准备好',
   message,
   onRetry,
+  where = '练习',
 }: PracticeLoadErrorProps) {
-  const goBack = useGoBack('/student/dashboard');
-
-  return (
-    <main className="page-warm-glow flex min-h-screen items-center justify-center bg-paper px-4 py-10">
-      <section className="card-soft w-full max-w-md rounded-2xl p-6 text-center sm:p-8" role="alert">
-        <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-orange-50 text-accent-warm">
-          <WifiOff className="h-8 w-8" aria-hidden="true" />
-        </div>
-        <h1 className="font-display text-xl font-semibold text-ink">{title}</h1>
-        <p className="mt-2 text-sm leading-6 text-ink-soft">
-          {message} 你的学习记录不会丢失。
-        </p>
-        <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
-          <button
-            type="button"
-            onClick={onRetry}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-accent-warm px-5 text-sm font-semibold text-white transition hover:opacity-90"
-          >
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            再试一次
-          </button>
-          <button
-            type="button"
-            onClick={() => goBack()}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-black/[0.05] px-5 text-sm font-semibold text-ink transition hover:bg-black/[0.08]"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            返回上一页
-          </button>
-        </div>
-      </section>
-    </main>
-  );
+  if (looksLikeNeedCheckin(message)) {
+    return <PracticeStatus kind="checkin" where={where} onRetry={onRetry} />;
+  }
+  return <PracticeStatus kind="error" where={where} title={title} message={plainReason(message)} onRetry={onRetry} />;
 }

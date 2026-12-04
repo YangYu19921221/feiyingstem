@@ -7,8 +7,10 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Copy, Download, LoaderCircle, Share2, X } from 'lucide-react';
+import { Copy, Download, Share2 } from 'lucide-react';
 import { toast } from '../Toast';
+import EhIcon from '../eh/EhIcon';
+import '../../styles/pages/share-image.css';
 
 interface Props {
   /** 弹层标题(「学习报告」「今日学习报告」) */
@@ -95,55 +97,50 @@ export default function ShareImageDialog({ title, draw, text, fileName, altText,
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[85] flex items-end justify-center bg-black/60 sm:items-center" onClick={onClose}>
+    <div className="eh-root eh-scrim eh-si-scrim" onClick={onClose}>
       <div
         role="dialog" aria-modal="true" aria-labelledby="share-image-title"
-        className="flex max-h-[94vh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl bg-white sm:rounded-2xl"
+        className="eh-bsheet eh-fade eh-si"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-gray-100 px-4 py-3">
-          <div className="min-w-0">
-            <h2 id="share-image-title" className="text-base font-bold text-gray-800">{title}</h2>
+        <div className="eh-grab" />
+        <div className="eh-row eh-between eh-si-head">
+          <div className="eh-grow" style={{ minWidth: 0 }}>
+            <h2 id="share-image-title" className="eh-h2">{title}</h2>
             {/* 电脑上没有长按,要告诉老师/家长点下面的按钮 */}
-            <p className="text-xs text-gray-500">手机长按图片保存,电脑点下方「保存图片」</p>
+            <p className="eh-t-sm eh-muted">手机长按图片保存,电脑点下面「保存图片」</p>
           </div>
-          <button
-            ref={closeRef} type="button" onClick={onClose} aria-label="关闭"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#FF6B35]"
-          >
-            <X className="h-5 w-5" />
+          <button ref={closeRef} type="button" onClick={onClose} aria-label="关闭" className="eh-icon-btn">
+            <EhIcon name="close" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto bg-[#FFF8F0] p-3">
+        <div className="eh-si-body">
           <canvas ref={canvasRef} className="hidden" aria-hidden="true" />
           {drawing ? (
-            <div className="flex aspect-[3/5] items-center justify-center" role="status">
-              <LoaderCircle className="h-6 w-6 animate-spin text-[#FF6B35]" aria-hidden="true" />
-              <span className="ml-2 text-sm text-gray-500">报告生成中…</span>
+            <div className="eh-si-wait" role="status">
+              <span className="eh-si-spin" aria-hidden="true" />
+              <span className="eh-t-sm eh-muted">报告生成中…</span>
             </div>
           ) : imgUrl ? (
-            <img data-allow-save src={imgUrl} alt={altText} className="allow-select w-full rounded-xl shadow-sm" />
+            <img data-allow-save src={imgUrl} alt={altText} className="allow-select eh-si-img" />
           ) : (
-            <p className="py-16 text-center text-sm text-gray-500">报告图没画出来,可以先点下面「复制文字版」发给家长。</p>
+            <p className="eh-si-fail eh-t-sm eh-muted">报告图没画出来,可以先点下面「复制文字版」发给家长。</p>
           )}
         </div>
 
-        <div className="space-y-2 border-t border-gray-100 p-3">
+        <div className="eh-si-acts">
           {shareFile && (
-            <button type="button" onClick={share}
-              className="flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#FF6B35] text-sm font-bold text-white hover:opacity-90">
-              <Share2 className="h-4 w-4" aria-hidden="true" /> 分享图片
+            <button type="button" onClick={share} className="eh-btn eh-btn-primary eh-block">
+              <Share2 className="eh-si-ico" aria-hidden="true" /> 分享图片
             </button>
           )}
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={download} disabled={!imgUrl}
-              className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50">
-              <Download className="h-4 w-4" aria-hidden="true" /> 保存图片
+          <div className="eh-si-two">
+            <button type="button" onClick={download} disabled={!imgUrl} className="eh-btn eh-btn-ghost eh-block">
+              <Download className="eh-si-ico" aria-hidden="true" /> 保存图片
             </button>
-            <button type="button" onClick={copyText}
-              className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50">
-              <Copy className="h-4 w-4" aria-hidden="true" /> 复制文字版
+            <button type="button" onClick={copyText} className="eh-btn eh-btn-ghost eh-block">
+              <Copy className="eh-si-ico" aria-hidden="true" /> 复制文字版
             </button>
           </div>
         </div>

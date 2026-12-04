@@ -1,51 +1,40 @@
-import { motion } from 'framer-motion';
 import { useEffect, useRef } from 'react';
 import { formatValue, unitOf, type LeaderboardEntry } from './shared';
 import type { LeaderboardKind } from '../../api/leaderboard';
 
-const EASE = [0.16, 1, 0.3, 1] as const;
+function initialOf(name: string) {
+  const n = name.trim();
+  if (!n) return '?';
+  return /[一-龥]/.test(n[0]) ? n[0] : n[0].toUpperCase();
+}
 
-function Row({
-  entry, kind, isMe, index,
-}: {
+function Row({ entry, kind, isMe, index }: {
   entry: LeaderboardEntry;
   kind: LeaderboardKind;
   isMe: boolean;
   index: number;
 }) {
   const unit = unitOf(kind);
+  const name = entry.full_name || entry.username;
   return (
-    <motion.div
-      initial={{ opacity: 0, x: -8 }}
-      animate={{ opacity: 1, x: 0 }}
-      transition={{ duration: 0.32, ease: EASE, delay: Math.min(index * 0.03, 0.3) }}
-      className="flex items-center gap-3 px-4 md:px-5 py-3"
-      style={isMe ? {
-        background: 'oklch(0.68 0.185 40 / 0.07)',
-        boxShadow: 'inset 0 0 0 1.5px oklch(0.68 0.185 40 / 0.35)',
-        borderRadius: '0.85rem',
-      } : undefined}
-    >
-      <span className={`font-numeric font-semibold text-sm w-7 shrink-0 ${
-        isMe ? 'text-accent-warm' : 'text-ink-mute'}`}>
-        {entry.rank}
+    <div className={`eh-li eh-lb-row ${isMe ? 'eh-lb-me' : ''}`} style={{ ['--i' as string]: Math.min(index, 10) }}>
+      <span className="eh-lb-no eh-num">{entry.rank}</span>
+      <span className="eh-lb-rav" aria-hidden>{initialOf(name)}</span>
+      <span className="eh-grow eh-sb eh-trunc" title={name}>
+        {name}
+        {isMe && <span className="eh-lb-you">· 你</span>}
       </span>
-      <p title={entry.full_name || entry.username} className={`flex-1 min-w-0 truncate text-sm ${
-        isMe ? 'font-semibold text-ink' : 'font-medium text-ink'}`}>
-        {entry.full_name || entry.username}
-        {isMe && <span className="ml-2 text-[11px] font-semibold text-accent-warm">· 你</span>}
-      </p>
-      <p className="font-numeric font-semibold text-ink text-sm shrink-0">
+      <span className="eh-lb-v eh-num">
         {formatValue(kind, entry.value)}
-        {unit && <span className="text-xs text-ink-mute ml-1 font-normal">{unit}</span>}
-      </p>
-    </motion.div>
+        {unit && <small>{unit}</small>}
+      </span>
+    </div>
   );
 }
 
 /**
- * 名次列表：前 10 名常驻；若我排在 11+，单独的「邻居区」把我和上下各 2 名钉在下方，
- * 让靠后的孩子不用滚很久就看到自己，且看到的是「身边的同学 + 可追的目标」而非垫底。
+ * 名次列表: 前 10 名常驻(第 4 名起,前 3 在领奖台);我排在 11 名以后时,单独一块「你的位置附近」
+ * 把我和上下各 2 名放在一起 —— 看到的是身边的同学和能追的目标,不是一长串名次。
  */
 export default function RankList({
   top, neighbors, kind, myUserId, myRank,
@@ -75,43 +64,32 @@ export default function RankList({
   const showNeighbors = myRank != null && myRank > 10 && neighbors.length > 0;
 
   return (
-    <div className="space-y-4">
+    <>
       {listRows.length > 0 && (
-        <div>
-          <p className="text-ink-mute text-xs font-medium mb-2 px-1">第 4 名以后</p>
-          <div className="card-soft rounded-2xl p-1.5">
+        <section>
+          <div className="eh-lb-grp">第 4 名起</div>
+          <div className="eh-card eh-list eh-lb-rk">
             {listRows.map((e, i) => (
-              <div key={e.user_id} ref={e.user_id === myUserId ? meRef : undefined}>
+              <div key={e.user_id} ref={e.user_id === myUserId ? meRef : undefined} className="eh-lb-rowwrap">
                 <Row entry={e} kind={kind} isMe={e.user_id === myUserId} index={i} />
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
       {showNeighbors && (
-        <div>
-          <div className="flex items-center gap-2 mb-2 px-1">
-            <span className="text-ink-mute text-xs font-medium">你的位置附近</span>
-            <span className="h-px flex-1 bg-black/[0.06]" />
-          </div>
-          <div className="card-soft rounded-2xl p-1.5"
-               style={{ borderColor: 'oklch(0.68 0.185 40 / 0.2)' }}>
+        <section>
+          <div className="eh-lb-grp">你的位置附近</div>
+          <div className="eh-card eh-list eh-lb-rk">
             {neighbors.map((e, i) => (
-              <Row key={e.user_id} entry={e} kind={kind} isMe={e.user_id === myUserId} index={i} />
+              <div key={e.user_id} className="eh-lb-rowwrap">
+                <Row entry={e} kind={kind} isMe={e.user_id === myUserId} index={i} />
+              </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
-
-      {top.length === 0 && (
-        <div className="card-soft rounded-2xl p-12 text-center">
-          <p className="text-ink-soft mb-1">这一榜还没人上来，先抢个位置？</p>
-          <p className="text-xs text-ink-mute">
-            {kind === 'accuracy' ? '答够 20 道题、正确率达标就能入榜' : '今天学起来，几分钟就能上榜'}
-          </p>
-        </div>
-      )}
-    </div>
+    </>
   );
 }

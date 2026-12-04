@@ -2,24 +2,35 @@
  * 作业批改(2026-10-30): 拍一页做完的英语作业 → 小鹰老师逐题批改 → 错题自己改。规则真源 backend/services/homework_check.py
  *
  * - 手机: 「拍照」走系统相机(input capture=environment);电脑 / 平板: 「打开摄像头」在网页里拍(CameraCapture),
- *   都能「选一张照片」。拍完先给孩子看一眼清不清楚,再点「交给小鹰老师批改」(扣 1 次)
+ *   都能「选一张照片」。拍完先给孩子看一眼清不清楚,再点「交给小鹰老师批」(扣 1 次)
  * - 批改在后台跑,页面每 3 秒问一次;关了页面再进来接着等(status.pending)
  * - 错题只给提示,孩子在框里写改好的答案;改对了看讲解,改了 2 次还不对才给答案。没写的题永远不给答案
  * - 「批错了?」只做记号给老师看
+ *
+ * 2026-12「折纸课桌」改版(样式 styles/pages/homework-check.css,类名 eh-hc-;原型 .impeccable/mocks/student-redesign/screens/ai/homework-check.html):
+ *   上面这些逻辑没动,只换样子。有意改的交互:
+ *   - 四条规矩一条一行写在拍照按钮上面;次数用完时拍照按钮的位置换成「请老师加次数」(和小鹰老师那页同一个请求)
+ *   - 看照片 / 在批 / 看结果时,顶栏返回键回到作业批改首页(第一次进来那一屏才回上一页)
+ *   - 批完的结果里错题、没写的排前面,全对的题收成一行,点「展开」才列出来(每题照样能点「批错了?」)
+ *   - 没写的题试满了次数,给一个「问小鹰老师这一题」按钮(只把题目填进输入框,孩子自己发)
+ *   - 没开放 / 用不了 / 网络没连上分开写原因,能「再试一次」
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  ArrowLeft, Camera, Check, CircleHelp, Flag, ImagePlus, Lightbulb, Loader2, MessageCircle, RotateCcw, Video,
-} from 'lucide-react';
 import useGoBack from '../hooks/useGoBack';
 import { compressImage } from '../utils/compressImage';
 import { getErrorMessage } from '../utils/errorMessage';
 import { toast } from '../components/Toast';
 import CameraCapture from '../components/homework/CameraCapture';
+import EhIcon from '../components/eh/EhIcon';
+import EhTopbar from '../components/eh/EhTopbar';
+import { requestMoreTutor } from '../api/tutor';
 import { homeworkCheckApi, type CheckItem, type CheckStatus, type HomeworkCheck } from '../api/homeworkCheck';
+import '../styles/pages/homework-check.css';
 
 const POLL_MS = 3000;
+/** 状态接口没连上时的那句(页面据此显示「网络没连上」那一屏) */
+const NET_REASON = '现在打不开,稍后再试';
 
 const fmt = (iso: string | null) =>
   iso ? new Date(iso + (iso.endsWith('Z') ? '' : 'Z')).toLocaleString('zh-CN', {
@@ -30,20 +41,28 @@ const fmt = (iso: string | null) =>
 const isTouch = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
 
 const RESULT_STYLE: Record<CheckItem['result'], { label: string; cls: string }> = {
-  right: { label: '对', cls: 'bg-green-100 text-green-700' },
-  wrong: { label: '错', cls: 'bg-rose-100 text-rose-700' },
-  unclear: { label: '没看清', cls: 'bg-amber-100 text-amber-800' },
-  blank: { label: '没写', cls: 'bg-slate-100 text-slate-600' },
+  right: { label: '对', cls: 'eh-ok' },
+  wrong: { label: '错', cls: 'eh-no' },
+  unclear: { label: '没看清', cls: 'eh-unclear' },
+  blank: { label: '没写', cls: 'eh-blank' },
 };
+
+function badgeOf(item: CheckItem) {
+  if (item.fixed) return { label: '改对了', cls: 'eh-fixed' };
+  if (!item.checkable && item.result !== 'right') return { label: '看建议', cls: 'eh-blank' };
+  return RESULT_STYLE[item.result];
+}
 
 function ItemCard({ checkId, item, onChange, revealAfter }: {
   checkId: number; item: CheckItem; onChange: (it: CheckItem, fixed?: number) => void; revealAfter: number;
 }) {
+  const navigate = useNavigate();
   const [answer, setAnswer] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const done = item.result === 'right' || item.fixed;
-  const style = item.fixed ? { label: '改对了', cls: 'bg-green-100 text-green-700' } : RESULT_STYLE[item.result];
+  const badge = badgeOf(item);
+  const blank = item.result === 'blank';
 
   const submit = async () => {
     if (busy || !answer.trim()) return;
@@ -77,35 +96,48 @@ function ItemCard({ checkId, item, onChange, revealAfter }: {
   };
 
   return (
-    <li className={`rounded-2xl border bg-white p-4 shadow-sm sm:p-5 ${done ? 'border-green-200' : 'border-black/[0.08]'}`}>
-      <div className="flex items-start gap-3">
-        <span className="mt-0.5 shrink-0 font-numeric text-sm font-semibold text-ink-mute">{item.no}</span>
-        <div className="min-w-0 flex-1">
-          <p className="whitespace-pre-wrap break-words text-base leading-7 text-ink">{item.question}</p>
-          <p className="mt-1 text-sm text-ink-soft">
-            你写的:{' '}
-            {item.answer
-              ? <span className={item.result === 'right' ? 'font-semibold text-green-700' : 'font-semibold text-rose-700 line-through decoration-rose-300'}>{item.answer}</span>
-              : <span className="text-ink-mute">(没写)</span>}
-          </p>
-        </div>
-        <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${style.cls}`}>{style.label}</span>
+    <li className="eh-hc-item">
+      <div className="eh-row-top eh-between">
+        <p className="eh-hc-q" style={{ margin: 0 }}><span className="eh-hc-no">{item.no}</span>{item.question}</p>
+        <span className={`eh-hc-badge ${badge.cls}`}>{badge.label}</span>
       </div>
 
-      {!done && item.hint && (
-        <p className="mt-3 flex gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-900">
-          <Lightbulb className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{item.checkable ? '提示: ' : '修改建议: '}{item.hint}</span>
+      {/* 孩子写的(和后来改的) */}
+      {blank ? (
+        <p className="eh-hc-mine" style={{ marginBottom: 0 }}>
+          {item.fixed
+            ? <>这题空着,后来自己写对了{item.last ? <>: <b className="eh-hc-ok">{item.last}</b></> : null}</>
+            : item.tries > 0
+              ? <>这题空着,后来自己写了 <span className="eh-num">{item.tries}</span> 次{item.last ? <>,最近一次写的 <b className="eh-strike">{item.last}</b></> : null}</>
+              : item.checkable ? '这题空着,先自己做一个 —— 没写的题小鹰老师不给答案。' : '这题空着。'}
+        </p>
+      ) : (
+        <p className="eh-hc-mine" style={{ marginBottom: 0 }}>
+          你写的{' '}
+          {item.answer
+            ? <b className={item.result === 'right' ? 'eh-hc-ok' : item.checkable ? 'eh-strike' : ''}>{item.answer}</b>
+            : <span className="eh-faint">(没看清)</span>}
+          {item.fixed && item.last
+            ? <> → 改成 <b className="eh-hc-ok">{item.last}</b></>
+            : !done && item.tries > 0 && item.last ? <> · 改过 <b className="eh-strike">{item.last}</b></> : null}
         </p>
       )}
 
+      {!done && item.hint && (
+        <div className="eh-hc-hint">
+          <span aria-hidden="true">💡</span>
+          <span><b>{item.checkable ? '提示: ' : '修改建议: '}</b>{item.hint}</span>
+        </div>
+      )}
+
       {item.can_fix && (
-        <div className="mt-3">
-          <label className="mb-1 block text-xs text-ink-mute" htmlFor={`fix-${item.idx}`}>
-            {item.result === 'blank' ? '先自己写一个答案' : '写下改好的答案'}
-            {item.result !== 'blank' && item.tries === 0 && `(改 ${revealAfter} 次还不对,小鹰老师就告诉你答案)`}
+        <div className="eh-hc-fix">
+          <label htmlFor={`fix-${item.idx}`}>
+            {blank ? '先自己写一个答案' : '写下改好的答案'}
+            {!blank && item.tries === 0 && `(改 ${revealAfter} 次还不对,小鹰老师就告诉你答案)`}
+            {blank && item.tries > 0 && `(还能试 ${item.tries_left} 次)`}
           </label>
-          <div className="flex gap-2">
+          <div className="eh-row">
             <input
               id={`fix-${item.idx}`}
               value={answer}
@@ -115,41 +147,53 @@ function ItemCard({ checkId, item, onChange, revealAfter }: {
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
-              className="min-h-11 min-w-0 flex-1 rounded-xl border border-black/10 bg-white px-3 text-base text-ink focus:border-accent-warm focus:outline-none focus:ring-2 focus:ring-accent-warm/20"
+              className="eh-field eh-word eh-hc-in"
               placeholder={item.question.includes('A.') ? '比如 A' : '在这里写'}
             />
-            <button
-              type="button"
-              onClick={submit}
-              disabled={busy || !answer.trim()}
-              className="btn-glow inline-flex min-h-11 shrink-0 items-center rounded-xl px-4 text-sm font-semibold text-white disabled:opacity-50"
-            >
+            <button type="button" onClick={submit} disabled={busy || !answer.trim()} className="eh-btn eh-btn-primary">
               {busy ? '在看…' : '看看对不对'}
             </button>
           </div>
         </div>
       )}
-      {msg && <p className={`mt-2 text-sm font-medium ${msg.ok ? 'text-green-700' : 'text-rose-700'}`} role="status">{msg.text}</p>}
-      {item.result === 'blank' && !item.can_fix && !item.fixed && (
-        <p className="mt-2 text-sm text-ink-soft">这题试了好几次了,问问小鹰老师或者你的老师吧</p>
-      )}
-
-      {(item.correct.length > 0 || item.explain) && (
-        <div className="mt-3 rounded-xl bg-green-50 px-3 py-2 text-sm leading-6 text-green-900">
-          {item.correct.length > 0 && (
-            <p><span className="font-semibold">答案: </span>{item.correct.join(' / ')}</p>
-          )}
-          {item.explain && <p>{item.explain}</p>}
+      {msg && <p className={`eh-hc-msg ${msg.ok ? 'eh-ok' : 'eh-no'}`} role="status">{msg.text}</p>}
+      {/* 刷新 / 换设备回来: 当场那句提示没了,改了还不对出了答案的这题照样写明为什么 */}
+      {!msg && item.revealed && !item.fixed && (
+        <div className="eh-fb eh-no eh-mt-8" style={{ padding: '10px 12px' }}>
+          <div className="eh-t-sm eh-b">改了 {item.tries} 次还不对,下面是答案和讲解,照着在本子上改一遍。</div>
         </div>
       )}
 
-      <div className="mt-2 flex justify-end">
+      {/* 没写的题永远不给答案: 试满了次数,别让孩子对着这个框一直猜 */}
+      {blank && item.checkable && !item.can_fix && !item.fixed && (
+        <div className="eh-hc-ask" role="status">
+          <span>这题试了好几次了,问问小鹰老师或者你的老师吧。没写的题,小鹰老师不会直接给答案。</span>
+          <button
+            type="button"
+            className="eh-btn eh-btn-ghost eh-sm"
+            onClick={() => navigate('/student/tutor', { state: { q: `作业里这一题我试了好几次还不会,能给我讲讲思路吗?\n${item.question}`.slice(0, 500) } })}
+          >
+            问小鹰老师这一题
+          </button>
+        </div>
+      )}
+
+      {(item.correct.length > 0 || item.explain) && (
+        <div className="eh-hc-answer">
+          {item.correct.length > 0 && (
+            <div><b>答案: </b><span className="eh-word">{item.correct.join(' / ')}</span></div>
+          )}
+          {item.explain && <div className={item.correct.length > 0 ? 'eh-t-sm eh-mt-4' : 'eh-t-sm'}>{item.explain}</div>}
+        </div>
+      )}
+      {!item.checkable && <p className="eh-t-xs eh-faint eh-mt-8" style={{ marginBottom: 0 }}>作文和开放题只给建议,在本子上改就好。</p>}
+
+      <div className="eh-hc-foot">
         {item.disputed ? (
-          <span className="text-xs text-ink-mute">已经告诉老师这题可能批错了</span>
+          <span className="eh-hc-flagged">已经告诉老师这题可能批错了</span>
         ) : (
-          <button type="button" onClick={dispute} className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs text-ink-mute hover:bg-black/5 hover:text-ink">
-            <Flag className="h-3.5 w-3.5" aria-hidden="true" />
-            批错了?
+          <button type="button" onClick={dispute} className="eh-hc-flag">
+            <EhIcon name="flag" /> 批错了?
           </button>
         )}
       </div>
@@ -167,6 +211,11 @@ export default function StudentHomeworkCheck() {
   const [sending, setSending] = useState(false);
   const [current, setCurrent] = useState<HomeworkCheck | null>(null);
   const [waitSec, setWaitSec] = useState(0);
+  // 次数用完时「请老师加次数」(和小鹰老师那页同一个请求)
+  const [asked, setAsked] = useState(false);
+  const [asking, setAsking] = useState(false);
+  // 全对的题默认收成一行
+  const [showRight, setShowRight] = useState(false);
   const cameraInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const pollRef = useRef<number | null>(null);
@@ -197,14 +246,18 @@ export default function StudentHomeworkCheck() {
     }
   }, [loadHistory]);
 
-  useEffect(() => {
+  const loadStatus = useCallback(() => {
     homeworkCheckApi.status().then((s) => {
       setStatus(s);
       if (s.pending) void open(s.pending);
-    }).catch(() => setStatus({ enabled: false, reason: '现在打不开,稍后再试', left: 0, cost: 1, reveal_after: 2, pending: null }));
+    }).catch(() => setStatus({ enabled: false, reason: NET_REASON, left: 0, cost: 1, reveal_after: 2, pending: null }));
+  }, [open]);
+
+  useEffect(() => {
+    loadStatus();
     loadHistory();
     return stopPoll;
-  }, [open, loadHistory]);
+  }, [loadStatus, loadHistory]);
 
   // 等批改时走秒(孩子知道没卡住)
   useEffect(() => {
@@ -212,6 +265,9 @@ export default function StudentHomeworkCheck() {
     const t = window.setInterval(() => setWaitSec((s) => s + 1), 1000);
     return () => window.clearInterval(t);
   }, [current?.status, current?.id]);
+
+  // 换了一页结果: 全对的题重新收起来
+  useEffect(() => { setShowRight(false); }, [current?.id]);
 
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url); }, [photo]);
 
@@ -262,171 +318,309 @@ export default function StudentHomeworkCheck() {
     });
   };
 
+  const askMore = async () => {
+    if (asking || asked) return;
+    setAsking(true);
+    try {
+      await requestMoreTutor();
+      setAsked(true);
+      toast.success('已经告诉老师了');
+    } catch (e) {
+      toast.error(getErrorMessage(e, '没发出去,再点一次'));
+    } finally {
+      setAsking(false);
+    }
+  };
+
   const reset = () => { stopPoll(); setCurrent(null); setPhoto(null); };
 
   const enabled = !!status?.enabled;
   const noTimes = enabled && (status?.left ?? 0) < (status?.cost ?? 1);
   const todo = current?.items?.filter((x) => x.can_fix).length ?? 0;
+  const cost = status?.cost ?? 1;
+  const pages = Math.floor((status?.left ?? 0) / (status?.cost || 1));
+  // 看照片 / 在批 / 看结果时,返回键先回作业批改首页
+  const inSub = !!photo || !!current;
+  const netDown = !!status && !enabled && status.reason === NET_REASON;
+  const closed = !!status && !enabled && !netDown && /没开放/.test(status.reason || '');
+
+  const pickFromHistory = (id: number) => {
+    setPhoto(null);
+    void open(id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const historyBlock = (history.length > 0 && !photo && current?.status !== 'pending') ? (
+    <section aria-labelledby="hw-history">
+      <div className="eh-section-head"><h2 id="hw-history" className="eh-h2">批过的作业</h2></div>
+      <div className="eh-card eh-hc-hist">
+        {history.map((h) => (
+          <button
+            key={h.id}
+            type="button"
+            onClick={() => pickFromHistory(h.id)}
+            className={`eh-hc-hrow ${current?.id === h.id ? 'eh-on' : ''}`}
+            aria-current={current?.id === h.id ? 'true' : undefined}
+          >
+            <span className={`eh-tile-ico ${h.status === 'done' ? 'eh-green' : h.status === 'pending' ? 'eh-sky' : 'eh-hc-plain'}`} aria-hidden="true">
+              {h.status === 'done' ? '✅' : h.status === 'pending' ? '⏳' : '📷'}
+            </span>
+            <span className="eh-grow">
+              <span className="eh-h3" style={{ display: 'block' }}>
+                {fmt(h.created_at)}{h.status === 'done' ? ` · ${h.total} 题` : ''}
+              </span>
+              <span className="eh-t-sm eh-muted" style={{ display: 'block' }}>
+                {h.status === 'done' ? `对 ${h.right}${h.fixed ? ` · 改对 ${h.fixed}` : ''}`
+                  : h.status === 'failed' ? '没批出来(次数已退回)' : '在批…'}
+              </span>
+            </span>
+            <span className="eh-hc-go">看 →</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  ) : null;
+
+  const items = current?.items || [];
+  const todoItems = items.filter((x) => x.result !== 'right');
+  const rightItems = items.filter((x) => x.result === 'right');
+  const allRight = current?.status === 'done' && current.total > 0 && current.right === current.total;
+  const stats: { k: string; v: number; c: string }[] = current?.status === 'done' ? [
+    { k: '对了', v: current.right, c: 'eh-c-green' },
+    ...(current.wrong > 0 ? [{ k: '错了', v: current.wrong, c: 'eh-c-coral' }] : []),
+    ...(current.blank > 0 ? [{ k: '没写', v: current.blank, c: '' }] : []),
+    ...(current.fixed > 0 ? [{ k: '改对了', v: current.fixed, c: 'eh-c-sky' }] : []),
+  ] : [];
+  const failReason = current?.reason || '这页没批出来,次数已经退回';
 
   return (
-    <div className="min-h-screen bg-paper page-warm-glow pb-16">
-      <nav className="sticky top-0 z-20 border-b border-black/[0.06] bg-paper/80 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl items-center justify-between px-5 py-3.5">
-          <button type="button" onClick={() => goBack()} className="flex min-h-11 items-center gap-2 text-sm text-ink-soft hover:text-ink">
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" /> 返回
-          </button>
-          <h1 className="font-display text-base font-semibold text-ink">作业批改</h1>
-          <span className={`font-numeric text-xs font-semibold ${noTimes ? 'text-accent-warm' : 'text-ink-mute'}`}>
-            {enabled ? `还能批 ${Math.floor((status?.left ?? 0) / (status?.cost || 1))} 页` : ''}
-          </span>
-        </div>
-      </nav>
+    <div className="eh-root eh-hc">
+      <EhTopbar
+        lined
+        title="作业批改"
+        back={inSub ? reset : () => goBack()}
+        right={enabled ? (
+          <span className={`eh-hc-quota ${noTimes ? 'eh-hc-none' : ''}`}>还能批 <b className="eh-num">{pages}</b> 页</span>
+        ) : <span style={{ width: 44, flex: 'none' }} />}
+      />
 
-      <main className="mx-auto max-w-3xl px-5 py-6">
-        {status && !enabled && (
-          <div className="rounded-2xl border border-black/[0.08] bg-white p-6 text-center text-ink-soft">
-            {status.reason || '作业批改现在用不了'}
+      <main className="eh-hc-page">
+        {!status && (
+          <div className="eh-hc-narrow eh-col eh-gap-12" aria-live="polite">
+            <div className="eh-skel" style={{ height: 180, borderRadius: 22 }} />
+            <div className="eh-skel" style={{ height: 56, borderRadius: 16 }} />
+            <span className="eh-hc-sr">正在打开作业批改</span>
+          </div>
+        )}
+
+        {status && !enabled && !current && (
+          <div className="eh-hc-narrow eh-col eh-gap-16">
+            {netDown ? (
+              <section className="eh-card eh-pad-lg eh-col eh-gap-12 eh-center" role="alert">
+                <img className="eh-hc-art" src="/eh/art/error.webp" alt="" />
+                <h1 className="eh-h1">作业批改这会儿打不开</h1>
+                <p className="eh-muted" style={{ margin: 0 }}>多半是网络没连上,连上了再点一次。</p>
+                <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={loadStatus}>再试一次</button>
+                <button type="button" className="eh-btn eh-btn-text" onClick={() => goBack()}>先回去</button>
+              </section>
+            ) : closed ? (
+              <section className="eh-card eh-pad-lg eh-col eh-gap-12 eh-center">
+                <img className="eh-hc-art" src="/eh/art/locked.webp" alt="" />
+                <h1 className="eh-h1">你们学校还没开放作业批改</h1>
+                <p className="eh-muted" style={{ margin: 0 }}>作业批改是小鹰老师帮你批的。{status.reason}。不是你哪里没做好。</p>
+                <div className="eh-inset eh-t-sm">做完的作业照常交给你的老师批。开放以后,「学习」里会有「作业批改」这张卡。</div>
+                <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={() => navigate('/student/learn')}>回学习</button>
+              </section>
+            ) : (
+              <section className="eh-card eh-pad-lg eh-col eh-gap-12 eh-center" role="alert">
+                <img className="eh-hc-art" src="/eh/art/error.webp" alt="" />
+                <h1 className="eh-h1">作业批改暂时用不了</h1>
+                <p className="eh-muted" style={{ margin: 0 }}>
+                  {status.reason || '作业批改现在用不了'}。{/老师/.test(status.reason || '') ? '不是你弄错了什么。' : '不是你弄错了什么,跟你的老师说一声。'}
+                </p>
+                <div className="eh-inset eh-t-sm">次数一次都没扣;以前批过的作业还能看。</div>
+                <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={loadStatus}>再试一次</button>
+                <button type="button" className="eh-btn eh-btn-text" onClick={() => goBack()}>先回去</button>
+              </section>
+            )}
+            {historyBlock}
           </div>
         )}
 
         {enabled && !current && !photo && (
-          <section className="overflow-hidden rounded-2xl border border-orange-200 bg-white shadow-sm">
-            <img src="/tools/homework_check.jpg" alt="" className="h-28 w-full object-cover sm:h-36" />
-            <div className="p-5 sm:p-6">
-              <h2 className="font-display text-xl font-bold text-ink sm:text-2xl">做完的英语作业,拍一页给小鹰老师批</h2>
-              <p className="mt-2 text-sm leading-6 text-ink-soft">
-                小鹰老师一题一题看你写的对不对。错的先给你提示,你自己改;改 {status?.reveal_after ?? 2} 次还不对再告诉你答案。
-                没写的题不给答案,先自己做。批一页用 {status?.cost ?? 1} 次「问小鹰老师」的次数,照片看不清会退回。
-              </p>
-              <ul className="mt-3 space-y-1 text-sm text-ink-soft">
-                <li>· 一次拍一页,整页放进画面,摆正、光线亮一点</li>
-                <li>· 只批英语作业;照片批完不保存</li>
+          <div className="eh-split">
+            <section className="eh-card eh-pad-lg eh-col eh-gap-16">
+              <div className="eh-row-top">
+                <img className="eh-hc-intro-art" src="/eh/art/camera.webp" alt="" />
+                <div>
+                  <h1 className="eh-h1">英语作业做完了?拍一页给小鹰老师批</h1>
+                  <p className="eh-t-sm eh-muted" style={{ margin: '6px 0 0' }}>一次拍一页,整页放进画面,摆正、光线亮一点。只批英语作业。</p>
+                </div>
+              </div>
+              <ul className="eh-hc-rules">
+                <li><span className="eh-hc-n eh-num">1</span><span><b>做完再拍</b>。这里不是搜答案的地方。</span></li>
+                <li><span className="eh-hc-n eh-num">2</span><span><b>错题先给提示</b>,你自己改。</span></li>
+                <li><span className="eh-hc-n eh-num">3</span><span><b>改 {status?.reveal_after ?? 2} 次还不对</b>,小鹰老师才告诉你答案和为什么。</span></li>
+                <li><span className="eh-hc-n eh-num">4</span><span><b>没写的题不给答案</b>,先自己做一个。</span></li>
               </ul>
+              <div className="eh-inset eh-t-sm eh-row">
+                <span className="eh-tile-ico eh-green eh-hc-lock" aria-hidden="true">🔒</span>
+                <span>照片批完就删,不保存。批一页用 {cost} 次「问小鹰老师」的次数,照片看不清会退回。</span>
+              </div>
               {noTimes ? (
-                <div className="mt-5 rounded-xl bg-orange-50 p-4 text-sm text-orange-900">
-                  「问小鹰老师」的次数用完了。去小鹰老师那里点「请老师加次数」,老师加了再来批。
-                  <button type="button" onClick={() => navigate('/student/tutor')} className="ml-1 font-semibold underline">去问小鹰老师</button>
+                <div className="eh-col eh-gap-8">
+                  <div className="eh-warnline" role="status">「问小鹰老师」的次数用完了,批一页要用 {cost} 次。请老师加了次数,就能接着拍。</div>
+                  <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={askMore} disabled={asked || asking}>
+                    {asked ? '已经告诉老师了,加好就能拍' : asking ? '正在告诉老师…' : '请老师加次数'}
+                  </button>
+                  <p className="eh-t-xs eh-muted eh-center" style={{ margin: 0 }}>和「问小鹰老师」用的是同一份次数,在哪边请都一样。</p>
+                  <button type="button" className="eh-btn eh-btn-text" onClick={() => navigate('/student/tutor')}>去问小鹰老师 →</button>
                 </div>
               ) : (
-                <div className="mt-5 flex flex-wrap gap-2">
+                <div className="eh-col eh-gap-8">
                   {touch && (
-                    <button type="button" onClick={() => cameraInput.current?.click()} className="btn-glow inline-flex min-h-12 items-center gap-2 rounded-xl px-5 font-semibold text-white">
-                      <Camera className="h-5 w-5" aria-hidden="true" /> 拍照
+                    <button type="button" onClick={() => cameraInput.current?.click()} className="eh-btn eh-btn-primary eh-block eh-lg">
+                      <EhIcon name="camera" className="eh-hc-ico" /> 拍照
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => setCamera(true)}
-                    className={`inline-flex min-h-12 items-center gap-2 rounded-xl px-5 font-semibold ${touch ? 'border-2 border-accent-warm text-accent-warm hover:bg-orange-50' : 'btn-glow text-white'}`}
+                    className={`eh-btn eh-block ${touch ? 'eh-btn-ghost' : 'eh-btn-primary eh-lg'}`}
                   >
-                    <Video className="h-5 w-5" aria-hidden="true" /> 打开摄像头
+                    {!touch && <EhIcon name="camera" className="eh-hc-ico" />} 打开摄像头
                   </button>
-                  <button type="button" onClick={() => fileInput.current?.click()} className="inline-flex min-h-12 items-center gap-2 rounded-xl border border-black/10 bg-white px-5 font-semibold text-ink-soft hover:bg-black/[0.03]">
-                    <ImagePlus className="h-5 w-5" aria-hidden="true" /> 选一张照片
+                  <button type="button" onClick={() => fileInput.current?.click()} className="eh-btn eh-btn-ghost eh-block">
+                    选一张照片
                   </button>
                 </div>
               )}
-              <input ref={cameraInput} type="file" accept="image/*" capture="environment" className="hidden"
+              <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden
                 onChange={(e) => { void takePhoto(e.target.files?.[0]); e.target.value = ''; }} />
-              <input ref={fileInput} type="file" accept="image/*" className="hidden"
+              <input ref={fileInput} type="file" accept="image/*" hidden
                 onChange={(e) => { void takePhoto(e.target.files?.[0]); e.target.value = ''; }} />
-            </div>
-          </section>
+            </section>
+            <aside className="eh-side">
+              {historyBlock || (
+                <section>
+                  <div className="eh-section-head"><h2 className="eh-h2">批过的作业</h2></div>
+                  <div className="eh-inset eh-t-sm eh-muted">还没批过作业。批过的会列在这里,随时回来接着改。</div>
+                </section>
+              )}
+            </aside>
+          </div>
         )}
 
         {photo && !current && (
-          <section className="rounded-2xl border border-black/[0.08] bg-white p-4 shadow-sm sm:p-5">
-            <h2 className="mb-3 font-display text-lg font-semibold text-ink">看一眼: 字都看得清吗?</h2>
-            <img src={photo.url} alt="要批改的作业" className="mx-auto max-h-[60vh] w-auto rounded-xl border border-black/5 object-contain" />
-            <div className="mt-4 flex flex-wrap justify-end gap-2">
-              <button type="button" onClick={() => setPhoto(null)} className="inline-flex min-h-12 items-center gap-2 rounded-xl border border-black/10 px-4 font-semibold text-ink-soft hover:bg-black/[0.03]">
-                <RotateCcw className="h-4 w-4" aria-hidden="true" /> 重拍
+          <section className="eh-hc-narrow eh-col eh-gap-16">
+            <h1 className="eh-h2 eh-center">看一眼:字都看得清吗?</h1>
+            <img src={photo.url} alt="要批改的作业" className="eh-hc-photo" />
+            <div className="eh-grid-2">
+              <button type="button" onClick={() => setPhoto(null)} className="eh-btn eh-btn-ghost">
+                重拍 <span className="eh-kbd eh-hide-m">Esc</span>
               </button>
-              <button type="button" onClick={send} disabled={sending} className="btn-glow inline-flex min-h-12 items-center gap-2 rounded-xl px-5 font-semibold text-white disabled:opacity-60">
-                {sending ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <Check className="h-5 w-5" aria-hidden="true" />}
-                {sending ? '在上传…' : `交给小鹰老师批改(用 ${status?.cost ?? 1} 次)`}
+              <button type="button" onClick={send} disabled={sending} className="eh-btn eh-btn-primary">
+                {sending ? '在上传…' : '交给小鹰老师批'}
               </button>
             </div>
-          </section>
-        )}
-
-        {current?.status === 'pending' && (
-          <section className="rounded-2xl border border-sky-200 bg-white p-8 text-center shadow-sm" role="status">
-            <Loader2 className="mx-auto h-10 w-10 animate-spin text-sky-500" aria-hidden="true" />
-            <p className="mt-4 font-display text-lg font-semibold text-ink">小鹰老师在一题一题看…</p>
-            <p className="mt-1 text-sm text-ink-soft">
-              一般 15–30 秒 <span aria-hidden="true">· {waitSec} 秒</span>
-              {waitSec >= 40 && <span className="block">这页题有点多,再等一会儿;关掉页面也会接着批完</span>}
+            <p className="eh-t-xs eh-faint eh-center" style={{ margin: '-6px 0 0' }}>
+              交了用 {cost} 次,还剩 {Math.max(0, (status?.left ?? 0) - cost)} 次
             </p>
           </section>
         )}
 
-        {current?.status === 'failed' && (
-          <section className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center">
-            <CircleHelp className="mx-auto h-9 w-9 text-amber-600" aria-hidden="true" />
-            <p className="mt-3 text-base leading-7 text-amber-900">{current.reason || '这页没批出来,次数已经退回'}</p>
-            <button type="button" onClick={reset} className="btn-glow mt-4 inline-flex min-h-11 items-center rounded-xl px-5 font-semibold text-white">再拍一页</button>
+        {current?.status === 'pending' && (
+          <section className="eh-hc-narrow eh-card eh-pad-lg eh-col eh-gap-12 eh-center" role="status">
+            <img className="eh-hc-av tutor-bob" src="/tutor-avatar.jpg" alt="" />
+            <h1 className="eh-h1">小鹰老师在一题一题看…</h1>
+            <div className="eh-t-sm eh-muted">
+              一般 15–30 秒<span aria-hidden="true"> · 已经 <b className="eh-num">{waitSec}</b> 秒</span>
+            </div>
+            <div className="eh-bar eh-hc-bar" aria-hidden="true"><i style={{ width: `${Math.min(95, Math.round((waitSec / 30) * 100))}%` }} /></div>
+            {waitSec >= 40 && <p className="eh-t-sm eh-muted" style={{ margin: 0 }}>这页题有点多,再等一会儿</p>}
+            <p className="eh-t-xs eh-faint" style={{ margin: 0 }}>关掉页面也会接着批完,回来接着看</p>
           </section>
+        )}
+
+        {current?.status === 'failed' && (
+          <div className="eh-hc-narrow eh-col eh-gap-16">
+            <section className="eh-card eh-pad-lg eh-col eh-gap-12 eh-center" role="alert">
+              <img className="eh-hc-art" src="/eh/art/error.webp" alt="" />
+              <h1 className="eh-h1">这页没批出来</h1>
+              <p className="eh-muted" style={{ margin: 0 }}>{failReason}</p>
+              <div className="eh-inset eh-t-sm">
+                {/退回/.test(failReason) ? '' : <><b>次数已经退回</b>。</>}
+                {enabled ? <>现在还能批 <b className="eh-num">{pages}</b> 页。</> : null}开灯、摆正、离近一点再拍一次。
+              </div>
+              <button type="button" onClick={reset} className="eh-btn eh-btn-primary eh-block eh-lg">再拍一页</button>
+            </section>
+            {historyBlock}
+          </div>
         )}
 
         {current?.status === 'done' && (
-          <section aria-labelledby="hw-result">
-            <div className="mb-4 rounded-2xl border border-black/[0.08] bg-white p-5 shadow-sm">
-              <h2 id="hw-result" className="font-display text-xl font-bold text-ink">这页批完了</h2>
-              <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-ink-soft">
-                <span>一共 <b className="font-numeric text-ink">{current.total}</b> 题</span>
-                <span className="text-green-700">对 <b className="font-numeric">{current.right}</b></span>
-                {current.wrong > 0 && <span className="text-rose-700">错 <b className="font-numeric">{current.wrong}</b></span>}
-                {current.blank > 0 && <span>没写 <b className="font-numeric">{current.blank}</b></span>}
-                {current.fixed > 0 && <span className="text-green-700">改对了 <b className="font-numeric">{current.fixed}</b></span>}
-              </p>
-              <p className="mt-2 text-sm text-ink-soft">
-                {todo > 0 ? `还有 ${todo} 题等你改,看提示自己想一想` : current.right === current.total ? '全对,真棒!' : '能改的都改完了,记得在本子上也改过来'}
-              </p>
-              {current.reason && <p className="mt-1 text-xs text-ink-mute">{current.reason}</p>}
-              <p className="mt-2 text-xs text-ink-mute">小鹰老师也可能看错,觉得哪题批错了点那题的「批错了?」,老师会再看。</p>
-            </div>
-            <ul className="space-y-3">
-              {(current.items || []).map((it) => (
-                <ItemCard key={it.idx} checkId={current.id} item={it} onChange={onItem} revealAfter={status?.reveal_after ?? 2} />
-              ))}
-            </ul>
-            <div className="mt-6 flex flex-wrap justify-center gap-2">
-              <button type="button" onClick={reset} className="btn-glow inline-flex min-h-12 items-center gap-2 rounded-xl px-5 font-semibold text-white">
-                <Camera className="h-5 w-5" aria-hidden="true" /> 再批一页
+          <div className="eh-split">
+            <section className="eh-col eh-gap-16" aria-labelledby="hw-result">
+              <div className="eh-card eh-pad-lg">
+                <div className="eh-row eh-between eh-wrap eh-gap-8">
+                  <h1 id="hw-result" className="eh-h1">这页批完了</h1>
+                  <span className="eh-t-sm eh-muted">一共 <b className="eh-num">{current.total}</b> 题</span>
+                </div>
+                {/* 全对时只有「对了」一格,和右上角的「一共 N 题」重复,不摆 */}
+                {!allRight && (
+                  <div className="eh-hc-sum eh-mt-12" style={{ ['--n' as string]: Math.max(stats.length, 2) }}>
+                    {stats.map((s) => (
+                      <div key={s.k} className="eh-stat"><div className={`eh-v ${s.c}`}>{s.v}</div><div className="eh-k">{s.k}</div></div>
+                    ))}
+                  </div>
+                )}
+                {allRight ? (
+                  <div className="eh-inset eh-mt-12 eh-hc-great">
+                    <img src="/eh/art/result-great.webp" alt="" />
+                    <span className="eh-h3">全对,真棒!</span>
+                  </div>
+                ) : (
+                  <div className="eh-inset eh-t-sm eh-mt-12">
+                    {todo > 0 ? `还有 ${todo} 题等你改,看提示自己想一想` : '能改的都改完了,记得在本子上也改过来'}
+                  </div>
+                )}
+                {current.reason && <p className="eh-t-xs eh-faint eh-mt-8" style={{ marginBottom: 0 }}>{current.reason}</p>}
+              </div>
+
+              {items.length > 0 && (
+                <div className="eh-card eh-hc-items">
+                  <ul>
+                    {todoItems.map((it) => (
+                      <ItemCard key={it.idx} checkId={current.id} item={it} onChange={onItem} revealAfter={status?.reveal_after ?? 2} />
+                    ))}
+                    {rightItems.length > 0 && !showRight && (
+                      <li className="eh-hc-item eh-hc-rest">
+                        <span className="eh-t-sm eh-muted">
+                          {todoItems.length > 0 ? `还有 ${rightItems.length} 题全对` : `${rightItems.length} 题全对`}:
+                          {' '}{rightItems.slice(0, 6).map((x) => x.no).join('、')}{rightItems.length > 6 ? ' …' : ''}
+                        </span>
+                        <button type="button" className="eh-btn eh-btn-text" onClick={() => setShowRight(true)} aria-expanded={false}>展开</button>
+                      </li>
+                    )}
+                    {showRight && rightItems.map((it) => (
+                      <ItemCard key={it.idx} checkId={current.id} item={it} onChange={onItem} revealAfter={status?.reveal_after ?? 2} />
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <p className="eh-t-xs eh-muted" style={{ margin: 0 }}>小鹰老师也可能看错,觉得哪题批错了点那题的「批错了?」,老师会再看。</p>
+            </section>
+            <aside className="eh-side eh-col eh-gap-12">
+              <button type="button" onClick={reset} className="eh-btn eh-btn-primary eh-block eh-lg">
+                <EhIcon name="camera" className="eh-hc-ico" /> 再批一页
               </button>
               <button type="button" onClick={() => navigate('/student/tutor', { state: { q: '我作业里有一题还是不会,能讲讲吗?' } })}
-                className="inline-flex min-h-12 items-center gap-2 rounded-xl border border-black/10 bg-white px-5 font-semibold text-ink-soft hover:bg-black/[0.03]">
-                <MessageCircle className="h-5 w-5" aria-hidden="true" /> 还有不会的,问小鹰老师
+                className="eh-btn eh-btn-ghost eh-block">
+                还有不会的,问小鹰老师
               </button>
-            </div>
-          </section>
-        )}
-
-        {history.length > 0 && !photo && current?.status !== 'pending' && (
-          <section className="mt-8" aria-labelledby="hw-history">
-            <h2 id="hw-history" className="mb-3 font-display text-lg font-semibold text-ink">批过的作业</h2>
-            <ul className="divide-y divide-black/[0.06] overflow-hidden rounded-2xl border border-black/[0.08] bg-white">
-              {history.map((h) => (
-                <li key={h.id}>
-                  <button
-                    type="button"
-                    onClick={() => { setPhoto(null); void open(h.id); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-                    className={`flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-black/[0.02] ${current?.id === h.id ? 'bg-orange-50/60' : ''}`}
-                  >
-                    <span className="min-w-0 flex-1 text-sm text-ink">
-                      {fmt(h.created_at)}
-                      <span className="ml-2 text-ink-soft">
-                        {h.status === 'done' ? `${h.total} 题 · 对 ${h.right}${h.fixed ? ` · 改对 ${h.fixed}` : ''}`
-                          : h.status === 'failed' ? '没批出来(次数已退回)' : '在批…'}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-xs text-ink-mute">看 →</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
+              {historyBlock && <div className="eh-mt-12">{historyBlock}</div>}
+            </aside>
+          </div>
         )}
       </main>
 

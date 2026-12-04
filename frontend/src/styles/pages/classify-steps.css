@@ -1,0 +1,342 @@
+/* 分类学习的三步: 语音校验 → 听写 → 过关检测(2026-12-04 按「折纸课桌」原型改版)
+ * 组件: components/classify/{SpeechVerifyCard,DictationPhase,DictationSingle,SpeakerButton,ExamSingle,GroupExamPhase}.tsx
+ * 原型: .impeccable/mocks/student-redesign/screens/learn/{dictation,exam,states}.html
+ *
+ * 布局自己管,不靠外壳: 这几个组件也用在「听写练习」页和 PK 里,外壳给的宽度不一样。
+ * 根 .eh-cs 是一个容器(container-type),宽到 860 就把右边的侧栏摆出来(外壳 896 时题目卡约 600 + 侧栏 270,1064 以上是原型的 720 + 316),
+ * 窄的时候和手机一样: 题目卡在上,主按钮贴在屏幕下面。不认容器查询的老浏览器一直是窄版(侧栏只是锦上添花)。
+ *
+ * 硬规矩: 听写配图那扇窗还是 index.css 的 .dict-art-window(只露上面 62%,backend/tests/test_dictation_art_guard.py 锁着),
+ * 这里只改圆角和描边,**不碰 padding-top / background-position / background-size**。 */
+
+.eh-cs { container-type: inline-size; width: 100%; }
+.eh-cs-grid {
+  display: flex; flex-direction: column;
+  /* 主按钮放在拇指区: 外壳顶栏大约 130 高,剩下的高度撑满,主按钮落到屏幕底 */
+  min-height: calc(100vh - var(--eh-cs-top, 132px));
+  min-height: calc(100dvh - var(--eh-cs-top, 132px));
+}
+.eh-cs-main { flex: 1 0 auto; width: 100%; max-width: 760px; margin: 0 auto; padding: 6px 16px 12px; display: flex; flex-direction: column; gap: 10px; }
+.eh-cs-dock {
+  position: sticky; bottom: 0; z-index: 25; width: 100%; max-width: 760px; margin: 0 auto;
+  padding: 16px 16px calc(14px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; gap: 6px; isolation: isolate;
+}
+/* 底栏自己不涂颜色(外壳的底色不归这里管,涂一块会和页面对不上);
+ * 卡片滑到按钮后面时才看得出一层磨砂,上沿渐隐。 */
+.eh-cs-dock::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 18px); mask-image: linear-gradient(180deg, transparent 0, #000 18px);
+}
+.eh-cs-side { display: none; }
+/* 只有一张卡的时候(一轮写完的小结)居中放 */
+.eh-cs-solo { max-width: 560px; padding-top: 20px; padding-bottom: 28px; }
+.eh-cs-btn-glyph { width: 22px; height: 22px; }
+.eh-cs-side .eh-side-card p { margin: 10px 0 0; }
+
+@container (min-width: 860px) {
+  .eh-cs-grid {
+    /* 外壳给 896 时: 题目卡约 600 + 侧栏 270;给到 1064 以上就是原型的 720 + 316 */
+    display: grid; grid-template-columns: minmax(0, 720px) clamp(264px, 30cqi, 316px); column-gap: clamp(20px, 2.6cqi, 28px); justify-content: center;
+    grid-template-rows: auto 1fr; align-content: start; min-height: 0; padding-top: 6px;
+  }
+  .eh-cs-grid > .eh-cs-main { grid-column: 1; grid-row: 1; max-width: none; padding: 12px 0 0; flex: none; }
+  .eh-cs-grid > .eh-cs-dock { grid-column: 1; grid-row: 2; position: static; max-width: none; padding: 14px 0 32px; align-self: start; }
+  .eh-cs-side {
+    grid-column: 2; grid-row: 1 / span 2; display: flex; flex-direction: column; gap: 14px; align-self: start;
+    position: sticky; top: var(--eh-cs-side-top, 120px); padding: 12px 0 24px;
+    max-height: calc(100vh - var(--eh-cs-side-top, 120px)); overflow-y: auto; scrollbar-width: thin;
+  }
+  .eh-cs-grid > .eh-cs-dock::before { display: none; }
+  .eh-cs-narrow-only { display: none !important; }
+  .eh-cs-roundtag { display: none; }   /* 侧栏标题已经写着第几轮 */
+}
+/* 手指点的屏幕上不印键盘快捷键 */
+.eh-cs-fine { display: none; }
+@media (hover: hover) and (pointer: fine) { .eh-cs-fine { display: initial; } .eh-cs-fine.eh-cs-block { display: block; } }
+
+/* ---------- 进度(这一步第几个) ---------- */
+/* 在分类学习外壳里: 第几个写在顶栏、进度走在步骤条上,这里只在第 2 轮以后挂一个「第几轮」 */
+.eh-cs-roundtag { display: flex; justify-content: center; }
+/* 班级词量榜(外壳给的 LiveRankBadge)放进侧栏最上面: 不再浮着,铺满侧栏宽 */
+.eh-cs-rank { flex: none; }
+.eh-cs-rank:empty { display: none; }   /* 这个班今天还没有榜(LiveRankBadge 什么也没画) */
+.eh-cs-rank .live-rank-badge { position: relative; top: auto; right: auto; z-index: auto; }
+.eh-cs-rank div.live-rank-badge { width: 100%; border-radius: var(--r-lg); border: 1px solid var(--line); box-shadow: var(--shadow-card); background: var(--paper); }
+.eh-cs-rank button.live-rank-badge { margin-left: auto; }
+.eh-cs-progress { display: flex; flex-direction: column; gap: 6px; padding: 0 2px; }
+.eh-cs-meta { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.eh-cs-meta-label { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.eh-cs-meta-count { margin-left: auto; font-size: 15px; color: var(--ink); }
+.eh-cs-meta-count small { font-size: 12px; color: var(--ink-3); margin-left: 1px; }
+.eh-cs-progress .eh-bar > i { transition: width .45s var(--ease); }
+
+/* ---------- 题目卡 ---------- */
+.eh-cs-card { display: flex; flex-direction: column; gap: 14px; }
+@container (min-width: 640px) { .eh-cs-card { padding: 26px 32px 28px; } }
+.eh-cs-mean { text-align: center; font-size: 22px; font-weight: 800; line-height: 1.3; color: var(--ink); }
+/* 词性跟在中文前面,浅一点小一点(题干、释义、选项共用) */
+.eh-cs-pos { font-size: .62em; font-weight: 700; color: var(--ink-3); margin-right: .32em; letter-spacing: 0; }
+.eh-cs-hint { text-align: center; font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 0; }
+
+/* 单词按音节上色: ColoredWord 出的是 Tailwind 颜色类,这里换成 eh.css .eh-syl-1…4 那四个颜色(不要淡紫) */
+.eh-cs-syl .text-orange-500, .eh-cs-syl .text-rose-500 { color: #E2541A; }
+.eh-cs-syl .text-sky-500, .eh-cs-syl .text-amber-500 { color: #1585C2; }
+.eh-cs-syl .text-emerald-500 { color: #23934A; }
+.eh-cs-syl .text-violet-500 { color: #B8860B; }
+.eh-cs-bigword { font-family: var(--font-word); font-weight: 700; font-size: 40px; line-height: 1.1; text-align: center; overflow-wrap: anywhere; }
+@container (min-width: 640px) { .eh-cs-bigword { font-size: 48px; } }
+
+/* 音标: 元音橙、辅音天蓝(全站一致) */
+.eh-cs-ipa { display: inline-flex; flex-wrap: wrap; justify-content: center; font-family: "Charis SIL", "Doulos SIL", "Lucida Sans Unicode", "Segoe UI", sans-serif;
+  font-size: 17px; color: var(--ink-3); letter-spacing: .01em; }
+.eh-cs-ipa .v { color: var(--orange-deep); font-weight: 700; }
+.eh-cs-ipa .c { color: var(--sky-deep); font-weight: 600; }
+.eh-cs-ipa-row { display: flex; justify-content: center; }
+
+/* ---------- 喇叭(厚卡纸圆钮,天蓝;正在读的时候声波一下下亮、外面扩一圈) ---------- */
+.eh-cs-speak {
+  position: relative; flex: none; display: inline-grid; place-items: center; border-radius: 50%;
+  background: var(--sky); color: #fff; box-shadow: 0 4px 0 var(--sky-edge); cursor: pointer;
+  transition: transform .08s var(--ease), box-shadow .08s var(--ease), background-color .2s;
+  -webkit-tap-highlight-color: transparent;
+}
+.eh-cs-speak:active:not([disabled]) { transform: translateY(3px); box-shadow: 0 1px 0 var(--sky-edge); }
+.eh-cs-speak.is-sm { width: 40px; height: 40px; box-shadow: 0 3px 0 var(--sky-edge); }
+.eh-cs-speak.is-lg { width: 56px; height: 56px; }
+.eh-cs-speak.is-xl { width: 84px; height: 84px; box-shadow: 0 5px 0 var(--sky-edge); }
+.eh-cs-speak.is-xl:active:not([disabled]) { box-shadow: 0 2px 0 var(--sky-edge); }
+.eh-cs-speak .speaker-glyph { width: 48%; height: 48%; }
+.eh-cs-speak[disabled] { background: #EFE6DC; color: #9C8B7B; box-shadow: 0 3px 0 #E0D3C5; cursor: not-allowed; }
+.eh-cs-speak.is-ringed { outline: 4px solid var(--paper); outline-offset: 0; }
+.eh-cs-speak.is-ringed:focus-visible { outline: 3px solid var(--sky-deep); outline-offset: 3px; }
+.eh-cs-ripple { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.eh-cs-speak.is-playing .eh-cs-ripple { animation: eh-cs-ripple 1.3s var(--ease) infinite; }
+@keyframes eh-cs-ripple { 0% { box-shadow: 0 0 0 0 rgba(31, 162, 224, .42); } 100% { box-shadow: 0 0 0 20px rgba(31, 162, 224, 0); } }
+
+/* ---------- 听写配图 / 声音台 ---------- */
+.eh-cs-art { position: relative; margin: 0 auto; min-width: 150px;
+  width: min(100%, 300px, calc((100vh - 470px) * 1.613));
+  width: min(100%, 300px, calc((100dvh - 470px) * 1.613));
+  transition: width .5s var(--ease); }
+.eh-cs-art.is-compact { min-width: 120px;
+  width: min(100%, 210px, calc((100vh - 640px) * 1.613));
+  width: min(100%, 210px, calc((100dvh - 640px) * 1.613)); }
+@container (min-width: 860px) {
+  .eh-cs-art { width: min(100%, 390px, calc((100vh - 500px) * 1.613)); width: min(100%, 390px, calc((100dvh - 500px) * 1.613)); }
+  .eh-cs-art.is-compact { width: min(100%, 250px, calc((100vh - 600px) * 1.613)); width: min(100%, 250px, calc((100dvh - 600px) * 1.613)); }
+}
+.eh-cs .dict-art-window { border-radius: 20px; background-color: var(--paper-2); box-shadow: inset 0 0 0 1px var(--line); }
+.eh-cs-art-speak { position: absolute; right: -8px; bottom: -10px; }
+/* 交了卷图往上滑、露出画着的单词(在图的下面),喇叭挪到右上角,别压住那个词 */
+.eh-cs-art.is-revealed .eh-cs-art-speak { bottom: auto; top: -10px; }
+.eh-cs-soundstage {
+  height: 148px; border-radius: 20px; display: grid; place-items: center;
+  background: repeating-radial-gradient(circle at 50% 50%, transparent 0 22px, var(--line) 22px 23.5px), var(--paper-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+@container (min-width: 640px) { .eh-cs-soundstage { height: 170px; } }
+/* 拼错要照着写时让地方给正确写法 */
+.eh-cs-soundstage { transition: height .4s var(--ease); }
+.eh-cs-soundstage.is-compact { height: 112px; }
+
+/* ---------- 字母格: 一个字母一格,打一个亮一格;透明输入框盖在上面(点哪里都能打,读屏读输入框) ---------- */
+.eh-cs-type-area { position: relative; width: 100%; }
+body.student-interface .eh-cs-type-input, .eh-cs-type-input {
+  position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0 !important; opacity: 0; cursor: text;
+  background: transparent !important; border: 0 !important; box-shadow: none !important; caret-color: transparent; color: transparent; font-size: 16px;
+}
+.eh-cs-slots {
+  --s: clamp(1.2rem, calc((min(100vw, 40rem) - 4.6rem) / (var(--n, 6) * 1.16)), 2.85rem);
+  display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem 0;
+}
+/* 格子大小按这块实际有多宽算(外壳 / 听写练习页 / PK 给的宽度不一样)。
+ * --n = 手机上按最长那个词排(短语一个词一行);--nt = 宽的地方整句排一行(16 个字符以内) */
+@supports (width: 1cqi) {
+  .eh-cs-slots { --s: clamp(1.2rem, calc((100cqi - 4.6rem) / (var(--n, 6) * 1.16)), 2.85rem); }
+  @container (min-width: 640px) {
+    .eh-cs-slots { --s: clamp(1.2rem, calc((min(100cqi, 760px) - 96px) / (var(--nt, 6) * 1.16)), 2.85rem); }
+  }
+  @container (min-width: 860px) {
+    .eh-cs-slots { --s: clamp(1.2rem, calc((min(720px, 100cqi - clamp(264px, 30cqi, 316px) - clamp(20px, 2.6cqi, 28px)) - 72px) / (var(--nt, 6) * 1.16)), 2.85rem); }
+  }
+}
+.eh-cs-group { display: inline-flex; gap: calc(var(--s) * .16); }
+.eh-cs-tile {
+  width: var(--s); height: calc(var(--s) * 1.24); border-radius: calc(var(--s) * .28);
+  display: inline-flex; align-items: center; justify-content: center; line-height: 1;
+  background: var(--paper-2); border: 2px solid var(--line); box-shadow: 0 2px 0 var(--line);
+  font-family: var(--font-word); font-weight: 700; font-size: calc(var(--s) * .68); color: var(--ink);
+  transition: background-color .14s, border-color .14s, color .14s, box-shadow .14s;
+}
+.eh-cs-tile.is-filled { background: var(--paper); border-color: var(--edge); box-shadow: 0 2px 0 var(--edge); }
+.eh-cs-tile.is-filled > span { animation: eh-cs-pop .2s var(--ease); }
+.eh-cs-type-area:focus-within .eh-cs-tile.is-next { background: var(--paper); border-color: var(--orange); box-shadow: 0 0 0 4px rgba(255, 107, 53, .16); }
+.eh-cs-type-area:focus-within .eh-cs-tile.is-next::after {
+  content: ''; width: 2px; height: 46%; border-radius: 2px; background: var(--orange); animation: eh-cs-caret 1s steps(1) infinite;
+}
+.eh-cs-tile.is-right { background: var(--green-soft); border-color: var(--green-btn); color: var(--green-deep); box-shadow: 0 2px 0 #BFE8C6; }
+.eh-cs-tile.is-wrong { background: var(--coral-soft); border-color: var(--coral); color: var(--coral-deep); box-shadow: 0 2px 0 #F6C2C2; }
+.eh-cs-tile.is-wrong > span { text-decoration: line-through; text-decoration-thickness: 2px; }
+.eh-cs-tile.is-missing { background: var(--paper); border-style: dashed; border-color: #F6C2C2; color: var(--coral); box-shadow: none; }
+.eh-cs-slots.is-correct .eh-cs-tile { animation: eh-cs-hop .46s var(--ease) both; animation-delay: calc(var(--i, 0) * 36ms); }
+/* 词和词之间的空格位: 平时一个小点,打了空格变一道,打成字母就把字母红着显示在这里(不会「消失」) */
+.eh-cs-space {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: calc(var(--s) * .62); height: calc(var(--s) * 1.24);
+  font-family: var(--font-word); font-weight: 700; font-size: calc(var(--s) * .52); color: var(--coral-deep);
+}
+.eh-cs-space::before { content: ''; position: absolute; left: 50%; bottom: 16%; width: 5px; height: 5px; border-radius: 9px; transform: translateX(-50%); background: var(--edge); }
+.eh-cs-space.is-filled::before { width: 12px; background: var(--orange); }
+.eh-cs-space.is-bad::before { width: 12px; background: #F6C2C2; }
+.eh-cs-type-area:focus-within .eh-cs-space.is-next::before { width: 12px; background: var(--orange); animation: eh-cs-caret 1s steps(1) infinite; }
+@keyframes eh-cs-pop { from { opacity: .2; transform: scale(.6) translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes eh-cs-hop { 0%, 100% { transform: none; } 35% { transform: translateY(-7px); } }
+@keyframes eh-cs-caret { 50% { opacity: 0; } }
+
+/* 照着写几遍: 写好一遍亮一颗 */
+.eh-cs-copy { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 13px; font-weight: 700; color: var(--orange-deep); }
+.eh-cs-copydots { display: inline-flex; gap: 6px; align-items: center; }
+.eh-cs-copydots i { width: 10px; height: 10px; border-radius: 9px; background: var(--line); transition: width .2s var(--ease), background-color .2s; }
+.eh-cs-copydots i.is-on { width: 22px; background: var(--green-btn); }
+
+/* 对错说明(eh-fb)里的单词 */
+.eh-cs-fb { align-items: center; text-align: center; }
+.eh-cs-fb .eh-title { justify-content: center; }
+.eh-cs-fb .eh-cs-you { font-size: 13px; color: var(--ink-2); }
+.eh-cs-fb .eh-cs-you .eh-word { font-size: 17px; }
+
+/* 卡住了吗 */
+.eh-cs-stuck { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; background: var(--sky-soft); text-align: left; }
+.eh-cs-stuck-art { width: 56px; height: 56px; flex: none; background: url('/eh/art/tutor.webp') center / contain no-repeat; }
+.eh-cs-stuck p { margin: 2px 0 0; font-size: 13px; color: var(--ink-2); }
+
+/* 一轮写完(2.5 秒后自己开始下一轮) */
+.eh-cs-round { align-items: center; text-align: center; padding-top: 26px; padding-bottom: 26px; }
+.eh-cs-round-art { width: 120px; height: 120px; background: url('/eh/art/result-good.webp') center / contain no-repeat; }
+.eh-cs-round .eh-grid-2 { width: 100%; max-width: 320px; }
+.eh-cs-autobar { width: 100%; max-width: 320px; height: 6px; border-radius: 9px; background: var(--line); overflow: hidden; }
+.eh-cs-autobar > i { display: block; height: 100%; background: var(--orange); border-radius: inherit; transform-origin: left; animation: eh-cs-fill 2.5s linear both; }
+@keyframes eh-cs-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+/* 侧栏里能点的小喇叭不抢焦点 */
+.eh-cs-side .eh-speak { cursor: pointer; }
+.eh-cs-side .eh-side-words { max-height: 260px; overflow-y: auto; }
+
+/* ---------- 过关检测 ---------- */
+.eh-cs-qhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.eh-cs-clock { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; background: var(--paper-2);
+  font-family: var(--font-num); font-weight: 800; font-size: 15px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.eh-cs-clock svg { width: 16px; height: 16px; }
+.eh-cs-clock.is-low { background: var(--coral-soft); color: var(--coral-deep); animation: eh-cs-blink 1.2s ease-in-out infinite; }
+@keyframes eh-cs-blink { 50% { opacity: .62; } }
+.eh-cs-prompt { text-align: center; padding: 10px 0 4px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.eh-cs-prompt-cn { font-size: 24px; font-weight: 800; line-height: 1.3; }
+@container (min-width: 640px) { .eh-cs-prompt-cn { font-size: 28px; } }
+.eh-cs-spellhint { font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.eh-cs-spellhint .eh-word { font-size: 18px; color: var(--navy-deep); }
+body.student-interface .eh-cs input.eh-cs-answer, .eh-cs input.eh-cs-answer {
+  min-height: 60px; border-radius: 16px; text-align: center; font-family: var(--font-word); font-weight: 700; font-size: 24px; letter-spacing: .02em;
+  border: 2px solid var(--edge); background: var(--paper);
+}
+body.student-interface .eh-cs input.eh-cs-answer:focus, .eh-cs input.eh-cs-answer:focus { border-color: var(--orange); box-shadow: 0 0 0 4px rgba(255, 107, 53, .16); outline: none; }
+.eh-cs input.eh-cs-answer::placeholder { font-family: var(--font-ui); font-weight: 600; font-size: 16px; color: var(--ink-3); letter-spacing: 0; }
+.eh-cs-listen { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 6px; }
+.eh-cs-plays { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.eh-cs-opts .eh-opt { min-height: 60px; font-size: 17px; }
+@container (min-width: 640px) { .eh-cs-opts .eh-opt { min-height: 66px; } }
+.eh-cs-opts .eh-opt .eh-cs-opt-text { min-width: 0; overflow-wrap: anywhere; }
+.eh-cs-opts .eh-opt.is-en .eh-cs-opt-text { font-family: var(--font-word); font-weight: 700; font-size: 19px; }
+.eh-cs-opts .eh-cs-pos { font-size: 13px; }
+.eh-cs-opts .eh-opt.eh-pick .eh-letter { background: var(--orange); color: #fff; }
+.eh-cs-prompt-cn { color: var(--ink); }
+.eh-cs-exam .eh-cs-prompt { padding: 14px 0 10px; }
+.eh-cs-sheetbtn { flex: none; padding: 0 16px; gap: 6px; }
+.eh-cs-sheetbtn .eh-num { font-size: 14px; color: var(--ink-2); }
+.eh-cs-side .eh-side-card > p { font-size: 13px; line-height: 1.55; }
+
+/* 题号格 */
+.eh-cs-qmap { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.eh-cs-qmap.is-wide { grid-template-columns: repeat(10, 1fr); }
+/* 没做 = 空着的格子(只有一圈浅边),做了 = 涂满浅橙: 两种浅色挨着时一眼分不出来 */
+.eh-cs-qmap button { height: 34px; border-radius: 10px; display: grid; place-items: center; font-family: var(--font-num); font-weight: 800; font-size: 13px;
+  background: var(--paper); box-shadow: inset 0 0 0 1.5px var(--edge); color: var(--ink-3); transition: background-color .12s, box-shadow .12s; }
+.eh-cs-qmap.is-wide button { height: auto; aspect-ratio: 1; min-height: 30px; }
+.eh-cs-qmap button.is-a { background: var(--orange-soft); box-shadow: none; color: var(--orange-deep); }
+.eh-cs-qmap button.is-cur { box-shadow: inset 0 0 0 2px var(--orange); color: var(--orange-deep); }
+.eh-cs-qmap button.is-cur:not(.is-a) { background: var(--paper); }
+@media (hover: hover) { .eh-cs-qmap button:hover { box-shadow: inset 0 0 0 2px var(--edge); } .eh-cs-qmap button.is-cur:hover { box-shadow: inset 0 0 0 2px var(--orange); } }
+.eh-cs-dockline { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; font-size: 13px; font-weight: 600; color: var(--ink-2); text-align: center; }
+.eh-cs-dock-hint { text-align: center; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.eh-cs-dock .eh-btn .eh-ico { width: 20px; height: 20px; }
+
+/* ---------- 语音校验(读一遍) ---------- */
+.eh-cs-speech { align-items: center; text-align: center; }
+.eh-cs-mic { position: relative; width: 112px; height: 112px; margin: 4px auto 0; display: grid; place-items: center; }
+.eh-cs-mic-core { width: 64px; height: 64px; border-radius: 50%; background: var(--orange-btn); color: #fff; display: grid; place-items: center; box-shadow: 0 4px 0 var(--orange-edge); }
+.eh-cs-mic-core .eh-ico { width: 30px; height: 30px; }
+.eh-cs-mic-ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.eh-cs-mic-pulse { position: absolute; inset: 14px; border-radius: 50%; border: 2px solid var(--orange); opacity: 0; animation: eh-cs-pulse 2s ease-out infinite; }
+.eh-cs-mic-pulse:nth-child(2) { animation-delay: .65s; }
+@keyframes eh-cs-pulse { 0% { transform: scale(.7); opacity: .55; } 100% { transform: scale(1.5); opacity: 0; } }
+.eh-cs-bars { display: flex; align-items: center; justify-content: center; gap: 4px; height: 34px; }
+.eh-cs-bars i { width: 5px; height: 8px; border-radius: 9px; background: var(--orange); animation: eh-cs-bar .9s ease-in-out infinite; }
+.eh-cs-bars i:nth-child(2n) { background: var(--sky); animation-delay: .12s; }
+.eh-cs-bars i:nth-child(3n) { animation-delay: .24s; }
+.eh-cs-bars i:nth-child(4n) { animation-delay: .36s; }
+@keyframes eh-cs-bar { 0%, 100% { height: 8px; } 50% { height: 30px; } }
+.eh-cs-score { position: relative; width: 96px; height: 96px; margin: 0 auto; }
+.eh-cs-score svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.eh-cs-score b { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-num); font-weight: 800; font-size: 28px; }
+/* 外壳把这张卡放在页面正中,这里只管卡本身的宽度 */
+.eh-cs-speechwrap { max-width: 520px; margin: 0 auto; }
+.eh-cs-speech { gap: 8px; padding-top: 26px; padding-bottom: 22px; }
+.eh-cs-speech-word { font-family: var(--font-word); font-weight: 700; line-height: 1.15; width: 100%; }
+.eh-cs-speech-mean { font-size: 18px; font-weight: 700; color: var(--ink-2); margin-top: 2px; }
+.eh-cs-speech-stage { width: 100%; min-height: 218px; display: grid; place-items: center; margin-top: 6px; }
+.eh-cs-speech-state { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.eh-cs-speech-say { margin: 2px 0 0; font-size: 17px; font-weight: 800; color: var(--ink); }
+.eh-cs-speech-sub { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-3); }
+.eh-cs-speech-heard { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.eh-cs-speech-heard b { font-family: var(--font-word); font-size: 17px; color: var(--orange-deep); }
+.eh-cs-speech-replay { margin: 4px 0 0; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--sky-deep); }
+.eh-cs-speech-replay .eh-cs-btn-glyph { width: 18px; height: 18px; }
+.eh-cs-speech-say.is-great, .eh-cs-score.is-great { color: var(--green-deep); }
+.eh-cs-score.is-great { color: var(--green-btn); }
+.eh-cs-speech-say.is-good { color: var(--sky-deep); }
+.eh-cs-score.is-good { color: var(--sky); }
+.eh-cs-speech-say.is-ok { color: var(--yellow-deep); }
+.eh-cs-score.is-ok { color: var(--yellow-edge); }
+.eh-cs-speech-say.is-low { color: var(--coral-deep); }
+.eh-cs-score.is-low { color: var(--coral); width: 84px; height: 84px; }
+.eh-cs-score.is-low b { font-size: 24px; color: var(--coral-deep); }
+.eh-cs-score.is-great b { color: var(--green-deep); }
+.eh-cs-score.is-good b { color: var(--sky-deep); }
+.eh-cs-score.is-ok b { color: var(--yellow-deep); }
+.eh-cs-mic.is-recording .eh-cs-mic-core { animation: eh-cs-breathe .8s ease-in-out infinite; }
+@keyframes eh-cs-breathe { 50% { transform: scale(1.07); } }
+.eh-cs-bars.is-listening i { animation-duration: 1.2s; }
+.eh-cs-speech-skip { margin-top: 2px; font-size: 14px; color: var(--ink-3); }
+/* 麦克风用不了 */
+.eh-cs-fb-warn { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; border-radius: 16px; background: var(--yellow-soft); color: var(--yellow-deep); text-align: left; margin: 8px 0 4px; }
+.eh-cs-fb-warn .eh-ico { width: 26px; height: 26px; flex: none; }
+.eh-cs-fb-warn b { display: block; font-size: 15px; color: var(--ink); }
+.eh-cs-fb-warn span { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin-top: 2px; }
+
+/* ---------- PK 里的单题听写 / 单题选择 ---------- */
+.eh-cs-single { display: flex; flex-direction: column; gap: 12px; }
+.eh-cs-single .eh-timer > i { transition: width .2s linear; }
+.eh-cs-single .eh-timer.is-low > i { background: var(--coral); }
+.eh-cs-single .eh-cs-clock { font-family: var(--font-ui); font-weight: 700; font-size: 13px; }
+.eh-cs-single .eh-cs-clock .eh-num { font-size: 15px; }
+.eh-cs-single .eh-cs-prompt { padding: 6px 0 2px; }
+.eh-cs-single .eh-opt:disabled { cursor: default; }
+.eh-cs-single .eh-opt:disabled:not(.eh-pick) { opacity: .6; }
+.eh-cs.eh-cs-single input.eh-cs-answer:disabled { background: var(--paper-2); cursor: not-allowed; }
+.eh-cs-single .eh-cs-copyword { font-family: var(--font-word); font-weight: 700; font-size: 34px; letter-spacing: .06em; color: var(--orange-deep); text-align: center; overflow-wrap: anywhere; }
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-cs *, .eh-cs *::before, .eh-cs *::after { animation: none !important; transition: none !important; }
+  .eh-cs-art { transition: none; }
+}

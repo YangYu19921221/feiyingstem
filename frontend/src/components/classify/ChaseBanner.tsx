@@ -5,7 +5,6 @@
  * 拉不到榜/不在班级/未上榜 → 静默不渲染,绝不打断学习流程。
  */
 import { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
 import { getLeaderboard } from '../../api/leaderboard';
 import { maskName, isLivePrivacyOn } from '../../utils/livePrivacy';
 import apiClient from '../../api/client';
@@ -80,51 +79,34 @@ const ChaseBanner = () => {
 
   if (!info && !wordSplit) return null;
   const anyHot = !!info && info.lines.some(l => l.hot);
+  const lines = info?.lines ?? [];
+  const showSplit = !!wordSplit && wordSplit.today_words > 0;
+  if (!lines.length && !showSplit) return null;
+  // 样子按「折纸课桌」: 一张白卡纸,差距 ≤2 词的贴身战换浅红;emoji 只放左边的图标格,不一直晃
   return (
-    <motion.div
-      initial={{ opacity: 0, y: -12, scale: 0.96 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ type: 'spring', stiffness: 300, damping: 22 }}
-      className={`w-full max-w-md mx-auto mb-4 rounded-2xl px-5 py-3.5 shadow-sm border ${
-        anyHot
-          ? 'bg-gradient-to-r from-red-50 to-orange-50 border-red-200'
-          : 'bg-gradient-to-r from-orange-50 to-yellow-50 border-orange-200'
-      }`}
-    >
-      {/* 榜单归属:孩子(尤其多班/新转班的)要知道自己在和哪个班的同学比 */}
-      {info?.className && (
-        <p className="text-[10px] leading-tight text-gray-400 mb-1">
-          {info.className} · 今日词量榜
-        </p>
-      )}
-      {/* 今日词数拆分:让孩子知道今天"量"和"新"各是多少;复习日新词0不扎眼,量还在 */}
-      {wordSplit && wordSplit.today_words > 0 && (
-        <p className="text-xs text-gray-500 mb-1.5">
-          📚 今天已学 <span className="font-bold text-orange-600">{wordSplit.today_words}</span> 个词
-          {wordSplit.new_words > 0 ? (
-            <> · 其中 <span className="font-bold text-emerald-600">{wordSplit.new_words}</span> 个是第一次学的新词 🌱</>
-          ) : (
-            <> · 都是复习巩固,越练越熟 💪</>
-          )}
-        </p>
-      )}
-      <div className="flex flex-col gap-1.5">
-        {(info?.lines ?? []).map((line, i) => (
-          <div key={i} className="flex items-center gap-3">
-            <motion.span
-              className="text-2xl shrink-0"
-              animate={line.hot ? { scale: [1, 1.3, 1] } : { rotate: [0, -8, 8, 0] }}
-              transition={{ duration: line.hot ? 0.8 : 2.2, repeat: Infinity, repeatDelay: line.hot ? 0 : 1.5 }}
-            >
-              {line.emoji}
-            </motion.span>
-            <p className={`text-sm font-bold ${line.hot ? 'text-red-600' : 'text-orange-700'}`}>
-              {line.text}
+    <div className="eh-cl-chase" role="status">
+      <div className={`eh-cl-chasecard eh-fade${anyHot ? ' is-hot' : ''}`}>
+        <div className="eh-cl-chasebody">
+          {/* 榜单归属:孩子(尤其多班/新转班的)要知道自己在和哪个班的同学比 */}
+          {info?.className && <p className="eh-cl-chasefrom">{info.className} · 今日词量榜</p>}
+          {lines.map((line, i) => (
+            <div key={i} className={`eh-cl-chaseline${line.hot ? ' is-hot' : ''}`}>
+              <span className="eh-cl-chaseico" aria-hidden="true">{line.emoji}</span>
+              <p className="eh-cl-chasetitle">{line.text}</p>
+            </div>
+          ))}
+          {/* 今日词数拆分:让孩子知道今天"量"和"新"各是多少;复习日新词0不扎眼,量还在 */}
+          {showSplit && wordSplit && (
+            <p className="eh-cl-chasesub">
+              今天已学 <b className="eh-num">{wordSplit.today_words}</b> 个词
+              {wordSplit.new_words > 0
+                ? <> · 其中 <b className="eh-num eh-cl-chasenew">{wordSplit.new_words}</b> 个是第一次学的新词</>
+                : <> · 都是复习巩固,越练越熟</>}
             </p>
-          </div>
-        ))}
+          )}
+        </div>
       </div>
-    </motion.div>
+    </div>
   );
 };
 

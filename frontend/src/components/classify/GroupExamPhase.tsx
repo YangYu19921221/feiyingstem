@@ -3,14 +3,19 @@
  * 每个单词一道题，题型随机分配，全部覆盖
  * ≥60% 通过，否则可选重考或重学
  */
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { posMeaning } from '../../utils/wordMeaning';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { posMeaning, posMeaningParts } from '../../utils/wordMeaning';
+import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import type { WordData } from '../../api/progress';
 import VictoryScreen, { type WrongAnswer } from './VictoryScreen';
 import { normalizeAnswer } from '../../utils/normalizeAnswer';
 import { useAudio } from '../../hooks/useAudio';
 import { imeSafeInputProps } from '../../utils/noSuggestInput';
+import EhSheet from '../eh/EhSheet';
+import SpeakerButton from './SpeakerButton';
+import { EhIpaLine, EhMeaning, StageBridge } from './DictationPhase';
+import { useClassifyStage } from './stageContext';
+import '../../styles/pages/classify-steps.css';
 
 
 interface ExamQuestion {
@@ -99,9 +104,22 @@ function generateQuestions(words: WordData[]): ExamQuestion[] {
   return questions;
 }
 
-const TYPE_LABELS: Record<string, string> = {
-  en_to_cn: '英译中', cn_to_en: '中译英', listening: '听写', spelling: '拼写',
+// 题型角标(说清这一题要孩子做什么): 选择题橙、听音天蓝、看中文写藏青
+const TYPE_CHIPS: Record<ExamQuestion['type'], { label: string; tone: string }> = {
+  en_to_cn: { label: '看英文选中文', tone: 'eh-orange' },
+  cn_to_en: { label: '看中文选英文', tone: 'eh-orange' },
+  listening: { label: '听音写单词', tone: 'eh-sky' },
+  spelling: { label: '看中文写单词', tone: 'eh-navy' },
 };
+
+function ClockGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+      <circle cx="12" cy="13" r="8" />
+      <path d="M12 9v4l2.5 2M9.5 2.5h5" />
+    </svg>
+  );
+}
 
 /** 听写题每题可播放次数(含自动播放的那一次) */
 const MAX_PLAYS = 3;
@@ -114,6 +132,18 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
   const [phase, setPhase] = useState<'testing' | 'result'>('testing');
   const [timeLeft, setTimeLeft] = useState(words.length * 15); // 每题15秒
   const [playCount, setPlayCount] = useState(0);
+  // 手机上的「题号」弹层(电脑上题号一直摆在右边)。开着时 1–4 / 回车不作答
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const sheetOpenRef = useRef(false);
+  sheetOpenRef.current = sheetOpen;
+  const closeSheet = useCallback(() => setSheetOpen(false), []);
+  const goNextRef = useRef<() => void>(() => {});
+  // 看英文选中文: 选项是「n. 苹果」这串,按它找回那个词,好把词性排浅一点(显示的字不变)
+  const meaningOwner = useMemo(() => new Map(words.map(w => [posMeaning(w), w])), [words]);
+  // 只管样子: 在分类学习外壳里(顶栏写第几题、步骤条走进度)时组件里不再写一遍;侧栏摆出来时班级榜放进侧栏
+  const stage = useClassifyStage();
+  const inStage = stage.rankBadge != null;
+  const [sideShown, setSideShown] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const { playAudio: sharedPlayAudio, stopAudio } = useAudio();
@@ -219,6 +249,7 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
     if (!q || (q.type !== 'en_to_cn' && q.type !== 'cn_to_en')) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (sheetOpenRef.current) return; // 题号弹层盖着题目,按的键不算作答
       const t = e.target as HTMLElement | null;
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return;
       let idx = -1;
@@ -315,169 +346,310 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
     );
   }
 
-  return (
-    <div className="flex flex-col min-h-[calc(100vh-64px)]">
-      {/* 顶部信息栏(PC 上与答题卡同宽对齐) */}
-      <div className="px-4 pt-4 pb-2">
-        <div className="md:max-w-2xl md:mx-auto">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm md:text-base text-gray-500">
-              过关检测 · {currentIndex + 1}/{totalQuestions}
-            </span>
-            <span className={`text-sm md:text-base font-mono font-bold px-3 py-1 rounded-full ${
-              timeLeft <= 30 ? 'bg-red-100 text-red-600 animate-pulse' : 'bg-blue-100 text-blue-600'
-            }`}>
-              {formatTime(timeLeft)}
-            </span>
-          </div>
-          <div className="h-1.5 bg-gray-100 rounded-full">
-            <motion.div
-              className="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full"
-              animate={{ width: `${(answers.size / totalQuestions) * 100}%` }}
-            />
-          </div>
-        </div>
-      </div>
+  // ---------- 下面只管样子 ----------
+  if (!currentQ) return null; // 一组没有词(不会发生): 什么也不画,别在下面读空题
+  // 跳到第 i 题: 和原来点题号同一个动作(换题 / 视口位移 350ms 内的点击不算)
+  const jumpTo = (i: number) => {
+    if (isAccidentalTap()) return false;
+    saveInput();
+    setCurrentIndex(i);
+    return true;
+  };
+  // 交卷: 和原来右下角「交卷」同一个动作
+  const submitNow = () => { if (isAccidentalTap()) return; handleSubmit(); };
+  const isChoice = currentQ.type === 'en_to_cn' || currentQ.type === 'cn_to_en';
+  const isLast = currentIndex === totalQuestions - 1;
+  const curAnswered = answers.has(currentQ.id);
+  // 写单词的题按「下一题」才存;最后一题已经写了字的也算做了(交卷时会一起存)
+  const pendingHere = !isChoice && !!inputValue.trim();
+  const isDone = (i: number) => answers.has(questions[i].id) || (i === currentIndex && pendingHere);
+  const doneCount = questions.reduce((n, _q, i) => n + (isDone(i) ? 1 : 0), 0);
+  const remaining = totalQuestions - doneCount;
+  const firstTodo = questions.findIndex((_q, i) => i !== currentIndex && !isDone(i));
+  const low = timeLeft <= 30;
+  const playsLeft = Math.max(MAX_PLAYS - playCount, 0);
+  const chip = TYPE_CHIPS[currentQ.type];
+  const keepFocus = (e: React.MouseEvent) => e.preventDefault();
 
-      {/* 题目区 */}
-      <div className="flex-1 flex items-center justify-center px-4 pb-4">
-        <AnimatePresence mode="wait">
-          {currentQ && (
-            <motion.div
+  // 选择题回车 = 下一题(和点「下一题」同一个动作);最后一题回车不交卷,交卷要自己点
+  goNextRef.current = () => { if (currentIndex < totalQuestions - 1) jumpTo(currentIndex + 1); };
+
+  const qmap = (wide: boolean, after?: () => void) => (
+    <div className={`eh-cs-qmap${wide ? ' is-wide' : ''}`}>
+      {questions.map((q, i) => (
+        <button
+          key={q.id}
+          type="button"
+          onClick={() => { if (jumpTo(i)) after?.(); }}
+          aria-label={`第 ${i + 1} 题${answers.has(q.id) ? ',做了' : ',没做'}${i === currentIndex ? ',现在这题' : ''}`}
+          aria-current={i === currentIndex ? 'step' : undefined}
+          className={`${answers.has(q.id) ? 'is-a' : ''}${i === currentIndex ? ' is-cur' : ''}`}
+        >
+          {i + 1}
+        </button>
+      ))}
+    </div>
+  );
+  const legend = (
+    <div className="eh-legend">
+      <span><i style={{ background: 'var(--orange-soft)' }} />做了</span>
+      <span><i style={{ background: 'var(--paper)', boxShadow: 'inset 0 0 0 1.5px var(--edge)' }} />没做</span>
+      <span><i style={{ background: 'var(--paper)', boxShadow: 'inset 0 0 0 2px var(--orange)' }} />现在</span>
+    </div>
+  );
+  const enterKey = <span className="eh-kbd eh-cs-fine" aria-hidden="true">↵</span>;
+
+  return (
+    <MotionConfig reducedMotion="user">
+    <ChoiceEnter active={phase === 'testing' && isChoice && !isLast} sheetOpenRef={sheetOpenRef} goNextRef={goNextRef} />
+    <div className="eh-root eh-cs eh-cs-exam">
+      <StageBridge count={`${currentIndex + 1}/${totalQuestions}`} progress={doneCount / totalQuestions} onSide={setSideShown} />
+      <div className="eh-cs-grid">
+        <div className="eh-cs-main">
+          {/* 进度: 做了几题。在分类学习里顶栏和步骤条已经写着,这里不再写一遍 */}
+          {!inStage && (
+            <div className="eh-cs-progress">
+              <div className="eh-cs-meta">
+                <span className="eh-cs-meta-label">过关检测</span>
+                <span className="eh-cs-meta-count eh-num eh-cs-narrow-only" aria-label={`第 ${currentIndex + 1} 题,共 ${totalQuestions} 题`}>
+                  {currentIndex + 1}<small>/{totalQuestions}</small>
+                </span>
+              </div>
+              <div className="eh-bar eh-thin" aria-hidden="true">
+                <i style={{ width: `${(answers.size / totalQuestions) * 100}%` }} />
+              </div>
+            </div>
+          )}
+
+          <AnimatePresence mode="wait">
+            <motion.article
               key={currentQ.id}
-              initial={{ opacity: 0, x: 30 }}
+              data-cs-qtype={currentQ.type}
+              initial={{ opacity: 0, x: 24 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -30 }}
-              transition={{ duration: 0.2 }}
-              className="bg-white rounded-2xl shadow-lg p-6 md:p-10 w-full max-w-md md:max-w-2xl"
+              exit={{ opacity: 0, x: -24 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="eh-qcard eh-cs-card"
             >
-              <div className="flex items-center justify-between mb-4 md:mb-6">
-                <span className="text-xs md:text-sm px-3 py-1 rounded-full bg-blue-100 text-blue-600 font-medium">
-                  {TYPE_LABELS[currentQ.type]}
+              <div className="eh-cs-qhead">
+                <span className={`eh-chip ${chip.tone}`}>{chip.label}</span>
+                <span className={`eh-cs-clock${low ? ' is-low' : ''}`} role="timer" aria-label={`还剩 ${formatTime(timeLeft)}`}>
+                  <ClockGlyph />{formatTime(timeLeft)}
                 </span>
               </div>
 
               {/* 选择题 */}
-              {(currentQ.type === 'en_to_cn' || currentQ.type === 'cn_to_en') && (
-                <div>
-                  <h3 className={`${currentQ.type === 'en_to_cn' ? 'text-3xl md:text-5xl' : 'text-xl md:text-3xl'} font-bold text-gray-800 text-center mb-6 md:mb-10`}>
-                    {currentQ.prompt}
-                  </h3>
-                  <div className="space-y-2.5 md:space-y-0 md:grid md:grid-cols-2 md:gap-3.5">
+              {isChoice && (
+                <>
+                  <div className="eh-cs-prompt">
+                    {currentQ.type === 'en_to_cn' ? (
+                      <>
+                        <div className="eh-cs-bigword">{currentQ.prompt}</div>
+                        <EhIpaLine phonetic={currentQ.word.phonetic} />
+                      </>
+                    ) : (
+                      <EhMeaning word={currentQ.word} className="eh-cs-prompt-cn" />
+                    )}
+                  </div>
+                  <div className="eh-opts eh-two eh-cs-opts" role="group" aria-label="选一个答案">
                     {currentQ.options?.map((opt, i) => {
                       const isSelected = answers.get(currentQ.id) === opt;
+                      const owner = currentQ.type === 'en_to_cn' ? meaningOwner.get(opt) : undefined;
+                      const mp = owner ? posMeaningParts(owner) : null;
                       return (
-                        <motion.button
+                        <button
                           key={i}
-                          whileTap={{ scale: 0.98 }}
+                          type="button"
                           onClick={() => handleSelect(opt)}
-                          className={`w-full text-left p-3.5 md:p-5 rounded-xl md:rounded-2xl border-2 transition font-medium md:text-lg ${
-                            isSelected ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-200 hover:border-blue-300 hover:bg-blue-50/40'
-                          }`}
+                          aria-pressed={isSelected}
+                          className={`eh-opt${isSelected ? ' eh-pick' : ''}${currentQ.type === 'cn_to_en' ? ' is-en' : ''}`}
                         >
-                          <span className="text-gray-400 mr-2">{String.fromCharCode(65 + i)}.</span>
-                          {opt}
-                        </motion.button>
+                          <span className="eh-letter">{String.fromCharCode(65 + i)}</span>
+                          <span className="eh-cs-opt-text">
+                            {mp && mp.pos ? <><span className="eh-cs-pos">{mp.pos}</span>{mp.text}</> : opt}
+                          </span>
+                        </button>
                       );
                     })}
                   </div>
-                  <p className="hidden md:block text-center text-xs text-gray-400 mt-6">
-                    键盘按 1-4 或 A-D 可直接作答
-                  </p>
-                </div>
+                </>
               )}
 
-              {/* 听写 */}
+              {/* 听音写单词 */}
               {currentQ.type === 'listening' && (
-                <div className="text-center">
-                  <p className="text-gray-500 md:text-lg mb-4 md:mb-6">听发音，写出单词</p>
-                  <motion.button
-                    whileTap={{ scale: 0.95 }}
-                    onClick={playAudio}
-                    disabled={playCount >= MAX_PLAYS}
-                    className={`w-16 h-16 md:w-20 md:h-20 rounded-full flex items-center justify-center text-3xl md:text-4xl mx-auto mb-2 shadow-lg ${
-                      playCount >= MAX_PLAYS ? 'bg-gray-200' : 'bg-gradient-to-br from-blue-500 to-indigo-600'
-                    }`}
-                  >
-                    🔊
-                  </motion.button>
-                  <p className="text-xs md:text-sm text-gray-400 mb-4 md:mb-6">可播放 {Math.max(MAX_PLAYS - playCount, 0)} 次</p>
+                <>
+                  <div className="eh-cs-listen">
+                    <SpeakerButton
+                      size="xl"
+                      keepFocus
+                      onClick={playAudio}
+                      disabled={playCount >= MAX_PLAYS}
+                      label={playsLeft > 0 ? `播放发音(还能听 ${playsLeft} 次)` : `${MAX_PLAYS} 次都听完了`}
+                    />
+                    <div className="eh-cs-plays" aria-live="polite">
+                      {playsLeft > 0 ? <>还能听 <b className="eh-num">{playsLeft}</b> 次</> : `${MAX_PLAYS} 次都听完了,凭记忆写`}
+                    </div>
+                  </div>
                   <input
                     {...imeSafeInputProps()}
                     ref={inputRef}
                     value={inputValue}
                     onChange={e => setInputValue(e.target.value)}
                     onKeyDown={e => e.key === 'Enter' && !e.nativeEvent.isComposing && handleInputNext()}
-                    placeholder="输入单词"
-                    className="w-full md:max-w-md md:mx-auto block text-center text-2xl md:text-3xl font-bold border-b-2 border-gray-300 focus:border-blue-500 outline-none py-3 bg-transparent"
+                    placeholder="写下听到的单词"
+                    aria-label="写下听到的单词"
+                    className="eh-field eh-cs-answer"
                   />
-                </div>
+                </>
               )}
 
-              {/* 拼写 */}
+              {/* 看中文写单词 */}
               {currentQ.type === 'spelling' && (
-                <div className="text-center">
-                  <h3 className="text-xl md:text-3xl font-bold text-gray-800 mb-2 md:mb-3">{currentQ.prompt}</h3>
-                  <p className="text-sm md:text-base text-blue-500 mb-4 md:mb-6">
-                    提示: <span className="font-mono font-bold tracking-widest">{currentQ.hint}</span>
-                  </p>
+                <>
+                  <div className="eh-cs-prompt">
+                    <EhMeaning word={currentQ.word} className="eh-cs-prompt-cn" />
+                    <SpellHint word={currentQ.word.word} />
+                  </div>
                   <input
                     {...imeSafeInputProps()}
                     ref={inputRef}
                     value={inputValue}
                     onChange={e => setInputValue(e.target.value)}
                     onKeyDown={e => e.key === 'Enter' && !e.nativeEvent.isComposing && handleInputNext()}
-                    placeholder="输入完整单词"
-                    className="w-full md:max-w-md md:mx-auto block text-center text-2xl md:text-3xl font-bold border-b-2 border-gray-300 focus:border-blue-500 outline-none py-3 bg-transparent"
+                    placeholder="在这里写"
+                    aria-label="写出这个单词"
+                    className="eh-field eh-cs-answer"
                   />
-                </div>
+                </>
               )}
-
-              {/* 输入题确认按钮 */}
-              {(currentQ.type === 'listening' || currentQ.type === 'spelling') && (
-                <div className="mt-5 md:mt-8 flex flex-col items-center gap-2">
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
-                    onClick={handleInputNext}
-                    className="px-8 py-3 md:px-12 md:py-3.5 bg-gradient-to-r from-blue-500 to-indigo-600 text-white font-medium md:text-lg rounded-xl shadow-md hover:shadow-lg transition"
-                  >
-                    {currentIndex < totalQuestions - 1 ? '下一题 →' : '提交'}
-                  </motion.button>
-                  <p className="hidden md:block text-xs text-gray-400">按回车键也可以</p>
-                </div>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-
-      {/* 底部题号 + 交卷按钮(PC 上与答题卡同宽对齐) */}
-      <div className="px-4 pb-4">
-        <div className="md:max-w-2xl md:mx-auto flex items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5 md:gap-2">
-            {questions.map((q, i) => (
-              <button
-                key={q.id}
-                onClick={() => { if (isAccidentalTap()) return; saveInput(); setCurrentIndex(i); }}
-                className={`w-7 h-7 md:w-9 md:h-9 rounded-md md:rounded-lg text-xs md:text-sm font-medium transition ${
-                  i === currentIndex ? 'bg-blue-500 text-white' :
-                  answers.has(q.id) ? 'bg-green-100 text-green-700 border border-green-300' :
-                  'bg-gray-100 text-gray-400 hover:bg-gray-200'
-                }`}
-              >
-                {i + 1}
-              </button>
-            ))}
-          </div>
-          <motion.button
-            whileTap={{ scale: 0.97 }}
-            onClick={() => { if (isAccidentalTap()) return; handleSubmit(); }}
-            className="shrink-0 px-4 py-2 md:px-6 md:py-2.5 bg-green-500 hover:bg-green-600 text-white text-sm md:text-base font-medium rounded-lg md:rounded-xl"
-          >
-            交卷
-          </motion.button>
+            </motion.article>
+          </AnimatePresence>
         </div>
+
+        {/* 主按钮紧跟在卡片下面(手机上贴屏幕底,拇指够得着) */}
+        <div className="eh-cs-dock">
+          {isLast && remaining > 0 && (
+            <div className="eh-cs-dockline" role="status">
+              <span>还有 <b className="eh-num">{remaining}</b> 题没做{firstTodo < 0 ? '(就是这一题)' : ''}</span>
+              {firstTodo >= 0 && (
+                <button type="button" className="eh-btn eh-btn-text eh-sm" onClick={() => jumpTo(firstTodo)}>
+                  去第 {firstTodo + 1} 题
+                </button>
+              )}
+            </div>
+          )}
+          <div className="eh-row eh-gap-8">
+            <button
+              type="button"
+              data-cs-sheet-btn=""
+              onMouseDown={isChoice ? undefined : keepFocus}
+              onClick={() => setSheetOpen(true)}
+              aria-label={`题号: 做了 ${doneCount} 题,共 ${totalQuestions} 题`}
+              className="eh-btn eh-btn-ghost eh-lg eh-cs-narrow-only eh-cs-sheetbtn"
+            >
+              题号 <span className="eh-num">{doneCount}/{totalQuestions}</span>
+            </button>
+            {isLast ? (
+              <button type="button" onClick={submitNow} className="eh-btn eh-btn-green eh-lg eh-grow">
+                交卷
+              </button>
+            ) : isChoice ? (
+              <button
+                type="button"
+                onClick={() => jumpTo(currentIndex + 1)}
+                className={`eh-btn eh-lg eh-grow ${curAnswered ? 'eh-btn-primary' : 'eh-btn-ghost'}`}
+              >
+                {curAnswered ? <>下一题 {enterKey}</> : '先跳过这题'}
+              </button>
+            ) : (
+              <button type="button" onMouseDown={keepFocus} onClick={handleInputNext} className="eh-btn eh-btn-primary eh-lg eh-grow">
+                下一题 {enterKey}
+              </button>
+            )}
+          </div>
+          {isChoice && <div className="eh-cs-dock-hint eh-cs-fine eh-cs-block">按 1–4 或 A–D 直接选</div>}
+        </div>
+
+        {/* 宽屏右边: 题号一直摆着、能点;交卷;键盘说明 */}
+        <aside className="eh-cs-side" aria-label="题号和快捷键">
+          {sideShown && stage.rankBadge && <div className="eh-cs-rank">{stage.rankBadge}</div>}
+          <div className="eh-side-card">
+            <h3>
+              做了 {doneCount} 题
+              <small>{remaining > 0 ? `还有 ${remaining} 题` : '都做完了'}</small>
+            </h3>
+            {qmap(false)}
+            {legend}
+            <p className="eh-t-sm eh-muted">点题号跳过去。不当场说对错,交了卷一起看。</p>
+            {!isLast && (
+              <button type="button" onClick={submitNow} className="eh-btn eh-btn-ghost eh-block eh-mt-12">交卷</button>
+            )}
+          </div>
+          <div className="eh-side-card eh-cs-fine eh-cs-block">
+            <h3>键盘就能做</h3>
+            <div className="eh-keys">
+              <div><span className="eh-kbd">1</span>–<span className="eh-kbd">4</span> 选 A–D(按字母键也行)</div>
+              <div><span className="eh-kbd">↵</span> 下一题</div>
+            </div>
+          </div>
+        </aside>
       </div>
+
+      {/* 手机上的题号弹层 */}
+      <EhSheet
+        open={sheetOpen}
+        onClose={closeSheet}
+        title={remaining > 0 ? `做了 ${doneCount} 题,还有 ${remaining} 题` : `${totalQuestions} 题都做了`}
+      >
+        {qmap(true, closeSheet)}
+        {legend}
+        <p className="eh-t-sm eh-muted eh-mt-8">点题号就跳过去。交了卷就不能改了。</p>
+        <div className="eh-grid-2 eh-mt-12">
+          {firstTodo >= 0 ? (
+            <button type="button" className="eh-btn eh-btn-ghost" onClick={() => { if (jumpTo(firstTodo)) closeSheet(); }}>
+              去第 {firstTodo + 1} 题
+            </button>
+          ) : (
+            <button type="button" className="eh-btn eh-btn-ghost" onClick={closeSheet}>接着看这题</button>
+          )}
+          <button type="button" className="eh-btn eh-btn-green" onClick={submitNow}>交卷</button>
+        </div>
+      </EhSheet>
+    </div>
+    </MotionConfig>
+  );
+}
+
+/** 看中文写单词的提示: 「s 开头 · 7 个字母」(短语写几个词) */
+function SpellHint({ word }: { word: string }) {
+  const parts = word.trim().split(/\s+/);
+  const letters = word.replace(/\s+/g, '').length;
+  return (
+    <div className="eh-cs-spellhint">
+      <span className="eh-word">{word[0]}</span> 开头 · {parts.length > 1 ? `${parts.length} 个词,` : ''}{letters} 个字母
     </div>
   );
+}
+
+/** 选择题按回车去下一题。单独一个组件挂监听: 放进组件主体会排在「考完了」的早返回后面,hooks 顺序会乱 */
+function ChoiceEnter({ active, sheetOpenRef, goNextRef }: {
+  active: boolean;
+  sheetOpenRef: React.MutableRefObject<boolean>;
+  goNextRef: React.MutableRefObject<() => void>;
+}) {
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (sheetOpenRef.current) return;
+      const t = e.target as HTMLElement | null;
+      // 焦点在按钮 / 输入框上时回车是它自己的事(按钮回车 = 点它)
+      if (t && t.closest('input, textarea, select, button, a, [role="dialog"]')) return;
+      e.preventDefault();
+      goNextRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active, sheetOpenRef, goNextRef]);
+  return null;
 }

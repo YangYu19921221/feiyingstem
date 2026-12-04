@@ -1,9 +1,17 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+/**
+ * 我的宠物: 养成 / 领养 / 图鉴和队伍 / 排行 / 重新集结
+ * (2026-12 新设计「折纸课桌」,原型 screens/play/pet.html;样式 styles/pages/pet.css,类名 eh-pt- 开头)
+ *
+ * 改了样子,规则一条没动(领养名额、传说门槛、喂食、对战入口都照旧,口径见各处注释)。这次另外修的:
+ * - 图鉴、排行有自己的地址(?view=catalog / ?view=rank),浏览器返回回到养成页;原来是页面里切换,一返回就离开宠物页
+ * - 宠物没取到(断网 / 服务器出错)单独一屏写原因 + 再试一次;原来会当成「没有宠物」直接显示领养页
+ * - 排行只写自己的名字,别人只显示宠物和等级(不公开点名)
+ * - 粮食不够时喂食按钮写明还差几粮、怎么拿粮
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { ArrowLeft, Bone, BookOpen, Check, ChevronRight, Gem, HeartPulse, LockKeyhole, Map as MapIcon, Plus, RefreshCw, Search, ShieldAlert, Sparkles, Swords, Trophy, Users, X } from 'lucide-react';
-import { getMyPet, getPetCollection, createPet, switchPet, feedPet, getPetEvents, getPetLeaderboard, type Pet, type PetCollection, type PetEvent, type PetLeaderboardEntry } from '../api/pet';
+import { getMyPet, getPetCollection, createPet, switchPet, feedPet, getPetEvents, getPetLeaderboard, type Pet, type PetCollection, type PetEvent } from '../api/pet';
 import {
   quickMatchBattle, getBattleTickets, getTrial, startTrialStage, TRIAL_QUERY_KEY,
   type BattleTickets, type TrialOverview,
@@ -11,9 +19,14 @@ import {
 import BattleTicketsCard from '../components/pet/BattleTicketsCard';
 import { BATTLE_TICKETS_QUERY_KEY, ticketBlockReason } from '../utils/battleTickets';
 import { getErrorMessage } from '../utils/errorMessage';
+import { parseServerTime } from '../utils/phoneticWatch';
 import PetArtwork from '../components/PetArtwork';
 import useGoBack from '../hooks/useGoBack';
-import { TYPE_COLORS, TYPE_ICONS, TYPE_NAMES, type PetType } from '../utils/typeEffectiveness';
+import EhTopbar from '../components/eh/EhTopbar';
+import EhState from '../components/eh/EhState';
+import EhSheet from '../components/eh/EhSheet';
+import EhIcon from '../components/eh/EhIcon';
+import { TYPE_ICONS, TYPE_NAMES, type PetType } from '../utils/typeEffectiveness';
 import {
   PET_SPECIES,
   NORMAL_SPECIES,
@@ -28,12 +41,12 @@ import {
   getPetStageImage,
   getNextPetStage,
   isLegendary,
-  wordsRequiredFor,
   getPetMaxHp,
   tierPowerBonus,
   type PetStage,
   type PetSpeciesDefinition,
 } from '../config/petSpecies';
+import '../styles/pages/pet.css';
 
 const PET_MOODS: Record<string, { emoji: string; text: string }[]> = {
   sparkhog:   [{ emoji: '⚡', text: '蒲蒲猬的绒球没电了，要充一充' }, { emoji: '⚡', text: '噼啪~状态还行' }, { emoji: '⚡', text: '绒球噼里啪啦全亮啦！' }],
@@ -51,23 +64,21 @@ const PET_MOODS: Record<string, { emoji: string; text: string }[]> = {
   word_turtle: [{ emoji: '🐢', text: '小龟正在慢慢恢复能量' }, { emoji: '🐢', text: '稳稳前行，状态可以' }, { emoji: '📖', text: '一步一字，厚积薄发' }],
 };
 
-function getPetEmoji(species: string, stage: number): string {
-  return stage === 0 ? '🥚' : getPetDefinition(species).emoji;
-}
+const FEED_COST = 5;
 
-/** 传说徽章。准传说金色、顶级传说紫色，一眼能分出两档。 */
-function TierBadge({ definition, className = '' }: { definition: PetSpeciesDefinition; className?: string }) {
+/** 传说徽章。准传说琥珀色、顶级传说深蓝色,一眼能分出两档(新设计不用紫色)。 */
+function TierBadge({ definition }: { definition: PetSpeciesDefinition }) {
   if (definition.tier === 'normal') return null;
   const isTop = definition.tier === 'legend';
   return (
-    <span
-      className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold text-white ${
-        isTop ? 'bg-gradient-to-r from-fuchsia-600 to-violet-600' : 'bg-gradient-to-r from-amber-500 to-orange-500'
-      } ${className}`}
-    >
+    <span className={`eh-pt-tier ${isTop ? 'eh-pt-top' : 'eh-pt-semi'}`}>
       {isTop ? '★ ' : '☆ '}{TIER_LABEL[definition.tier]}
     </span>
   );
+}
+
+function TypeChip({ type }: { type: PetType }) {
+  return <span className="eh-pt-type">{TYPE_ICONS[type]} {TYPE_NAMES[type]}</span>;
 }
 
 function friendlyPetEvent(detail: string | null, eventType: string): string {
@@ -94,33 +105,100 @@ function getPetMood(species: string, happiness: number, hunger: number) {
   return moods[2];
 }
 
-function Bar({ value, max, color, label }: { value: number; max: number; color: string; label: string }) {
-  const pct = Math.min(100, Math.round((value / max) * 100));
+/** 事件时间: 今天 10:20 / 昨天 19:05 / 11月3日(后端存的是 UTC、不带时区) */
+function eventTime(iso: string): string {
+  const d = parseServerTime(iso);
+  if (!d) return '';
+  const now = new Date();
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (diff === 0) return `今天 ${hm}`;
+  if (diff === 1) return `昨天 ${hm}`;
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+/** 宠物立绘(透明底 PNG)。外层尺寸由 pet.css 里各处的 .eh-pt-art 定 */
+function Art({ stage, image, alt, eager }: { stage?: PetStage; image: string | null; alt: string; eager?: boolean }) {
+  // 伙伴蛋阶段没有立绘: 画一个和「长大的路」同样的蛋(PetArtwork 会退回一个小小的 🥚 字符)
+  if (!image) return <span className="eh-pt-art eh-pt-art-egg" role={alt ? 'img' : undefined} aria-label={alt || undefined}><span className="eh-pt-egg" /></span>;
+  return <PetArtwork image={image} stage={stage} alt={alt} containerClassName="eh-pt-art" imageClassName="" eager={eager} />;
+}
+
+function StatRow({ label, value, max, tone, text }: { label: string; value: number; max: number; tone: string; text?: string }) {
+  const pct = Math.min(100, Math.max(0, Math.round((value / Math.max(1, max)) * 100)));
   return (
-    <div>
-      <div className="flex justify-between text-sm mb-1">
-        <span className="text-gray-600">{label}</span>
-        <span className="text-gray-500">{value}/{max}</span>
+    <div className="eh-pt-stat">
+      <span>{label}</span>
+      <div className={`eh-bar ${tone}`} role="progressbar" aria-label={label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={max}>
+        <i style={{ width: `${pct}%` }} />
       </div>
-      <div className="w-full h-3 bg-gray-200 rounded-full overflow-hidden">
-        <motion.div
-          className={`h-full rounded-full ${color}`}
-          initial={{ width: 0 }}
-          animate={{ width: `${pct}%` }}
-          transition={{ duration: 0.6 }}
-        />
-      </div>
+      <span className="eh-pt-v">{text ?? value}</span>
     </div>
   );
 }
 
+function legendGoalText(c: PetCollection): string {
+  if (c.learned_words >= c.legend_words) return `你已达成 ${c.legend_words.toLocaleString()} 词门槛,顶级传说都可以收服了`;
+  if (c.learned_words >= c.semi_legend_words) {
+    return `已学 ${c.learned_words.toLocaleString()} 词 · 准传说已解锁,再学 ${(c.legend_words - c.learned_words).toLocaleString()} 词可收服玉兔、麒麟这些顶级传说`;
+  }
+  return `已学 ${c.learned_words.toLocaleString()} 词 · 还差 ${(c.semi_legend_words - c.learned_words).toLocaleString()} 词现身第一只传说`;
+}
+
 // ========== 领养界面 ==========
+const ADOPT_FILTERS: { id: 'all' | PetType | 'other'; label: string }[] = [
+  { id: 'all', label: '全部' },
+  { id: 'fire', label: '火' },
+  { id: 'water', label: '水' },
+  { id: 'grass', label: '草' },
+  { id: 'electric', label: '电' },
+  { id: 'psychic', label: '超能' },
+  { id: 'dragon', label: '龙' },
+  { id: 'other', label: '其他' },
+];
+const FEATURED_TYPES = new Set<PetType>(['fire', 'water', 'grass', 'electric', 'psychic', 'dragon']);
+
+function matchesSpecies(definition: PetSpeciesDefinition, filter: 'all' | PetType | 'other', query: string, withDesc = false) {
+  const matchesFilter = filter === 'all'
+    || definition.element === filter
+    || (filter === 'other' && !FEATURED_TYPES.has(definition.element));
+  const keyword = query.trim().toLowerCase();
+  const matchesQuery = !keyword || [definition.label, ...(withDesc ? [definition.description] : []), ...definition.stages.map((form) => form.name)]
+    .some((value) => value.toLowerCase().includes(keyword));
+  return matchesFilter && matchesQuery;
+}
+
+function FilterTabs({ value, onChange }: { value: 'all' | PetType | 'other'; onChange: (v: 'all' | PetType | 'other') => void }) {
+  return (
+    <div className="eh-pill-tabs eh-pt-filters" role="tablist" aria-label="按属性筛选">
+      {ADOPT_FILTERS.map((item) => (
+        <button key={item.id} type="button" role="tab" aria-selected={value === item.id} className={value === item.id ? 'eh-on' : ''} onClick={() => onChange(item.id)}>
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function SearchField({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+  return (
+    <div className="eh-search eh-pt-srch">
+      <input type="text" inputMode="search" className="eh-field" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={placeholder} />
+      {value && (
+        <button type="button" className="eh-icon-btn eh-pt-clear" onClick={() => onChange('')} aria-label="清除搜索"><EhIcon name="close" /></button>
+      )}
+    </div>
+  );
+}
+
 function AdoptView({ onAdopted }: { onAdopted: () => void }) {
-  const goBack = useGoBack();
+  const navigate = useNavigate();
   const [selected, setSelected] = useState(DEFAULT_SPECIES);
-  const [name, setName] = useState('');
-  const [hoveredSpecies, setHoveredSpecies] = useState<string | null>(null);
+  const [name, setName] = useState(getPetDefinition(DEFAULT_SPECIES).stages[1].name);
+  const [nameTouched, setNameTouched] = useState(false);
   const [speciesQuery, setSpeciesQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | PetType | 'other'>('all');
   const queryClient = useQueryClient();
 
   const adoptMutation = useMutation({
@@ -131,180 +209,112 @@ function AdoptView({ onAdopted }: { onAdopted: () => void }) {
     },
   });
 
-  const previewSpecies = hoveredSpecies || selected;
-  const previewDefinition = getPetDefinition(previewSpecies);
-  const previewImg = previewDefinition.stages[1].image;
+  const definition = getPetDefinition(selected);
   // 领养页只列普通家族：这是"第一只伙伴"的免费入口,不该让传说当白送的开局
   // (后端在够词且零宠物时其实会放行,这里是产品上故意收窄)。
-  // 传说改用下面的横幅告诉孩子它们存在、以及怎么才能得到。
-  const availableSpecies = NORMAL_SPECIES.filter((definition) => {
-    const keyword = speciesQuery.trim().toLowerCase();
-    return !keyword || [definition.label, ...definition.stages.map((form) => form.name)]
-      .some((value) => value.toLowerCase().includes(keyword));
-  });
+  // 传说改用下面的卡片告诉孩子它们存在、以及怎么才能得到。
+  const availableSpecies = NORMAL_SPECIES.filter((d) => matchesSpecies(d, filter, speciesQuery));
+
+  const pick = (id: string) => {
+    setSelected(id);
+    // 孩子自己没改过名字时,名字跟着换成这只的名字
+    if (!nameTouched) setName(getPetDefinition(id).stages[1].name);
+    adoptMutation.reset();
+  };
+  const adopt = () => {
+    if (adoptMutation.isPending) return;
+    adoptMutation.mutate({ name: name.trim() || '小伙伴', species: selected });
+  };
 
   return (
-    <div className="min-h-screen bg-paper">
-      <nav className="bg-white/80 backdrop-blur-md shadow-sm sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center gap-3">
-          <button onClick={goBack} className="flex h-11 w-11 items-center justify-center rounded-xl transition-colors hover:bg-gray-100" aria-label="返回学习中心">
-            <ArrowLeft className="w-5 h-5 text-gray-600" />
-          </button>
-          <h1 className="text-lg font-bold text-gray-800">领养宠物</h1>
-        </div>
-      </nav>
-
-      {/* Hero 横幅 */}
-      <div className="relative overflow-hidden" style={{ height: 140 }}>
-        <img src="/hero-pet.jpeg" alt="" className="absolute inset-0 w-full h-full object-cover object-center" />
-        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/70 via-slate-900/35 to-transparent" />
-        <div className="relative z-10 h-full flex items-center px-4 max-w-5xl mx-auto">
-          <div className="text-white">
-            <h2 className="text-3xl font-bold drop-shadow">🐾 领养宠物</h2>
-            <p className="text-sm opacity-80 mt-1 drop-shadow">选择你的学习伙伴，一起成长✨</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="mx-auto max-w-5xl px-4 py-8 pb-28 md:pb-8">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
-          {/* 左侧: 预览 */}
-          <div className="flex flex-col items-center">
-            <motion.div
-              className="w-48 h-48 md:w-64 md:h-64 bg-white rounded-full shadow-lg flex items-center justify-center border-4 border-orange-100 overflow-hidden"
-              animate={{ y: [0, -10, 0] }}
-              transition={{ repeat: Infinity, duration: 2.5, ease: 'easeInOut' }}
-            >
-              {previewImg ? (
-                <img src={previewImg} alt={previewSpecies} className="w-40 h-40 md:w-52 md:h-52 object-contain" />
-              ) : (
-                <span className="text-7xl md:text-8xl">{getPetEmoji(previewSpecies, 0)}</span>
-              )}
-            </motion.div>
-            <div className="mt-4 w-full max-w-md text-center">
-              <div className="font-bold text-gray-800">{previewDefinition.label}</div>
-              <p className="mt-1 text-sm text-gray-500">{previewDefinition.description}</p>
-              <div className="mt-4 flex items-center justify-center gap-1 overflow-x-auto pb-2">
-                {previewDefinition.stages.slice(1).map((form, index) => (
-                  <React.Fragment key={form.name}>
-                    <div className="w-20 shrink-0">
-                      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-gray-100">
-                        <PetArtwork
-                          image={form.image}
-                          stage={form}
-                          alt={form.name}
-                          containerClassName="h-12 w-12"
-                          imageClassName="h-full w-full"
-                          eager
-                        />
-                      </div>
-                      <div className="mt-1 truncate text-xs font-medium text-gray-700">{form.name}</div>
-                      <div className="text-[11px] text-gray-400">Lv.{form.unlockLevel}</div>
-                    </div>
-                    {index < 3 && <ChevronRight className="h-4 w-4 shrink-0 text-orange-300" />}
-                  </React.Fragment>
+    <div className="eh-root eh-app">
+      <EhTopbar title="领养伙伴" sub={`${NORMAL_SPECIES.length} 个家族,选一只`} back={() => navigate('/student/play')} lined />
+      <main className="eh-page eh-pt-adopt">
+        <div className="eh-split">
+          <section className="eh-col eh-gap-12">
+            <SearchField value={speciesQuery} onChange={setSpeciesQuery} placeholder={`搜索 ${NORMAL_SPECIES.length} 个伙伴家族`} />
+            <FilterTabs value={filter} onChange={setFilter} />
+            {availableSpecies.length === 0 ? (
+              <p className="eh-pt-nomatch">没有找到匹配的伙伴,换个词试试</p>
+            ) : (
+              <div className="eh-pt-species">
+                {availableSpecies.map((s) => (
+                  <button key={s.id} type="button" className={`eh-pt-sp ${selected === s.id ? 'eh-on' : ''}`} aria-pressed={selected === s.id} onClick={() => pick(s.id)}>
+                    <Art image={s.stages[1].image} stage={s.stages[1]} alt="" />
+                    <span className="eh-pt-n">{s.label}</span>
+                    <span className="eh-pt-e">{TYPE_NAMES[s.element]}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {/* 传说预告：领养页不能领传说，但必须让孩子第一天就知道它们存在、以及门槛是什么 */}
+            <div className="eh-card eh-pad eh-pt-legend-card">
+              <div className="eh-row eh-gap-12">
+                <span className="eh-tile-ico eh-navy" aria-hidden>✨</span>
+                <div className="eh-grow">
+                  <div className="eh-h3">还有 {LEGENDARY_SPECIES.length} 只传说伙伴在等你</div>
+                  <div className="eh-t-sm eh-muted">
+                    累计学会 {SEMI_LEGEND_WORDS.toLocaleString()} 个不同单词,白泽、雷鼓夔、朱雀、北冥鲲会现身;
+                    累计 {LEGEND_WORDS.toLocaleString()} 个,玉兔、九色鹿、应龙、麒麟才会认你当伙伴。它们有专属队伍格,不占普通名额。
+                  </div>
+                </div>
+              </div>
+              <div className="eh-pt-legend-strip eh-mt-12" aria-hidden>
+                {LEGENDARY_SPECIES.map((d) => (
+                  <div key={d.id}><img src={d.stages[1].image!} alt="" loading="lazy" decoding="async" />{d.label}</div>
                 ))}
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* 右侧: 选择 */}
-          <div>
-            <h2 className="text-2xl font-bold text-gray-800 mb-2">选择你的伙伴</h2>
-            <p className="text-gray-500 mb-6">认真学习就能让它成长进化哦！</p>
-
-            <label className="relative mb-3 block">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-              <input
-                type="search"
-                value={speciesQuery}
-                onChange={(event) => setSpeciesQuery(event.target.value)}
-                placeholder={`搜索 ${NORMAL_SPECIES.length} 个伙伴家族`}
-                className="h-11 w-full rounded-xl border border-gray-200 bg-white pl-10 pr-4 text-sm outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-              />
-            </label>
-
-            {/* 传说预告：领养页不能领传说，但必须让孩子第一天就知道它们存在、以及门槛是什么 */}
-            <div className="mb-4 rounded-xl border border-violet-200 bg-gradient-to-br from-violet-50 to-fuchsia-50 p-3">
-              <div className="flex items-center gap-1.5 text-sm font-bold text-violet-900">
-                <Sparkles className="h-4 w-4 text-violet-500" />
-                还有 {LEGENDARY_SPECIES.length} 只传说伙伴在等你
+          <aside className="eh-side">
+            <div className="eh-card eh-pad-lg eh-col eh-gap-12 eh-pt-adopt-card">
+              <div className="eh-pt-adopt-hero">
+                <Art image={definition.stages[1].image} stage={definition.stages[1]} alt={definition.label} eager />
               </div>
-              <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
-                {LEGENDARY_SPECIES.map((definition) => (
-                  <div key={definition.id} className="w-14 shrink-0 text-center">
-                    <img
-                      src={definition.stages[1].image!}
-                      alt={definition.label}
-                      loading="lazy"
-                      decoding="async"
-                      className="mx-auto h-12 w-12 object-contain opacity-45 grayscale"
-                    />
-                    <div className="truncate text-[10px] text-violet-800/70">{definition.label}</div>
+              <div className="eh-pt-chain5" aria-label={`${definition.label}会怎么长大`}>
+                {definition.stages.slice(1).map((form) => (
+                  <div key={form.name} className="eh-pt-st">
+                    <div className="eh-pt-pic"><Art image={form.image} stage={form} alt="" /></div>
+                    <span className="eh-pt-n">{form.name}</span>
+                    <span className="eh-pt-lvl">Lv.{form.unlockLevel}</span>
                   </div>
                 ))}
               </div>
-              <p className="mt-1 text-xs leading-5 text-violet-800/85">
-                累计学会 <span className="font-bold">{SEMI_LEGEND_WORDS.toLocaleString()}</span> 个不同单词，
-                白泽、雷鼓夔、朱雀、北冥鲲会现身；累计 <span className="font-bold">{LEGEND_WORDS.toLocaleString()}</span> 个，
-                玉兔、九色鹿、应龙、麒麟才会认你当伙伴。它们有专属队伍格，不占普通名额。
-              </p>
-            </div>
-
-            <div className="mb-6 grid grid-cols-2 gap-2 pr-1 sm:grid-cols-3 sm:gap-3 md:max-h-[480px] md:overflow-y-auto">
-              {availableSpecies.map((s) => (
-                <motion.div
-                  key={s.id}
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                  onHoverStart={() => setHoveredSpecies(s.id)}
-                  onHoverEnd={() => setHoveredSpecies(null)}
-                  onClick={() => setSelected(s.id)}
-                  className={`min-w-0 cursor-pointer rounded-xl border-2 p-3 text-center transition-colors sm:p-4 ${
-                    selected === s.id
-                      ? 'border-orange-400 bg-orange-50 shadow-md'
-                      : 'border-gray-200 bg-white hover:border-orange-200'
-                  }`}
-                >
-                  <img
-                    src={s.stages[1].image!}
-                    alt={s.label}
-                    loading="lazy"
-                    decoding="async"
-                    className="mx-auto mb-2 h-16 w-16 object-contain"
-                  />
-                  <div className="break-words text-sm font-medium leading-5 text-gray-800">{s.label}</div>
-                </motion.div>
-              ))}
-            </div>
-
-            <div className="mb-6">
-              <label className="block text-sm font-medium text-gray-600 mb-2">给它取个名字</label>
+              <div className="eh-center">
+                <div className="eh-h2">{definition.label}</div>
+                <div className="eh-t-sm eh-muted">{TYPE_NAMES[definition.element]}属性 · {definition.description}</div>
+              </div>
+              <label className="eh-t-sm eh-pt-label" htmlFor="pt-name">给它取个名字</label>
               <input
-                type="text"
+                id="pt-name"
+                className="eh-field"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="小伙伴"
                 maxLength={50}
-                className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-orange-400 focus:ring-2 focus:ring-orange-100 outline-none transition-all"
+                placeholder="小伙伴"
+                onChange={(e) => { setName(e.target.value); setNameTouched(true); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) adopt(); }}
               />
+              {adoptMutation.isError && (
+                <p className="eh-pt-err" role="alert">没领养成: {getErrorMessage(adoptMutation.error, '再试一次')}</p>
+              )}
+              <button type="button" className="eh-btn eh-btn-primary eh-lg eh-block eh-hide-m" disabled={adoptMutation.isPending} onClick={adopt}>
+                {adoptMutation.isPending ? '正在领养…' : <>领养它 <span className="eh-kbd" aria-hidden>↵</span></>}
+              </button>
             </div>
-
-            <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              disabled={adoptMutation.isPending}
-              onClick={() => adoptMutation.mutate({ name: name || '小伙伴', species: selected })}
-              className="btn-glow w-full rounded-xl py-3 text-lg font-semibold text-white disabled:opacity-50"
-            >
-              {adoptMutation.isPending ? '领养中...' : '🎉 领养它！'}
-            </motion.button>
-
-            {adoptMutation.isError && (
-              <p className="text-red-500 text-sm text-center mt-3">领养失败，请重试</p>
-            )}
-          </div>
+          </aside>
         </div>
+      </main>
+      {/* 手机上家族列表很长,领养按钮固定在底部(底部导航上面),挑到哪只都不用滑回去 */}
+      <div className="eh-pt-adopt-dock eh-hide-d">
+        <Art image={definition.stages[1].image} stage={definition.stages[1]} alt="" />
+        <div className="eh-grow">
+          <div className="eh-h3 eh-trunc">{name.trim() || '小伙伴'}</div>
+          <div className="eh-t-xs eh-muted eh-trunc">{definition.label} · {TYPE_NAMES[definition.element]}</div>
+        </div>
+        <button type="button" className="eh-btn eh-btn-primary" disabled={adoptMutation.isPending} onClick={adopt}>
+          {adoptMutation.isPending ? '领养中…' : '领养它'}
+        </button>
       </div>
     </div>
   );
@@ -321,68 +331,26 @@ function PetRecoveryView({ collection }: { collection: PetCollection }) {
   const progress = Math.round((recoveredWords / collection.words_per_slot) * 100);
 
   return (
-    <div className="min-h-screen bg-paper px-4 py-8 sm:py-14">
-      <div className="mx-auto max-w-lg">
-        <button
-          onClick={() => navigate('/student/dashboard')}
-          className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl text-gray-600 transition-colors hover:bg-white"
-          aria-label="返回学习中心"
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-
-        <div className="rounded-2xl border border-red-100 bg-white p-5 text-center shadow-lg sm:p-8">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-red-50 text-red-500">
-            <ShieldAlert className="h-8 w-8" />
+    <div className="eh-root eh-app">
+      <EhTopbar title="我的宠物" back={() => navigate('/student/play')} lined />
+      <main className="eh-page">
+        <section className="eh-card eh-pad-lg eh-col eh-gap-12 eh-center eh-pt-recover">
+          <img src="/eh/art/pet-friend.webp" alt="" className="eh-pt-recover-art" />
+          <h1 className="eh-h1">队伍正在重新集结</h1>
+          <p className="eh-muted eh-pt-p">最后一只伙伴在对战中被收服了。再学一些新词,就能重新领一只伙伴蛋。</p>
+          <div className="eh-inset eh-pt-recover-box">
+            <div className="eh-row eh-between eh-t-sm"><b>重新领养进度</b><span className="eh-num">{recoveredWords} / {collection.words_per_slot}</span></div>
+            <div className="eh-bar eh-mt-4"><i style={{ width: `${progress}%` }} /></div>
+            <div className="eh-t-sm eh-muted eh-mt-4">还要学 <b className="eh-num eh-c-orange">{collection.recovery_words_remaining}</b> 个不同的单词</div>
           </div>
-          <h1 className="mt-4 text-xl font-bold text-gray-900 sm:text-2xl">队伍正在重新集结</h1>
-          <p className="mt-2 text-sm leading-6 text-gray-600 sm:text-base">
-            最后一只伙伴已在对战中被收服。完成新的学习目标后，就能重新选择一只伙伴蛋。
-          </p>
-
-          <div className="mt-6 text-left">
-            <div className="mb-2 flex items-end justify-between gap-3">
-              <span className="text-sm font-semibold text-gray-700">重新领养进度</span>
-              <span className="shrink-0 text-sm font-bold text-orange-600">{recoveredWords} / {collection.words_per_slot}</span>
-            </div>
-            <div className="h-3 overflow-hidden rounded-full bg-gray-100">
-              <motion.div
-                initial={{ width: 0 }}
-                animate={{ width: `${progress}%` }}
-                className="h-full rounded-full bg-orange-500"
-              />
-            </div>
-            <p className="mt-3 text-center text-sm font-medium text-gray-700">
-              还需学习 <span className="font-bold text-orange-600">{collection.recovery_words_remaining}</span> 个不同单词
-            </p>
-          </div>
-
-          <button
-            onClick={() => navigate('/student/dashboard')}
-            className="mt-6 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-5 font-bold text-white shadow-sm transition-colors hover:bg-orange-600"
-          >
-            <BookOpen className="h-5 w-5" />
-            去学习单词
-          </button>
-        </div>
-      </div>
+          <button type="button" className="eh-btn eh-btn-primary eh-lg eh-block" onClick={() => navigate('/student/learn')}>去学单词</button>
+        </section>
+      </main>
     </div>
   );
 }
 
-const CATALOG_FILTERS: { id: 'all' | PetType | 'other'; label: string }[] = [
-  { id: 'all', label: '全部' },
-  { id: 'fire', label: '火' },
-  { id: 'water', label: '水' },
-  { id: 'grass', label: '草' },
-  { id: 'electric', label: '电' },
-  { id: 'psychic', label: '超能' },
-  { id: 'dragon', label: '龙' },
-  { id: 'other', label: '其他' },
-];
-
-const FEATURED_TYPES = new Set<PetType>(['fire', 'water', 'grass', 'electric', 'psychic', 'dragon']);
-
+// ========== 图鉴 / 队伍 ==========
 function CatalogView({
   pet,
   collection,
@@ -422,49 +390,23 @@ function CatalogView({
       ? meetsLegendWords(definition) && canAdoptLegend
       : canAdoptNormal
   );
-  const visibleSpecies = PET_SPECIES.filter((definition) => {
-    const matchesFilter = filter === 'all'
-      || definition.element === filter
-      || (filter === 'other' && !FEATURED_TYPES.has(definition.element));
-    const normalizedQuery = query.trim().toLowerCase();
-    const matchesQuery = !normalizedQuery || [
-      definition.label,
-      definition.description,
-      ...definition.stages.map((form) => form.name),
-    ].some((value) => value.toLowerCase().includes(normalizedQuery));
-    return matchesFilter && matchesQuery;
-  });
-  // 传说单独成区（放在普通家族之前）：它是"努力学词才能得到"的目标，藏在 60 张卡里没人看见
+  const visibleSpecies = PET_SPECIES.filter((d) => matchesSpecies(d, filter, query, true));
+  // 传说单独成区（放在普通家族之前）：它是"努力学词才能得到"的目标，藏在一百多张卡里没人看见
   const visibleLegends = visibleSpecies.filter((definition) => definition.tier !== 'normal');
   const visibleNormals = visibleSpecies.filter((definition) => definition.tier === 'normal');
 
-  const switchMutation = useMutation({
-    mutationFn: (petId: number) => switchPet({ pet_id: petId }),
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['myPet'] }),
-        queryClient.invalidateQueries({ queryKey: ['petCollection'] }),
-        queryClient.invalidateQueries({ queryKey: ['petEvents'] }),
-      ]);
-      setSelectedId(null);
-      setConfirming(false);
-      onSwitched();
-    },
-  });
-
-  const adoptMutation = useMutation({
-    mutationFn: createPet,
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['myPet'] }),
-        queryClient.invalidateQueries({ queryKey: ['petCollection'] }),
-        queryClient.invalidateQueries({ queryKey: ['petEvents'] }),
-      ]);
-      setSelectedId(null);
-      setConfirming(false);
-      onSwitched();
-    },
-  });
+  const afterChange = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['myPet'] }),
+      queryClient.invalidateQueries({ queryKey: ['petCollection'] }),
+      queryClient.invalidateQueries({ queryKey: ['petEvents'] }),
+    ]);
+    setSelectedId(null);
+    setConfirming(false);
+    onSwitched();
+  };
+  const switchMutation = useMutation({ mutationFn: (petId: number) => switchPet({ pet_id: petId }), onSuccess: afterChange });
+  const adoptMutation = useMutation({ mutationFn: createPet, onSuccess: afterChange });
 
   const openSpecies = (species: string) => {
     const definition = getPetDefinition(species);
@@ -474,546 +416,267 @@ function CatalogView({
     switchMutation.reset();
     adoptMutation.reset();
   };
+  const closeSheet = useCallback(() => setSelectedId(null), []);
+
+  const slotProgress = collection.next_slot_words
+    ? Math.min(100, Math.max(0, ((collection.learned_words - (collection.next_slot_words - collection.words_per_slot)) / collection.words_per_slot) * 100))
+    : 100;
+  // 传说格进度要从"本档起点"算起,不能拿 learned_words 直除阈值:刚满 5000 时第 2 格才刚开始攒,直除会显示已走六成
+  const legendProgress = (() => {
+    const goal = collection.next_legend_slot_words;
+    if (!goal) return 100;
+    const base = goal <= collection.semi_legend_words ? 0 : collection.semi_legend_words;
+    const span = Math.max(1, goal - base);
+    return Math.min(100, Math.max(0, ((collection.learned_words - base) / span) * 100));
+  })();
+
+  const speciesCard = (definition: PetSpeciesDefinition) => {
+    const isCurrent = definition.id === pet.species;
+    const ownedPet = ownedBySpecies.get(definition.id);
+    const legend = definition.tier !== 'normal';
+    const reached = legend ? meetsLegendWords(definition) : true;
+    const required = legend ? legendWordsFor(definition) : 0;
+    const remaining = Math.max(0, required - collection.learned_words);
+    const cls = ['eh-pt-sp', isCurrent ? 'eh-on' : '', ownedPet && !isCurrent ? 'eh-pt-owned' : '', legend ? 'eh-pt-legend' : '', legend && !reached && !ownedPet ? 'eh-pt-dim' : ''].join(' ');
+    return (
+      <button key={definition.id} type="button" className={cls} onClick={() => openSpecies(definition.id)}>
+        {isCurrent ? <span className="eh-pt-badge">当前</span> : ownedPet ? <span className="eh-pt-badge eh-pt-have">已有</span> : null}
+        <Art image={definition.stages[1].image} stage={definition.stages[1]} alt="" />
+        <span className="eh-pt-n">{definition.label}</span>
+        {!legend ? (
+          <span className="eh-pt-e">{TYPE_NAMES[definition.element]} · {definition.stages[4].name}</span>
+        ) : ownedPet ? (
+          <span className="eh-pt-gap eh-pt-ok">已收服 · Lv.{ownedPet.level}</span>
+        ) : reached ? (
+          // 够词 ≠ 领得到:传说格可能已被占满(学 5000 词只有 1 格)。都写"可以收服"会让孩子点进去吃一个 400。
+          canAdoptLegend
+            ? <span className="eh-pt-gap eh-pt-ok">门槛达成,可以收服</span>
+            : <span className="eh-pt-gap eh-pt-full">门槛达成,传说格满了</span>
+        ) : (
+          <>
+            <span className="eh-pt-gap">还差 {remaining.toLocaleString()} 词</span>
+            <span className="eh-bar eh-thin" aria-hidden><i style={{ width: `${Math.min(100, (collection.learned_words / required) * 100)}%` }} /></span>
+          </>
+        )}
+      </button>
+    );
+  };
+
+  const ownedSelected = selected ? ownedBySpecies.get(selected.id) : undefined;
 
   return (
-    <div className="min-h-screen bg-paper pb-28 md:pb-8">
-      <nav className="sticky top-0 z-30 border-b border-gray-100 bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-3 py-3 sm:px-4">
-          <button onClick={onBack} className="flex h-11 min-w-11 items-center gap-2 rounded-xl px-3 text-gray-600 transition-colors hover:bg-gray-100" aria-label="返回宠物养成">
-            <ArrowLeft className="h-5 w-5" />
-            <span className="hidden text-sm font-medium sm:inline">返回养成</span>
-          </button>
-          <div className="text-center">
-            <h1 className="font-bold text-gray-900">伙伴图鉴</h1>
-            <p className="text-xs text-gray-400">{PET_SPECIES.length} 个家族</p>
-          </div>
-          <div className="flex items-center gap-1 rounded-lg bg-cyan-50 px-2.5 py-1.5 text-xs font-bold text-cyan-700">
-            <Gem className="h-4 w-4" />
-            5 阶段
-          </div>
-        </div>
-      </nav>
-
-      <main className="mx-auto max-w-6xl px-4 py-5">
-        <section className="mb-5 border-b border-gray-200 pb-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2 font-bold text-gray-900">
-                <Users className="h-5 w-5 text-orange-500" />
-                我的伙伴队伍
-              </div>
-              <p className="mt-1 text-xs text-gray-500">
-                已学习 {collection.learned_words.toLocaleString()} 个不同单词 · {collection.used_slots}/{collection.max_slots} 只
-              </p>
+    <div className="eh-root eh-app">
+      <EhTopbar title="伙伴图鉴" sub={`${PET_SPECIES.length} 个家族 · 5 个阶段`} back={onBack} lined
+        right={<span className="eh-pt-food" aria-label={`粮食 ${pet.food_balance}`}><span className="eh-c-orange">粮</span><span className="eh-num">{pet.food_balance}</span></span>} />
+      <main className="eh-page">
+        <div className="eh-split eh-pt-cat">
+          <section className="eh-col eh-gap-12">
+            <FilterTabs value={filter} onChange={setFilter} />
+            <SearchField value={query} onChange={setQuery} placeholder="搜索家族或形态" />
+            <div className="eh-row eh-between eh-t-sm eh-muted">
+              <span>找到 <span className="eh-num">{visibleSpecies.length}</span> 个家族</span>
+              <span className="eh-trunc">当前伙伴: {getPetDefinition(pet.species).label}</span>
             </div>
-            <span className="shrink-0 rounded-lg bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-600">
-              已解锁 {collection.unlocked_slots} 格
-            </span>
-          </div>
 
-          <div className="mt-3 grid grid-cols-5 gap-1.5 sm:gap-3">
-            {Array.from({ length: collection.max_slots }, (_, index) => {
-              // 只能取普通宠物:collection.pets 是混装的,直接按下标取会把传说画进普通格
-              // (传说排在中间时还会顶掉后面的普通宠物,最后一只永远不显示)
-              const ownedPet = normalPets[index];
-              const unlocked = index < collection.unlocked_slots;
-              const ownedDefinition = ownedPet ? getPetDefinition(ownedPet.species) : null;
-              const ownedStage = ownedPet ? getPetStage(ownedPet.species, ownedPet.evolution_stage) : null;
-              return (
-                <button
-                  key={index}
-                  type="button"
-                  disabled={!ownedPet}
-                  onClick={() => ownedPet && openSpecies(ownedPet.species)}
-                  className={`relative flex aspect-square min-w-0 items-center justify-center rounded-xl border p-1 transition sm:p-2 ${
-                    ownedPet?.is_active
-                      ? 'border-orange-400 bg-orange-50 ring-2 ring-orange-100'
-                      : ownedPet
-                        ? 'border-gray-200 bg-white hover:border-orange-200'
-                        : unlocked
-                          ? 'border-dashed border-cyan-300 bg-cyan-50'
-                          : 'border-gray-200 bg-gray-100'
-                  }`}
-                >
-                  {ownedPet && ownedDefinition && ownedStage ? (
-                    <>
-                      <PetArtwork
-                        image={ownedStage.image}
-                        stage={ownedStage}
-                        alt={ownedPet.name}
-                        containerClassName="h-full w-full"
-                        imageClassName="h-full w-full"
-                      />
-                      <span className="absolute bottom-0.5 right-0.5 rounded bg-gray-900/75 px-1 text-[9px] font-bold text-white sm:text-[10px]">
-                        Lv.{ownedPet.level}
-                      </span>
-                      {ownedPet.is_active && <Check className="absolute left-1 top-1 h-3.5 w-3.5 rounded-full bg-orange-500 p-0.5 text-white" />}
-                    </>
-                  ) : unlocked ? (
-                    <Plus className="h-5 w-5 text-cyan-500 sm:h-6 sm:w-6" />
-                  ) : (
-                    <LockKeyhole className="h-4 w-4 text-gray-400 sm:h-5 sm:w-5" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+            {visibleSpecies.length === 0 && (
+              <p className="eh-pt-nomatch">没有找到匹配的伙伴 <button type="button" className="eh-link" onClick={() => { setQuery(''); setFilter('all'); }}>看全部</button></p>
+            )}
 
-          {collection.next_slot_words ? (
-            <div className="mt-3">
-              <div className="mb-1 flex items-center justify-between gap-3 text-xs">
-                <span className="text-gray-500">每学习 2000 个不同单词解锁新名额</span>
-                <span className="shrink-0 font-bold text-cyan-700">
-                  距下一格还差 {Math.max(0, collection.next_slot_words - collection.learned_words).toLocaleString()} 词
-                </span>
-              </div>
-              <div className="h-2 overflow-hidden rounded-full bg-gray-200">
-                <div
-                  className="h-full rounded-full bg-cyan-500 transition-all"
-                  style={{
-                    width: `${Math.min(100, Math.max(0, ((collection.learned_words - (collection.next_slot_words - collection.words_per_slot)) / collection.words_per_slot) * 100))}%`,
-                  }}
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="mt-3 rounded-lg bg-green-50 px-3 py-2 text-center text-xs font-bold text-green-700">
-              {collection.max_slots} 个普通名额已全部解锁
-            </div>
-          )}
-
-          {/* 传说专属格：与上面 5 格完全分开，学词到门槛才开 */}
-          <div className="mt-4 rounded-xl border border-violet-200 bg-gradient-to-br from-violet-50 to-fuchsia-50 p-3">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-1.5 text-sm font-bold text-violet-800">
-                  <Sparkles className="h-4 w-4 text-violet-500" />
-                  传说专属格
+            {visibleLegends.length > 0 && (
+              <>
+                <div className="eh-row eh-between eh-mt-8">
+                  <h2 className="eh-h2">传说伙伴</h2>
+                  <span className="eh-t-sm eh-muted"><span className="eh-num">{visibleLegends.length}</span> 只</span>
                 </div>
-                <p className="mt-0.5 text-[11px] leading-4 text-violet-700/80">
-                  不占用上面的 {collection.max_slots} 个普通名额 · 累计学 {collection.semi_legend_words.toLocaleString()} 词开第 1 格，{collection.legend_words.toLocaleString()} 词开第 2 格
+                <p className="eh-t-sm eh-muted eh-pt-p">
+                  传说伙伴不是喂食就能得到的,只认一件事: 你一共学会了多少个单词。累计 {collection.semi_legend_words.toLocaleString()} 个现身准传说,
+                  {collection.legend_words.toLocaleString()} 个才能收服顶级传说。它们走专属队伍格,不占普通名额;伤害、大招、体力都多一点,
+                  但答题连对仍然比种族更有用。你已学 <b className="eh-num">{collection.learned_words.toLocaleString()}</b> 词。
                 </p>
-              </div>
-              <span className="shrink-0 rounded-lg bg-white/80 px-2.5 py-1 text-xs font-bold text-violet-700">
-                {collection.legend_used_slots}/{collection.legend_max_slots}
-              </span>
-            </div>
+                <div className="eh-pt-species">{visibleLegends.map(speciesCard)}</div>
+              </>
+            )}
 
-            <div className="mt-2.5 flex gap-2">
-              {Array.from({ length: collection.legend_max_slots }, (_, index) => {
-                const ownedPet = legendPets[index];
-                const unlocked = index < collection.legend_unlocked_slots;
-                const ownedStage = ownedPet ? getPetStage(ownedPet.species, ownedPet.evolution_stage) : null;
-                return (
-                  <button
-                    key={index}
-                    type="button"
-                    disabled={!ownedPet}
-                    onClick={() => ownedPet && openSpecies(ownedPet.species)}
-                    className={`relative flex h-16 w-16 items-center justify-center rounded-xl border p-1 transition ${
-                      ownedPet
-                        ? 'border-violet-400 bg-white'
-                        : unlocked
-                          ? 'border-dashed border-violet-400 bg-white/70'
-                          : 'border-violet-200 bg-violet-100/60'
-                    }`}
-                  >
-                    {ownedPet && ownedStage ? (
-                      <>
-                        <PetArtwork
-                          image={ownedStage.image}
-                          stage={ownedStage}
-                          alt={ownedPet.name}
-                          containerClassName="h-full w-full"
-                          imageClassName="h-full w-full"
-                        />
-                        <span className="absolute bottom-0.5 right-0.5 rounded bg-gray-900/75 px-1 text-[9px] font-bold text-white">
-                          Lv.{ownedPet.level}
-                        </span>
-                      </>
-                    ) : unlocked ? (
-                      <Plus className="h-5 w-5 text-violet-500" />
-                    ) : (
-                      <LockKeyhole className="h-4 w-4 text-violet-400" />
-                    )}
-                  </button>
-                );
-              })}
-              <div className="flex-1 self-center">
-                {collection.next_legend_slot_words ? (
-                  <>
-                    <div className="text-[11px] font-bold text-violet-700">
-                      还差 {Math.max(0, collection.next_legend_slot_words - collection.learned_words).toLocaleString()} 词开启
-                      {/* 按下一档阈值判断档位名。用已开格数判断会错:刚好 5000 词时
-                          已开 1 格、下一档是 8000,却会写成"还差 3000 词开启准传说" */}
-                      {collection.next_legend_slot_words <= collection.semi_legend_words ? '准传说' : '顶级传说'}
-                    </div>
-                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/70">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-500 transition-all"
-                        // 进度要从"本档起点"算起,不能拿 learned_words 直除阈值:
-                        // 刚满 5000 时第 2 格才刚开始攒,直除会显示已走六成
-                        style={{ width: `${(() => {
-                          const goal = collection.next_legend_slot_words;
-                          const base = goal <= collection.semi_legend_words ? 0 : collection.semi_legend_words;
-                          const span = Math.max(1, goal - base);
-                          return Math.min(100, Math.max(0, ((collection.learned_words - base) / span) * 100));
-                        })()}%` }}
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <div className="text-[11px] font-bold text-violet-700">传说名额已全部解锁，去图鉴挑一只吧</div>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <label className="relative block flex-1">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索家族或形态"
-              className="h-11 w-full rounded-xl border border-gray-200 bg-white pl-10 pr-4 text-sm outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-100"
-            />
-          </label>
-          <div className="flex max-w-full gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="按属性筛选">
-            {CATALOG_FILTERS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={filter === item.id}
-                onClick={() => setFilter(item.id)}
-                className={`h-11 shrink-0 rounded-lg px-3 text-sm font-medium transition-colors ${
-                  filter === item.id ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-100'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="mt-4 flex items-center justify-between text-sm">
-          <span className="text-gray-500">找到 {visibleSpecies.length} 个家族</span>
-          <span className="text-gray-400">当前伙伴：{getPetDefinition(pet.species).label}</span>
-        </div>
-
-        {visibleLegends.length > 0 && (
-          <section className="mt-4 rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50/70 to-fuchsia-50/70 p-3 sm:p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="flex items-center gap-1.5 font-bold text-violet-900">
-                <Sparkles className="h-5 w-5 text-violet-500" />
-                传说伙伴
-              </h2>
-              <span className="rounded-md bg-white/80 px-2 py-0.5 text-[11px] font-bold text-violet-700">
-                {visibleLegends.length} 只
-              </span>
-            </div>
-            <p className="mt-1 text-xs leading-5 text-violet-800/80">
-              传说伙伴不是喂食就能得到的，只认一件事：<span className="font-bold">你一共学会了多少个单词。</span>
-              累计 {collection.semi_legend_words.toLocaleString()} 个不同单词，白泽、雷鼓夔、朱雀、北冥鲲会现身；
-              累计 {collection.legend_words.toLocaleString()} 个，玉兔、九色鹿、应龙、麒麟才会认你当伙伴。
-              它们走专属队伍格，不占普通名额，<span className="font-bold">战力也比普通伙伴更强，越稀有越强。</span>
-              你已学 <span className="font-bold">{collection.learned_words.toLocaleString()}</span> 词。
-            </p>
-
-            <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-              {visibleLegends.map((definition) => {
-                const isCurrent = definition.id === pet.species;
-                const ownedPet = ownedBySpecies.get(definition.id);
-                const type = definition.element;
-                const required = legendWordsFor(definition);
-                const reached = meetsLegendWords(definition);
-                const remaining = Math.max(0, required - collection.learned_words);
-                return (
-                  <motion.button
-                    key={definition.id}
-                    type="button"
-                    whileTap={{ scale: 0.98 }}
-                    onClick={() => openSpecies(definition.id)}
-                    className={`relative min-w-0 overflow-hidden rounded-xl border bg-white p-3 text-left transition-shadow hover:shadow-md sm:p-4 ${
-                      isCurrent
-                        ? 'border-orange-300 ring-2 ring-orange-100'
-                        : ownedPet
-                          ? 'border-green-300 ring-1 ring-green-100'
-                          : reached
-                            ? 'border-violet-300 ring-1 ring-violet-100'
-                            : 'border-gray-200'
-                    }`}
-                  >
-                    {isCurrent && (
-                      <span className="absolute right-2 top-2 z-10 rounded-md bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold text-white">当前</span>
-                    )}
-                    {!isCurrent && ownedPet && (
-                      <span className="absolute right-2 top-2 z-10 rounded-md bg-green-500 px-1.5 py-0.5 text-[10px] font-bold text-white">已拥有</span>
-                    )}
-                    <div className={reached || ownedPet ? '' : 'opacity-45 grayscale'}>
-                      <PetArtwork
-                        image={definition.stages[1].image}
-                        stage={definition.stages[1]}
-                        alt={definition.label}
-                        containerClassName="mx-auto h-24 w-24 sm:h-28 sm:w-28"
-                        imageClassName="h-full w-full"
-                      />
-                    </div>
-                    <div className="mt-2 flex items-center gap-1.5">
-                      <span className="truncate text-sm font-bold text-gray-900 sm:text-base">{definition.label}</span>
-                      <TierBadge definition={definition} className="shrink-0" />
-                    </div>
-                    {/* 战力优势要写出来:攢 5000/8000 词换来的东西,得看得见它凭什么值这个价 */}
-                    <div className="mt-1 text-[10px] font-bold text-violet-500">
-                      战力 +{tierPowerBonus(definition.id).damage} · 大招 +{tierPowerBonus(definition.id).ultimate} · 体力 +{tierPowerBonus(definition.id).hp}
-                    </div>
-                    <div className="mt-1 flex items-center justify-between gap-1">
-                      <span
-                        className="truncate rounded-md px-1.5 py-0.5 text-[11px] font-bold"
-                        style={{ color: TYPE_COLORS[type], backgroundColor: `${TYPE_COLORS[type]}18` }}
-                      >
-                        {TYPE_ICONS[type]} {TYPE_NAMES[type]}
-                      </span>
-                    </div>
-                    {ownedPet ? (
-                      <div className="mt-2 text-[11px] font-bold text-green-600">已收服 · Lv.{ownedPet.level}</div>
-                    ) : reached ? (
-                      // 够词 ≠ 领得到:传说格可能已被占满(学 5000 词只有 1 格)。
-                      // 都写"可以收服"会让孩子点进去吃一个 400。
-                      canAdoptLegend ? (
-                        <div className="mt-2 text-[11px] font-bold text-violet-600">✨ 门槛已达成，可以收服</div>
-                      ) : (
-                        <div className="mt-2 text-[11px] font-bold text-amber-600">门槛已达成，但传说格已占满</div>
-                      )
-                    ) : (
-                      <>
-                        <div className="mt-2 text-[11px] font-bold text-gray-500">
-                          还差 {remaining.toLocaleString()} 词（需 {required.toLocaleString()}）
-                        </div>
-                        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-200">
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-500"
-                            style={{ width: `${Math.min(100, (collection.learned_words / required) * 100)}%` }}
-                          />
-                        </div>
-                      </>
-                    )}
-                  </motion.button>
-                );
-              })}
-            </div>
+            {visibleNormals.length > 0 && (
+              <>
+                {visibleLegends.length > 0 && <h2 className="eh-h2 eh-mt-8">伙伴家族</h2>}
+                <div className="eh-pt-species">{visibleNormals.map(speciesCard)}</div>
+              </>
+            )}
           </section>
-        )}
 
-        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-          {visibleNormals.map((definition) => {
-            const isCurrent = definition.id === pet.species;
-            const ownedPet = ownedBySpecies.get(definition.id);
-            const type = definition.element;
-            return (
-              <motion.button
-                key={definition.id}
-                type="button"
-                whileTap={{ scale: 0.98 }}
-                onClick={() => openSpecies(definition.id)}
-                className={`relative min-w-0 overflow-hidden rounded-xl border bg-white p-3 text-left transition-shadow hover:shadow-md sm:p-4 ${
-                  isCurrent
-                    ? 'border-orange-300 ring-2 ring-orange-100'
-                    : ownedPet
-                      ? 'border-green-300 ring-1 ring-green-100'
-                      : 'border-gray-100'
-                }`}
-              >
-                {isCurrent && (
-                  <span className="absolute right-2 top-2 z-10 rounded-md bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold text-white">当前</span>
-                )}
-                {!isCurrent && ownedPet && (
-                  <span className="absolute right-2 top-2 z-10 rounded-md bg-green-500 px-1.5 py-0.5 text-[10px] font-bold text-white">已拥有</span>
-                )}
-                <PetArtwork
-                  image={definition.stages[1].image}
-                  stage={definition.stages[1]}
-                  alt={definition.label}
-                  containerClassName="mx-auto h-24 w-24 sm:h-28 sm:w-28"
-                  imageClassName="h-full w-full"
-                />
-                <div className="mt-2 truncate text-sm font-bold text-gray-900 sm:text-base">{definition.label}</div>
-                <div className="mt-1 flex items-center justify-between gap-1">
-                  <span
-                    className="truncate rounded-md px-1.5 py-0.5 text-[11px] font-bold"
-                    style={{ color: TYPE_COLORS[type], backgroundColor: `${TYPE_COLORS[type]}18` }}
-                  >
-                    {TYPE_ICONS[type]} {TYPE_NAMES[type]}
-                  </span>
-                  <span className="shrink-0 text-[11px] text-gray-400">5 阶段</span>
-                </div>
-                <div className="mt-2 flex items-center gap-1 text-[11px] font-medium text-cyan-600">
-                  <Gem className="h-3.5 w-3.5" />
-                  {definition.stages[4].name}
-                </div>
-              </motion.button>
-            );
-          })}
+          <aside className="eh-side eh-col eh-gap-16">
+            <div className="eh-card eh-pad">
+              <div className="eh-row eh-between">
+                <h2 className="eh-h3">我的队伍</h2>
+                <span className="eh-t-sm eh-muted"><span className="eh-num">{collection.used_slots}</span> 只 · 开了 <span className="eh-num">{collection.unlocked_slots}</span> 格</span>
+              </div>
+              <div className="eh-pt-slots5 eh-mt-12">
+                {Array.from({ length: collection.max_slots }, (_, index) => {
+                  // 只能取普通宠物:collection.pets 是混装的,直接按下标取会把传说画进普通格
+                  // (传说排在中间时还会顶掉后面的普通宠物,最后一只永远不显示)
+                  const ownedPet = normalPets[index];
+                  const unlocked = index < collection.unlocked_slots;
+                  if (ownedPet) {
+                    const st = getPetStage(ownedPet.species, ownedPet.evolution_stage);
+                    return (
+                      <button key={index} type="button" className={`eh-pt-slot ${ownedPet.is_active ? 'eh-pt-cur' : ''}`}
+                        aria-label={`${ownedPet.name},Lv.${ownedPet.level}${ownedPet.is_active ? ',当前伙伴' : ''}`}
+                        onClick={() => openSpecies(ownedPet.species)}>
+                        <Art image={st.image} stage={st} alt="" />
+                        <span className="eh-pt-lv">Lv{ownedPet.level}</span>
+                      </button>
+                    );
+                  }
+                  if (unlocked) {
+                    return <div key={index} className="eh-pt-slot eh-pt-empty" aria-label="空格,在下面挑一只领养">+</div>;
+                  }
+                  const need = collection.words_per_slot * (index);
+                  return <div key={index} className="eh-pt-slot eh-pt-lock">{need ? <><span className="eh-num">{need}</span><br />词</> : '🔒'}</div>;
+                })}
+              </div>
+              {collection.next_slot_words ? (
+                <>
+                  <div className="eh-t-sm eh-muted eh-mt-12">
+                    已学 <span className="eh-num">{collection.learned_words.toLocaleString()}</span> 个不同单词 · 再学
+                    {' '}<b className="eh-num">{Math.max(0, collection.next_slot_words - collection.learned_words).toLocaleString()}</b> 个开下一格
+                  </div>
+                  <div className="eh-bar eh-thin eh-mt-4"><i style={{ width: `${slotProgress}%` }} /></div>
+                </>
+              ) : (
+                <div className="eh-t-sm eh-c-green eh-mt-12">{collection.max_slots} 个普通格都开了</div>
+              )}
+            </div>
+            {/* 传说专属格：与上面 5 格完全分开，学词到门槛才开 */}
+            <div className="eh-card eh-pad">
+              <div className="eh-row eh-between">
+                <h2 className="eh-h3">传说专属格</h2>
+                <span className="eh-t-sm eh-muted"><span className="eh-num">{collection.legend_used_slots}/{collection.legend_max_slots}</span></span>
+              </div>
+              <div className="eh-pt-slots2 eh-mt-12">
+                {Array.from({ length: collection.legend_max_slots }, (_, index) => {
+                  const ownedPet = legendPets[index];
+                  const unlocked = index < collection.legend_unlocked_slots;
+                  const need = index === 0 ? collection.semi_legend_words : collection.legend_words;
+                  if (ownedPet) {
+                    const st = getPetStage(ownedPet.species, ownedPet.evolution_stage);
+                    return (
+                      <button key={index} type="button" className="eh-pt-slot" aria-label={`${ownedPet.name},Lv.${ownedPet.level}`} onClick={() => openSpecies(ownedPet.species)}>
+                        <Art image={st.image} stage={st} alt="" />
+                        <span className="eh-pt-lv">Lv{ownedPet.level}</span>
+                      </button>
+                    );
+                  }
+                  if (unlocked) return <div key={index} className="eh-pt-slot eh-pt-empty">开了,去挑一只传说</div>;
+                  return (
+                    <div key={index} className="eh-pt-slot">
+                      <span><span className="eh-num">{need.toLocaleString()}</span> 词开<br />还差 <span className="eh-num">{Math.max(0, need - collection.learned_words).toLocaleString()}</span></span>
+                    </div>
+                  );
+                })}
+              </div>
+              {collection.next_legend_slot_words ? (
+                <>
+                  <div className="eh-t-xs eh-muted eh-mt-8">
+                    还差 {Math.max(0, collection.next_legend_slot_words - collection.learned_words).toLocaleString()} 词开启
+                    {/* 按下一档阈值判断档位名。用已开格数判断会错:刚好 5000 词时已开 1 格、下一档是 8000,却会写成"还差 3000 词开启准传说" */}
+                    {collection.next_legend_slot_words <= collection.semi_legend_words ? '准传说' : '顶级传说'} · 不占上面的普通格
+                  </div>
+                  <div className="eh-bar eh-thin eh-mt-4"><i style={{ width: `${legendProgress}%` }} /></div>
+                </>
+              ) : (
+                <div className="eh-t-xs eh-c-green eh-mt-8">传说格都开了,去挑一只吧</div>
+              )}
+            </div>
+          </aside>
         </div>
-
-        {visibleSpecies.length === 0 && (
-          <div className="py-20 text-center text-sm text-gray-400">没有找到匹配的伙伴</div>
-        )}
       </main>
 
-      <AnimatePresence>
+      <EhSheet open={!!selected} onClose={closeSheet} label={selected?.label}>
         {selected && (
-          <motion.div
-            className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-gray-950/65 px-3 py-5 backdrop-blur-sm"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setSelectedId(null)}
-          >
-            <motion.div
-              className="relative my-auto w-full max-w-2xl rounded-2xl bg-white p-4 shadow-2xl sm:p-6"
-              initial={{ y: 24, opacity: 0, scale: 0.96 }}
-              animate={{ y: 0, opacity: 1, scale: 1 }}
-              exit={{ y: 16, opacity: 0, scale: 0.98 }}
-              onClick={(event) => event.stopPropagation()}
-            >
-              <button
-                type="button"
-                aria-label="关闭图鉴详情"
-                onClick={() => setSelectedId(null)}
-                className="absolute right-3 top-3 z-20 rounded-lg p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
-              >
-                <X className="h-5 w-5" />
-              </button>
-
-              <div className="pr-10">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-xl font-black text-gray-900">{selected.label}</h2>
-                  <TierBadge definition={selected} />
-                  <span
-                    className="rounded-md px-2 py-0.5 text-xs font-bold"
-                    style={{ color: TYPE_COLORS[selected.element], backgroundColor: `${TYPE_COLORS[selected.element]}18` }}
-                  >
-                    {TYPE_ICONS[selected.element]} {TYPE_NAMES[selected.element]}
-                  </span>
+          <div className="eh-col eh-gap-12 eh-pt-sheet">
+            <div className="eh-pt-chain5">
+              {selected.stages.map((form, index) => (
+                <div key={`${form.name}-${index}`} className={`eh-pt-st ${form.isGem ? 'eh-pt-gem' : ''}`}>
+                  <div className="eh-pt-pic"><Art image={form.image} stage={form} alt="" /></div>
+                  <span className="eh-pt-n">{form.name}</span>
+                  <span className="eh-pt-lvl">Lv.{form.unlockLevel}</span>
                 </div>
-                <p className="mt-1 text-sm text-gray-500">{selected.description}</p>
+              ))}
+            </div>
+            <div className="eh-center">
+              <div className="eh-row eh-wrap" style={{ justifyContent: 'center' }}>
+                <h2 className="eh-h2">{selected.label}</h2>
+                <TierBadge definition={selected} />
+                <TypeChip type={selected.element} />
               </div>
-
+              <p className="eh-t-sm eh-muted eh-pt-p eh-mt-4">{selected.description}</p>
+            </div>
+            <div className="eh-inset eh-t-sm eh-pt-facts">
+              <span>必杀技: {selected.ultimate.emoji} {selected.ultimate.name}</span>
+              <span>Lv.45 {selected.tier === 'normal' ? '晶耀进化' : '神话形态'}</span>
               {selected.tier !== 'normal' && (
-                <div className="mt-3 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2.5 text-xs leading-5 text-violet-800">
-                  <span className="font-bold">收服条件：累计学会 {legendWordsFor(selected).toLocaleString()} 个不同单词。</span>
-                  {meetsLegendWords(selected)
-                    ? ' 你已经达成门槛，它占传说专属格，不挤占普通名额。'
-                    : ` 你已学 ${collection.learned_words.toLocaleString()} 词，还差 ${(legendWordsFor(selected) - collection.learned_words).toLocaleString()} 词。传说伙伴只认真正背下来的单词量。`}
-                </div>
+                // 战力优势要写出来:攒 5000/8000 词换来的东西,得看得见它凭什么值这个价
+                <span>伤害 +{tierPowerBonus(selected.id).damage} · 大招 +{tierPowerBonus(selected.id).ultimate} · 体力 +{tierPowerBonus(selected.id).hp}</span>
               )}
+            </div>
+            {selected.tier !== 'normal' && (
+              <p className="eh-t-sm eh-pt-p">
+                <b>收服条件: 累计学会 {legendWordsFor(selected).toLocaleString()} 个不同单词。</b>
+                {meetsLegendWords(selected)
+                  ? '你已经达成门槛,它占传说专属格,不挤占普通名额。'
+                  : `你已学 ${collection.learned_words.toLocaleString()} 词,还差 ${(legendWordsFor(selected) - collection.learned_words).toLocaleString()} 词。传说伙伴只认真正背下来的单词量。`}
+              </p>
+            )}
 
-              <div className="mt-5 grid grid-cols-5 gap-1 sm:gap-3">
-                {selected.stages.map((form, index) => (
-                  <div key={`${form.name}-${index}`} className="min-w-0 text-center">
-                    <div className={`mx-auto aspect-square w-full max-w-[96px] rounded-xl border p-1 ${form.isGem ? 'border-cyan-300 bg-cyan-50' : 'border-gray-100 bg-gray-50'}`}>
-                      <PetArtwork
-                        image={form.image}
-                        stage={form}
-                        alt={form.name}
-                        containerClassName="h-full w-full"
-                        imageClassName="h-full w-full"
-                      />
-                    </div>
-                    <div className={`mt-1 truncate text-[10px] font-bold sm:text-xs ${form.isGem ? 'text-cyan-600' : 'text-gray-700'}`}>{form.name}</div>
-                    <div className="text-[10px] text-gray-400">Lv.{form.unlockLevel}</div>
-                  </div>
-                ))}
+            {selected.id === pet.species ? (
+              <div className="eh-pt-one eh-ok">这是你当前的伙伴</div>
+            ) : ownedSelected ? (
+              <>
+                <div className="eh-t-sm eh-muted eh-center">已培养到 Lv.{ownedSelected.level} · {ownedSelected.evolution_stage_name},换过去不会丢进度</div>
+                {switchMutation.isError && <p className="eh-pt-err" role="alert">没换成: {getErrorMessage(switchMutation.error, '再试一次')}</p>}
+                <button type="button" className="eh-btn eh-btn-primary eh-lg eh-block" disabled={switchMutation.isPending} onClick={() => switchMutation.mutate(ownedSelected.id)}>
+                  {switchMutation.isPending ? '正在换…' : '换成当前伙伴'}
+                </button>
+              </>
+            ) : !canAdoptSpecies(selected) ? (
+              <div className="eh-inset eh-t-sm eh-center eh-pt-locknote">
+                🔒 {selected.tier !== 'normal'
+                  ? (!meetsLegendWords(selected)
+                      ? `再学 ${(legendWordsFor(selected) - collection.learned_words).toLocaleString()} 个不同单词,它就会现身`
+                      : collection.legend_used_slots >= collection.legend_max_slots
+                        ? `传说队伍已满,最多可以有 ${collection.legend_max_slots} 只传说伙伴`
+                        : `下一个传说格要累计学 ${collection.next_legend_slot_words?.toLocaleString()} 个不同单词`)
+                  : collection.used_slots >= collection.max_slots
+                    ? `普通队伍已满,最多可以有 ${collection.max_slots} 只`
+                    : `下一个格子要累计学 ${collection.next_slot_words?.toLocaleString()} 个不同单词`}
               </div>
-
-              <div className="mt-5 grid grid-cols-2 gap-2 rounded-xl bg-gray-50 px-3 py-2.5 text-xs sm:text-sm">
-                <span className="text-gray-600">总计 5 个成长阶段</span>
-                <span className="text-right font-medium text-gray-600">必杀技：{selected.ultimate.emoji} {selected.ultimate.name}</span>
-                <span className="col-span-2 flex items-center justify-end gap-1 font-bold text-cyan-600">
-                  <Gem className="h-4 w-4" />Lv.45 {selected.tier === 'normal' ? '晶耀进化' : '神话形态'}
-                </span>
-              </div>
-
-              {selected.id === pet.species ? (
-                <div className="mt-5 rounded-xl bg-orange-50 py-3 text-center text-sm font-bold text-orange-600">这是你当前的伙伴</div>
-              ) : ownedBySpecies.has(selected.id) ? (
-                <div className="mt-5">
-                  <div className="rounded-xl bg-green-50 px-3 py-2.5 text-sm text-green-700">
-                    已培养至 Lv.{ownedBySpecies.get(selected.id)!.level} · {ownedBySpecies.get(selected.id)!.evolution_stage_name}，切换不会丢失进度。
-                  </div>
-                  {switchMutation.isError && (
-                    <p className="mt-2 text-sm text-red-600">{(switchMutation.error as any)?.response?.data?.detail || '切换失败，请重试'}</p>
-                  )}
-                  <button
-                    type="button"
-                    disabled={switchMutation.isPending}
-                    onClick={() => switchMutation.mutate(ownedBySpecies.get(selected.id)!.id)}
-                    className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 font-bold text-white transition-colors hover:bg-orange-600 disabled:opacity-50"
-                  >
-                    <RefreshCw className="h-5 w-5" />
-                    {switchMutation.isPending ? '切换中...' : '切换为当前伙伴'}
+            ) : confirming ? (
+              <>
+                <div className="eh-t-sm eh-muted">新伙伴从 Lv.1 {selected.stages[0].name}开始养;别的伙伴的等级、进化都会留着。</div>
+                <label className="eh-t-sm eh-pt-label" htmlFor="pt-newname">新伙伴的名字</label>
+                <input id="pt-newname" className="eh-field" value={newName} maxLength={50} autoFocus
+                  onChange={(e) => setNewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && newName.trim() && !adoptMutation.isPending) {
+                      adoptMutation.mutate({ species: selected.id, name: newName.trim() });
+                    }
+                  }} />
+                {adoptMutation.isError && <p className="eh-pt-err" role="alert">没领养成: {getErrorMessage(adoptMutation.error, '再试一次')}</p>}
+                <div className="eh-row">
+                  <button type="button" className="eh-btn eh-btn-ghost eh-grow" onClick={() => setConfirming(false)}>先不领</button>
+                  <button type="button" className="eh-btn eh-btn-primary eh-grow" disabled={!newName.trim() || adoptMutation.isPending}
+                    onClick={() => adoptMutation.mutate({ species: selected.id, name: newName.trim() })}>
+                    {adoptMutation.isPending ? '正在领养…' : '确认领养'}
                   </button>
                 </div>
-              ) : !canAdoptSpecies(selected) ? (
-                <div className="mt-5 rounded-xl border border-gray-200 bg-gray-50 p-3 text-center text-sm text-gray-600">
-                  <LockKeyhole className="mx-auto mb-1.5 h-5 w-5 text-gray-400" />
-                  {selected.tier !== 'normal'
-                    ? (!meetsLegendWords(selected)
-                        ? `再学 ${(legendWordsFor(selected) - collection.learned_words).toLocaleString()} 个不同单词，它就会现身`
-                        : collection.legend_used_slots >= collection.legend_max_slots
-                          ? `传说队伍已满，最多可以拥有 ${collection.legend_max_slots} 只传说伙伴`
-                          : `下一个传说名额需累计学习 ${collection.next_legend_slot_words?.toLocaleString()} 个不同单词`)
-                    : collection.used_slots >= collection.max_slots
-                      ? `普通队伍已满，最多可以拥有 ${collection.max_slots} 只`
-                      : `下一个名额需累计学习 ${collection.next_slot_words?.toLocaleString()} 个不同单词`}
-                </div>
-              ) : confirming ? (
-                <div className="mt-5">
-                  <div className="rounded-xl border border-cyan-200 bg-cyan-50 p-3 text-sm text-cyan-800">
-                    新领养的伙伴从 Lv.1 {selected.stages[0].name}开始培养；其他伙伴的等级、进化和属性都会保留。
-                  </div>
-                  <label className="mt-3 block text-sm font-medium text-gray-700">
-                    新伙伴名字
-                    <input
-                      value={newName}
-                      onChange={(event) => setNewName(event.target.value)}
-                      maxLength={50}
-                      className="mt-1.5 h-11 w-full rounded-xl border border-gray-200 px-3 outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-100"
-                    />
-                  </label>
-                  {adoptMutation.isError && (
-                    <p className="mt-2 text-sm text-red-600">{(adoptMutation.error as any)?.response?.data?.detail || '领养失败，请重试'}</p>
-                  )}
-                  <div className="mt-4 grid grid-cols-2 gap-2">
-                    <button type="button" onClick={() => setConfirming(false)} className="h-11 rounded-xl bg-gray-100 font-bold text-gray-600 hover:bg-gray-200">取消</button>
-                    <button
-                      type="button"
-                      disabled={!newName.trim() || adoptMutation.isPending}
-                      onClick={() => adoptMutation.mutate({ species: selected.id, name: newName.trim() })}
-                      className="h-11 rounded-xl bg-cyan-600 font-bold text-white hover:bg-cyan-700 disabled:opacity-50"
-                    >
-                      {adoptMutation.isPending ? '领养中...' : '确认领养'}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirming(true)}
-                  className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 font-bold text-white transition-colors hover:bg-cyan-700"
-                >
-                  <Plus className="h-5 w-5" />
-                  领养到我的队伍
-                </button>
-              )}
-            </motion.div>
-          </motion.div>
+              </>
+            ) : (
+              <button type="button" className="eh-btn eh-btn-primary eh-lg eh-block" onClick={() => setConfirming(true)}>领养到我的队伍</button>
+            )}
+          </div>
         )}
-      </AnimatePresence>
+      </EhSheet>
     </div>
   );
 }
@@ -1031,32 +694,39 @@ function NurtureView({
   onShowCatalog: () => void;
 }) {
   const navigate = useNavigate();
-  const goBack = useGoBack();
   const queryClient = useQueryClient();
-  const reduceMotion = useReducedMotion();
-  const [feedMsg, setFeedMsg] = useState('');
+  const [feedMsg, setFeedMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [battleMsg, setBattleMsg] = useState('');
-  const [showHearts, setShowHearts] = useState(false);
+  const [hearts, setHearts] = useState(0);
   const [petTaps, setPetTaps] = useState(0);
   const [evolutionReveal, setEvolutionReveal] = useState<{ from: PetStage; to: PetStage } | null>(null);
+
+  useEffect(() => {
+    if (!feedMsg) return;
+    const t = window.setTimeout(() => setFeedMsg(null), 3500);
+    return () => window.clearTimeout(t);
+  }, [feedMsg]);
+  useEffect(() => {
+    if (!battleMsg) return;
+    const t = window.setTimeout(() => setBattleMsg(''), 4000);
+    return () => window.clearTimeout(t);
+  }, [battleMsg]);
 
   const feedMutation = useMutation({
     mutationFn: feedPet,
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['myPet'] });
-      setFeedMsg(data.message);
+      queryClient.invalidateQueries({ queryKey: ['petEvents'] });
+      setFeedMsg({ ok: true, text: data.message });
       if (data.evolved && data.new_stage !== null) {
         setEvolutionReveal({
           from: getPetStage(pet.species, pet.evolution_stage),
           to: getPetStage(pet.species, data.new_stage),
         });
       }
-      setTimeout(() => setFeedMsg(''), 3000);
     },
-    onError: (err: any) => {
-      const msg = err?.response?.data?.detail || '喂食失败';
-      setFeedMsg(msg);
-      setTimeout(() => setFeedMsg(''), 3000);
+    onError: (err: unknown) => {
+      setFeedMsg({ ok: false, text: getErrorMessage(err, '没喂成,再试一次') });
     },
   });
 
@@ -1077,8 +747,6 @@ function NurtureView({
     retry: false,
     refetchOnMount: 'always',
   });
-  const battleLabel = trial ? `闯第 ${trial.next_stage} 关` : '对战';
-  const battleLabelShort = trial ? `第 ${trial.next_stage} 关` : '对战';
 
   const quickMatchMutation = useMutation({
     mutationFn: () => (trial ? startTrialStage(trial.next_stage) : quickMatchBattle()),
@@ -1087,16 +755,11 @@ function NurtureView({
       window.location.href = `/student/pet/battle/${battle.id}`;
     },
     onError: (err: unknown) => {
-      console.error('快速对战失败:', err);
       // detail 可能是对象({code, message}: 没有对战场数了),不能直接塞进页面
-      const msg = getErrorMessage(err, '匹配失败，请稍后再试');
+      setBattleMsg(getErrorMessage(err, '没进场,稍后再试'));
       queryClient.invalidateQueries({ queryKey: BATTLE_TICKETS_QUERY_KEY });
-      // 提示必须出现在按钮附近（顶部 toast），不能落在页面中部的喂食卡片里——
-      // 受伤/无宠物被 400 拒绝时，用户点的是顶栏按钮，喂食区的提示根本看不见
-      setBattleMsg(msg);
-      // 页面缓存的宠物状态可能已过期（比如刚在别处输了对战被标记受伤），刷新让受伤横幅出现
+      // 页面缓存的宠物状态可能已过期（比如刚在别处输了对战被标记受伤），刷新让受伤提示出现
       queryClient.invalidateQueries({ queryKey: ['myPet'] });
-      setTimeout(() => setBattleMsg(''), 4000);
     },
   });
 
@@ -1109,10 +772,9 @@ function NurtureView({
     // 今天没场数了: 不发注定被拒的请求,直接说原因(下面那张卡写着怎么再拿)
     if (ticketBlock) {
       setBattleMsg(ticketBlock);
-      setTimeout(() => setBattleMsg(''), 4000);
       return;
     }
-    quickMatchMutation.mutate();
+    if (!quickMatchMutation.isPending) quickMatchMutation.mutate();
   };
 
   const { data: events } = useQuery<PetEvent[]>({
@@ -1130,700 +792,322 @@ function NurtureView({
     ? Math.min(100, Math.max(0, ((pet.level - stageStartLevel) / (nextStage.unlockLevel - stageStartLevel)) * 100))
     : 100;
 
-  // 距离升到下一级还需喂食多少次
-  const xpPerFeed = pet.xp_per_feed || 8;
   const xpRemaining = Math.max(0, pet.xp_to_next_level - pet.experience);
-  const feedsToNextLevel = Math.ceil(xpRemaining / xpPerFeed);
   // 宠物最大HP（与后端 calculate_max_hp 一致，含传说的稀有度加成）
   const maxHp = getPetMaxHp(pet.level, pet.evolution_stage, pet.species);
   // 每题回血 = 最大HP的10%（至少5），与后端 heal_amount_for 一致
   const healPerQuestion = Math.max(5, Math.round(maxHp * 0.1));
+  const hp = pet.current_hp ?? maxHp;
+  const healQuestions = Math.max(0, Math.ceil((maxHp * 0.8 - hp) / healPerQuestion));
+  const foodShort = Math.max(0, FEED_COST - pet.food_balance);
 
   const handlePetTap = () => {
-    setPetTaps(prev => prev + 1);
-    setShowHearts(true);
-    setTimeout(() => setShowHearts(false), 1000);
+    setPetTaps((n) => n + 1);
+    setHearts((n) => n + 1);
   };
 
+  const battleIco = pet.is_injured ? '+' : trial ? String(trial.next_stage) : 'VS';
+  const battleText = pet.is_injured ? '去治疗' : quickMatchMutation.isPending ? '正在进场…' : trial ? `闯第 ${trial.next_stage} 关` : '练习赛';
+
   return (
-    <div className="min-h-screen bg-paper">
-      {/* 对战相关提示：固定在顶部按钮附近，两个对战入口（顶栏/移动端快捷区）都看得见 */}
-      <AnimatePresence>
-        {battleMsg && (
-          <div className="pointer-events-none fixed inset-x-0 top-20 z-50 flex justify-center px-4">
-            <motion.div
-              initial={{ opacity: 0, y: -12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-2.5 text-sm font-medium text-orange-800 shadow-lg"
-            >
-              {battleMsg}
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-      <nav className="bg-white/80 backdrop-blur-md shadow-sm sticky top-0 z-20">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-3 sm:px-4">
-          {/* 直接回首页,不用 goBack(navigate(-1)):本页会跳去「对战大厅」「治疗」,
-              从那些子页回来后历史栈里多了条目,退一步只会退回子页而不是首页 ——
-              这个按钮的语义是"回首页",就该明确跳首页,不依赖历史栈深度 */}
-          <button
-            type="button"
-            onClick={() => navigate('/student/dashboard')}
-            className="flex min-h-11 min-w-11 items-center gap-2 rounded-xl px-2 transition-colors hover:bg-gray-100"
-            aria-label="返回学习中心"
-          >
-            <ArrowLeft className="w-5 h-5 text-gray-600" />
-            <span className="text-gray-600 font-medium hidden sm:inline">返回首页</span>
-          </button>
-          <h1 className="hidden text-lg font-bold text-orange-700 min-[480px]:block">
-            🐾 我的宠物
-          </h1>
-          <div className="hidden min-w-0 items-center gap-2 sm:flex">
-            <button
-              onClick={handleQuickBattle}
-              disabled={quickMatchMutation.isPending}
-              className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg bg-orange-50 px-3 text-sm font-semibold text-orange-700 transition-colors hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {pet.is_injured
-                ? <HeartPulse className="h-4 w-4" aria-hidden="true" />
-                : <Swords className="h-4 w-4" aria-hidden="true" />}
-              {pet.is_injured ? '去治疗' : quickMatchMutation.isPending ? '进场中...' : battleLabel}
-            </button>
-            <button
-              onClick={() => navigate('/student/pet/battle-hall')}
-              className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg bg-orange-50 px-3 text-sm font-semibold text-orange-700 transition-colors hover:bg-orange-100"
-            >
-              <MapIcon className="h-4 w-4" aria-hidden="true" />
-              对战大厅
-            </button>
-            <button
-              onClick={onShowCatalog}
-              className="flex min-h-11 items-center gap-1 whitespace-nowrap rounded-lg bg-orange-50 px-3 text-sm font-bold text-orange-700 transition-colors hover:bg-orange-100"
-              title="伙伴队伍与图鉴"
-            >
-              <Users className="h-4 w-4" />
-              队伍
-            </button>
-            <button
-              onClick={onShowLeaderboard}
-              className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-50 px-3 text-sm font-semibold text-amber-700 transition-colors hover:bg-amber-100"
-            >
-              <Trophy className="h-4 w-4" aria-hidden="true" />
-              排行榜
-            </button>
-            <div className="flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg bg-orange-50 px-3 text-sm font-semibold text-orange-600">
-              <Bone className="h-4 w-4" aria-hidden="true" />
-              {pet.food_balance}
-            </div>
-          </div>
-          <div className="flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg bg-orange-50 px-3 text-sm font-semibold text-orange-600 sm:hidden">
-            <Bone className="h-4 w-4" aria-hidden="true" />
-            {pet.food_balance}
-          </div>
+    <div className="eh-root eh-app">
+      <EhTopbar
+        title="我的宠物"
+        // 直接回乐园,不用 goBack: 本页会跳去「对战大厅」「治疗」,从那些子页回来后历史栈里多了条目,
+        // 退一步只会退回子页 —— 这个按钮的语义是回乐园,就明确跳过去
+        back={() => navigate('/student/play')}
+        lined
+        right={<span className="eh-pt-food" aria-label={`粮食 ${pet.food_balance}`}><span className="eh-c-orange">粮</span><span className="eh-num">{pet.food_balance}</span></span>}
+      />
+      {battleMsg && (
+        <div className="eh-pt-msg" role="status">
+          <div className="eh-card eh-pad eh-t-sm eh-pt-msg-in">{battleMsg}</div>
         </div>
-      </nav>
-
-      {/* Hero 横幅 */}
-      <div className="relative h-28 overflow-hidden sm:h-36">
-        <img src="/hero-pet.jpeg" alt="" className="absolute inset-0 w-full h-full object-cover object-center" />
-        <div className="absolute inset-0 bg-[#3a241c]/60" />
-        <div className="relative z-10 h-full flex items-center px-4 max-w-5xl mx-auto">
-          <div className="text-white">
-            <h2 className="font-display text-2xl font-semibold drop-shadow sm:text-3xl">我的宠物</h2>
-            <p className="mt-1 text-sm text-white/90 drop-shadow">完成学习任务，伙伴会和你一起成长</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="border-b border-orange-100 bg-white px-4 py-3 sm:hidden" aria-label="宠物快捷操作">
-        <div className="mx-auto grid max-w-md grid-cols-4 gap-2">
-          <button
-            type="button"
-            onClick={handleQuickBattle}
-            disabled={quickMatchMutation.isPending}
-            className="flex min-h-11 flex-col items-center justify-center gap-1 rounded-xl bg-orange-50 px-2 text-[11px] font-semibold text-orange-700 disabled:opacity-50"
-          >
-            {pet.is_injured
-              ? <HeartPulse className="h-4 w-4" aria-hidden="true" />
-              : <Swords className="h-4 w-4" aria-hidden="true" />}
-            {pet.is_injured ? '去治疗' : quickMatchMutation.isPending ? '进场中' : battleLabelShort}
-          </button>
-          <button type="button" onClick={() => navigate('/student/pet/battle-hall')} className="flex min-h-11 flex-col items-center justify-center gap-1 rounded-xl bg-orange-50 px-2 text-[11px] font-semibold text-orange-700">
-            <MapIcon className="h-4 w-4" aria-hidden="true" />
-            大厅
-          </button>
-          <button type="button" onClick={onShowCatalog} className="flex min-h-11 flex-col items-center justify-center gap-1 rounded-xl bg-orange-50 px-2 text-[11px] font-semibold text-orange-700">
-            <Users className="h-4 w-4" aria-hidden="true" />
-            队伍
-          </button>
-          <button type="button" onClick={onShowLeaderboard} className="flex min-h-11 flex-col items-center justify-center gap-1 rounded-xl bg-amber-50 px-2 text-[11px] font-semibold text-amber-700">
-            <Trophy className="h-4 w-4" aria-hidden="true" />
-            排行
-          </button>
-        </div>
-      </div>
-
-      <div className="max-w-5xl mx-auto px-4 py-6">
-        {/* 今天还能打几场对战: 一行,点开看怎么再拿(平台关了这条规则时不显示) */}
-        {tickets?.enabled && (
-          <div className="mb-5">
-            <BattleTicketsCard tickets={tickets} compact />
-          </div>
-        )}
-
-        {/* 受伤状态提示 */}
-        {pet.is_injured && (
-          <motion.div
-            initial={reduceMotion ? false : { opacity: 0, y: -12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: reduceMotion ? 0 : 0.4, ease: [0.16, 1, 0.3, 1] }}
-            className="mb-5 rounded-2xl border border-orange-200 bg-orange-50 p-4 sm:p-5"
-          >
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white text-accent-warm">
-                <HeartPulse className="h-6 w-6" aria-hidden="true" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h3 className="font-display text-lg font-semibold text-orange-900 sm:text-xl">伙伴正在恢复</h3>
-                <p className="mt-1 text-sm text-gray-700">
-                  当前 HP <span className="font-numeric font-semibold text-orange-700">{pet.current_hp || 0}</span> / {maxHp}
-                  <span className="text-gray-500"> · 每答对 1 题恢复 {healPerQuestion} HP，不答也会慢慢自己好</span>
-                </p>
-              </div>
-              <button
-                onClick={() => navigate('/student/pet/heal')}
-                className="btn-glow inline-flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl px-5 text-sm font-semibold text-white sm:text-base"
-              >
-                开始恢复训练
-                <span className="text-sm opacity-90">
-                  约 {Math.max(0, Math.ceil((maxHp * 0.8 - (pet.current_hp ?? 0)) / healPerQuestion))} 题
-                </span>
+      )}
+      <main className="eh-page">
+        <div className="eh-split">
+          <section className="eh-col eh-gap-16">
+            <div className="eh-pt-quick">
+              <button type="button" className={`eh-pt-q eh-pt-main ${pet.is_injured ? 'eh-pt-heal' : ''}`} onClick={handleQuickBattle} disabled={quickMatchMutation.isPending}>
+                <span className="eh-pt-q-ico" aria-hidden>{battleIco}</span><span className="eh-pt-q-t">{battleText}</span>
+              </button>
+              <button type="button" className="eh-pt-q" onClick={() => navigate('/student/pet/battle-hall')}>
+                <span className="eh-pt-q-ico" aria-hidden>VS</span><span className="eh-pt-q-t">对战大厅</span>
+              </button>
+              <button type="button" className="eh-pt-q" onClick={onShowCatalog}>
+                <span className="eh-pt-q-ico" aria-hidden>{collection ? `${collection.used_slots}/${collection.max_slots}` : '★'}</span><span className="eh-pt-q-t">队伍图鉴</span>
+              </button>
+              <button type="button" className="eh-pt-q" onClick={onShowLeaderboard}>
+                <span className="eh-pt-q-ico" aria-hidden>🏆</span><span className="eh-pt-q-t">排行</span>
               </button>
             </div>
-          </motion.div>
-        )}
 
-        {/* 传说伙伴入口。放在养成页首屏而不是只留在图鉴里：
-            孩子得先知道"有麒麟应龙这回事、门槛是学词"，这个门槛才会变成学习动力。 */}
-        <button
-          type="button"
-          onClick={onShowCatalog}
-          className="mb-5 flex w-full items-center gap-3 rounded-2xl border border-violet-200 bg-gradient-to-r from-violet-50 via-fuchsia-50 to-violet-50 p-3 text-left transition hover:shadow-md sm:p-4"
-        >
-          <div className="flex shrink-0 -space-x-3">
-            {LEGENDARY_SPECIES.slice(0, 3).map((definition) => (
-              <img
-                key={definition.id}
-                src={definition.stages[1].image!}
-                alt={definition.label}
-                loading="lazy"
-                decoding="async"
-                className="h-12 w-12 rounded-full bg-white/80 object-contain ring-2 ring-white sm:h-14 sm:w-14"
-              />
-            ))}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 font-bold text-violet-900">
-              <Sparkles className="h-4 w-4 shrink-0 text-violet-500" />
-              <span className="truncate">传说伙伴 · 麒麟 / 应龙等 {LEGENDARY_SPECIES.length} 只</span>
-            </div>
-            <p className="mt-0.5 text-xs leading-5 text-violet-800/85">
-              {collection ? (
-                collection.learned_words >= collection.legend_words
-                  ? `你已达成 ${collection.legend_words.toLocaleString()} 词门槛，顶级传说都可以收服了`
-                  : collection.learned_words >= collection.semi_legend_words
-                    ? `已学 ${collection.learned_words.toLocaleString()} 词 · 准传说已解锁，再学 ${(collection.legend_words - collection.learned_words).toLocaleString()} 词可收服玉兔、麒麟这些顶级传说`
-                    : `已学 ${collection.learned_words.toLocaleString()} 词 · 还差 ${(collection.semi_legend_words - collection.learned_words).toLocaleString()} 词现身第一只传说`
-              ) : `累计学 ${SEMI_LEGEND_WORDS.toLocaleString()} 个单词现身白泽和朱雀，${LEGEND_WORDS.toLocaleString()} 个才能收服麒麟和应龙`}
-            </p>
-          </div>
-          <ChevronRight className="h-5 w-5 shrink-0 text-violet-400" />
-        </button>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* 左列: 宠物展示 + 互动 */}
-          <div className="lg:col-span-1 space-y-4">
-            <motion.div
-              className="relative cursor-pointer overflow-hidden rounded-2xl border border-orange-100 bg-white p-4 text-center shadow-sm sm:p-5"
-              onClick={handlePetTap}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  handlePetTap();
-                }
-              }}
-              role="button"
-              tabIndex={0}
-              aria-label={`和${pet.name}互动`}
-              whileTap={{ scale: 0.98 }}
-            >
-              <div className="absolute inset-0 bg-gradient-to-b from-orange-50/50 to-transparent pointer-events-none" />
-              <motion.div
-                className="mb-3 inline-block relative"
-                animate={reduceMotion ? undefined : { y: [0, -6, 0], rotate: [0, 2, -2, 0] }}
-                transition={{ repeat: Infinity, duration: 3.2, ease: 'easeInOut' }}
-              >
-                <PetArtwork
-                  image={petImage}
-                  stage={currentStage}
-                  alt={pet.name}
-                  containerClassName="h-28 w-28 md:h-36 md:w-36"
-                  imageClassName="h-full w-full"
-                  eager
-                />
-                <AnimatePresence>
-                  {showHearts && (
-                    <motion.span
-                      className="absolute -top-4 -right-4 text-2xl"
-                      initial={{ opacity: 1, y: 0, scale: 0.5 }}
-                      animate={{ opacity: 0, y: -30, scale: 1.2 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.8 }}
-                    >
-                      ❤️
-                    </motion.span>
-                  )}
-                </AnimatePresence>
-              </motion.div>
-              <h2 className="text-xl font-bold text-gray-800">{pet.name}</h2>
-              <div className="flex items-center justify-center gap-2 mt-1">
-                <span className="px-2 py-0.5 bg-orange-100 text-orange-600 text-xs font-medium rounded-full">Lv.{pet.level}</span>
-                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">{currentStage.name}</span>
-              </div>
-              <motion.div
-                className="mt-3 inline-block px-3 py-1.5 bg-gray-50 rounded-full text-sm text-gray-600"
-                key={mood.text}
-                initial={{ opacity: 0, scale: 0.8 }}
-                animate={{ opacity: 1, scale: 1 }}
-              >
-                {mood.emoji} {mood.text}
-              </motion.div>
-              {petTaps > 0 && <div className="text-xs text-gray-400 mt-2">已摸头 {petTaps} 次</div>}
-            </motion.div>
-
-            <motion.button
-              whileHover={reduceMotion ? undefined : { scale: pet.food_balance >= 5 ? 1.01 : 1 }}
-              whileTap={reduceMotion ? undefined : { scale: pet.food_balance >= 5 ? 0.98 : 1 }}
-              disabled={feedMutation.isPending || pet.food_balance < 5}
-              onClick={() => feedMutation.mutate()}
-              className={`inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-4 text-base font-semibold transition-colors ${
-                pet.food_balance >= 5
-                  ? 'bg-accent-warm text-white'
-                  : 'bg-gray-200 text-gray-400 cursor-not-allowed'
-              }`}
-            >
-              <Bone className="h-5 w-5" aria-hidden="true" />
-              {feedMutation.isPending
-                ? '喂食中...'
-                : pet.food_balance >= 5
-                  ? '补充能量（消耗 5 粮食）'
-                  : '粮食不足，完成练习可获得'}
-            </motion.button>
-
-            <AnimatePresence>
-              {feedMsg && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  className="text-center text-sm text-green-600 font-medium bg-green-50 rounded-xl py-2"
-                >
-                  {feedMsg}
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-
-          {/* 右列: 属性 + 进化 + 动态 */}
-          <div className="lg:col-span-2 space-y-4">
-            {/* 属性面板 */}
-            <div className="bg-white rounded-2xl p-5 shadow-sm border border-orange-100">
-              <h3 className="text-sm font-semibold text-gray-700 mb-4">📊 宠物属性</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Bar value={pet.happiness} max={100} color="bg-yellow-400" label="😊 心情" />
-                <Bar value={pet.hunger} max={100} color="bg-green-400" label="🍖 饱食度" />
-                <Bar value={pet.current_hp ?? maxHp} max={maxHp} color={pet.is_injured ? 'bg-red-400' : 'bg-rose-400'} label="❤️ 生命值 HP" />
-                <Bar value={pet.experience} max={pet.xp_to_next_level} color="bg-blue-400" label="⭐ 经验值" />
-              </div>
-              {/* 距下一级还需喂食 */}
-              <div className="mt-4 flex flex-col gap-1 rounded-xl bg-orange-50 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                <span className="text-sm text-gray-600">
-                  距 <span className="font-bold text-orange-700">Lv.{pet.level + 1}</span> 还差 {xpRemaining} 经验
-                </span>
-                <span className="text-sm font-medium text-orange-700">
-                  {feedsToNextLevel <= 1 ? '再补充一点能量即可升级' : '能量可以慢慢补充，不用一次完成'}
-                </span>
-              </div>
-            </div>
-
-            {/* 进化进度 */}
-            <div className="rounded-2xl border border-orange-100 bg-white p-4 shadow-sm sm:p-5">
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-gray-700">🌟 {definition.label}进化之路</h3>
-                  <p className="mt-1 text-xs text-gray-400">升级达到节点后自动进化</p>
+            {pet.is_injured && (
+              <div className="eh-card eh-pad eh-row eh-wrap eh-gap-12 eh-pt-hurtcard">
+                <span className="eh-tile-ico eh-coral" aria-hidden>❤</span>
+                <div className="eh-grow">
+                  <div className="eh-h3">{pet.name}在恢复体力</div>
+                  <div className="eh-t-sm eh-muted">
+                    体力 <span className="eh-num">{pet.current_hp || 0}</span> / {maxHp} · 每答对 1 题回 {healPerQuestion},不答也会慢慢自己好
+                  </div>
                 </div>
-                <span className="shrink-0 rounded-full bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-600">
-                  {pet.evolution_stage + 1}/5
-                </span>
+                <button type="button" className="eh-btn eh-btn-primary" onClick={() => navigate('/student/pet/heal')}>
+                  开始恢复训练{healQuestions > 0 ? ` · 约 ${healQuestions} 题` : ''}
+                </button>
               </div>
-              <div className="grid grid-cols-5 gap-1 sm:gap-3">
+            )}
+
+            {/* 今天还能打几场对战: 一行,点开看怎么再拿(平台关了这条规则时不显示) */}
+            {tickets?.enabled && <BattleTicketsCard tickets={tickets} compact />}
+
+            <div className="eh-card eh-pt-petcard">
+              <button type="button" className={`eh-pt-stage eh-pt-tap ${pet.is_injured ? 'eh-pt-hurt' : ''}`} onClick={handlePetTap} aria-label={`摸摸${pet.name}`}>
+                {petTaps > 0 && <span className="eh-pt-pat">已摸头 {petTaps} 次</span>}
+                <div className={`eh-pt-stage-art eh-pt-bob ${petImage ? '' : 'eh-pt-eggwrap'}`}>
+                  {petImage ? <Art image={petImage} stage={currentStage} alt={pet.name} eager /> : <span className="eh-pt-egg eh-pt-egg-lg" role="img" aria-label={`${pet.name}(还是一颗蛋)`} />}
+                </div>
+                {hearts > 0 && <span key={hearts} className="eh-pt-heart" aria-hidden>❤️</span>}
+              </button>
+              <div className="eh-row eh-wrap eh-mt-12" style={{ justifyContent: 'center' }}>
+                <h1 className="eh-h1">{pet.name}</h1>
+                <span className="eh-chip eh-orange">Lv.{pet.level}</span>
+                <span className="eh-chip eh-sky">{currentStage.name}</span>
+              </div>
+              <div className="eh-t-sm eh-muted eh-mt-4">{mood.emoji} {mood.text}</div>
+            </div>
+
+            {/* 传说伙伴入口。放在养成页首屏而不是只留在图鉴里：
+                孩子得先知道"有麒麟应龙这回事、门槛是学词"，这个门槛才会变成学习动力。 */}
+            <button type="button" className="eh-card eh-pad eh-tap eh-pt-legend-row" onClick={onShowCatalog}>
+              <span className="eh-pt-faces" aria-hidden>
+                {LEGENDARY_SPECIES.slice(0, 3).map((d) => <img key={d.id} src={d.stages[1].image!} alt="" loading="lazy" decoding="async" />)}
+              </span>
+              <span className="eh-grow">
+                <span className="eh-h3 eh-pt-block">传说伙伴 · 麒麟 / 应龙等 {LEGENDARY_SPECIES.length} 只</span>
+                <span className="eh-t-sm eh-muted eh-pt-block">
+                  {collection ? legendGoalText(collection) : `累计学 ${SEMI_LEGEND_WORDS.toLocaleString()} 个单词现身白泽和朱雀,${LEGEND_WORDS.toLocaleString()} 个才能收服麒麟和应龙`}
+                </span>
+              </span>
+              <EhIcon name="chevron" />
+            </button>
+          </section>
+
+          <aside className="eh-side eh-col eh-gap-16">
+            <div className="eh-card eh-pad">
+              <h2 className="eh-h3">状态</h2>
+              <div className="eh-mt-12">
+                <StatRow label="心情" value={pet.happiness} max={100} tone="eh-yellow" />
+                <StatRow label="饱食度" value={pet.hunger} max={100} tone="" />
+                <StatRow label="体力" value={hp} max={maxHp} tone={pet.is_injured ? 'eh-pt-coral' : 'eh-green'} text={`${hp}/${maxHp}`} />
+                <StatRow label="经验" value={pet.experience} max={pet.xp_to_next_level} tone="eh-sky" text={`${pet.experience}/${pet.xp_to_next_level}`} />
+              </div>
+              <div className="eh-t-xs eh-muted eh-mt-8">
+                再拿 <b className="eh-num">{xpRemaining}</b> 经验升到 Lv.{pet.level + 1} · 每学 10 个词、正确率高都长经验,坚持学习心情好
+              </div>
+              <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-12" disabled={feedMutation.isPending || foodShort > 0} onClick={() => feedMutation.mutate()}>
+                {feedMutation.isPending ? '正在喂…' : foodShort > 0 ? `喂一顿(要 ${FEED_COST} 粮,还差 ${foodShort} 粮)` : `喂一顿(用 ${FEED_COST} 粮)`}
+              </button>
+              <div className="eh-t-xs eh-muted eh-center eh-mt-4">做完一组练习能拿粮</div>
+              {feedMsg && <div className={`eh-pt-one eh-mt-8 ${feedMsg.ok ? 'eh-ok' : 'eh-no'}`} role="status">{feedMsg.text}</div>}
+            </div>
+
+            <div className="eh-card eh-pad">
+              <div className="eh-row eh-between">
+                <h2 className="eh-h3">长大的路</h2>
+                <span className="eh-t-sm eh-muted">第 <span className="eh-num">{pet.evolution_stage + 1}</span> / 5 阶段</span>
+              </div>
+              <div className="eh-pt-road eh-mt-12">
                 {definition.stages.map((form, index) => {
-                  const isCurrent = index === pet.evolution_stage;
-                  const isUnlocked = index <= pet.evolution_stage;
+                  const state = index === pet.evolution_stage ? 'now' : index < pet.evolution_stage ? 'done' : 'lock';
                   return (
-                    <motion.div
-                      key={`${form.name}-${index}`}
-                      className="min-w-0 text-center"
-                      animate={isCurrent ? { y: [0, -4, 0] } : {}}
-                      transition={{ repeat: Infinity, duration: 2 }}
-                    >
-                      <div className={`relative mx-auto flex aspect-square w-full max-w-[88px] items-center justify-center rounded-xl border-2 p-1.5 sm:p-2 ${
-                        isCurrent
-                          ? 'border-orange-400 bg-orange-50 shadow-md'
-                          : isUnlocked
-                            ? 'border-green-200 bg-green-50'
-                            : 'border-gray-100 bg-gray-50 grayscale'
-                      }`}>
-                        <PetArtwork
-                          image={form.image}
-                          stage={form}
-                          alt={form.name}
-                          containerClassName="h-full w-full"
-                          imageClassName="h-full w-full"
-                        />
-                        {isUnlocked && !isCurrent && (
-                          <span className="absolute right-0.5 top-0.5 text-[10px] text-green-600">✓</span>
-                        )}
+                    <div key={`${form.name}-${index}`} className={`eh-pt-st eh-pt-${state} ${form.isGem ? 'eh-pt-gem' : ''}`}>
+                      <div className="eh-pt-pic">
+                        <Art image={form.image} stage={form} alt="" />
                       </div>
-                      <div className={`mt-1 truncate text-xs font-bold ${isUnlocked ? 'text-gray-700' : 'text-gray-400'}`}>
-                        {form.name}
-                      </div>
-                      <div className="text-[11px] text-gray-400 sm:text-xs">Lv.{form.unlockLevel}</div>
-                    </motion.div>
+                      <span className="eh-pt-n">{state === 'lock' ? `Lv.${form.unlockLevel}` : form.name}</span>
+                    </div>
                   );
                 })}
               </div>
-              <div className="mt-4 rounded-xl bg-gray-50 p-3">
-                <div className="mb-2 flex items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-gray-600">
-                    {nextStage ? `下一形态：${nextStage.name}` : '已解锁最终形态'}
-                  </span>
-                  <span className="shrink-0 font-bold text-orange-600">
-                    {nextStage ? `还差 ${Math.max(0, nextStage.unlockLevel - pet.level)} 级` : '进化完成'}
-                  </span>
-                </div>
-                <div className="h-2 overflow-hidden rounded-full bg-gray-200">
-                  <motion.div
-                    className="h-full rounded-full bg-gradient-to-r from-orange-400 to-yellow-400"
-                    initial={{ width: 0 }}
-                    animate={{ width: `${evolutionProgress}%` }}
-                    transition={{ duration: 0.7 }}
-                  />
-                </div>
+              <div className="eh-t-sm eh-muted eh-mt-8">
+                {nextStage ? <>下一个样子「{nextStage.name}」· 还差 <b className="eh-num">{Math.max(0, nextStage.unlockLevel - pet.level)}</b> 级</> : '已经是最后的样子了'}
               </div>
+              <div className="eh-bar eh-thin eh-mt-4"><i style={{ width: `${evolutionProgress}%` }} /></div>
             </div>
 
-            {/* 成长小贴士 */}
-            <div className="rounded-2xl border border-orange-100 bg-orange-50/70 p-5">
-              <h3 className="text-sm font-semibold text-gray-700 mb-3">💡 成长小贴士</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-                <div className="flex items-start gap-2">
-                  <span className="text-lg">📚</span>
-                  <div>
-                    <div className="font-medium text-gray-700">学习单词</div>
-                    <div className="text-gray-500">每学10个词获得经验</div>
-                  </div>
-                </div>
-                <div className="flex items-start gap-2">
-                  <span className="text-lg">🎯</span>
-                  <div>
-                    <div className="font-medium text-gray-700">完成测试</div>
-                    <div className="text-gray-500">高正确率获得更多经验</div>
-                  </div>
-                </div>
-                <div className="flex items-start gap-2">
-                  <span className="text-lg">🔥</span>
-                  <div>
-                    <div className="font-medium text-gray-700">连续打卡</div>
-                    <div className="text-gray-500">坚持学习提升心情</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* 事件历史 */}
             {events && events.length > 0 && (
-              <div className="bg-white rounded-2xl p-5 shadow-sm border border-orange-100">
-                <h3 className="text-sm font-semibold text-gray-700 mb-3">📜 最近动态</h3>
-                <div className="space-y-2 max-h-60 overflow-y-auto">
+              <div className="eh-card eh-pad">
+                <h2 className="eh-h3">最近</h2>
+                <div className="eh-pt-evlist eh-mt-4">
                   {events.slice(0, 15).map((ev) => (
-                    <div key={ev.id} className="flex items-start gap-3 text-sm py-1.5 border-b border-gray-50 last:border-0">
-                      <span className="text-gray-400 text-xs mt-0.5 shrink-0 w-16">
-                        {new Date(ev.created_at).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}
-                      </span>
-                      <span className="text-gray-600">{friendlyPetEvent(ev.detail, ev.event_type)}</span>
+                    <div key={ev.id} className="eh-pt-ev">
+                      <time>{eventTime(ev.created_at)}</time>
+                      <span>{friendlyPetEvent(ev.detail, ev.event_type)}</span>
                     </div>
                   ))}
                 </div>
               </div>
             )}
-          </div>
+          </aside>
         </div>
-      </div>
+      </main>
 
-      <AnimatePresence>
+      <EhSheet open={!!evolutionReveal} onClose={() => setEvolutionReveal(null)} label="进化成功">
         {evolutionReveal && (
-          <motion.div
-            className="fixed inset-0 z-[80] flex items-center justify-center bg-gray-950/70 px-4 py-6 backdrop-blur-sm"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setEvolutionReveal(null)}
-          >
-            <motion.div
-              className="relative w-full max-w-md overflow-hidden rounded-2xl bg-white p-5 text-center shadow-2xl sm:p-7"
-              initial={{ opacity: 0, scale: 0.75, y: 30 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
-              onClick={(event) => event.stopPropagation()}
-            >
-              <button
-                type="button"
-                aria-label="关闭进化提示"
-                onClick={() => setEvolutionReveal(null)}
-                className="absolute right-3 top-3 rounded-lg p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
-              >
-                <X className="h-5 w-5" />
-              </button>
-              <motion.div
-                className="text-4xl"
-                animate={{ rotate: [0, 12, -12, 0], scale: [1, 1.2, 1] }}
-                transition={{ repeat: Infinity, duration: 1.8 }}
-              >
-                ✨
-              </motion.div>
-              <h2 className="mt-2 text-2xl font-black text-gray-900">进化成功</h2>
-              <p className="mt-1 text-sm text-gray-500">{pet.name} 解锁了新的形态</p>
-              <div className="mt-6 flex items-center justify-center gap-2 sm:gap-4">
-                <div className="w-28 min-w-0 sm:w-32">
-                  <div className="flex aspect-square items-center justify-center rounded-xl bg-gray-50 p-3 grayscale">
-                    <PetArtwork
-                      image={evolutionReveal.from.image}
-                      stage={evolutionReveal.from}
-                      alt={evolutionReveal.from.name}
-                      containerClassName="h-full w-full"
-                      imageClassName="h-full w-full"
-                    />
-                  </div>
-                  <div className="mt-2 truncate text-xs text-gray-500">{evolutionReveal.from.name}</div>
-                </div>
-                <ChevronRight className="h-7 w-7 shrink-0 text-orange-400" />
-                <motion.div className="w-28 min-w-0 sm:w-32" animate={{ scale: [1, 1.06, 1] }} transition={{ repeat: Infinity, duration: 1.4 }}>
-                  <div className="flex aspect-square items-center justify-center rounded-xl bg-orange-50 p-3 ring-2 ring-orange-300">
-                    <PetArtwork
-                      image={evolutionReveal.to.image}
-                      stage={evolutionReveal.to}
-                      alt={evolutionReveal.to.name}
-                      containerClassName="h-full w-full"
-                      imageClassName="h-full w-full"
-                    />
-                  </div>
-                  <div className="mt-2 truncate text-sm font-bold text-orange-600">{evolutionReveal.to.name}</div>
-                </motion.div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEvolutionReveal(null)}
-                className="mt-6 w-full rounded-xl bg-orange-500 py-3 font-bold text-white transition-colors hover:bg-orange-600"
-              >
-                开始新阶段
-              </button>
-            </motion.div>
-          </motion.div>
+          <div className="eh-pt-evo eh-col eh-gap-12">
+            <h2 className="eh-h1">进化成功</h2>
+            <p className="eh-t-sm eh-muted eh-pt-p">{pet.name} 长成了新的样子</p>
+            <div className="eh-pt-chain">
+              <div className="eh-pt-from eh-pt-shadowed"><Art image={evolutionReveal.from.image} stage={evolutionReveal.from} alt={evolutionReveal.from.name} /></div>
+              <span className="eh-pt-ar" aria-hidden>→</span>
+              <div className="eh-pt-pop eh-pt-shadowed"><Art image={evolutionReveal.to.image} stage={evolutionReveal.to} alt={evolutionReveal.to.name} /></div>
+            </div>
+            <div className="eh-row" style={{ justifyContent: 'center' }}>
+              <span className="eh-t-sm eh-muted">{evolutionReveal.from.name}</span>
+              <span aria-hidden>→</span>
+              <b className="eh-c-orange">{evolutionReveal.to.name}</b>
+            </div>
+            <button type="button" className="eh-btn eh-btn-primary eh-lg eh-block" onClick={() => setEvolutionReveal(null)}>开始新阶段</button>
+          </div>
         )}
-      </AnimatePresence>
+      </EhSheet>
     </div>
   );
 }
 
 // ========== 排行榜界面 ==========
-function LeaderboardView({ onBack }: { onBack: () => void }) {
-  const { data, isLoading } = useQuery({
+function LeaderboardView({ pet, onBack }: { pet: Pet; onBack: () => void }) {
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['petLeaderboard'],
     queryFn: getPetLeaderboard,
   });
+  const entries = data?.entries ?? [];
+  const myRank = data?.my_rank ?? null;
+  const meInList = myRank !== null && entries.some((e) => e.rank === myRank);
+  const above = myRank && myRank > 1 ? entries.find((e) => e.rank === myRank - 1) : undefined;
+  const xpRemaining = Math.max(0, pet.xp_to_next_level - pet.experience);
 
-  const RANK_BADGES: Record<number, string> = { 1: '🥇', 2: '🥈', 3: '🥉' };
-  const PODIUM_COLORS: Record<number, { bg: string; border: string; glow: string }> = {
-    1: { bg: 'from-yellow-50 to-amber-50', border: 'border-yellow-300', glow: 'shadow-yellow-200/50' },
-    2: { bg: 'from-gray-50 to-slate-50', border: 'border-gray-300', glow: 'shadow-gray-200/50' },
-    3: { bg: 'from-orange-50 to-amber-50', border: 'border-orange-300', glow: 'shadow-orange-200/50' },
-  };
-
-  const top3 = data?.entries.filter(e => e.rank <= 3) || [];
-  const rest = data?.entries.filter(e => e.rank > 3) || [];
-  // 领奖台顺序: 第2名 | 第1名 | 第3名
-  const podiumOrder = [top3.find(e => e.rank === 2), top3.find(e => e.rank === 1), top3.find(e => e.rank === 3)];
+  // 只写自己的名字;别人只显示宠物和等级,不公开点名(新设计的规矩)
+  const myLine = (
+    <>
+      Lv.{pet.level} · 再拿 {xpRemaining} 经验升 Lv.{pet.level + 1}
+      {above && above.level > pet.level ? `,离第 ${above.rank} 名还差 ${above.level - pet.level} 级` : ''}
+    </>
+  );
 
   return (
-    <div className="min-h-screen bg-paper">
-      <nav className="bg-white/80 backdrop-blur-md shadow-sm sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
-          <button onClick={onBack} className="flex h-11 min-w-11 items-center gap-2 rounded-xl px-3 transition-colors hover:bg-gray-100" aria-label="返回宠物养成">
-            <ArrowLeft className="w-5 h-5 text-gray-600" />
-            <span className="text-gray-600 font-medium hidden sm:inline">返回</span>
-          </button>
-          <h1 className="text-xl font-extrabold text-orange-700">
-            🏆 宠物排行榜
-          </h1>
-          <div className="w-20" />
-        </div>
-      </nav>
-
-      <div className="max-w-3xl mx-auto px-4 py-6">
-        {data?.my_rank && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="mb-6 text-center py-3 px-6 bg-white rounded-2xl shadow-sm border border-orange-100 inline-flex items-center gap-2 mx-auto w-full justify-center"
-          >
-            <span className="text-gray-500">你的排名</span>
-            <span className="text-2xl font-extrabold text-orange-700">
-              第 {data.my_rank} 名
-            </span>
-          </motion.div>
-        )}
-
+    <div className="eh-root eh-app">
+      <EhTopbar title="宠物排行" sub="按进化阶段和等级 · 前 50 名" back={onBack} lined />
+      <main className="eh-page">
         {isLoading ? (
-          <div className="flex flex-col items-center justify-center py-20 gap-4">
-            <motion.div className="text-5xl" animate={{ rotate: 360 }} transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}>🏆</motion.div>
-            <span className="text-gray-400 text-sm">加载排行榜中...</span>
-          </div>
+          <section className="eh-card eh-pt-ranklist" aria-busy="true">
+            {[0, 1, 2, 3, 4].map((i) => <div key={i} className="eh-pt-rank"><div className="eh-skel" style={{ width: '100%', height: 44 }} /></div>)}
+          </section>
+        ) : isError ? (
+          <section className="eh-card eh-pt-ranklist">
+            <EhState kind="error" title="排行没取到" desc={<>{getErrorMessage(error, '没连上服务器')}。你的宠物都还在,再试一次就好。</>}
+              action={<button type="button" className="eh-btn eh-btn-primary" disabled={isFetching} onClick={() => void refetch()}>{isFetching ? '正在取…' : '再试一次'}</button>} />
+          </section>
+        ) : entries.length === 0 ? (
+          <section className="eh-card eh-pt-ranklist">
+            <EhState kind="empty" title="还没有宠物上榜" desc="大家领养了伙伴以后,这里就会排出来。" />
+          </section>
         ) : (
           <>
-            {/* Top 3 领奖台 */}
-            {top3.length > 0 && (
-              <div className="flex items-end justify-center gap-3 mb-8 px-2">
-                {podiumOrder.map((entry, idx) => {
-                  if (!entry) return <div key={idx} className="w-28" />;
-                  const colors = PODIUM_COLORS[entry.rank];
-                  const img = getPetImage(entry.species, entry.evolution_stage);
-                  const isFirst = entry.rank === 1;
-                  return (
-                    <motion.div
-                      key={entry.rank}
-                      initial={{ opacity: 0, y: 30 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: idx * 0.15 }}
-                      className={`flex flex-col items-center ${isFirst ? 'w-32' : 'w-28'}`}
-                    >
-                      <div className="text-2xl mb-1">{RANK_BADGES[entry.rank]}</div>
-                      <div className={`w-full rounded-2xl border-2 ${colors.border} bg-gradient-to-b ${colors.bg} shadow-lg ${colors.glow} p-3 flex flex-col items-center gap-2 ${isFirst ? 'pb-5' : 'pb-4'}`}>
-                        <div className={`${isFirst ? 'w-16 h-16' : 'w-14 h-14'} rounded-xl bg-white/80 flex items-center justify-center overflow-hidden shadow-sm`}>
-                          {img ? (
-                            <img src={img} alt={entry.species} className={`${isFirst ? 'w-14 h-14' : 'w-12 h-12'} object-contain`} />
-                          ) : (
-                            <span className="text-3xl">{getPetEmoji(entry.species, entry.evolution_stage)}</span>
-                          )}
-                        </div>
-                        <div className="text-center w-full">
-                          <div className="font-bold text-gray-800 text-sm truncate">{entry.pet_name}</div>
-                          <div className="text-[10px] text-gray-400 truncate">{entry.username}</div>
-                        </div>
-                        <div className="flex flex-col items-center gap-1">
-                          <span className="px-2 py-0.5 bg-orange-100 text-orange-600 text-[10px] font-bold rounded-full">Lv.{entry.level}</span>
-                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700">{entry.evolution_stage_name}</span>
-                        </div>
-                      </div>
-                    </motion.div>
-                  );
-                })}
-              </div>
+            {myRank && (
+              <p className="eh-t-sm eh-muted eh-pt-ranktip">你排在第 <b className="eh-num eh-c-orange">{myRank}</b> 名 · 多背单词、做完练习,伙伴就长得快</p>
             )}
-
-            {/* 第4名及以后的列表 */}
-            <div className="space-y-2">
-              {rest.map((entry: PetLeaderboardEntry) => {
-                const isMe = entry.rank === data?.my_rank;
+            <section className="eh-card eh-pt-ranklist">
+              {entries.map((entry) => {
+                const isMe = entry.rank === myRank;
                 const img = getPetImage(entry.species, entry.evolution_stage);
-
                 return (
-                  <motion.div
-                    key={entry.rank}
-                    initial={{ opacity: 0, x: -10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: (entry.rank - 3) * 0.03 }}
-                    className={`flex items-center gap-3 px-4 py-3 rounded-2xl border transition-all ${
-                      isMe
-                        ? 'bg-gradient-to-r from-orange-50 to-yellow-50 border-orange-300 ring-2 ring-orange-200 shadow-md'
-                        : 'bg-white/80 border-gray-100 hover:shadow-sm hover:border-gray-200'
-                    }`}
-                  >
-                    <div className="w-8 text-center font-bold text-base shrink-0 text-gray-400">
-                      {entry.rank}
+                  <div key={entry.rank} className={`eh-pt-rank ${isMe ? 'eh-pt-me' : ''}`}>
+                    <span className={`eh-pt-no ${entry.rank <= 3 ? 'eh-pt-top3' : ''}`}>{entry.rank}</span>
+                    {img ? <img src={img} alt="" loading="lazy" decoding="async" /> : <span className="eh-pt-noimg" aria-hidden>🥚</span>}
+                    <div className="eh-grow">
+                      <div className="eh-h3 eh-trunc">{isMe ? `我的${entry.pet_name}` : entry.pet_name}</div>
+                      <div className="eh-t-sm eh-muted eh-trunc">
+                        {isMe ? myLine : <>同学的伙伴 · Lv.{entry.level} · {entry.evolution_stage_name}</>}
+                      </div>
                     </div>
-                    <div className="w-12 h-12 rounded-xl bg-gray-50 flex items-center justify-center shrink-0 overflow-hidden border border-gray-100">
-                      {img ? (
-                        <img src={img} alt={entry.species} className="w-10 h-10 object-contain" />
-                      ) : (
-                        <span className="text-2xl">{getPetEmoji(entry.species, entry.evolution_stage)}</span>
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="font-semibold text-gray-800 truncate text-sm">{entry.pet_name}</div>
-                      <div className="text-xs text-gray-400 truncate">主人: {entry.username}</div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="px-2 py-0.5 bg-orange-50 text-orange-500 text-xs font-semibold rounded-full border border-orange-100">Lv.{entry.level}</span>
-                      <span className="rounded-full border border-amber-100 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">{entry.evolution_stage_name}</span>
-                    </div>
-                  </motion.div>
+                  </div>
                 );
               })}
-            </div>
-
-            {data?.entries.length === 0 && (
-              <div className="text-center py-20">
-                <div className="text-5xl mb-4">🏆</div>
-                <div className="text-gray-400">还没有宠物上榜</div>
-              </div>
-            )}
+              {myRank && !meInList && (
+                <div className="eh-pt-rank eh-pt-me">
+                  <span className="eh-pt-no">{myRank}</span>
+                  <img src={getPetImage(pet.species, pet.evolution_stage) || ''} alt="" />
+                  <div className="eh-grow">
+                    <div className="eh-h3 eh-trunc">我的{pet.name}</div>
+                    <div className="eh-t-sm eh-muted eh-trunc">{myLine}</div>
+                  </div>
+                </div>
+              )}
+            </section>
           </>
         )}
-      </div>
+      </main>
     </div>
   );
 }
 
 // ========== 主页面 ==========
+type View = 'nurture' | 'catalog' | 'rank';
+
 export default function PetPage() {
-  const [view, setView] = useState<'nurture' | 'catalog' | 'leaderboard'>('nurture');
-  const { data: pet, isLoading, isError } = useQuery<Pet>({
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const raw = searchParams.get('view');
+  const view: View = raw === 'catalog' ? 'catalog' : raw === 'rank' ? 'rank' : 'nurture';
+  // 图鉴 / 排行是这一页里的「下一层」: 进去 push 一条历史,返回就回到养成页;直接打开 ?view= 的没有上一页,回 /student/pet
+  const backToNurture = useGoBack('/student/pet');
+  const openView = (v: Exclude<View, 'nurture'>) => navigate({ search: `?view=${v === 'rank' ? 'rank' : 'catalog'}` });
+
+  const { data: pet, isLoading, isError, error, refetch, isFetching } = useQuery<Pet | null>({
     queryKey: ['myPet'],
     queryFn: getMyPet,
     retry: false,
   });
-  const { data: collection, isLoading: isCollectionLoading } = useQuery<PetCollection>({
+  const { data: collection, isLoading: isCollectionLoading, isError: collectionError, refetch: refetchCollection } = useQuery<PetCollection>({
     queryKey: ['petCollection'],
     queryFn: getPetCollection,
     retry: false,
   });
 
   const queryClient = useQueryClient();
+  const loadingUi = useMemo(() => (
+    <div className="eh-root eh-app">
+      <EhTopbar title="我的宠物" back="/student/play" lined />
+      <main className="eh-page" aria-busy="true" aria-label="正在找你的伙伴">
+        <div className="eh-split">
+          <section className="eh-col eh-gap-16">
+            <div className="eh-skel" style={{ height: 72 }} />
+            <div className="eh-skel" style={{ height: 320 }} />
+          </section>
+          <aside className="eh-side eh-col eh-gap-16">
+            <div className="eh-skel" style={{ height: 220 }} />
+            <div className="eh-skel" style={{ height: 160 }} />
+          </aside>
+        </div>
+      </main>
+    </div>
+  ), []);
 
-  if (isLoading || isCollectionLoading) {
+  if (isLoading || isCollectionLoading) return loadingUi;
+
+  // ⚠️ 宠物没取到(断网 / 5xx)和「还没有宠物」(404 → null)是两回事: 原来出错也显示领养页,孩子以为宠物没了
+  if (isError) {
     return (
-      <div className="min-h-screen bg-paper flex items-center justify-center px-5">
-        <motion.div
-          className="text-6xl"
-          animate={{ rotate: [0, 10, -10, 0], scale: [1, 1.1, 1] }}
-          transition={{ repeat: Infinity, duration: 1.5 }}
-        >
-          🥚
-        </motion.div>
+      <div className="eh-root eh-app">
+        <EhTopbar title="我的宠物" back="/student/play" lined />
+        <main className="eh-page">
+          <section className="eh-card eh-pad-lg">
+            <EhState kind="error" title="宠物没找到"
+              desc={<>{getErrorMessage(error, '没连上服务器')}。你的伙伴还在,再试一次就好。</>}
+              action={<button type="button" className="eh-btn eh-btn-primary" disabled={isFetching} onClick={() => { void refetch(); void refetchCollection(); }}>{isFetching ? '正在找…' : '再试一次'}</button>} />
+          </section>
+        </main>
       </div>
     );
   }
@@ -1832,27 +1116,41 @@ export default function PetPage() {
     return <PetRecoveryView collection={collection} />;
   }
 
-  if (isError || !pet) {
+  if (!pet) {
     return <AdoptView onAdopted={() => {
       queryClient.invalidateQueries({ queryKey: ['myPet'] });
       queryClient.invalidateQueries({ queryKey: ['petCollection'] });
     }} />;
   }
 
-  if (view === 'leaderboard') {
-    return <LeaderboardView onBack={() => setView('nurture')} />;
+  if (view === 'rank') {
+    return <LeaderboardView pet={pet} onBack={backToNurture} />;
   }
 
-  if (view === 'catalog' && collection) {
-    return <CatalogView pet={pet} collection={collection} onBack={() => setView('nurture')} onSwitched={() => setView('nurture')} />;
+  if (view === 'catalog') {
+    if (collection) {
+      return <CatalogView pet={pet} collection={collection} onBack={backToNurture} onSwitched={backToNurture} />;
+    }
+    return (
+      <div className="eh-root eh-app">
+        <EhTopbar title="伙伴图鉴" back={backToNurture} lined />
+        <main className="eh-page">
+          <section className="eh-card eh-pad-lg">
+            <EhState kind="error" title="队伍和图鉴没取到"
+              desc={collectionError ? '网络不太好,没连上服务器。你的伙伴都还在,再试一次就好。' : '再试一次就好。'}
+              action={<button type="button" className="eh-btn eh-btn-primary" onClick={() => void refetchCollection()}>再试一次</button>} />
+          </section>
+        </main>
+      </div>
+    );
   }
 
   return (
     <NurtureView
       pet={pet}
       collection={collection}
-      onShowLeaderboard={() => setView('leaderboard')}
-      onShowCatalog={() => setView('catalog')}
+      onShowLeaderboard={() => openView('rank')}
+      onShowCatalog={() => openView('catalog')}
     />
   );
 }

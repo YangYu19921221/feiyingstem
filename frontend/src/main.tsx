@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import './api/_axiosBootstrap'  // 副作用：装好全局 axios 的 Authorization / 401 拦截器
 import './index.css'
+import './styles/eh.css'
 import App from './App.tsx'
 import ToastContainer from './components/Toast'
 import AudioUnlockOverlay from './components/AudioUnlockOverlay'

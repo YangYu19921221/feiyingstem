@@ -8,17 +8,19 @@
  * 说够长度的录音顺手传给后台转写(10-11): 孩子不等结果、上传失败静默,转写结果只在老师端学生详情里看。
  */
 import { useEffect, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
-import { Mic, Volume2 } from 'lucide-react';
 import { uploadSentenceSpeech, type LearnSentence } from '../../api/sentences';
 import { useAudio } from '../../hooks/useAudio';
 import { getRecorderBlocker, useSpeechRecorder } from '../../hooks/useSpeechRecorder';
 import useAccidentalTapGuard from '../../hooks/useAccidentalTapGuard';
 import { minSpeechMs, stripDialogueDash } from '../../utils/sentenceCheck';
-import { StageHeader, PrimaryButton, SecondaryButton } from './ui';
+import EhIcon from '../eh/EhIcon';
+import { PrimaryButton, SecondaryButton, StageDock, StageLead, StageMeter } from './ui';
 import MarkedText from './MarkedText';
 
 type Phase = 'ready' | 'recording' | 'tooShort' | 'heard';
+
+/** 音量条: 几根高低不一的竖条跟着音量涨落(只是看着在听,不判对错) */
+const BARS = [0.35, 0.7, 1, 0.55, 0.85, 0.4, 0.65];
 
 export default function SpeakStage({ items, unitId, onDone }: { items: LearnSentence[]; unitId: number; onDone: () => void }) {
   const [idx, setIdx] = useState(0);
@@ -73,54 +75,79 @@ export default function SpeakStage({ items, unitId, onDone }: { items: LearnSent
     if (idx + 1 >= items.length) onDone(); else { setPhase('ready'); setIdx(idx + 1); }
   };
 
+  const canSpeak = !micBroken && (phase === 'ready' || phase === 'tooShort');
+  const words = stripDialogueDash(cur.english).split(/\s+/).filter(Boolean);
+
   return (
-    <motion.div key={cur.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
-      <StageHeader step={3} title="开口背" hint={prev ? '听老师问,你来回答' : '看中文,把英文大声说出来'} pos={idx} total={items.length} />
-      <div className="rounded-2xl border border-black/[0.05] bg-white p-6">
+    <>
+      <StageMeter pos={idx} total={items.length} />
+      <section key={cur.id} className="eh-qcard eh-sn-card eh-sn-center eh-fade">
+        <StageLead hint={prev ? '听老师问,你来回答' : '看中文,把英文大声说出来'} />
         {prev && (
-          <button type="button" onClick={() => playAudio(prev.tts_text || stripDialogueDash(prev.english))}
-            className="mb-4 flex w-full items-center gap-2 rounded-lg bg-black/[0.03] px-3 py-2 text-left text-sm text-ink-soft">
-            <Volume2 className="h-4 w-4 shrink-0 text-accent-warm" />
-            <span>{stripDialogueDash(prev.english)}</span>
+          <button type="button" className="eh-sn-prev eh-mt-12" onClick={() => playAudio(prev.tts_text || stripDialogueDash(prev.english))}>
+            <EhIcon name="speaker" />
+            <span className="eh-word">{stripDialogueDash(prev.english)}</span>
           </button>
         )}
-        <p className="text-xl text-ink">{cur.chinese}</p>
+        <div className="eh-sn-zh eh-sn-big eh-mt-12">{cur.chinese}</div>
+
         {phase === 'heard' ? (
-          <div className="mt-4 rounded-xl bg-green-50 px-4 py-3">
-            <p className="text-xs text-green-700">原句,听听和你说的一样吗</p>
-            <p className="mt-1 font-display text-xl text-green-900"><MarkedText text={cur.english} marked={cur.marked} /></p>
+          <div className="eh-sn-heard eh-fade">
+            <span className="eh-chip eh-green">说完了</span>
+            <div className="eh-t-sm eh-muted eh-mt-8">原句,听听和你说的一样吗</div>
+            <p className="eh-sn-en" style={{ margin: '4px 0 0' }}><MarkedText text={cur.english} marked={cur.marked} /></p>
           </div>
         ) : (
-          <p className="mt-4 text-sm text-ink-mute">英文先藏起来了,凭记忆说</p>
-        )}
-        {phase === 'recording' && (
-          <div className="mt-4 flex items-center gap-3 text-sm text-accent-warm">
-            <span className="relative flex h-3 w-3"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent-warm opacity-60" /><span className="relative inline-flex h-3 w-3 rounded-full bg-accent-warm" /></span>
-            在听你说…
-            <span className="h-2 flex-1 overflow-hidden rounded-full bg-black/[0.06]"><span className="block h-full bg-accent-warm transition-all" style={{ width: `${rec.level * 100}%` }} /></span>
+          <div className="eh-sn-hidden-en">
+            {words.slice(0, 8).map((w, i) => <i key={i} style={{ width: Math.min(64, 14 + w.length * 7) }} />)}
+            <span>英文先藏起来了,凭记忆说</span>
           </div>
         )}
-        {phase === 'tooShort' && <p className="mt-4 text-sm text-amber-700">没听清,声音大一点,把整句说完</p>}
-        {micBroken && (
-          <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            {blocker || rec.error}。这一步先在心里默念一遍,再往下。
-          </p>
+
+        {phase === 'recording' && (
+          <div className="eh-sn-meter" aria-hidden>
+            {BARS.map((h, i) => <i key={i} style={{ height: `${Math.max(6, Math.round(32 * h * Math.min(1, rec.level * 1.6)))}px` }} />)}
+          </div>
         )}
-      </div>
-      <div className="mt-5 grid gap-3">
+        {(canSpeak || phase === 'recording') && (
+          <button
+            type="button"
+            className={`eh-sn-mic ${phase === 'recording' ? 'eh-sn-rec' : ''}`}
+            style={{ marginTop: phase === 'recording' ? 12 : 22 }}
+            aria-label={phase === 'recording' ? '说完了' : '开始说'}
+            onClick={() => (phase === 'recording' ? rec.stop() : void start())}
+          >
+            <EhIcon name="mic" />
+          </button>
+        )}
+        {phase === 'recording' && <div className="eh-b eh-mt-12" role="status">在听你说… 说完点一下</div>}
+        {phase === 'ready' && !micBroken && <div className="eh-t-sm eh-muted eh-mt-12">点话筒,开始说</div>}
+        {phase === 'tooShort' && <div className="eh-warnline eh-sn-warn" role="status">没听清,声音大一点,把整句说完</div>}
+        {micBroken && (
+          <div className="eh-warnline eh-sn-warn" role="status">
+            {blocker || rec.error}。这一步先在心里默念一遍,再往下。
+          </div>
+        )}
+      </section>
+      <StageDock>
         {phase === 'heard' || micBroken ? (
           <>
-            {micBroken && phase !== 'heard' && <SecondaryButton onClick={playOriginal}>听原句</SecondaryButton>}
+            {micBroken && phase !== 'heard' && <SecondaryButton onClick={playOriginal} dataKey="r">听原句</SecondaryButton>}
+            {phase === 'heard' && (
+              <button type="button" className="eh-btn eh-btn-ghost eh-block" data-key="r" onClick={playOriginal}>
+                <EhIcon name="speaker" />再听一遍原句
+              </button>
+            )}
             <PrimaryButton onClick={next}>{idx + 1 >= items.length ? '这一步完成' : '下一句'}</PrimaryButton>
           </>
         ) : phase === 'recording' ? (
-          <SecondaryButton onClick={() => rec.stop()}>说完了</SecondaryButton>
+          <SecondaryButton onClick={() => rec.stop()} dataKey="enter">说完了</SecondaryButton>
         ) : (
           <PrimaryButton onClick={start}>
-            <span className="inline-flex items-center gap-2"><Mic className="h-5 w-5" />{phase === 'tooShort' ? '再说一次' : '按一下,开始说'}</span>
+            <EhIcon name="mic" />{phase === 'tooShort' ? '再说一次' : '按一下,开始说'}
           </PrimaryButton>
         )}
-      </div>
-    </motion.div>
+      </StageDock>
+    </>
   );
 }

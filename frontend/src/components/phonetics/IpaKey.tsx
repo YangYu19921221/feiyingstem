@@ -9,6 +9,7 @@
  * 辅音白键、元音橙键: 与答案格「元音橙色」同一口径,第二遍「只填元音」就是只点橙键。
  */
 import { isVowel } from '../../utils/ipaPhonemes';
+import '../../styles/pages/phonetic-practice.css';
 
 interface Props {
   k: string;
@@ -24,11 +25,39 @@ interface Props {
   compact?: boolean;
   /** 卡片写音标 / 听力一屏放 9 张卡: 电脑上也只给 36px 高(一行 14 个键,4 行就够) */
   short?: boolean;
+  /**
+   * 学生端新设计(折纸课桌)的样子: 厚卡纸键,辅音天蓝字、元音橙底。不传 = 原来的样子(音标听力、视频提问框照旧)。
+   * 只换样子,点键、禁用、读屏都和原来一样
+   */
+  skin?: 'eh';
   onClick?: () => void;
 }
 
-export default function IpaKey({ k, highlight, pressed, disabled, demo, title, compact, short, onClick }: Props) {
+export default function IpaKey({ k, highlight, pressed, disabled, demo, title, compact, short, skin, onClick }: Props) {
   const vowel = isVowel(k);
+
+  if (skin === 'eh') {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={disabled}
+        tabIndex={demo ? -1 : undefined}
+        aria-hidden={demo || undefined}
+        aria-label={`音标 ${k}`}
+        title={title}
+        className={[
+          'eh-pp-key',
+          vowel ? 'is-v' : '',
+          highlight ? 'is-mine' : '',
+          pressed ? 'is-pressed' : '',
+          demo ? 'is-demo' : '',
+        ].join(' ')}
+      >
+        {k}
+      </button>
+    );
+  }
 
   return (
     <button

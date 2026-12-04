@@ -1,5 +1,11 @@
+/**
+ * PK 里的单题听写(看中文写英文;拼错了照着正确写法抄 N 遍)。
+ * 样子(2026-12-04 按「折纸课桌」): 一张题目卡,上面题型角标 + 剩几秒 + 一条倒计时;抄写时把正确写法摆大。
+ * 逻辑没动: 倒计时只是给孩子看(服务器说了算)、回车直接交、空的不交。样式在 styles/pages/classify-steps.css(.eh-cs-single)。
+ */
 import { useEffect, useRef, useState } from 'react';
 import { imeSafeInputProps } from '../../utils/noSuggestInput';
+import '../../styles/pages/classify-steps.css';
 
 interface DictationSingleProps {
   word: { id: number; word: string; translation: string };
@@ -40,38 +46,58 @@ export default function DictationSingle({
     onAnswer(text.trim(), Date.now() - startRef.current);
   };
 
+  // ---------- 下面只管样子 ----------
+  const secs = Math.ceil(remaining / 1000);
+  const low = secs <= 10;
+  const copying = copiesLeft > 0;
+
   return (
-    <div className="flex flex-col p-6 bg-white rounded-2xl shadow-md">
-      <p className="text-sm text-gray-500">{copiesLeft > 0 ? '✍️ 抄写巩固' : label}</p>
-      {copiesLeft > 0 ? (
-        <>
-          {/* 抄写态:揭示正确词,要求连续抄对 N 遍 */}
-          <p className="text-3xl font-bold tracking-widest text-primary mb-1">{word.word}</p>
-          <p className="text-sm text-orange-500 mb-3">拼错啦，照着再抄对 <b>{copiesLeft}</b> 遍就过</p>
-        </>
-      ) : (
-        <p className="text-2xl font-semibold mb-1">{word.translation}</p>
-      )}
-      <p className="text-xs text-gray-400 mb-4">剩余 {Math.ceil(remaining / 1000)} 秒</p>
-      <input
-        {...imeSafeInputProps()}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') submit();
-        }}
-        disabled={disabled}
-        autoFocus
-        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:border-blue-500 focus:outline-none disabled:bg-gray-50 disabled:cursor-not-allowed"
-        placeholder="输入英文"
-      />
-      <button
-        onClick={submit}
-        disabled={disabled || !text.trim()}
-        className="mt-3 px-4 py-2 bg-blue-500 text-white rounded-lg font-medium disabled:opacity-50"
-      >
-        提交
-      </button>
+    <div className="eh-root eh-cs eh-cs-single">
+      <article className="eh-qcard eh-cs-card">
+        <div className="eh-cs-qhead">
+          <span className={`eh-chip ${copying ? 'eh-orange' : 'eh-sky'}`}>{copying ? '抄写巩固' : label}</span>
+          <span className={`eh-cs-clock${low ? ' is-low' : ''}`} role="timer" aria-label={`还剩 ${secs} 秒`}>
+            剩 <span className="eh-num">{secs}</span> 秒
+          </span>
+        </div>
+        <div className={`eh-timer${low ? ' is-low' : ''}`} aria-hidden="true">
+          <i style={{ width: `${timeoutMs > 0 ? (remaining / timeoutMs) * 100 : 0}%` }} />
+        </div>
+
+        {copying ? (
+          <div className="eh-cs-prompt">
+            {/* 抄写态: 揭示正确词,要求连续抄对 N 遍 */}
+            <div className="eh-cs-copyword">{word.word}</div>
+            <p className="eh-cs-hint">拼错啦,照着再抄对 <b className="eh-num eh-c-orange">{copiesLeft}</b> 遍就过</p>
+          </div>
+        ) : (
+          <div className="eh-cs-prompt">
+            <div className="eh-cs-prompt-cn">{word.translation}</div>
+          </div>
+        )}
+
+        <input
+          {...imeSafeInputProps()}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') submit();
+          }}
+          disabled={disabled}
+          autoFocus
+          aria-label={copying ? `照着 ${word.word} 再抄一遍` : `写出「${word.translation}」的英文`}
+          className="eh-field eh-cs-answer"
+          placeholder={copying ? '照着上面再写一遍' : '写出英文'}
+        />
+        <button
+          type="button"
+          onClick={submit}
+          disabled={disabled || !text.trim()}
+          className="eh-btn eh-btn-primary eh-block eh-lg"
+        >
+          交这一题
+        </button>
+      </article>
     </div>
   );
 }

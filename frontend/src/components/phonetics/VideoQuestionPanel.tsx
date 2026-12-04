@@ -15,14 +15,18 @@
  *
  * 「打音标」: 孩子要问的恰恰是 /æ/,而手机 / 电脑键盘打不出来。输入框下面一个按钮展开音标键
  * (IpaInsertPad,和写音标同一套键),点了插到光标处,连点拼成 /bæd/。
+ *
+ * 12-04 改版(折纸课桌): 整块换成播放器下面的一张白卡(样式在 styles/pages/phonetics.css,eh-pn-ask*),
+ * 提问 / 打音标 / 光标 / Ctrl+回车 / 带播放位置这些逻辑一行没动。
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Clock3, Globe2, Lock, MapPin, MessageCircleQuestion, MessageSquareReply, Send } from 'lucide-react';
 import {
   phoneticsApi, MAX_QUESTION_LEN, type VideoQuestion,
 } from '../../api/phonetics';
 import { insertIpaAt, backspaceIpaAt } from '../../utils/ipaPhonemes';
 import IpaInsertPad from './IpaInsertPad';
+import EhIcon from '../eh/EhIcon';
+import { getErrorMessage } from '../../utils/errorMessage';
 
 interface Props {
   videoId: number;
@@ -105,8 +109,8 @@ export default function VideoQuestionPanel({ videoId, getPosition }: Props) {
       joinAtRef.current = -1;
       setDone(true);
     } catch (e) {
-      const msg = (e as { message?: string })?.message;
-      setErr(msg || '没发出去,检查一下网络再点一次');
+      // 后端给的原因(比如问得太快被限速)优先,拿不到再说检查网络
+      setErr(getErrorMessage(e, '没发出去,检查一下网络再点一次'));
     } finally {
       setSending(false);
     }
@@ -168,21 +172,13 @@ export default function VideoQuestionPanel({ videoId, getPosition }: Props) {
   };
 
   return (
-    <section className="border-t border-white/10 px-3 pb-5 pt-4 min-[360px]:px-4 sm:px-5" aria-labelledby={`vq-title-${videoId}`}>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h3 id={`vq-title-${videoId}`} className="flex items-center gap-2 text-base font-bold text-white">
-          <MessageCircleQuestion className="h-5 w-5 text-orange-300" aria-hidden />
-          听不懂就问老师
-        </h3>
-        <p className="flex items-center gap-1 text-[13px] text-slate-300">
-          <Lock className="h-3.5 w-3.5" aria-hidden />只有你和老师看得到
-        </p>
+    <section className="eh-pn-ask" aria-labelledby={`vq-title-${videoId}`}>
+      <div className="eh-pn-ask-head">
+        <h3 id={`vq-title-${videoId}`} className="eh-h2">听不懂就问老师</h3>
+        <span className="eh-chip">🔒 只有你和老师看得到</span>
       </div>
 
-      <div
-        ref={composerRef}
-        className="mt-3 scroll-my-3 rounded-2xl bg-white p-2 shadow-[0_2px_10px_rgba(0,0,0,0.25)] transition focus-within:ring-[3px] focus-within:ring-orange-300"
-      >
+      <div ref={composerRef} className="eh-pn-composer">
         <textarea
           ref={taRef}
           value={text}
@@ -208,101 +204,77 @@ export default function VideoQuestionPanel({ videoId, getPosition }: Props) {
           placeholder="哪里没听懂?比如: /æ/ 的嘴巴要张多大?"
           aria-label="向老师提问"
           aria-describedby={`vq-hint-${videoId}`}
-          className="hide-scrollbar block w-full resize-none !rounded-xl !border-0 !bg-transparent px-2.5 py-2 text-base leading-7
-                     text-slate-900 !shadow-none placeholder:text-slate-500 focus:outline-none"
+          className="eh-pn-ta hide-scrollbar"
         />
         {padOpen && (
           <IpaInsertPad id={padId} onKey={insertIpa} onBackspace={backspaceIpa} onClose={() => setPadOpen(false)} />
         )}
-        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-1 pt-2">
+        <div className="eh-pn-crow">
           <button
             type="button"
             onClick={togglePad}
             onMouseDown={(e) => e.preventDefault()}
             aria-expanded={padOpen}
             aria-controls={padId}
-            className={[
-              'flex h-11 shrink-0 items-center gap-1.5 rounded-xl px-3 text-sm font-bold ring-1 transition active:scale-[0.98]',
-              padOpen
-                ? 'bg-orange-100 text-accent-warm ring-orange-300'
-                : 'bg-orange-50 text-accent-warm ring-orange-200 hover:bg-orange-100',
-            ].join(' ')}
+            className="eh-pn-ipabtn"
           >
-            <span className="font-mono text-base leading-none">/æ/</span>
+            <span className="eh-pn-ipa">/æ/</span>
             {padOpen ? '收起音标' : '打音标'}
           </button>
-          {/* 手机上: 打音标 / 发给老师 一行,位置提示单独一行;电脑上三样一行 */}
-          <p id={`vq-hint-${videoId}`} className="order-last flex w-full min-w-0 items-center gap-1.5 text-[13px] text-slate-600
-                                                  sm:order-none sm:w-auto sm:flex-1">
-            <MapPin className="h-4 w-4 shrink-0 text-accent-warm" aria-hidden />
-            {composing && pos > 0
-              ? <span>老师会看到你问的是视频 <b className="font-numeric font-bold text-slate-900">{fmtPos(pos)}</b> 这里</span>
-              : <span>会自动带上视频播到的位置</span>}
-          </p>
-          {left <= 60 && <span className="text-[13px] font-numeric text-slate-600">还能写 {left} 字</span>}
+          {left <= 60 && <span className="eh-pn-left eh-num">还能写 {left} 字</span>}
           <button
             type="button"
             onClick={submit}
             disabled={!text.trim() || sending}
-            className="ml-auto flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-accent-warm px-4 text-base font-bold text-white
-                       transition hover:bg-[#a9441c] active:scale-[0.98]
-                       disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
+            className="eh-btn eh-btn-primary eh-sm"
           >
-            <Send className="h-4 w-4" aria-hidden />
+            <EhIcon name="send" size={16} />
             {sending ? '发送中…' : '发给老师'}
           </button>
+          {/* 位置提示单独一行: 孩子知道老师会看到是哪一段,就不用在问题里再描述「刚才那个」 */}
+          <p id={`vq-hint-${videoId}`} className="eh-pn-askpos">
+            <span aria-hidden>📍</span>
+            {composing && pos > 0
+              ? <span>老师会看到你问的是视频 <b className="eh-num">{fmtPos(pos)}</b> 这里</span>
+              : <span>会自动带上视频播到的位置</span>}
+          </p>
         </div>
       </div>
 
-      <div className="mt-2 min-h-[1.25rem] text-sm" aria-live="polite">
-        {err && <p className="text-rose-300">{err}</p>}
-        {done && !err && <p className="text-emerald-300">已经发给老师了,老师回答后会显示在下面</p>}
+      <div className="eh-pn-askmsg" aria-live="polite">
+        {err && <p className="eh-err">{err}</p>}
+        {done && !err && <p className="eh-ok">已经发给老师了,老师回答后会显示在下面</p>}
       </div>
 
       {rows.length > 0 && (
         <>
-          <h4 className="mt-3 text-sm font-semibold text-slate-200">这节课的问题</h4>
-          <ul className="mt-2 space-y-2.5">
+          <h4 className="eh-t-sm eh-b eh-mt-8">这节课的问题</h4>
+          <ul className="eh-pn-qs">
             {rows.map((q) => (
-              <li key={q.id} className="rounded-2xl bg-white/[0.07] px-3.5 py-3 ring-1 ring-white/10">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-slate-300">
+              <li key={q.id} className="eh-pn-qi">
+                <div className="eh-pn-qmeta">
                   {/* 自己那条写「我」,公开的写提问者姓名 —— 别人的私有提问
                       根本不会出现在这个列表里,所以不存在"猜是谁"的情况 */}
-                  <span className="font-semibold text-white">
-                    {q.is_mine ? '我问的' : q.asker_name || '同学'}
-                  </span>
+                  <b>{q.is_mine ? '我问的' : q.asker_name || '同学'}</b>
                   {q.position_seconds != null && (
-                    <span className="flex items-center gap-1 rounded-md bg-orange-400/15 px-1.5 py-0.5 font-numeric text-orange-200">
-                      <MapPin className="h-3 w-3" aria-hidden />视频 {fmtPos(q.position_seconds)}
-                    </span>
+                    <span className="eh-chip eh-orange eh-num">📍 视频 {fmtPos(q.position_seconds)}</span>
                   )}
                   {q.is_public ? (
-                    <span className="flex items-center gap-1 text-sky-200">
-                      <Globe2 className="h-3.5 w-3.5" aria-hidden />大家都能看
-                    </span>
+                    <span className="eh-chip eh-sky">大家都能看</span>
                   ) : q.is_mine ? (
-                    <span className="flex items-center gap-1">
-                      <Lock className="h-3.5 w-3.5" aria-hidden />只有老师能看
-                    </span>
+                    <span className="eh-chip">只有老师能看</span>
                   ) : null}
                 </div>
-                <p className="mt-1.5 whitespace-pre-wrap break-words text-base leading-7 text-white">{q.content}</p>
+                <p>{q.content}</p>
                 {q.answer ? (
-                  <div className="mt-2.5 rounded-xl bg-emerald-400/[0.14] px-3 py-2.5 ring-1 ring-emerald-300/25">
-                    <p className="flex items-center gap-1.5 text-[13px] font-semibold text-emerald-200">
-                      <MessageSquareReply className="h-4 w-4" aria-hidden />
-                      {q.answered_by_name || '老师'}回答
-                    </p>
-                    <p className="mt-1 whitespace-pre-wrap break-words text-base leading-7 text-emerald-50">
-                      {q.answer}
-                    </p>
+                  <div className="eh-pn-qans">
+                    <b>{q.answered_by_name || '老师'}回答</b>
+                    <p>{q.answer}</p>
                   </div>
                 ) : (
                   // 「等老师回答」必须写出来:不写的话孩子看到自己的问题静静躺着,
                   // 会以为没发出去,于是再问一遍
-                  <p className="mt-2 flex items-center gap-1.5 text-sm text-amber-200">
-                    <Clock3 className="h-4 w-4" aria-hidden />已经发给老师,等老师回答
-                  </p>
+                  <p className="eh-pn-qwait">已经发给老师,等老师回答</p>
                 )}
               </li>
             ))}

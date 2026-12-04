@@ -3,13 +3,15 @@
  * 显示英文单词 → 自动录音3秒 → 发送后端 Whisper 识别 → 对了立马过，错了播放正确发音后自动重录
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { posMeaningParts } from '../../utils/wordMeaning';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import type { WordData } from '../../api/progress';
 import { verifyWordPronunciation } from '../../api/pronunciation';
 import ColoredWord from '../ColoredWord';
-import ColoredPhonetic from '../ColoredPhonetic';
 import AutoFitText from '../AutoFitText';
+import EhIcon from '../eh/EhIcon';
+import { SpeakerGlyph } from './SpeakerButton';
+import { EhIpaLine, EhMeaning } from './DictationPhase';
+import '../../styles/pages/classify-steps.css';
 
 interface SpeechVerifyCardProps {
   word: WordData;
@@ -232,295 +234,174 @@ export default function SpeechVerifyCard({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [word.id, disabled]);
 
+  // ---------- 下面只管样子 ----------
+  const head = (
+    <>
+      <AutoFitText maxPx={48} minPx={22} fitKey={word.word} className="eh-cs-speech-word eh-cs-syl">
+        <ColoredWord word={word.word} syllables={word.syllables} />
+      </AutoFitText>
+      <EhIpaLine phonetic={word.phonetic} />
+      <EhMeaning word={word} className="eh-cs-mean eh-cs-speech-mean" />
+    </>
+  );
+
   // 麦克风不可用
   if (phase === 'mic-error') {
     return (
+      <MotionConfig reducedMotion="user">
       <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
+        initial={{ opacity: 0, scale: 0.97 }}
         animate={{ opacity: 1, scale: 1 }}
-        className="bg-white rounded-3xl shadow-lg p-8 md:p-10 w-full max-w-md md:max-w-xl text-center"
+        className="eh-root eh-cs eh-cs-speechwrap"
       >
-        <AutoFitText maxPx={48} minPx={22} fitKey={word.word} className="mb-3">
-          <ColoredWord word={word.word} syllables={word.syllables} className="font-bold" />
-        </AutoFitText>
-        {word.phonetic && (
-          <div className="mb-4 flex justify-center">
-            <ColoredPhonetic phonetic={word.phonetic} size="sm" />
+        <article className="eh-qcard eh-cs-card eh-cs-speech">
+          {head}
+          <div className="eh-cs-fb eh-cs-fb-warn" role="alert">
+            <EhIcon name="mic" />
+            <div>
+              <b>{errorMsg}</b>
+              <span>没有麦克风也能往下学,这一步先跳过。</span>
+            </div>
           </div>
-        )}
-        <p className="text-red-400 text-sm mb-4">{errorMsg}</p>
-        <motion.button
-          whileHover={{ scale: disabled ? 1 : 1.05 }}
-          whileTap={{ scale: disabled ? 1 : 0.95 }}
-          onClick={() => { if (disabled) return; onNext(); }}
-          disabled={disabled}
-          className="px-8 py-3 rounded-2xl bg-primary text-white font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          跳过 →
-        </motion.button>
+          <button
+            type="button"
+            onClick={() => { if (disabled) return; onNext(); }}
+            disabled={disabled}
+            className="eh-btn eh-btn-primary eh-lg eh-block"
+          >
+            跳过,下一个
+          </button>
+        </article>
       </motion.div>
+      </MotionConfig>
     );
   }
 
+  const ring = 2 * Math.PI * 44;
+  const scoreRing = 2 * Math.PI * 42;
+  // 分数颜色: 90 以上绿、70 以上天蓝、再低黄(和原来同三档)
+  const tone = score !== null && score >= 90 ? 'is-great' : score !== null && score >= 70 ? 'is-good' : 'is-ok';
+
   return (
+    <MotionConfig reducedMotion="user">
     <motion.div
-      initial={{ opacity: 0, scale: 0.95 }}
+      initial={{ opacity: 0, scale: 0.97 }}
       animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.95 }}
-      className="bg-white rounded-3xl shadow-lg p-8 md:p-10 w-full max-w-md md:max-w-xl text-center"
+      exit={{ opacity: 0, scale: 0.97 }}
+      className="eh-root eh-cs eh-cs-speechwrap"
     >
-      {/* 单词（彩色音节） */}
-      <AutoFitText maxPx={48} minPx={22} fitKey={word.word} className="mb-3">
-        <ColoredWord word={word.word} syllables={word.syllables} className="font-bold" />
-      </AutoFitText>
+      <article className="eh-qcard eh-cs-card eh-cs-speech">
+        {head}
 
-      {/* 音标（彩色） */}
-      {word.phonetic && (
-        <div className="mb-3 flex justify-center">
-          <ColoredPhonetic phonetic={word.phonetic} size="sm" />
-        </div>
-      )}
-
-      {/* 释义 */}
-      {(() => { const mp = posMeaningParts(word); return (mp.pos || mp.text) && (
-        <p className="text-gray-500 md:text-lg mb-6">
-          {mp.pos && <span className="text-sm text-gray-400 mr-1">{mp.pos}</span>}
-          {mp.text}
-        </p>
-      ); })()}
-
-      <AnimatePresence mode="wait">
-        {/* 正在录音 */}
-        {phase === 'recording' && (
-          <motion.div
-            key="recording"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="mb-6"
-          >
-            {/* 麦克风 + 脉冲波纹 + 倒计时环 */}
-            <div className="relative w-28 h-28 md:w-36 md:h-36 mx-auto mb-4">
-              {/* 扩散脉冲波纹 */}
-              {[0, 1, 2].map(i => (
-                <motion.div
-                  key={i}
-                  className="absolute inset-0 rounded-full border-2 border-red-400"
-                  initial={{ scale: 0.6, opacity: 0.6 }}
-                  animate={{ scale: 1.6, opacity: 0 }}
-                  transition={{
-                    repeat: Infinity,
-                    duration: 2,
-                    delay: i * 0.6,
-                    ease: 'easeOut',
-                  }}
-                />
-              ))}
-
-              {/* 倒计时环 */}
-              <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 100 100">
-                <circle cx="50" cy="50" r="44" fill="none" stroke="#FEE2E2" strokeWidth="4" />
-                <motion.circle
-                  cx="50" cy="50" r="44"
-                  fill="none" stroke="#EF4444" strokeWidth="4" strokeLinecap="round"
-                  strokeDasharray={2 * Math.PI * 44}
-                  initial={{ strokeDashoffset: 0 }}
-                  animate={{ strokeDashoffset: 2 * Math.PI * 44 }}
-                  transition={{ duration: RECORD_MAX_DURATION / 1000, ease: 'linear' }}
-                />
-              </svg>
-
-              {/* 中心麦克风 */}
-              <motion.div
-                animate={{ scale: [1, 1.08, 1] }}
-                transition={{ repeat: Infinity, duration: 0.8, ease: 'easeInOut' }}
-                className="absolute inset-0 flex items-center justify-center"
-              >
-                <div className="w-16 h-16 rounded-full bg-gradient-to-br from-red-500 to-rose-600 flex items-center justify-center shadow-lg shadow-red-300">
-                  <span className="text-3xl">🎙️</span>
-                </div>
-              </motion.div>
-            </div>
-
-            {/* 双侧声波柱 */}
-            <div className="flex items-center justify-center gap-[3px] mb-4 h-8">
-              {[0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => {
-                const heights = i < 4
-                  ? [6, 12 + i * 5, 6]              // 左侧渐高
-                  : i === 4
-                  ? [10, 28, 10]                      // 中间最高
-                  : [6, 12 + (8 - i) * 5, 6];        // 右侧对称
-                return (
-                  <motion.div
-                    key={i}
-                    animate={{ height: heights }}
-                    transition={{
-                      repeat: Infinity,
-                      duration: 0.6 + Math.random() * 0.4,
-                      delay: i * 0.06,
-                      ease: 'easeInOut',
-                    }}
-                    className="w-1.5 rounded-full bg-gradient-to-t from-red-500 to-orange-400"
-                  />
-                );
-              })}
-            </div>
-
-            <p className="text-gray-700 font-semibold md:text-lg">请朗读这个单词</p>
-            <p className="text-xs text-gray-400 mt-1">录音将自动完成</p>
-          </motion.div>
-        )}
-
-        {/* 识别中 - 声波分析动画 */}
-        {phase === 'evaluating' && (
-          <motion.div
-            key="evaluating"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="mb-6"
-          >
-            <div className="flex items-center justify-center gap-1.5 mb-4 h-12">
-              {[0, 1, 2, 3, 4, 5, 6].map(i => (
-                <motion.div
-                  key={i}
-                  animate={{
-                    height: [6, 28, 14, 32, 8],
-                    backgroundColor: ['#FF6B35', '#FFD23F', '#00D9FF', '#FFD23F', '#FF6B35'],
-                  }}
-                  transition={{
-                    repeat: Infinity,
-                    duration: 1.2,
-                    delay: i * 0.1,
-                    ease: 'easeInOut',
-                  }}
-                  className="w-2 rounded-full"
-                />
-              ))}
-            </div>
-            <p className="text-gray-600 font-medium">正在分析发音...</p>
-            <motion.div
-              className="mt-2 flex justify-center gap-1"
-              initial={{ opacity: 0.5 }}
-              animate={{ opacity: [0.5, 1, 0.5] }}
-              transition={{ repeat: Infinity, duration: 1.5 }}
-            >
-              {['🔍', '🧠', '✨'].map((emoji, i) => (
-                <motion.span
-                  key={i}
-                  animate={{ y: [0, -4, 0] }}
-                  transition={{ repeat: Infinity, duration: 0.8, delay: i * 0.2 }}
-                  className="text-lg"
-                >
-                  {emoji}
-                </motion.span>
-              ))}
-            </motion.div>
-          </motion.div>
-        )}
-
-        {/* 通过 - 展示分数 */}
-        {phase === 'success' && (
-          <motion.div
-            key="success"
-            initial={{ opacity: 0, scale: 0.5 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0 }}
-            className="mb-6"
-          >
-            {/* 分数环 */}
-            <div className="relative w-24 h-24 mx-auto mb-3">
-              <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
-                <circle cx="50" cy="50" r="42" fill="none" stroke="#E5E7EB" strokeWidth="6" />
-                <motion.circle
-                  cx="50" cy="50" r="42"
-                  fill="none"
-                  stroke={score !== null && score >= 90 ? '#22C55E' : score !== null && score >= 70 ? '#3B82F6' : '#F59E0B'}
-                  strokeWidth="6" strokeLinecap="round"
-                  strokeDasharray={2 * Math.PI * 42}
-                  initial={{ strokeDashoffset: 2 * Math.PI * 42 }}
-                  animate={{ strokeDashoffset: 2 * Math.PI * 42 * (1 - (score || 0) / 100) }}
-                  transition={{ duration: 0.8, ease: 'easeOut' }}
-                />
-              </svg>
-              <div className="absolute inset-0 flex items-center justify-center">
-                <span className={`text-2xl font-bold ${
-                  score !== null && score >= 90 ? 'text-green-600' : score !== null && score >= 70 ? 'text-blue-600' : 'text-yellow-600'
-                }`}>
-                  {score ?? 0}
-                </span>
-              </div>
-            </div>
-            <p className={`font-bold text-lg ${
-              score !== null && score >= 90 ? 'text-green-600' : score !== null && score >= 70 ? 'text-blue-600' : 'text-yellow-600'
-            }`}>
-              {score !== null && score >= 90 ? '发音优秀！' : score !== null && score >= 70 ? '发音不错！' : '发音通过'}
-            </p>
-          </motion.div>
-        )}
-
-        {/* 未通过 - 展示分数 + 播放正确发音后自动重录 */}
-        {phase === 'error' && (
-          <motion.div
-            key="error"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="mb-6"
-          >
-            {score !== null && score > 0 ? (
-              <>
-                {/* 有分数但不够 */}
-                <div className="relative w-20 h-20 mx-auto mb-3">
-                  <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
-                    <circle cx="50" cy="50" r="42" fill="none" stroke="#E5E7EB" strokeWidth="6" />
+        <div className="eh-cs-speech-stage" aria-live="polite">
+          <AnimatePresence mode="wait">
+            {/* 正在录音: 麦克风 + 一圈倒计时 + 往外扩的波纹 */}
+            {phase === 'recording' && (
+              <motion.div key="recording" className="eh-cs-speech-state" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                <div className="eh-cs-mic is-recording">
+                  <span className="eh-cs-mic-pulse" aria-hidden="true" />
+                  <span className="eh-cs-mic-pulse" aria-hidden="true" />
+                  <svg className="eh-cs-mic-ring" viewBox="0 0 100 100" aria-hidden="true">
+                    <circle cx="50" cy="50" r="44" fill="none" stroke="var(--orange-soft)" strokeWidth="5" />
                     <motion.circle
-                      cx="50" cy="50" r="42"
-                      fill="none" stroke="#EF4444" strokeWidth="6" strokeLinecap="round"
-                      strokeDasharray={2 * Math.PI * 42}
-                      initial={{ strokeDashoffset: 2 * Math.PI * 42 }}
-                      animate={{ strokeDashoffset: 2 * Math.PI * 42 * (1 - score / 100) }}
-                      transition={{ duration: 0.6 }}
+                      cx="50" cy="50" r="44"
+                      fill="none" stroke="var(--orange)" strokeWidth="5" strokeLinecap="round"
+                      strokeDasharray={ring}
+                      initial={{ strokeDashoffset: 0 }}
+                      animate={{ strokeDashoffset: ring }}
+                      transition={{ duration: RECORD_MAX_DURATION / 1000, ease: 'linear' }}
                     />
                   </svg>
-                  <div className="absolute inset-0 flex items-center justify-center">
-                    <span className="text-xl font-bold text-red-500">{score}</span>
-                  </div>
+                  <span className="eh-cs-mic-core"><EhIcon name="mic" /></span>
                 </div>
-                <p className="text-red-500 font-bold text-lg mb-1">还差一点，再试试！</p>
-                <p className="text-gray-400 text-xs mb-2">60分以上通过</p>
-              </>
-            ) : transcript ? (
-              <p className="text-orange-500 text-sm mb-2">
-                听到: "<span className="font-medium">{transcript}</span>"
-              </p>
-            ) : (
-              <p className="text-gray-400 text-sm mb-2">未识别到语音</p>
+                <div className="eh-cs-bars" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <i key={i} />)}</div>
+                <p className="eh-cs-speech-say">大声读出这个单词</p>
+                <p className="eh-cs-speech-sub">读完停一下,会自己停</p>
+              </motion.div>
             )}
-            {!score && <p className="text-red-500 font-bold text-xl mb-2">再读一遍！</p>}
-            {errorMsg && (
-              <p className="text-gray-400 text-xs mb-2">{errorMsg}</p>
-            )}
-            <p className="text-gray-500 text-sm">🔊 听正确发音，马上重新录音...</p>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
-      {/* 跳过按钮 - 录音/识别/错误阶段都显示 */}
-      {onSkip && phase !== 'success' && (
-        <motion.button
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 1 }}
-          whileHover={{ scale: disabled ? 1 : 1.05 }}
-          whileTap={{ scale: disabled ? 1 : 0.95 }}
-          onClick={() => { if (disabled) return; cleanup(); onSkip(); }}
-          disabled={disabled}
-          className="mt-4 min-h-11 rounded-xl bg-gray-100 px-6 text-sm font-medium text-gray-500 transition hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          跳过（标记为未掌握）
-        </motion.button>
-      )}
+            {/* 识别中 */}
+            {phase === 'evaluating' && (
+              <motion.div key="evaluating" className="eh-cs-speech-state" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                <div className="eh-cs-bars is-listening" aria-hidden="true">{Array.from({ length: 7 }, (_, i) => <i key={i} />)}</div>
+                <p className="eh-cs-speech-say">正在听你读得怎么样…</p>
+              </motion.div>
+            )}
+
+            {/* 通过: 分数环 */}
+            {phase === 'success' && (
+              <motion.div key="success" className="eh-cs-speech-state" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }}>
+                <div className={`eh-cs-score ${tone}`}>
+                  <svg viewBox="0 0 100 100" aria-hidden="true">
+                    <circle cx="50" cy="50" r="42" fill="none" stroke="var(--paper-2)" strokeWidth="8" />
+                    <motion.circle
+                      cx="50" cy="50" r="42"
+                      fill="none" stroke="currentColor" strokeWidth="8" strokeLinecap="round"
+                      strokeDasharray={scoreRing}
+                      initial={{ strokeDashoffset: scoreRing }}
+                      animate={{ strokeDashoffset: scoreRing * (1 - (score || 0) / 100) }}
+                      transition={{ duration: 0.8, ease: 'easeOut' }}
+                    />
+                  </svg>
+                  <b className="eh-num">{score ?? 0}</b>
+                </div>
+                <p className={`eh-cs-speech-say ${tone}`}>
+                  {score !== null && score >= 90 ? '发音优秀!' : score !== null && score >= 70 ? '发音不错!' : '发音通过'}
+                </p>
+              </motion.div>
+            )}
+
+            {/* 没通过: 放一遍正确发音,马上再录 */}
+            {phase === 'error' && (
+              <motion.div key="error" className="eh-cs-speech-state" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                {score !== null && score > 0 ? (
+                  <>
+                    <div className="eh-cs-score is-low">
+                      <svg viewBox="0 0 100 100" aria-hidden="true">
+                        <circle cx="50" cy="50" r="42" fill="none" stroke="var(--paper-2)" strokeWidth="8" />
+                        <motion.circle
+                          cx="50" cy="50" r="42"
+                          fill="none" stroke="currentColor" strokeWidth="8" strokeLinecap="round"
+                          strokeDasharray={scoreRing}
+                          initial={{ strokeDashoffset: scoreRing }}
+                          animate={{ strokeDashoffset: scoreRing * (1 - score / 100) }}
+                          transition={{ duration: 0.6 }}
+                        />
+                      </svg>
+                      <b className="eh-num">{score}</b>
+                    </div>
+                    <p className="eh-cs-speech-say is-low">还差一点,再试试!</p>
+                    <p className="eh-cs-speech-sub">60 分以上通过</p>
+                  </>
+                ) : transcript ? (
+                  <p className="eh-cs-speech-heard">听到的是「<b>{transcript}</b>」</p>
+                ) : (
+                  <p className="eh-cs-speech-sub">没听到声音</p>
+                )}
+                {!score && <p className="eh-cs-speech-say is-low">再读一遍!</p>}
+                {errorMsg && <p className="eh-cs-speech-sub">{errorMsg}</p>}
+                <p className="eh-cs-speech-replay"><SpeakerGlyph playing className="eh-cs-btn-glyph" />听一遍正确发音,马上再录</p>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* 跳过 - 录音/识别/没通过时都有(过 1 秒才出来,免得一进来就点到) */}
+        {onSkip && phase !== 'success' && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ delay: 1 }}
+            onClick={() => { if (disabled) return; cleanup(); onSkip(); }}
+            disabled={disabled}
+            className="eh-btn eh-btn-text eh-cs-speech-skip"
+          >
+            跳过(标记为未掌握)
+          </motion.button>
+        )}
+      </article>
     </motion.div>
+    </MotionConfig>
   );
 }

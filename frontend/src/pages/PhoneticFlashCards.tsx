@@ -16,23 +16,28 @@
  *
  * ⚠️ 答案不在前端。判分走 POST /check(一次一张),完整答案只在「这张卡已结束」时由服务端下发:
  * 做对了(哪遍都算)或第二遍判完才给;第一遍做错不给 —— 否则随手填几格就白拿答案。
+ *
+ * 2026-12 换成学生端新设计(折纸课桌)的样子: 学习舞台外壳 + 9 张卡 + 新样子键盘,电脑上右边一栏放键盘、这一节对错格子、快捷键;
+ * ✕ / Esc 先问一句再退。判分、两遍、防误跳、回车 e.repeat、监听走 ref 全部原样。
+ * 样式在 styles/pages/phonetic-practice.css(eh-pp-),原型 .impeccable/mocks/student-redesign/screens/modules/phonetic-cards.html。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
-import {
-  ArrowLeft, LoaderCircle, Check, RotateCcw, Volume2, ChevronRight, Eye,
-} from 'lucide-react';
 import useGoBack from '../hooks/useGoBack';
 import useStudyTimeReporter from '../hooks/useStudyTimeReporter';
 import { useAudio } from '../hooks/useAudio';
 import IpaKeyboard from '../components/phonetics/IpaKeyboard';
 import AnswerSlots from '../components/phonetics/AnswerSlots';
-import ColoredPhonetic from '../components/ColoredPhonetic';
+import EhIcon from '../components/eh/EhIcon';
+import {
+  PpIpa, PpStageTop, PpExitSheet, PpLoading, PpError, type PpStep,
+} from '../components/phonetics/ppParts';
 import {
   fetchPhoneticLesson, checkPhoneticItem, initialSlots,
   type PhoneticLesson, type PhoneticItem, type CheckResult,
 } from '../api/phoneticPractice';
+import '../styles/pages/phonetic-practice.css';
 
 /** 一组几张卡。改了要重新量: 三列三行,手机 390×844 上卡片区 + 键盘 + 交卷键要在一屏里 */
 const PAGE_SIZE = 9;
@@ -56,6 +61,10 @@ interface CardOutcome {
   item: PhoneticItem;
   firstTry: boolean;
   correct: boolean;
+  /** 小结页「还要再写」那几个词旁边印答案、能点着听。都是这张卡结束时服务端已经给过的,不是另外下发 */
+  answer?: string[] | null;
+  display?: string | null;
+  tts?: string | null;
 }
 
 function newCard(it: PhoneticItem): CardState {
@@ -91,6 +100,12 @@ export default function PhoneticFlashCards() {
   const [checking, setChecking] = useState(false);
 
   useStudyTimeReporter(phase === 'summary');
+
+  // ✕ / Esc 先问一句再退(学习舞台统一的规矩)。弹层开着时页面不接键盘(回车留给弹层里的按钮)
+  const [asking, setAsking] = useState(false);
+  const askingRef = useRef(false);
+  askingRef.current = asking;
+  const stay = useCallback(() => setAsking(false), []);
 
   // ---- 防误跳(口径与 classify/GroupExamPhase 的 isAccidentalTap 一致)----
   // 「看看对不对」「只填元音再来一遍」「下一组」是同一个按钮位置: 判完那一下的余点
@@ -229,7 +244,10 @@ export default function PhoneticFlashCards() {
         };
         const list = cards.map((x, j) => (j === idx ? finished : x));
         setCards(list);
-        setOutcomes(prev => [...prev, { item: c.item, firstTry: asPass === 1 && correct, correct }]);
+        setOutcomes(prev => [...prev, {
+          item: c.item, firstTry: asPass === 1 && correct, correct,
+          answer: res.answer_tokens, display: res.answer_display, tts: res.tts_text,
+        }]);
         say(c.item.word, res.tts_text);
         // 这张翻过来答案留在原地看得见,光标跳到下一张没做的
         const nx = nextOpen(list, idx);
@@ -306,6 +324,8 @@ export default function PhoneticFlashCards() {
   advanceRef.current = advance;
   const backspaceRef = useRef(handleBackspace);
   backspaceRef.current = handleBackspace;
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
   const moveRef = useRef((d: number) => { void d; });
   moveRef.current = (d: number) => {
     if (cards.length) setActive(a => (a + d + cards.length) % cards.length);
@@ -315,8 +335,10 @@ export default function PhoneticFlashCards() {
     const onKeyDown = (e: KeyboardEvent) => {
       // e.repeat: 按住回车不放会一路 交卷→下一张→…… 连判好几张,答案一闪而过
       if (e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (askingRef.current) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (e.key === 'Escape') { if (phaseRef.current === 'play') { e.preventDefault(); setAsking(true); } return; }
       if (e.key === 'Backspace') { e.preventDefault(); backspaceRef.current(); return; }
       if (e.key === 'ArrowRight') { e.preventDefault(); moveRef.current(1); return; }
       if (e.key === 'ArrowLeft') { e.preventDefault(); moveRef.current(-1); return; }
@@ -330,79 +352,79 @@ export default function PhoneticFlashCards() {
 
   // ---- 渲染 ----
 
+  const where = lesson?.title ?? '音标';
+
   if (phase === 'loading') {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <LoaderCircle className="h-8 w-8 animate-spin text-orange-400" />
-      </div>
-    );
+    return <PpLoading onClose={goBack} where={`${where} · 卡片写音标`} kind="cards" />;
   }
 
   if (phase === 'error') {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-6">
-        <p className="text-center text-slate-600">{error}</p>
-        <button onClick={goBack} className="rounded-lg bg-orange-500 px-5 py-2 text-white">
-          返回
-        </button>
-      </div>
-    );
+    return <PpError onClose={goBack} where={`${where} · 卡片写音标`} error={error} />;
   }
 
   if (phase === 'summary') {
     const total = outcomes.length;
     const right = outcomes.filter(o => o.correct).length;
+    const wrongOutcomes = outcomes.filter(o => !o.correct);
+    // 结算统一样子(learn/result.html): 全对绿、过了六成橙、再少蓝。没过不用红
+    const tone = wrongItems.length === 0 ? 'great' : right >= total * 0.6 ? 'good' : 'retry';
     return (
-      <div className="min-h-screen bg-gradient-to-b from-orange-50/40 to-white px-5 py-8">
-        <div className="mx-auto max-w-md">
-          <p className="text-center text-5xl">{wrongItems.length === 0 ? '🎉' : '💪'}</p>
-          <h1 className="mt-3 text-center text-xl font-bold text-slate-800">
-            {wrongItems.length === 0 ? '这一节全过了' : `过了 ${right} / ${total} 个`}
-          </h1>
-          <p className="mt-1 text-center text-sm text-slate-500">
+      <div className="eh-root eh-result eh-pp-sum">
+        <section className={`eh-result-hero eh-${tone}`}>
+          {tone !== 'retry' && <div className="eh-confetti" />}
+          <div className="eh-art"><img src={`/eh/art/result-${tone}.webp`} alt="" /></div>
+          <div className="eh-score" aria-label={`写对 ${right} 个,共 ${total} 个`}>{right}<small> / {total}</small></div>
+          <h1 className="eh-h2 eh-mt-8">{wrongItems.length === 0 ? '这一节全写对了' : `还有 ${wrongItems.length} 个要再写`}</h1>
+          <p className="eh-t-sm eh-mt-4" style={{ margin: '4px 0 0', opacity: 0.92 }}>
             一遍就写对 {firstTryCount} 个{round > 1 ? ` · 第 ${round} 轮` : ''}
           </p>
+        </section>
 
-          {wrongItems.length > 0 && (
-            <div className="mt-5 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-100">
-              <p className="mb-2 text-xs text-slate-400">这些词还要再练</p>
-              <div className="flex flex-wrap gap-2">
-                {outcomes.filter(o => !o.correct).map(o => (
-                  <span
-                    key={o.item.id}
-                    className="rounded-lg bg-rose-50 px-2.5 py-1 font-mono text-sm text-rose-600"
-                  >
-                    {o.item.word}
+        <div className="eh-body eh-pp-sumbody">
+          {wrongOutcomes.length > 0 ? (
+            <section className="eh-card eh-pad">
+              <h2 className="eh-h3">这 {wrongOutcomes.length} 个还要再写</h2>
+              <div className="eh-pp-redo">
+                {wrongOutcomes.map(o => (
+                  <span key={o.item.id} className="eh-pp-redo-i">
+                    <b className="eh-word">{o.item.word}</b>
+                    {(o.answer || o.display) && <PpIpa tokens={o.answer} text={o.display} />}
+                    <button
+                      type="button"
+                      className="eh-icon-btn"
+                      aria-label={`听 ${o.item.word}`}
+                      onClick={() => say(o.item.word, o.tts)}
+                    >
+                      <EhIcon name="speaker" />
+                    </button>
                   </span>
                 ))}
               </div>
-            </div>
+            </section>
+          ) : (
+            <p className="eh-t-md eh-muted eh-center" style={{ margin: 0 }}>
+              每个词都写对了。想更熟就整节再写一遍,不然回目录练下一节。
+            </p>
           )}
+        </div>
 
-          <div className="mt-6 flex flex-col gap-3">
-            {wrongItems.length > 0 && (
-              <button
-                onClick={() => startRound(wrongItems)}
-                className="flex items-center justify-center gap-2 rounded-xl bg-orange-500
-                           py-3 text-white transition active:scale-[0.99]"
-              >
-                <RotateCcw className="h-4 w-4" /> 只练错的 {wrongItems.length} 个
-              </button>
-            )}
-            <button
-              onClick={() => lesson && startRound(lesson.items)}
-              className="rounded-xl bg-white py-3 text-slate-700 ring-1 ring-slate-200
-                         transition active:scale-[0.99]"
-            >
-              整节再来一遍
+        <div className="eh-stage-dock">
+          {wrongItems.length > 0 && (
+            <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={() => startRound(wrongItems)}>
+              只练错的 {wrongItems.length} 个
             </button>
-            <button
-              onClick={goBack}
-              className="rounded-xl bg-slate-800 py-3 text-white transition active:scale-[0.99]"
-            >
-              完成
-            </button>
-          </div>
+          )}
+          {wrongItems.length > 0 ? (
+            <div className="eh-grid-2">
+              <button type="button" className="eh-btn eh-btn-ghost" onClick={() => lesson && startRound(lesson.items)}>整节再来一遍</button>
+              <button type="button" className="eh-btn eh-btn-ghost" onClick={goBack}>完成</button>
+            </div>
+          ) : (
+            <>
+              <button type="button" className="eh-btn eh-btn-green eh-block eh-lg" onClick={goBack}>完成</button>
+              <button type="button" className="eh-btn eh-btn-ghost eh-block" onClick={() => lesson && startRound(lesson.items)}>整节再来一遍</button>
+            </>
+          )}
         </div>
       </div>
     );
@@ -410,166 +432,184 @@ export default function PhoneticFlashCards() {
 
   const doneHere = cards.filter(c => c.status === 'done').length;
 
-  // 主按钮(放在键盘最后一行,省出一整条底栏的高度给卡片)
-  const primaryBase = `flex h-10 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-3
-                       text-sm font-semibold transition active:scale-[0.98]`;
+  // 主按钮放在键盘最后一行(省出一整条底栏的高度给卡片)。换字不换位置,350ms 防误跳在 submit / retry / nextPage 里
   const primary = allDone ? (
-    <button type="button" onClick={nextPage} className={`${primaryBase} bg-orange-500 text-white`}>
-      {page + 1 < pages ? <>下一组 <ChevronRight className="h-4 w-4" /></> : '看结果'}
+    <button type="button" onClick={nextPage} className="eh-btn eh-btn-green eh-block">
+      <span className="eh-trunc">{page + 1 < pages ? '下一组' : '看结果'}</span>
+      <EhIcon name="chevron" />
     </button>
   ) : card?.status === 'judged' ? (
-    <button type="button" onClick={retry} className={`${primaryBase} bg-orange-500 text-white`}>
-      <RotateCcw className="h-4 w-4 shrink-0" /> <span className="truncate">只填元音再来一遍</span>
+    <button type="button" onClick={retry} className="eh-btn eh-btn-primary eh-block">
+      <span className="eh-trunc">只填元音再来一遍</span>
+      <span className="eh-kbd eh-hide-m" aria-hidden>↵</span>
     </button>
   ) : card?.status === 'done' ? (
-    <button type="button" onClick={goNextOpen} className={`${primaryBase} bg-orange-500 text-white`}>
-      下一个 <ChevronRight className="h-4 w-4" />
+    <button type="button" onClick={goNextOpen} className="eh-btn eh-btn-primary eh-block">
+      <span className="eh-trunc">下一个</span>
+      <span className="eh-kbd eh-hide-m" aria-hidden>↵</span>
     </button>
   ) : (
     <button
       type="button"
       onClick={() => submit()}
       disabled={remaining > 0 || checking}
-      className={`${primaryBase} bg-orange-500 text-white disabled:bg-slate-200 disabled:text-slate-500`}
+      className="eh-btn eh-btn-primary eh-block"
     >
-      {checking
-        ? <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" />
-        : <Check className="h-4 w-4 shrink-0" />}
-      <span className="truncate">{remaining > 0 ? `还有 ${remaining} 格` : '看看对不对'}</span>
+      {checking && <span className="eh-pp-spin" aria-hidden />}
+      <span className="eh-trunc">{checking ? '在看…' : remaining > 0 ? `还有 ${remaining} 格` : '看看对不对'}</span>
+      {!checking && remaining === 0 && <span className="eh-kbd eh-hide-m" aria-hidden>↵</span>}
     </button>
   );
 
+  const steps: PpStep[] = Array.from({ length: pages }, (_, i) => ({
+    label: `第 ${i + 1} 组`,
+    state: i < page ? 'done' : i === page ? 'now' : 'todo',
+    pct: i === page ? doneHere / Math.max(1, cards.length) : undefined,
+  }));
+
+  // 右边「这一节 N 张」: 前几组看结果、这一组看卡片现在的样子
+  const outcomeById = new Map(outcomes.map(o => [o.item.id, o]));
+  const mapTone = (k: number) => {
+    const onPage = Math.floor(k / PAGE_SIZE) === page;
+    const local = k - page * PAGE_SIZE;
+    if (onPage && local === active) return 'eh-cur';
+    if (onPage && cards[local]?.status === 'judged') return 'eh-no';
+    const o = outcomeById.get(deck[k].id);
+    if (!o) return '';
+    return o.firstTry ? 'eh-ok' : o.correct ? 'eh-mid' : 'eh-no';
+  };
+
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-gradient-to-b from-orange-50/40 to-white">
-      <header className="flex shrink-0 items-center gap-3 border-b border-slate-100
-                         bg-white/90 px-3 py-2 backdrop-blur sm:px-4">
-        <button onClick={goBack} aria-label="返回" className="rounded-lg p-2 hover:bg-slate-100">
-          <ArrowLeft className="h-5 w-5 text-slate-600" />
-        </button>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-slate-700">
-            {lesson?.title} · 卡片写音标
-          </p>
-          <p className="text-xs text-slate-500">
-            第 {page + 1} / {pages} 组 · 这组做完 {doneHere} / {cards.length}
-            {round > 1 && ` · 第 ${round} 轮`}
-          </p>
-        </div>
-        {/* 进度条量的是「判完几张」不是「第几组」,最后一张判完正好走满 */}
-        <div className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-slate-100 sm:w-28">
-          <div
-            className="h-full rounded-full bg-orange-400 transition-all"
-            style={{ width: `${(outcomes.length / Math.max(1, deck.length)) * 100}%` }}
-          />
-        </div>
-      </header>
+    <div className="eh-root eh-stage eh-pp eh-pp-fixed eh-pp-wide">
+      <PpStageTop
+        onClose={() => setAsking(true)}
+        where={`${where} · 卡片写音标 · 第 ${page + 1} 组${round > 1 ? ` · 第 ${round} 轮` : ''}`}
+        count={`${outcomes.length}/${deck.length}`}
+        steps={steps}
+      />
 
-      {/* 9 张卡: 三列三行。矮屏放不下时只有这块滚,键盘和交卷键一直在 */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 sm:px-4 sm:py-3">
-        <div className="mx-auto grid w-full max-w-3xl grid-cols-3 gap-1.5 sm:gap-2 md:gap-3">
-          {cards.map((c, i) => (
-            <div key={`${page}-${c.item.id}`} ref={el => { cardRefs.current[i] = el; }}>
-              <FlashCard
-                c={c}
-                active={i === active}
-                reduce={!!reduce}
-                onSelect={() => selectCard(i)}
-                onSlotClick={s => {
-                  selectCard(i);
-                  if (c.status === 'todo') updateCard(i, { cursor: s });
-                }}
-                onReplay={() => say(c.item.word, c.result?.tts_text)}
-              />
+      <div className="eh-pp-wrap">
+        {/* 9 张卡: 三列三行。手机矮屏放不下时只有这块滚,键盘和主按钮一直在 */}
+        <main className="eh-pp-main">
+          <div className="eh-pp-cards">
+            {cards.map((c, i) => (
+              <div key={`${page}-${c.item.id}`} ref={el => { cardRefs.current[i] = el; }}>
+                <FlashCard
+                  c={c}
+                  no={page * PAGE_SIZE + i + 1}
+                  active={i === active}
+                  reduce={!!reduce}
+                  onSelect={() => selectCard(i)}
+                  onSlotClick={s => {
+                    selectCard(i);
+                    if (c.status === 'todo') updateCard(i, { cursor: s });
+                  }}
+                  onReplay={() => say(c.item.word, c.result?.tts_text)}
+                />
+              </div>
+            ))}
+          </div>
+          {/* 「看答案」和主按钮隔开: 以前挨着主按钮,手一快就点错 */}
+          <div className="eh-pp-giveup">
+            <button
+              type="button"
+              onClick={() => submit(true)}
+              disabled={!card || card.status !== 'todo' || checking}
+              className="eh-btn eh-btn-text"
+            >
+              这张不会?看答案(算没写对)
+            </button>
+          </div>
+        </main>
+
+        <div className="eh-pp-rcol">
+          <div className="eh-pp-dock">
+            <IpaKeyboard
+              skin="eh"
+              onKey={handleKey}
+              onBackspace={handleBackspace}
+              onClear={() => {}}
+              full={!card || card.cursor < 0}
+              disabled={!card || card.status !== 'todo'}
+              highlight={lesson?.highlight}
+              dense
+              action={primary}
+            />
+          </div>
+
+          <section className="eh-side-card eh-hide-m" aria-label="这一节的进度">
+            <h3>
+              {round > 1 ? `这一轮 ${deck.length} 张` : `这一节 ${deck.length} 张`}
+              <small>这一组第 {page * PAGE_SIZE + 1}—{page * PAGE_SIZE + cards.length} 张</small>
+            </h3>
+            <div className="eh-wordmap">
+              {deck.map((it, k) => <span key={it.id} className={mapTone(k)}>{k + 1}</span>)}
             </div>
-          ))}
+            <div className="eh-legend">
+              <span><i style={{ background: 'var(--green-soft)' }} />一遍对</span>
+              <span><i style={{ background: 'var(--yellow-soft)' }} />第二遍对</span>
+              <span><i style={{ background: 'var(--coral-soft)' }} />看了答案 / 还不对</span>
+              <span><i style={{ boxShadow: 'inset 0 0 0 2px var(--orange)' }} />现在</span>
+            </div>
+          </section>
+          <section className="eh-side-card eh-hide-m">
+            <h3>键盘就能写</h3>
+            <div className="eh-keys">
+              <div><span className="eh-kbd">↵</span> 看看对不对 / 下一个</div>
+              <div><span className="eh-kbd">←</span><span className="eh-kbd">→</span> 换一张卡</div>
+              <div><span className="eh-kbd">⌫</span> 删一个音</div>
+              <div><span className="eh-kbd">Esc</span> 先不写了(会先问一句)</div>
+            </div>
+          </section>
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-slate-100 bg-white/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]
-                      pt-2 backdrop-blur sm:px-4">
-        <div className="mx-auto w-full max-w-3xl">
-          <IpaKeyboard
-            onKey={handleKey}
-            onBackspace={handleBackspace}
-            onClear={() => {}}
-            full={!card || card.cursor < 0}
-            disabled={!card || card.status !== 'todo'}
-            highlight={lesson?.highlight}
-            dense
-            // 电脑上一行 14 个键,省出高度给卡片
-            gridClassName="grid-cols-7 md:grid-cols-[repeat(14,minmax(0,1fr))]"
-            action={
-              <>
-                <button
-                  type="button"
-                  onClick={() => submit(true)}
-                  disabled={!card || card.status !== 'todo' || checking}
-                  className="flex h-10 shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 text-sm
-                             text-slate-700 ring-1 ring-slate-300 transition active:scale-95
-                             hover:bg-slate-50 disabled:opacity-40"
-                >
-                  <Eye className="h-4 w-4" aria-hidden />
-                  <span className="hidden min-[400px]:inline">不会,</span>看答案
-                </button>
-                {primary}
-              </>
-            }
-          />
-        </div>
-      </div>
+      <PpExitSheet
+        open={asking}
+        onStay={stay}
+        onLeave={goBack}
+        stayLabel="接着写"
+        text="判过的卡都记下了。退出以后再进来,要从第 1 组重新写。"
+      />
     </div>
   );
 }
 
 /** 一张卡: 在填 / 第一遍错了 / 结束(翻过来露出答案) */
-function FlashCard({ c, active, reduce, onSelect, onSlotClick, onReplay }: {
+function FlashCard({ c, no, active, reduce, onSelect, onSlotClick, onReplay }: {
   c: CardState;
+  no: number;
   active: boolean;
   reduce: boolean;
   onSelect: () => void;
   onSlotClick: (i: number) => void;
   onReplay: () => void;
 }) {
-  // 手机上一张卡约 115px 宽、四五十像素高的空间要放单词 + 释义 + 格子,所以字和间距都收一档
-  const shell = 'relative flex h-full min-h-[5.25rem] w-full flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 md:min-h-[7.25rem] md:gap-1.5 md:rounded-2xl md:px-1.5 md:py-2';
-
   if (c.status === 'done') {
     const right = !!c.result?.all_correct;
-    const answer = c.result?.answer_tokens
-      ? `[${c.result.answer_tokens.join('')}]`
-      : c.result?.answer_display ?? '';
     return (
-      // 翻面: 只在结束那一下转一次,减少动态效果时不转
+      // 翻面: 只在结束那一下转一次,减少动态效果时不转。
+      // 答案只在这张卡结束后才渲染(没结束时 DOM 里根本没有答案,读屏也念不出来)
       <motion.div
         initial={reduce ? false : { rotateY: 90, opacity: 0.6 }}
         animate={{ rotateY: 0, opacity: 1 }}
         transition={{ duration: 0.35, ease: 'easeOut' }}
         onClick={onSelect}
-        className={`${shell} cursor-pointer text-white shadow-md ${active ? 'ring-2 ring-offset-2 ring-[#FF6B35]' : ''}`}
-        style={{
-          background: right
-            ? 'linear-gradient(135deg,#34d399,#059669)'
-            : 'linear-gradient(135deg,#fb923c,#f43f5e)',
-        }}
+        className={`eh-pp-card ${right ? 'is-ok' : 'is-ans'} ${active ? 'is-cur' : ''}`}
       >
+        <span className="eh-pp-no eh-num">{no}</span>
         <button
           type="button"
           onClick={e => { e.stopPropagation(); onReplay(); }}
           aria-label={`再听一遍 ${c.item.word}`}
-          className="absolute right-0.5 top-0.5 rounded-full bg-white/25 p-1 transition hover:bg-white/35 active:scale-95 md:right-1.5 md:top-1.5 md:p-1.5"
+          className="eh-pp-replay"
         >
-          <Volume2 className="h-3.5 w-3.5 md:h-4 md:w-4" />
+          <EhIcon name="speaker" />
         </button>
-        <p className="text-[11px] leading-none text-white/90 md:text-xs">
-          {right ? (c.pass === 1 ? '🎉 一遍对' : '👍 第二遍对') : '📖 答案'}
-        </p>
-        <p className="max-w-full break-all px-4 text-center font-mono text-base font-bold leading-tight md:px-6 md:text-xl">
-          {c.item.word}
-        </p>
-        {/* 彩色音标是浅底浅字,放在饱和渐变上必须垫白底板;板子自己是 flex + shrink-0,
-            否则 overflow-x-auto 会把它压成一条白缝(10-04 卡片版踩过) */}
-        <span className="flex max-w-full shrink-0 items-center justify-center overflow-x-auto rounded-lg bg-white/95 px-1 py-0.5 md:rounded-xl md:px-2 md:py-1">
-          <ColoredPhonetic phonetic={answer} size="sm" delimiter="none" />
+        <div className="eh-pp-w eh-word">{c.item.word}</div>
+        <span className="eh-pp-lab">{right ? (c.pass === 1 ? '一遍对' : '第二遍对') : '答案'}</span>
+        <span className="eh-pp-plate">
+          <PpIpa tokens={c.result?.answer_tokens} text={c.result?.answer_display} />
         </span>
       </motion.div>
     );
@@ -579,21 +619,22 @@ function FlashCard({ c, active, reduce, onSelect, onSlotClick, onReplay }: {
   return (
     <div
       onClick={onSelect}
-      className={[
-        shell, 'cursor-pointer bg-white transition',
-        active
-          ? 'shadow-md ring-2 ring-[#FF6B35]'
-          : judged ? 'ring-1 ring-rose-300' : 'ring-1 ring-slate-200 hover:ring-orange-300',
-      ].join(' ')}
+      className={`eh-pp-card ${judged ? 'is-bad' : ''} ${judged || c.pass === 2 ? 'has-corner' : ''} ${active ? 'is-cur' : ''}`}
     >
-      <p className="max-w-full break-all text-center font-mono text-lg font-bold leading-tight text-slate-800 md:text-2xl">
-        {c.item.word}
-      </p>
-      {c.item.meaning && (
-        <p className="max-w-full truncate px-0.5 text-[11px] leading-none text-slate-500 md:text-xs">{c.item.meaning}</p>
-      )}
-      <div className="max-w-full overflow-x-auto">
+      <span className="eh-pp-no eh-num">{no}</span>
+      {/* 「错几个音」「只填元音」挂在右上角: 不占一行,判完这一排卡片不会忽高忽低 */}
+      {judged ? (
+        <span className="eh-pp-corner eh-pp-lab">
+          错 {c.result?.wrong_indexes.length} 个音<span className="eh-hide-m"> · 再来一遍只填元音</span>
+        </span>
+      ) : c.pass === 2 ? (
+        <span className="eh-pp-corner eh-pp-p2">只填元音</span>
+      ) : null}
+      <div className="eh-pp-w eh-word">{c.item.word}</div>
+      {c.item.meaning && <div className="eh-pp-m" title={c.item.meaning}>{c.item.meaning}</div>}
+      <div className="eh-pp-cslots">
         <AnswerSlots
+          skin="eh"
           slots={c.slots}
           editable={c.editable}
           cursor={active && c.status === 'todo' ? c.cursor : -1}
@@ -602,13 +643,6 @@ function FlashCard({ c, active, reduce, onSelect, onSlotClick, onReplay }: {
           onSlotClick={onSlotClick}
         />
       </div>
-      {judged ? (
-        <p className="text-center text-[11px] leading-tight text-rose-600 md:text-xs">
-          错 {c.result?.wrong_indexes.length} 个音<span className="hidden md:inline"> · 再来一遍只填元音</span>
-        </p>
-      ) : c.pass === 2 ? (
-        <p className="text-center text-[11px] leading-tight text-orange-700 md:text-xs">只填元音</p>
-      ) : null}
     </div>
   );
 }

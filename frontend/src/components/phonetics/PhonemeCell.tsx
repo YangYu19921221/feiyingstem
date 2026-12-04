@@ -11,6 +11,8 @@
  * 只是不动 —— 前庭敏感的孩子不该被迫看弹跳。
  */
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { PpIpa } from './ppParts';
+import { ipaLength } from './ppUtils';
 
 interface Props {
   phonetic: string;
@@ -36,34 +38,13 @@ const STATUS_SAY: Record<Props['status'], string> = {
 const SPARKS = [0, 60, 120, 180, 240, 300];
 
 /**
- * 底色 × 选中态。**每种组合只给一组 ring 类,不叠加**(2026-10-30 用户「鼠标选中音标模块要有选中的样式」):
- * 以前底色的 ring-emerald-300 / ring-amber-300 和选中的 ring-orange-400 同时写在一个元素上,
- * Tailwind 生成的 CSS 里 amber、emerald 排在 orange 后面,于是绿格、琥珀格被点中后选中框直接被盖掉,
- * 看不出点中了哪一格;白格的边框是 slate-100,几乎看不见,鼠标移上去也没有任何变化。
+ * 2026-12 换成学生端新设计(折纸课桌)的样子: 样式在 styles/pages/phonetic-practice.css(eh-pp-cell)。
+ * 底色(绿 / 黄 / 红 / 白)和选中框各是各的类,不会再像 10-30 以前那样选中框被底色的框盖掉;
+ * 选中的格子右上角仍有一个小橙点,不靠颜色深浅也能看出点中了哪一格。
  */
-function cellTone(status: Props['status'], active: boolean): string {
-  // ⚠️ 白底不能写 bg-white: index.css 里 `body.student-interface .bg-white.rounded-xl` 会把 box-shadow
-  // 整个改掉,而 Tailwind 的 ring 就是 box-shadow —— 写 bg-white 的话选中框、悬停框一律画不出来
-  // (浏览器实测: 白格点中后 box-shadow 仍是那条全局卡片阴影)。bg-white/95 是另一个类名,那条规则匹配不到
-  const bg = status === 'green' ? 'bg-emerald-50'
-    : status === 'yellow' || status === 'near' ? 'bg-amber-50'
-      : status === 'red' ? 'bg-rose-50' : 'bg-white/95';
-  if (active) {
-    // 没读的那一格选中时底色换成浅橙,和别的白格一眼分开。
-    // ⚠️ 不能加 shadow-md / shadow-lg: index.css 的 `body.student-interface .shadow-md` 同样会把 box-shadow
-    // 整个改掉,ring 跟着没了(浏览器实测)
-    return `${status === 'todo' ? 'bg-orange-50' : bg} ring-[3px] ring-[#FF6B35]`;
-  }
-  // 黄 / 红用 2px 框: 1px 的浅色框在平板上看不出是黄还是红
-  const idle = status === 'green'
-    ? 'ring-1 ring-emerald-300 hover:ring-2 hover:ring-emerald-400'
-    : status === 'yellow' || status === 'near'
-      ? 'ring-2 ring-amber-300 hover:ring-amber-400'
-      : status === 'red'
-        ? 'ring-2 ring-rose-300 hover:ring-rose-400'
-        : 'ring-1 ring-slate-200 hover:ring-2 hover:ring-orange-300 hover:bg-orange-50/40';
-  return `${bg} ${idle} hover:shadow-sm`;
-}
+const TONE: Record<Props['status'], string> = {
+  todo: '', green: 'is-g', yellow: 'is-y', near: 'is-y', red: 'is-r',
+};
 
 export default function PhonemeCell({
   phonetic, word, meaning, status, active, justDone, onClick,
@@ -71,7 +52,7 @@ export default function PhonemeCell({
   const reduce = useReducedMotion();
   // 过了(绿 / 黄)才揭示单词
   const done = status === 'green' || status === 'yellow';
-  const wordTone = status === 'green' ? 'text-emerald-600' : 'text-amber-600';
+  const wordTone = status === 'green' ? 'is-g' : 'is-y';
 
   return (
     <motion.div
@@ -89,16 +70,11 @@ export default function PhonemeCell({
         ? { scale: [1, 1.12, 1] }
         : { scale: 1 }}
       transition={{ duration: 0.42, times: [0, 0.45, 1], ease: [0.34, 1.56, 0.64, 1] }}
-      className={[
-        'relative cursor-pointer overflow-hidden rounded-xl p-3 text-center outline-none',
-        'transition-[background-color,box-shadow] duration-200',
-        'focus-visible:ring-[3px] focus-visible:ring-[#FF6B35]',
-        cellTone(status, active),
-      ].join(' ')}
+      className={`eh-pp-cell ${TONE[status]} ${active ? 'is-now' : ''} ${ipaLength(phonetic) > 6 ? 'is-long' : ''}`}
     >
       {/* 选中的格子右上角一个小橙点: 不靠颜色深浅也能一眼看出点中了哪一格 */}
       {active && (
-        <span className="pointer-events-none absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#FF6B35]" aria-hidden="true" />
+        <span className="eh-pp-cell-dot" aria-hidden="true" />
       )}
       {/* 绿光从下往上扫 */}
       {justDone && !reduce && (
@@ -106,8 +82,7 @@ export default function PhonemeCell({
           initial={{ y: '100%', opacity: 0.9 }}
           animate={{ y: '-100%', opacity: 0 }}
           transition={{ duration: 0.7, ease: 'easeOut' }}
-          className="pointer-events-none absolute inset-0 bg-gradient-to-t
-                     from-emerald-300/60 via-emerald-200/30 to-transparent"
+          className="eh-pp-cell-sweep"
         />
       )}
 
@@ -123,23 +98,15 @@ export default function PhonemeCell({
             scale: 1.1,
           }}
           transition={{ duration: 0.62, ease: 'easeOut' }}
-          className="pointer-events-none absolute left-1/2 top-1/2 h-1.5 w-1.5
-                     rounded-full bg-emerald-400"
+          className="eh-pp-cell-spark"
         />
       ))}
 
-      <p className={[
-        'relative font-mono text-xl transition-colors',
-        status === 'green' ? 'text-emerald-700'
-          : status === 'yellow' || status === 'near' ? 'text-amber-800'
-            : status === 'red' ? 'text-rose-700' : 'text-slate-800',
-      ].join(' ')}>
-        {phonetic}
-      </p>
+      <PpIpa text={phonetic} className="eh-pp-cell-ipa" />
 
       {/* 读对之后音标下方揭示单词:这是"揭示"动作,值得有过渡。
           读音标页不传 meaning(不显示中文),没读对时这一行留空占位、格子不跳 */}
-      <div className="relative mt-1 h-4">
+      <div className="eh-pp-cell-w">
         <AnimatePresence mode="wait" initial={false}>
           {done ? (
             <motion.p
@@ -148,7 +115,7 @@ export default function PhonemeCell({
               animate={{ opacity: 1, y: 0 }}
               exit={reduce ? {} : { opacity: 0, y: -6 }}
               transition={{ duration: 0.28 }}
-              className={`font-mono text-xs ${wordTone}`}
+              className={`eh-word ${wordTone}`}
             >
               {word}
             </motion.p>
@@ -158,7 +125,7 @@ export default function PhonemeCell({
               initial={false}
               animate={{ opacity: 1 }}
               exit={reduce ? {} : { opacity: 0 }}
-              className="truncate text-xs text-slate-400"
+              className="eh-pp-cell-m"
             >
               {meaning}
             </motion.p>

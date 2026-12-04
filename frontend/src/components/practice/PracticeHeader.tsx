@@ -1,52 +1,40 @@
 import React from 'react';
-import { ArrowLeft, BookOpenText } from 'lucide-react';
-import useGoBack from '../../hooks/useGoBack';
+import EhIcon from '../eh/EhIcon';
 
+/**
+ * 学习舞台顶栏(原型 learn/classify.html 的 .stage-top):
+ * 左 ✕(先问一句再退)/ 中间「在哪一单元 · 哪种练法」+ 一行小字 / 右「第几题」;
+ * 下面一条每题一段的进度(steps),可选一行作业信息(taskStrip)。
+ */
 interface PracticeHeaderProps {
-  unitName?: string;
-  totalWords?: number;
-  accuracy: number;
-  timeSpent: number;
-  formatTime: (s: number) => string;
+  onClose: () => void;
+  where: React.ReactNode;
+  sub?: React.ReactNode;
+  count?: React.ReactNode;
+  /** 题号左边的小东西(选择题的「连对 3」) */
+  right?: React.ReactNode;
+  steps?: React.ReactNode;
+  taskStrip?: React.ReactNode;
 }
 
-const PracticeHeader: React.FC<PracticeHeaderProps> = ({
-  unitName,
-  totalWords,
-  accuracy,
-  timeSpent,
-  formatTime,
-}) => {
-  const goBack = useGoBack('/student/dashboard');
-
-  return (
-    <header className="mb-4 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:gap-3">
-      <button
-        type="button"
-        onClick={() => goBack()}
-        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl px-2 text-sm font-medium text-ink-soft transition hover:bg-orange-50 hover:text-accent-warm sm:px-3"
-        aria-label="退出练习并返回上一页"
-      >
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-        <span className="text-xs sm:text-sm">退出</span>
+const PracticeHeader: React.FC<PracticeHeaderProps> = ({ onClose, where, sub, count, right, steps, taskStrip }) => (
+  <header className="eh-stage-top">
+    <div className="eh-line1">
+      <button type="button" className="eh-icon-btn" onClick={onClose} aria-label="退出练习">
+        <EhIcon name="close" />
       </button>
-
-      {unitName && (
-        <div className="mx-auto flex min-w-0 max-w-full items-center gap-1.5 rounded-xl bg-white px-2 py-2 text-sm text-ink-soft ring-1 ring-black/[0.05] sm:px-3">
-          <BookOpenText className="h-4 w-4 shrink-0 text-accent-warm" aria-hidden="true" />
-          <span className="truncate">{unitName}</span>
-          {totalWords ? <span className="hidden shrink-0 text-ink-mute sm:inline">· {totalWords} 个词</span> : null}
-        </div>
-      )}
-
-      <div className="flex items-center gap-2 text-sm font-numeric">
-        <span className="hidden text-ink-mute sm:inline">{formatTime(timeSpent)}</span>
-        <span className="rounded-lg bg-orange-50 px-2 py-1.5 font-semibold text-accent-warm" aria-label={`当前正确率 ${accuracy}%`}>
-          {accuracy}%
-        </span>
+      <div className="eh-where">
+        <span className="eh-trunc eh-pr-where-main">{where}</span>
+        {sub ? <small>{sub}</small> : null}
       </div>
-    </header>
-  );
-};
+      <div className="eh-pr-topright">
+        {right}
+        <div className="eh-count eh-num">{count ?? ''}</div>
+      </div>
+    </div>
+    {steps}
+    {taskStrip ? <div className="eh-task-strip">{taskStrip}</div> : null}
+  </header>
+);
 
 export default PracticeHeader;
