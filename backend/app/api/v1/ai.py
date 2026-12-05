@@ -16,7 +16,7 @@ from app.core.database import get_db
 from app.api.v1.auth import get_current_user, get_current_teacher
 from app.services.ai_service import ai_service
 from app.models.word import Word, WordDefinition, Unit, UnitWord
-from app.utils.blank_sentence import blank_out, can_blank
+from app.utils.blank_sentence import blank_out, can_blank, find_blank_span
 from app.services.scope_service import get_group_word_ids
 
 # 整个 /ai/* 都要登录(2026-10-14): 原先 11 个接口不用登录就能调,
@@ -646,7 +646,8 @@ class UnitClozeRequest(BaseModel):
 
 class ClozeItem(BaseModel):
     word_id: int
-    answer: str                 # 该空的正确单词
+    answer: str                 # 该空的正确答案 = 句子里原来的那个词形(helps / went),词库里显示的也是它
+    base: str = ""              # 单词本里的原形(help / go);和 answer 一样时就是没变形
     sentence: str               # 含 ______ 的英文句
     translation: str = ""       # 中文翻译，帮助理解
     phonetic: Optional[str] = None
@@ -661,6 +662,21 @@ class UnitClozeResponse(BaseModel):
     unit_name: str
     bank: List[ClozeBankWord]   # 共享词库（已打乱）
     items: List[ClozeItem]      # 句子列表，与 bank 一一对应但顺序不同
+
+
+def cloze_surface(sentence: str, word: str) -> str:
+    """句子里挖掉的那一段原样(helps / went / T-shirts),挖不出来退回原形。
+
+    句首大写只是因为在句首(Happy birthday),原形是小写的就改回小写 —— 不然词库里
+    唯一一个大写开头的词等于告诉孩子它放第一句开头。专有名词 / I 原形就大写,不动。
+    """
+    span = find_blank_span(sentence, word)
+    if span is None:
+        return word
+    surface = sentence[span[0]:span[1]]
+    if word[:1].islower() and surface[:1].isupper() and not (len(surface) > 1 and surface.isupper()):
+        surface = surface[:1].lower() + surface[1:]
+    return surface
 
 
 def _blank_out(sentence: str, word: str) -> str:
@@ -735,7 +751,8 @@ async def generate_unit_cloze(
             blanked = blank_out(sentence, wd["word"]) or "I can see a ______ here."
         return ClozeItem(
             word_id=wd["id"],
-            answer=wd["word"],
+            answer=cloze_surface(sentence, wd["word"]),
+            base=wd["word"],
             sentence=blanked,
             translation=translation,
             phonetic=wd["phonetic"],
@@ -744,7 +761,9 @@ async def generate_unit_cloze(
 
     items = await asyncio.gather(*[build_item(wd) for wd in chosen])
 
-    bank = [ClozeBankWord(word_id=wd["id"], word=wd["word"]) for wd in chosen]
+    # 词库里写句子里要的那个样子(helps / went),不写原形: 写原形时孩子选 help 填进
+    # 「He always ___ others.」也判对,等于教他「He always help others」(12-05 用户反馈「时态不对」)
+    bank = [ClozeBankWord(word_id=it.word_id, word=it.answer) for it in items]
     random.shuffle(bank)
     items = list(items)
     random.shuffle(items)

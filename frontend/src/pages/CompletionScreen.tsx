@@ -4,7 +4,7 @@
  * 下面 答对 / 用时 / 星星 → 要多练的词(带喇叭)→ 宠物粮 → 学习建议 → 底部按钮。
  *
  * 逻辑和改版前一样: 进来查一次成就(有新的 2 秒后弹)、领一次宠物粮(能喂就给「喂一次」)、
- * 「再练这几个词」带着要多练的词回到同一个练习、另一个按钮回单元列表。没有成绩数据(直接打开网址)时给空状态。
+ * 「再练这几个词」带着要多练的词回到同一个练习、另一个按钮回到孩子来的地方(练习页去成绩页用的是 replace)。没有成绩数据(直接打开网址)时给空状态。
  */
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -155,13 +155,15 @@ const CompletionScreen = () => {
       label: `再练这 ${weak.length} 个词`,
       kind: 'primary',
       enter: true,
+      // replace: 再练完回到成绩页时,「返回」仍是孩子最早来的地方(单元列表 / 作业),不在两张成绩页之间来回
       onClick: () => navigate(`/student/units/${data.unitId}/${data.mode}`, {
         state: { reviewWords: weak.map((w) => w.word) },
+        replace: true,
       }),
     });
-    actions.push({ label: '返回单元列表', kind: 'ghost', onClick: () => goBack() });
+    actions.push({ label: '返回', kind: 'ghost', onClick: () => goBack() });
   } else {
-    actions.push({ label: '返回单元列表', kind: 'primary', enter: true, onClick: () => goBack() });
+    actions.push({ label: '返回', kind: 'primary', enter: true, onClick: () => goBack() });
   }
 
   const title = pct >= 90 ? '表现非常出色' : pct >= 70 ? '不错的成绩' : '继续努力会进步';

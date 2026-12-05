@@ -1,8 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { createLearningRecords, reportStudyTime } from '../api/learningRecords';
-import { submitHomeworkAttempt, getMyHomework } from '../api/homework';
-import { toast } from '../components/Toast';
+import useHomeworkSubmit from './useHomeworkSubmit';
 import useNetActiveTime from './useNetActiveTime';
 import usePresence from './usePresence';
 
@@ -46,25 +45,8 @@ export function usePracticeState({
   totalUnitWords,
 }: UsePracticeStateOptions) {
   const navigate = useNavigate();
-  const location = useLocation();
-  // 从「老师布置的任务/我的作业」进来时带 assignmentId,完成后回传成绩(拼写/填空/选择题作业共用)
-  const homeworkAssignmentId: number | null =
-    (location.state as any)?.fromHomework ? ((location.state as any)?.assignmentId ?? null) : null;
-  // 兜底:学生不从任务入口、自己点进单元做同模式练习,也要算作业完成。
-  // 查本单元同模式的待办作业,做完同样交卷(否则作业管理页永远没数据)。
-  const [unitTaskId, setUnitTaskId] = useState<number | null>(null);
-  useEffect(() => {
-    if (homeworkAssignmentId || !unitId) return;
-    getMyHomework()
-      .then(all => {
-        const t = all.find(h =>
-          h.unit_id === parseInt(unitId) &&
-          h.learning_mode === mode &&
-          (h.status === 'pending' || h.status === 'in_progress'));
-        setUnitTaskId(t?.id ?? null);
-      })
-      .catch(() => {});
-  }, [unitId, mode, homeworkAssignmentId]);
+  // 做完交作业: 任务入口带来的那份优先,自己从书本进来的找本单元同模式的待办(见 useHomeworkSubmit)
+  const { submit: submitHomework } = useHomeworkSubmit(unitId, mode);
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isChecking, setIsChecking] = useState(false);
@@ -162,34 +144,13 @@ export function usePracticeState({
       setIsCorrect(null);
       resetExtra?.();
     } else {
-      // 作业模式:完成即交卷(百分制),让作业状态/最佳分/尝试次数更新。
-      // 交卷目标:任务入口带来的 id 优先,否则用本单元同模式的待办任务(自主进入兜底)
-      const submitId = homeworkAssignmentId ?? unitTaskId;
-      if (submitId) {
-        const finalScore = Math.round((score / Math.max(questions.length, 1)) * 100);
-        submitHomeworkAttempt(submitId, {
-          score: finalScore,
-          time_spent: Math.max(1, timeSpent),
-          correct_count: score,
-          wrong_count: questions.length - score,
-          total_words: questions.length,
-        })
-          .then(r => {
-            toast.success(r.is_passed
-              ? `🎉 作业达标!得分 ${r.score}`
-              : `作业已提交,得分 ${r.score}(目标未达,还可再试 ${r.remaining_attempts} 次)`);
-            // 这次达标刚好把当天任务全部做完 → 系统已自动发金币
-            if (r.coin_awarded) {
-              setTimeout(() => toast.success('🪙 今天的任务全部完成,金币 +1!'), 900);
-            } else if (r.is_passed && r.coin_hint?.message) {
-              // 达标但没发币:主动说清为什么(补做/已发过/还差几份/手动模式),
-              // 不然每个"完成了没加币"都会变成一次找老师问规则
-              const msg = r.coin_hint.message;
-              setTimeout(() => toast(`🪙 ${msg}`, 'info'), 900);
-            }
-          })
-          .catch(err => console.error('提交作业成绩失败:', err));
-      }
+      // 作业模式:完成即交卷(百分制),让作业状态/最佳分/尝试次数更新
+      void submitHomework({
+        score: (score / Math.max(questions.length, 1)) * 100,
+        timeSpent,
+        correct: score,
+        total: questions.length,
+      });
       // 导航到完成页
       const weakWords = Array.from(wrongAnswers).map(idx => ({
         word: questions[idx].word,
@@ -207,9 +168,11 @@ export function usePracticeState({
         unitName,
         totalUnitWords,
       };
-      navigate('/student/completion', { state: navState });
+      // replace: 成绩页「返回」要回到孩子来的地方(单元列表 / 作业),不能回到这一页 ——
+      // 回到这一页会重新出题,孩子以为卡在这个单元里出不去
+      navigate('/student/completion', { state: navState, replace: true });
     }
-  }, [currentIndex, questions, wrongAnswers, mode, modeName, score, timeSpent, unitId, unitName, totalUnitWords, navigate, homeworkAssignmentId, unitTaskId]);
+  }, [currentIndex, questions, wrongAnswers, mode, modeName, score, timeSpent, unitId, unitName, totalUnitWords, navigate, submitHomework]);
 
   return {
     currentIndex,

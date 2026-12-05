@@ -27,6 +27,16 @@ export interface WhatsNewEntry {
 
 /** 新到旧排列 */
 export const WHATS_NEW: WhatsNewEntry[] = [
+  // 作业能布置「填句」(2026-12-05)
+  {
+    id: 'homework-sentencefill-2026-12',
+    date: '2026-12-05',
+    title: '🧩 作业能布置「填句」了(和课本里的填句同一个)',
+    desc: '以前作业里的「填空练习」点进去其实是「选词填空」(从一排词里挑),现在分成两个: 「填句练习」= 课本单元里那个填句,看例句自己写出这个词,时态、加 s 都要写对,按第一次写对的比例算分;「选词填空」= 一排词里挑一个填进句子,词库里写的也是句子要的那个样子(helps / went),不再给原形。两种做完都会交作业,不会再卡在同一个单元。',
+    where: '作业管理 →「创建新作业」→ 学习模式选「填句练习」',
+    roles: ['teacher', 'org_admin', 'admin'],
+    route: '/teacher/homework',
+  },
   // 学生端整体换新样子 + 底部五个格子(2026-12-04)
   {
     id: 'student-redesign-nav-student-2026-12',

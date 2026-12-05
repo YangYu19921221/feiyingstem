@@ -11,7 +11,8 @@ export interface ClozeBankWord {
 
 export interface ClozeItem {
   word_id: number;
-  answer: string;        // 该空正确单词
+  answer: string;        // 该空正确答案 = 句子里原来的那个词形(helps / went),词库里显示的也是它
+  base?: string;         // 单词本里的原形(help / go);和 answer 一样 = 没变形
   sentence: string;      // 含 ______ 的英文句
   translation: string;   // 中文翻译
   phonetic?: string | null;

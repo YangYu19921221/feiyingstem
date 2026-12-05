@@ -11,14 +11,20 @@
  *
  * 2026-12-04 换成「折纸课桌」的样子: 加载 / 没签到 / 出错 / 没有例句都是学习舞台里的一屏,
  * 结束换成统一结算页(PracticeResult)。上面这些记录规矩一条没动。
+ *
+ * 2026-12-05 起老师能布置成作业(learning_mode='sentencefill'): 按组布置只出那一组;
+ * 做完一轮按「第一次就写对」的比例交作业(百分制),「错的再练一遍」不交;达标以后这页里再来一次也不再交。
+ * 按组作业不写整单元的进度(组内做完不等于整单元做完)。
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import useGoBack from '../hooks/useGoBack';
 import { startLearning, updateProgress } from '../api/progress';
 import type { StartLearningResponse } from '../api/progress';
 import { createLearningRecords, reportStudyTime } from '../api/learningRecords';
 import useNetActiveTime from '../hooks/useNetActiveTime';
+import useHomeworkSubmit from '../hooks/useHomeworkSubmit';
+import { homeworkGroupIndex } from '../utils/homeworkGroup';
 import { usePreventCopy } from '../hooks/usePreventCopy';
 import SentenceFillPhase, { type FillBlankResult, type FirstAnswer, type RetryOutcome } from '../components/classify/SentenceFillPhase';
 import PracticeStatus from '../components/practice/PracticeStatus';
@@ -48,6 +54,11 @@ export default function SentenceFillPractice() {
   usePreventCopy();  // 防划走答案:禁右键/复制/选中(输入框内放行)
   const { unitId } = useParams<{ unitId: string }>();
   const goBack = useGoBack('/student/dashboard');
+  // 按组作业: 只出这一组的词(自己从书本进来是整单元)
+  const groupIndex = homeworkGroupIndex(useLocation().state);
+  const { submit: submitHomework } = useHomeworkSubmit(unitId, 'sentencefill');
+  // 这页里作业已经达标: 再来一次不再交(交了只会白白多算一次尝试)
+  const homeworkPassedRef = useRef(false);
   const { playAudio } = useAudio();
 
   const [learningData, setLearningData] = useState<StartLearningResponse | null>(null);
@@ -61,7 +72,9 @@ export default function SentenceFillPractice() {
 
   // ── 学习时长上报:独立句子填空页按净活动时长计入学习日历 ──
   // 计时口径统一在 useNetActiveTime(发呆/切屏整段不计,含判定前的 60 秒)
-  const { takeDelta } = useNetActiveTime();
+  const { takeDelta, netSeconds } = useNetActiveTime();
+  // 这一轮从第几秒开始(作业用时只算这一轮;「再来一次」重新起算)
+  const roundStartSecRef = useRef(0);
   const reportDelta = useCallback(() => {
     const delta = takeDelta();
     if (delta > 0) reportStudyTime(delta).catch(() => {});
@@ -76,14 +89,14 @@ export default function SentenceFillPractice() {
     try {
       setLoading(true);
       setError('');
-      const data = await startLearning({ unit_id: parseInt(unitId), learning_mode: 'sentencefill' });
+      const data = await startLearning({ unit_id: parseInt(unitId), learning_mode: 'sentencefill', group_index: groupIndex });
       setLearningData(data);
     } catch (requestError: unknown) {
       setError(getErrorMessage(requestError, '句子填空暂时没有加载出来'));
     } finally {
       setLoading(false);
     }
-  }, [unitId]);
+  }, [unitId, groupIndex]);
 
   useEffect(() => {
     void loadLearningData();
@@ -125,7 +138,19 @@ export default function SentenceFillPractice() {
     // 孩子以为做完了、单元进度被顶到 100%,线上 261 条填句进度里 168 条是这么来的
     if (fillResults.length === 0) return;
 
-    if (unitId && !redoWords) {
+    if (redoWords) return;  // 错词再练: 不交作业、不改单元进度
+
+    if (!homeworkPassedRef.current) {
+      const correct = fillResults.filter(r => r.isCorrect).length;
+      void submitHomework({
+        score: (correct / fillResults.length) * 100,
+        timeSpent: netSeconds() - roundStartSecRef.current,
+        correct,
+        total: fillResults.length,
+      }).then(res => { if (res?.is_passed) homeworkPassedRef.current = true; });
+    }
+
+    if (unitId && !groupIndex) {
       try {
         await updateProgress({
           unit_id: parseInt(unitId),
@@ -198,6 +223,7 @@ export default function SentenceFillPractice() {
     setRunKey(k => k + 1);
   };
   const again = () => {
+    roundStartSecRef.current = netSeconds();
     setCompleted(false);
     setResults([]);
     setRedoWords(null);

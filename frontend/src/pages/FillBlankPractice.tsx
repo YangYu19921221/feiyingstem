@@ -8,6 +8,11 @@
  * - 点已经填了的空,词退回词库,下面出一条「撤销」(点错了一键放回去);
  * - 交卷后不再 2.2 秒自动跳走(错在哪还没看清),结果一直留在屏幕上,看完自己点「看结算」;
  *   「提交答案」和「看结算」在同一个位置,判完 350ms 内的点击 / 回车不算。
+ *
+ * 2026-12-05(用户「布置的填空选的词时态不对,做完结算一直在第一个单元循环」):
+ * - 词库里的词是句子要的那个样子(helps / went),不是原形,后端 generate-unit-cloze 给;错了的旁边写原形;
+ * - 交卷时交作业(以前这页从来不交,作业一直挂着);
+ * - 去结算页用 replace: 结算页「返回」回到孩子来的地方,不再退回这一页重新出题。
  */
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
@@ -17,6 +22,7 @@ import { startLearning } from '../api/progress';
 import { createLearningRecords } from '../api/learningRecords';
 import useNetActiveTime from '../hooks/useNetActiveTime';
 import useAccidentalTapGuard from '../hooks/useAccidentalTapGuard';
+import useHomeworkSubmit from '../hooks/useHomeworkSubmit';
 import { useAudio } from '../hooks/useAudio';
 import type { CompletionNavState } from '../hooks/usePracticeState';
 import ClozeBank from '../components/practice/ClozeBank';
@@ -30,6 +36,10 @@ import type { StepState, MapCell } from '../components/practice/stepStates';
 
 const BLANK_COUNT = 6;
 
+/** 句子里要的不是原形(helps / went)。老后端没给 base 时当作没变 */
+const isInflected = (it: { answer: string; base?: string }) =>
+  !!it.base && it.base.toLowerCase() !== it.answer.toLowerCase();
+
 type Phase = 'loading' | 'filling' | 'checked';
 
 const FillBlankPractice = () => {
@@ -39,6 +49,7 @@ const FillBlankPractice = () => {
   const navigate = useNavigate();
   const { playAudio } = useAudio();
   const { markShown, isAccidentalTap } = useAccidentalTapGuard();
+  const { submit: submitHomework } = useHomeworkSubmit(unitId, 'fillblank');
 
   const [data, setData] = useState<UnitClozeResponse | null>(null);
   const [unitName, setUnitName] = useState<string | undefined>();
@@ -186,10 +197,19 @@ const FillBlankPractice = () => {
       .filter(({ i }) => !isItemCorrect(i))
       .map(({ it }) => ({ word: it.answer, meaning: it.meaning || '', attempts: 1 }));
 
+    const right = data.items.reduce((n, _, i) => n + (isItemCorrect(i) ? 1 : 0), 0);
+    // 作业: 交卷就交(百分制),以前这页不交,作业一直挂着
+    void submitHomework({
+      score: (right / Math.max(data.items.length, 1)) * 100,
+      timeSpent,
+      correct: right,
+      total: data.items.length,
+    });
+
     setNavState({
       mode: 'fillblank',
       modeName: '选词填空',
-      score: data.items.reduce((n, _, i) => n + (isItemCorrect(i) ? 1 : 0), 0),
+      score: right,
       total: data.items.length,
       timeSpent,
       weakWords,
@@ -201,7 +221,8 @@ const FillBlankPractice = () => {
 
   const goResult = () => {
     if (!navState || isAccidentalTap()) return;
-    navigate('/student/completion', { state: navState });
+    // replace: 结算页「返回」要回到孩子来的地方,退回这一页会重新出一组题,看着像出不去
+    navigate('/student/completion', { state: navState, replace: true });
   };
 
   const where = `${unitName ?? data?.unit_name ?? '本单元'} · 选词填空`;
@@ -298,8 +319,9 @@ const FillBlankPractice = () => {
         items={wrongItems.map(({ it, i }) => ({
           key: it.word_id,
           word: it.answer,
-          line: `${it.meaning ? `${it.meaning} · ` : ''}第 ${i + 1} 句该填它`,
-          onSpeak: () => playAudio(it.answer, 1, it.word_id),
+          line: `${isInflected(it) ? `原形 ${it.base} · ` : ''}${it.meaning ? `${it.meaning} · ` : ''}第 ${i + 1} 句该填它`,
+          // 变了形的读句子里这个样子(按 word_id 读的是原形)
+          onSpeak: () => (isInflected(it) ? playAudio(it.answer) : playAudio(it.answer, 1, it.word_id)),
         }))}
       />
     </>

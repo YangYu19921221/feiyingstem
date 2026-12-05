@@ -22,12 +22,19 @@ import CardRulesNotice from '../components/CardRulesNotice';
 import ContentHomeworkPanel from '../components/teacher/ContentHomeworkPanel';
 import { ClipboardList, Plus, Search } from 'lucide-react';
 
-// 学习模式映射
+// 学习模式映射(学生点进去的页面见 App.tsx 的 /student/units/:unitId/<模式>)
+// 12-05 以前只有「填空练习」= fillblank,点进去是「选词填空」(从一排词里挑),老师以为是课本里的「填句」
+// (看例句自己写,要写对时态),所以两个分开写清楚
 const LEARNING_MODE_MAP: Record<string, string> = {
   flashcard: '闪卡记忆',
   spelling: '拼写练习',
-  fillblank: '填空练习',
+  sentencefill: '填句练习',
+  fillblank: '选词填空',
   quiz: '选择题测试',
+};
+const LEARNING_MODE_HINT: Record<string, string> = {
+  sentencefill: '看例句自己写出这个词,时态、加 s 这些都要写对',
+  fillblank: '一排词里挑一个填进句子',
 };
 
 // 状态映射
@@ -826,6 +833,9 @@ const TeacherHomework: React.FC = () => {
                           }`}
                         >
                           <div className="font-semibold text-gray-800">{label}</div>
+                          {LEARNING_MODE_HINT[mode] && (
+                            <div className="mt-1 text-xs text-gray-500">{LEARNING_MODE_HINT[mode]}</div>
+                          )}
                         </motion.div>
                       ))}
                     </div>
