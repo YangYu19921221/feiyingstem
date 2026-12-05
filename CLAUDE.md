@@ -332,6 +332,25 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
+- ✅ 作业能布置「填句」+ 选词填空词形 + 做完交作业(2026-12-05 **已部署生产**,提交 55bcca4;用户「布置的任务点进去是选词,时态不对,
+  结算后一直在第一个单元循环;课本里的填句才对」):
+  ①作业「填空练习」= fillblank,路由是选词填空(FillBlankPractice),老师以为是课本里的填句。学习模式加「填句练习」(sentencefill,
+  走 SentenceFillPractice),原来那个改名「选词填空」,各带一句说明(TeacherHomework LEARNING_MODE_HINT)
+  ②选词填空词库原来给原形(help),句子挖掉的是 helps,判分按 word_id 所以选原形也算对 = 教孩子「He always help」。
+  现在 generate-unit-cloze 的 answer 和词库都是句子里那个样子(ai.cloze_surface;句首大写的改回小写,原形本来大写的不动),
+  原形另给 base,错题旁边写「原形 help」。测试 tests/test_cloze_word_forms.py(把词库改回原形会失败,回归锁验证过)
+  ③**选词、填句两页以前从来不交作业**,作业一直挂着,孩子回首页又点进同一个单元。抽出 hooks/useHomeworkSubmit(拼写 / 选择 / 选词 / 填句共用,
+  导航带的 assignmentId 优先,没带找本单元同模式没开锁的待办)。填句: 按组作业只取那一组;按「第一次写对」比例交;错词再练不交;
+  这页里达标后再来一次不再交;按组作业不写整单元进度
+  ④练习页去 /student/completion 改 replace,成绩页「返回」回到来的地方,不再退回练习页重新出题(「循环」的另一半)。
+  本机库副本走过: 布置填句第 1 组 → 作业页开始 → 16 句(含 starts / spells)→ 作业 completed 100 → 返回到作业页;
+  选词 → 词库 oh 小写、spells / starts 变形 → 交卷 67 分作业完成 → 再练 → 后退回作业页。
+  后端只推 ai.py(生产 == HEAD~1 无 drift),两个服务都重启;前端干净 worktree 构建 mxa55yfs 整推(上一版 mx93ucpi,补了 3 张 eagle-original-cutout*.png)。
+  备份 /root/ai_py_before_hwfill_20261205.py、frontend/dist_bak_20261205_hwfill。
+  **回滚**: 前端换回 dist_bak_20261205_hwfill;后端把备份的 ai.py 放回、重启两个服务。
+  ⚠️ 用户 12-05 测试建的那份「填句测试」(作业 18231)是按 fillblank 建的,点进去仍是选词;要重新建一份选「填句练习」。
+  顺带看到没改的: /student/units/{id}/start 两个请求同时首次进同一单元同模式会撞 learning_progress UNIQUE 500(本机测试里出过一次,前端重试成功)。
+  公告一条(teacher / org_admin / admin)
 - ✅ 学生端第二批小鹰插画 116 张(2026-12-04 晚,提交 fff37b7;用户「哪些地方 UI 图需要 image2.6 画的别吝啬 设计下」→「一次画了」):
   gpt-image-2.6-sunburst 画(鹰图走 images/edits + 参考图 ref-eagle.png,图标走 generations),图里一个字都没有;
   鹰图 560 见方 public/eh/art/*.webp,图标 256 见方 public/eh/ico/*.webp。**挑哪张的规则真源 utils/ehArt.ts**。
