@@ -1,0 +1,179 @@
+<template>
+	<!-- 全班打大怪(网页 components/pet/ClassBossCard.tsx)。一个班一周一只大怪,伤害只来自把该做的做完;规则和数字都在后端 services/class_boss,
+	     这里每一行字都是接口给的。只列正向的: 全班打了多少、我打了多少,不点同学的名字(接口照旧给 top,这里不用)。
+	     领奖励在这里直接调接口,领完 / 领失败都发 reload 让页面重取大怪。 -->
+	<view v-if="show" class="eh-card eh-pad">
+		<view class="eh-row">
+			<image :class="defeated ? 'pbb-img pbb-img-down' : 'pbb-img'" :src="bossImg" mode="aspectFit" />
+			<view class="eh-grow pbb-mid">
+				<view class="eh-row eh-between">
+					<text class="eh-h3">全班打大怪</text>
+					<text class="pbb-num">{{ defeated ? '打败了' : ('打掉 ' + pct + '%') }}</text>
+				</view>
+				<text class="pbb-xs">{{ (defeated ? (bossName + ' 被全班打败了!') : bossName) + (week != '' ? (' · ' + week) : '') }}</text>
+				<view class="pbb-bar">
+					<view :class="defeated ? 'pbb-bar-fill pbb-bar-fill-green' : 'pbb-bar-fill'" :style="{ width: pct + '%' }" />
+				</view>
+				<text class="pbb-xs pbb-mt4">{{ (defeated ? ('全班一共打了 ' + dealt + ' 点') : ('还剩 ' + left + ' / ' + max)) + ' · ' + num(data!['joined']) + ' / ' + num(data!['students']) + ' 人出过力' }}</text>
+			</view>
+		</view>
+
+		<text v-if="err != ''" class="pbb-err pbb-mt8">{{ err }}</text>
+
+		<view v-if="defeated" class="eh-row pbb-mt8">
+			<image class="pbb-winart" :src="asset('/eh/art/ms-boss.webp')" mode="aspectFit" />
+			<text class="pbb-sm eh-grow pbb-ml8">全班一起把它打败了,每个出过力的人都有功劳。</text>
+		</view>
+
+		<view v-if="gotRes != null" class="pbb-ok pbb-mt12">
+			<text class="pbb-ok-t">{{ '领到了: 粮食 +' + num(gotRes!['food']) + '、经验 +' + num(gotRes!['xp']) + (gotRes!['leveled_up'] === true ? ',宠物升级了!' : '') }}</text>
+		</view>
+		<template v-else>
+			<view v-if="lastCanClaim" :class="claiming != '' ? 'eh-btn eh-btn-sm eh-btn-off pbb-mt12' : 'eh-btn eh-btn-sm eh-btn-primary pbb-mt12'"
+				:hover-class="claiming != '' ? 'none' : 'eh-btn-down'" @click="claim('last')">
+				<text :class="claiming != '' ? 'pbb-btn-t-off' : 'eh-btn-t-sm'">{{ claiming == 'last' ? '正在领…' : '上周的大怪打败了,领奖励' }}</text>
+			</view>
+			<view v-if="defeated && reward != null && reward!['can_claim'] === true" :class="claiming != '' ? 'eh-btn eh-btn-sm eh-btn-off pbb-mt12' : 'eh-btn eh-btn-sm eh-btn-primary pbb-mt12'"
+				:hover-class="claiming != '' ? 'none' : 'eh-btn-down'" @click="claim('this')">
+				<text :class="claiming != '' ? 'pbb-btn-t-off' : 'eh-btn-t-sm'">{{ claiming == 'this' ? '正在领…' : ('领奖励: 粮食 +' + num(reward!['food']) + '、经验 +' + num(reward!['xp'])) }}</text>
+			</view>
+			<text v-if="defeated && reward != null && reward!['claimed'] === true" class="pbb-p pbb-green pbb-mt8">✓ 这一周的奖励已经领了,下周一换新的大怪</text>
+			<text v-if="!defeated && reward != null" class="pbb-p pbb-mt8">{{ '打败它,这一周出过力的人都能领: 粮食 +' + num(reward!['food']) + '、经验 +' + num(reward!['xp']) + '。' }}</text>
+		</template>
+
+		<view v-if="mine != null" class="pbb-mt12">
+			<view class="eh-row pbb-src pbb-src-line" hover-class="eh-press" @click="open = !open">
+				<view class="eh-grow">
+					<text class="eh-h3">{{ '我这周打了 ' + num(mine!['total']) + ' 点' }}</text>
+					<text class="pbb-xs">{{ '今天 ' + num(mine!['today']) + ' / ' + num(mine!['today_cap']) + ' · 做完任务才有伤害' }}</text>
+				</view>
+				<text class="pbb-toggle">{{ open ? '收起' : '怎么打' }}</text>
+			</view>
+			<view v-if="open">
+				<view v-for="it in mineItems" :key="it['key']" class="eh-row pbb-src pbb-src-line" :hover-class="canGo(it) ? 'eh-press' : 'none'" @click="openItem(it)">
+					<view class="eh-grow">
+						<text class="pbb-label">{{ it['label'] }}</text>
+						<text v-if="howOf(it) != ''" class="pbb-xs">{{ howOf(it) }}</text>
+					</view>
+					<text :class="num(it['points']) > 0 ? 'pbb-got pbb-got-on' : 'pbb-got'">{{ num(it['points']) > 0 ? ('+' + num(it['points'])) : '0' }}</text>
+					<image v-if="canGo(it)" class="eh-chevron pbb-ml4" src="/static/icons/chevron-orange.png" mode="aspectFit" />
+				</view>
+				<text class="pbb-xs pbb-mt4">打对战不算伤害。把老师布置的做完、把今天的复习做完、学新词,才打得到它。</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { post, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { getPetImage } from '@/common/petSpecies'
+	import { num } from '@/common/mhText'
+	import { weekText } from '@/common/pbHall'
+
+	const props = defineProps<{ data: any | null }>()
+	const emit = defineEmits(['reload'])
+
+	const claiming = ref('')
+	const gotRes = ref<any | null>(null)
+	const open = ref(false)
+	const err = ref('')
+
+	const show = computed((): boolean => {
+		const d = props.data
+		return d != null && d['enabled'] === true && d['has_class'] === true && d['boss'] != null
+	})
+	const max = computed((): number => (props.data != null ? Math.max(1, props.data!['hp_max'] != null ? num(props.data!['hp_max']) : 1) : 1))
+	const left = computed((): number => {
+		const d = props.data
+		const raw = d != null && d['hp_left'] != null ? num(d['hp_left']) : max.value
+		return Math.max(0, Math.min(max.value, raw))
+	})
+	const dealt = computed((): number => max.value - left.value)
+	const pct = computed((): number => Math.round((dealt.value / max.value) * 100))
+	const defeated = computed((): boolean => props.data != null && props.data!['defeated'] === true)
+	const reward = computed((): any | null => (props.data != null ? (props.data!['reward'] ?? null) : null))
+	const mine = computed((): any | null => (props.data != null ? (props.data!['mine'] ?? null) : null))
+	const mineItems = computed((): any[] => {
+		const m = mine.value
+		if (m == null) return []
+		const v = m['items']
+		return Array.isArray(v) ? (v as any[]) : []
+	})
+	const lastCanClaim = computed((): boolean => {
+		const d = props.data
+		if (d == null || d['last_week'] == null) return false
+		return d['last_week']['can_claim'] === true
+	})
+	const week = computed((): string => (props.data != null ? weekText(props.data!['week_start'], props.data!['week_end']) : ''))
+	const bossName = computed((): string => {
+		const d = props.data
+		if (d == null || d['boss'] == null) return ''
+		return String(d['boss']['name'] ?? '')
+	})
+	const bossImg = computed((): string => {
+		const d = props.data
+		if (d == null || d['boss'] == null) return ''
+		return asset(getPetImage(d['boss']['species'] as string, num(d['boss']['evolution_stage'])))
+	})
+
+	function howOf(it: any): string {
+		const h = it['how']
+		return typeof h == 'string' ? (h as string) : ''
+	}
+	function canGo(it: any): boolean {
+		const r = it['route']
+		return typeof r == 'string' && (r as string) != '' && howOf(it) != ''
+	}
+	function openItem(it: any) {
+		if (!canGo(it)) return
+		go(it['route'] as string)
+	}
+
+	function claim(w: string) {
+		if (claiming.value != '') return
+		claiming.value = w
+		err.value = ''
+		post<any>('/student/battle/class-boss/claim', null, { query: { week: w } }).then((r) => {
+			claiming.value = ''
+			gotRes.value = r
+			emit('reload')
+		}).catch((e: any) => {
+			claiming.value = ''
+			err.value = errText(e, '没领到,稍后再试')
+			emit('reload')
+		})
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pbb-img { width: 64px; height: 64px; }
+	.pbb-img-down { transform: rotate(70deg); opacity: 0.7; }
+	.pbb-mid { margin-left: 12px; }
+	.pbb-num { font-family: 'HQNum'; font-size: 13px; font-weight: 700; color: $ink; }
+	.pbb-xs { font-size: 12px; line-height: 18px; color: $ink2; }
+	.pbb-sm { font-size: 13px; line-height: 20px; color: $ink; }
+	.pbb-p { font-size: 13px; line-height: 21px; color: $ink2; }
+	.pbb-green { color: $green-deep; }
+	.pbb-bar { height: 10px; border-radius: 5px; background-color: #F2E6D9; overflow: hidden; margin-top: 4px; }
+	.pbb-bar-fill { height: 10px; border-radius: 5px; background-color: $orange; }
+	.pbb-bar-fill-green { background-color: $green-btn; }
+	.pbb-err { font-size: 13px; font-weight: 700; color: $coral-deep; }
+	.pbb-winart { width: 56px; height: 56px; }
+	.pbb-ok { padding: 10px 14px; border-radius: 16px; background-color: $green-soft; align-items: center; }
+	.pbb-ok-t { font-size: 15px; font-weight: 700; color: $green-deep; text-align: center; }
+	.pbb-btn-t-off { font-size: 14px; font-weight: 700; color: #9C8B7B; }
+	.pbb-src { padding: 10px 0; min-height: 36px; }
+	.pbb-src-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.pbb-toggle { font-size: 13px; font-weight: 700; color: $orange-deep; margin-left: 10px; }
+	.pbb-label { font-size: 13px; font-weight: 700; color: $ink; line-height: 20px; }
+	.pbb-got { font-size: 13px; font-weight: 700; color: $ink3; margin-left: 10px; }
+	.pbb-got-on { color: $green-deep; }
+	.pbb-mt4 { margin-top: 4px; }
+	.pbb-mt8 { margin-top: 8px; }
+	.pbb-mt12 { margin-top: 12px; }
+	.pbb-ml4 { margin-left: 4px; }
+	.pbb-ml8 { margin-left: 8px; }
+</style>

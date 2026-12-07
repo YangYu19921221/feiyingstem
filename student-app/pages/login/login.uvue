@@ -1,0 +1,292 @@
+<template>
+	<!-- 照网页登录页(components/auth/AuthShell + pages/Login): 上面(电脑 / 平板横屏在左边)是「小鹰的一周」,下面(右边)是登录表单。
+	     网页有、App 没放的: 手机验证码登录(生产没配短信)、自己注册(要机构码,App 里只说去哪儿注册)、公益口语体检、家长登录(家长用网页版)。 -->
+	<view class="lg-root" :style="rootStyle">
+		<login-scene v-if="split" :width="sceneW" :height="screen.height" :inset="0" :vw="screen.width" :vh="screen.height" @change="onScene" />
+		<scroll-view class="lg-scroll" :style="scrollStyle" direction="vertical" :show-scrollbar="false">
+			<login-scene v-if="!split" :width="screen.width" :height="sceneH" :inset="screen.topInset" :vw="screen.width" :vh="screen.height" @change="onScene" />
+
+			<view class="lg-plane" :style="planeStyle">
+				<view :class="carded ? 'lg-content lg-content-card' : 'lg-content'" :style="contentStyle">
+					<!-- 品牌 -->
+					<view class="lg-brand">
+						<view class="lg-brand-mark"><image class="lg-brand-eagle" src="/static/eagle-orange.png" mode="aspectFit" /></view>
+						<view>
+							<text class="lg-brand-t">飞鹰AI英语</text>
+							<text class="lg-brand-s">AI 智能学习平台</text>
+						</view>
+					</view>
+
+					<text class="lg-h2" :style="{ fontSize: (carded ? 36 : 30) + 'px', lineHeight: (carded ? 40 : 36) + 'px' }">欢迎回来</text>
+					<text class="lg-lead">登录账号，继续今天的学习。</text>
+
+					<view v-if="kickReason !== ''" class="lg-kick">
+						<text class="lg-kick-i">⚠️</text>
+						<view class="lg-kick-body">
+							<text class="lg-kick-t">你已退出登录</text>
+							<text class="lg-kick-s">{{ kickReason }}</text>
+						</view>
+						<view class="lg-x" @click="kickReason = ''"><text class="lg-kick-x">✕</text></view>
+					</view>
+					<view v-if="error !== ''" class="lg-error">
+						<text class="lg-error-t">{{ error }}</text>
+						<view class="lg-x" @click="error = ''"><text class="lg-error-x">✕</text></view>
+					</view>
+
+					<text class="lg-label">用户名或手机号</text>
+					<view :class="focus === 'u' ? 'lg-field lg-field-on' : 'lg-field'">
+						<image class="lg-field-i" src="/static/icons/auth-user.png" mode="aspectFit" />
+						<input id="lg-user" class="lg-input" v-model="username" placeholder="请输入用户名或手机号" placeholder-class="lg-ph"
+							confirm-type="next" :disabled="loading" @focus="onUserFocus" @blur="focus = ''" />
+					</view>
+
+					<text class="lg-label">密码</text>
+					<view :class="focus === 'p' ? 'lg-field lg-field-on' : 'lg-field'">
+						<image class="lg-field-i" src="/static/icons/auth-lock.png" mode="aspectFit" />
+						<input class="lg-input" v-model="password" :password="true" placeholder="请输入密码" placeholder-class="lg-ph"
+							confirm-type="go" :disabled="loading" @focus="focus = 'p'" @blur="focus = ''" @confirm="submit" />
+					</view>
+
+					<view :class="loading ? 'lg-btn lg-btn-off' : 'lg-btn'" hover-class="lg-btn-down" @click="submit">
+						<text :class="loading ? 'lg-btn-t lg-btn-t-off' : 'lg-btn-t'">{{ loading ? '登录中...' : '登录' }}</text>
+						<image v-if="!loading" class="lg-btn-i" src="/static/icons/arrow-white.png" mode="aspectFit" />
+					</view>
+
+					<view class="lg-links">
+						<text class="lg-links-t">还没有账号？</text>
+						<text class="lg-link" @click="howToRegister">立即注册</text>
+						<view class="lg-links-bar" />
+						<text class="lg-link" @click="forgot">忘记密码</text>
+					</view>
+
+					<view class="lg-parent">
+						<image class="lg-parent-i" src="/static/icons/auth-users.png" mode="aspectFit" />
+						<text class="lg-parent-t">您是老师或家长？请用网页版 </text>
+						<text class="lg-link" @click="copyWeb">es.feiyingsteam.com</text>
+					</view>
+				</view>
+
+				<!-- 开发版才有: 选连哪个后端(真手机连不到电脑上的本机后端) -->
+				<view v-if="dev" class="lg-dev">
+					<text class="lg-dev-l">开发版 · 连的是 {{ originNow }}</text>
+					<view v-for="o in origins" :key="o.origin" class="lg-dev-btn" @click="pickOrigin(o.origin)">
+						<text :class="o.origin === originNow ? 'lg-dev-on' : 'lg-dev-t'">{{ o.label }}</text>
+					</view>
+					<view class="lg-dev-btn" @click="fillDevAccount">
+						<text class="lg-dev-t">填测试号</text>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { isDevBuild, devOrigins, apiOrigin, setDevOrigin, devAccountUrl } from '@/common/env'
+	import { post, errText } from '@/common/http'
+	import { saveAuth, takeKickReason, type User } from '@/common/auth'
+	// #ifdef APP
+	import { noAutoCap } from '@/uni_modules/eh-no-suggest'
+	// #endif
+
+	type LoginResp = { access_token: string; user: User }
+
+	const username = ref('')
+	const password = ref('')
+	const loading = ref(false)
+	const error = ref('')
+	const focus = ref('')
+	const kickReason = ref('')
+	const dev = isDevBuild()
+	const origins = devOrigins()
+	const originNow = ref(apiOrigin())
+
+	// ---- 版面: 网页 AuthShell.css 的断点(看窗口宽)----
+	/** ≥1024 左右分栏: 场景 1.38 份、表单 1 份且不窄于 440 */
+	const split = computed(() => screen.width >= 1024)
+	const planeW = computed(() => Math.max(440, screen.width / 2.38))
+	const sceneW = computed(() => screen.width - planeW.value)
+	/** 场景高(不含状态栏): <480 是 16.5rem,480 起 17.5rem,768 起 21rem */
+	const sceneH = computed(() => (screen.width >= 768 ? 336 : screen.width >= 480 ? 280 : 264))
+	/** 640 起表单放在一张纸上,底色换成米色 */
+	const carded = computed(() => screen.width >= 640)
+	const rootStyle = computed(() => ({
+		height: screen.height + 'px', flexDirection: split.value ? 'row' : 'column',
+		backgroundColor: carded.value ? '#f6f1e7' : '#fbfaf7',
+	}))
+	const scrollStyle = computed(() => ({ height: screen.height + 'px', width: (split.value ? planeW.value : screen.width) + 'px' }))
+	const planeStyle = computed(() => {
+		if (split.value) return { minHeight: screen.height + 'px', paddingTop: '48px', paddingBottom: '48px', paddingLeft: '40px', paddingRight: '40px', justifyContent: 'center' }
+		if (carded.value) return { paddingTop: '40px', paddingBottom: '48px', paddingLeft: '24px', paddingRight: '24px' }
+		return { paddingTop: '28px', paddingBottom: (40 + screen.bottomInset) + 'px', paddingLeft: '20px', paddingRight: '20px' }
+	})
+	const contentStyle = computed(() => {
+		const avail = split.value ? planeW.value - 80 : screen.width - (carded.value ? 48 : 40)
+		return { width: Math.min(carded.value ? 460 : 420, avail) + 'px' }
+	})
+	/** 状态栏字的颜色跟着场景: 黑板、太空、夜晚三天的图是深色的,用白字(分栏时右边是浅色纸,还是黑字) */
+	function onScene(id: string) {
+		const dark = !split.value && (id === 'mon' || id === 'wed' || id === 'sun')
+		uni.setNavigationBarColor({ frontColor: dark ? '#ffffff' : '#000000', backgroundColor: '#000000' })
+	}
+
+	/** 开发版: 从开发电脑取测试账号填上并登录(模拟器里打字不方便) */
+	function fillDevAccount() {
+		uni.request({
+			url: devAccountUrl(),
+			method: 'GET',
+			success: (r) => {
+				const d = r.data as any
+				if (d == null || typeof d['username'] !== 'string') { error.value = '开发电脑上没有测试账号文件'; return }
+				username.value = d['username'] as string
+				password.value = d['password'] as string
+				submit()
+			},
+			fail: () => { error.value = '连不上开发电脑上的测试账号服务(8022)' },
+		})
+	}
+
+	const WEB = 'es.feiyingsteam.com'
+	function copyWeb() {
+		uni.setClipboardData({ data: 'https://' + WEB, success: () => { uni.showToast({ title: '网址复制好了', icon: 'none' }) } })
+	}
+	/** 自己注册要机构码,在 App 里不做: 说清楚去哪儿 */
+	function howToRegister() {
+		uni.showModal({
+			title: '怎么开账号',
+			content: '学生账号一般由老师开好,直接问老师要用户名和密码。\n想自己注册: 在浏览器打开 ' + WEB + '/register,要填学校给的机构码。',
+			confirmText: '复制注册网址', cancelText: '知道了',
+			success: (r) => { if (r.confirm) uni.setClipboardData({ data: 'https://' + WEB + '/register' }) },
+		})
+	}
+	function forgot() {
+		uni.showModal({
+			title: '忘记密码',
+			content: '找老师帮你重置密码。\n号上绑过手机的,也可以在浏览器打开 ' + WEB + '/forgot-password 自己找回。',
+			confirmText: '复制网址', cancelText: '知道了',
+			success: (r) => { if (r.confirm) uni.setClipboardData({ data: 'https://' + WEB + '/forgot-password' }) },
+		})
+	}
+
+
+	onLoad(() => {
+		kickReason.value = takeKickReason()
+	})
+	onShow(() => { refreshScreen() })
+	/** 转屏、分屏时重排(只靠 onShow 的话,转完屏页面还停在原来的宽高) */
+	onResize(() => { refreshScreen() })
+
+	function pickOrigin(o: string) {
+		setDevOrigin(o)
+		originNow.value = o
+	}
+
+	/** iPhone / iPad 会把用户名第一个字母自动改成大写(aaa → Aaa),然后提示账号不存在 */
+	function onUserFocus() {
+		focus.value = 'u'
+		// #ifdef APP
+		noAutoCap('lg-user')
+		// #endif
+	}
+	async function submit() {
+		if (loading.value) return
+		if (username.value.trim() === '') { error.value = '先填用户名或手机号'; return }
+		if (password.value === '') { error.value = '先填密码'; return }
+		loading.value = true
+		error.value = ''
+		try {
+			const r = await post<LoginResp>('/auth/login/json', { username: username.value.trim(), password: password.value }, { noKick: true })
+			if (r.user.role !== 'student') {
+				// 这个 App 只做了学生端;老师、家长、管理员的功能都在网页版
+				error.value = '这个 App 是给学生用的。老师和家长请在电脑或手机浏览器打开 es.feiyingsteam.com 登录'
+				return
+			}
+			saveAuth(r.access_token, r.user)
+			uni.reLaunch({ url: '/pages/main/main' })
+		} catch (e) {
+			error.value = errText(e, '登录没成功,稍后再试')
+		} finally {
+			loading.value = false
+		}
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	/* 颜色、尺寸照网页 pages/Login.tsx、components/auth/AuthInput.tsx(Tailwind 写的那几个值) */
+	.lg-root { overflow: hidden; }
+	.lg-scroll { flex: 1; }
+	.lg-plane { align-items: center; }
+	.lg-content { overflow: visible; }
+	.lg-content-card {
+		padding: 36px 36px 32px; border-radius: 28px; background-color: #fffdf9;
+		border-width: 1px; border-style: solid; border-color: rgba(120, 92, 58, 0.08);
+		box-shadow: 0 18px 50px rgba(74, 52, 26, 0.09);
+	}
+
+	.lg-brand { flex-direction: row; align-items: center; margin-bottom: 24px; }
+	.lg-brand-mark { width: 44px; height: 44px; border-radius: 14px; background-color: #fff1e9; align-items: center; justify-content: center; margin-right: 12px; }
+	.lg-brand-eagle { width: 28px; height: 28px; }
+	.lg-brand-t { font-size: 20px; font-weight: 900; color: #293545; letter-spacing: -0.4px; }
+	.lg-brand-s { font-size: 12px; font-weight: 600; color: #687383; margin-top: 2px; }
+
+	.lg-h2 { font-weight: 900; color: #293545; letter-spacing: -1px; }
+	.lg-lead { font-size: 15px; line-height: 24px; color: #5f6b7a; margin-top: 8px; margin-bottom: 28px; }
+
+	.lg-kick {
+		flex-direction: row; align-items: flex-start; padding: 12px 16px; border-radius: 12px; margin-bottom: 20px;
+		background-color: #fffbeb; border-width: 1px; border-style: solid; border-color: #fde68a;
+	}
+	.lg-kick-i { font-size: 14px; margin-right: 10px; margin-top: 1px; }
+	.lg-kick-body { flex: 1; }
+	.lg-kick-t { font-size: 14px; font-weight: 600; color: #92400e; }
+	.lg-kick-s { font-size: 12px; line-height: 18px; color: #b45309; margin-top: 2px; }
+	.lg-kick-x { font-size: 13px; color: #fbbf24; }
+	.lg-x { padding-left: 10px; padding-bottom: 6px; }
+	.lg-error {
+		flex-direction: row; align-items: flex-start; padding: 12px 16px; border-radius: 12px; margin-bottom: 20px;
+		background-color: #fee2e2; border-width: 1px; border-style: solid; border-color: #fca5a5;
+	}
+	.lg-error-t { flex: 1; font-size: 14px; line-height: 22px; font-weight: 500; color: #991b1b; }
+	.lg-error-x { font-size: 13px; color: #991b1b; opacity: 0.6; }
+
+	.lg-label { font-size: 14px; font-weight: 600; color: #293545; margin-bottom: 8px; }
+	.lg-field {
+		flex-direction: row; align-items: center; height: 48px; border-radius: 14px; margin-bottom: 20px;
+		border-width: 1px; border-style: solid; border-color: #cbd6e2; background-color: #f8fafc;
+	}
+	.lg-field-on { border-color: #bd5227; background-color: #ffffff; box-shadow: 0 0 0 4px rgba(189, 82, 39, 0.1); }
+	.lg-field-i { width: 18px; height: 18px; margin-left: 16px; margin-right: 10px; }
+	.lg-input { flex: 1; height: 46px; font-size: 15px; color: #293545; padding-right: 16px; }
+	.lg-ph { color: #687383; }
+
+	.lg-btn {
+		flex-direction: row; align-items: center; justify-content: center; height: 52px; border-radius: 14px; margin-top: 2px;
+		background-color: #bd5227; border-width: 1px; border-style: solid; border-color: #a9441c;
+	}
+	.lg-btn-down { background-color: #a9441c; transform: scale(0.985); }
+	.lg-btn-off { background-color: #dfe5ea; border-color: #cbd3db; }
+	.lg-btn-t { font-size: 16px; font-weight: 700; color: #ffffff; }
+	.lg-btn-t-off { color: #687383; }
+	.lg-btn-i { width: 18px; height: 18px; margin-left: 8px; }
+
+	.lg-links { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: center; margin-top: 20px; }
+	.lg-links-t { font-size: 14px; color: #5f6b7a; }
+	.lg-link { font-size: 14px; font-weight: 700; color: #a9441c; margin-left: 4px; }
+	.lg-links-bar { width: 1px; height: 16px; background-color: #d6dee5; margin-left: 16px; margin-right: 12px; }
+
+	.lg-parent {
+		flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 28px; padding-top: 16px;
+		border-top-width: 1px; border-top-style: solid; border-top-color: #dfe5ea;
+	}
+	.lg-parent-i { width: 18px; height: 18px; margin-right: 12px; }
+	.lg-parent-t { font-size: 14px; line-height: 24px; color: #5f6b7a; }
+
+	.lg-dev { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: center; margin-top: 14px; }
+	.lg-dev-l { font-size: 12px; color: #687383; }
+	.lg-dev-btn { margin-left: 8px; padding: 4px 10px; border-radius: 10px; background-color: #efe7da; }
+	.lg-dev-t { font-size: 12px; color: #5f6b7a; }
+	.lg-dev-on { font-size: 12px; color: #a9441c; font-weight: 700; }
+</style>

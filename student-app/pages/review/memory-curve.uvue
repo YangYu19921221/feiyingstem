@@ -1,0 +1,670 @@
+<template>
+	<!-- 学生端「今日复习」(网页 pages/MemoryCurve.tsx + styles/pages/review.css)。
+	     上面一大块只回答「今天还要复习几个、点哪里开始」: 有今天这一份(20 个,当天不变)就开练它,
+	     没取到这一份才退回「先背 20 个」。下面: 这份里还没复习的词 / 按记得的程度分三组 / 到期词分页看。
+	     背完回来按复习前的快照给「刚复习了 N 个、几个记得更牢」。加载失败单独说清楚,不写成「复习完了」。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: (screen.topInset + 4) + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<!-- 页头 -->
+				<view class="eh-row mc-head">
+					<view class="mc-back" hover-class="eh-press" @click="back"><image class="mc-back-ico" src="/static/icons/back-ink.png" mode="aspectFit" /></view>
+					<image v-if="screen.width >= 700" class="mc-headart" :src="asset('/eh/art/pg-memory.webp')" mode="aspectFit" />
+					<text class="eh-h1 eh-grow mc-h1">今日复习</text>
+					<view class="eh-btn eh-btn-sm eh-btn-ghost" hover-class="eh-btn-down" @click="showRules = true"><text class="mc-ghost-t">复习规则</text></view>
+				</view>
+				<!-- 手机上把「是谁」放在最上面(家长拍照时一眼知道是谁);电脑上在右边那一栏 -->
+				<view v-if="!wide" class="mc-who-m"><rv-who size="sm" /></view>
+
+				<!-- 加载中 -->
+				<view v-if="loading">
+					<view class="mc-skel mc-skel-slab" />
+					<view class="mc-skel mc-skel-row" />
+					<view class="mc-skel mc-skel-list" />
+					<text class="eh-t-sm mc-loading-t">正在取今天的复习…</text>
+				</view>
+
+				<!-- 出错 -->
+				<view v-else-if="loadError != ''" class="eh-card mc-state">
+					<eh-state kind="error" title="复习计划没加载出来" :desc="'不是复习完了,是没取到数据(' + loadError + ')。今天这一份还在,再试一次。'">
+						<view class="eh-btn eh-btn-primary mc-state-btn" hover-class="eh-btn-down" @click="loadData"><text class="eh-btn-t">重新加载</text></view>
+					</eh-state>
+				</view>
+
+				<!-- 一个词都没学过 -->
+				<view v-else-if="neverLearned" class="eh-card mc-state">
+					<eh-state kind="empty" title="还没开始学习" desc="学完新单词,到了该复习的时候,词会出现在这里。答对了隔得更久再考,答错了再练一遍,慢慢就背牢了。">
+						<view class="eh-btn eh-btn-primary mc-state-btn" hover-class="eh-btn-down" @click="goHome"><text class="eh-btn-t">去学新词</text></view>
+					</eh-state>
+				</view>
+
+				<view v-else :class="wide ? 'eh-row-top' : ''">
+					<!-- ===== 左栏 ===== -->
+					<view :style="{ width: leftW + 'px' }">
+						<!-- 上面那一大块 -->
+						<view v-if="slabKind != ''" class="mc-slab" :style="slabStyle">
+							<image class="mc-mascot" :style="mascotStyle" :src="asset(slabArt)" mode="widthFix" />
+							<text class="mc-title" :style="{ width: (slabInnerW * 0.62) + 'px', fontSize: (wide ? 30 : 24) + 'px', lineHeight: (wide ? 36 : 30) + 'px' }">{{ slabTitle }}</text>
+							<view class="mc-share" :style="{ width: (slabInnerW * 0.64) + 'px' }">
+								<text class="mc-big" :style="{ fontSize: bigSize + 'px', lineHeight: Math.round(bigSize * 1.2) + 'px' }">{{ slabBig }}</text>
+								<text class="mc-of">{{ slabOf }}</text>
+							</view>
+							<view v-if="slabBar >= 0" class="mc-bar" :style="{ width: (slabInnerW * 0.62) + 'px' }"><view class="mc-bar-fill" :style="{ width: slabBar + '%' }" /></view>
+							<text v-if="slabNote != ''" class="mc-note" :style="{ width: (slabInnerW * 0.62) + 'px' }">{{ slabNote }}</text>
+							<view v-if="slabBtn != ''" :class="slabBtnBusy ? 'mc-go mc-go-busy' : 'mc-go'" :style="goStyle" :hover-class="slabBtnBusy ? 'none' : 'eh-btn-down'" @click="onSlabBtn">
+								<text class="mc-go-t">{{ slabBtn }}</text>
+							</view>
+						</view>
+
+						<!-- 背完回来: 刚复习了几个、几个记得更牢 -->
+						<view v-if="recap != null" class="eh-card mc-recap">
+							<view class="eh-tile-ico eh-bg-green"><image class="mc-tile-img" :src="asset('/eh/ico/star.webp')" mode="aspectFit" /></view>
+							<view class="eh-grow mc-recap-mid">
+								<text class="mc-recap-b">{{ recapLine }}</text>
+								<text class="eh-t-sm">{{ recapHint }}</text>
+							</view>
+							<view class="mc-textbtn" @click="recap = null"><text class="mc-textbtn-t">知道了</text></view>
+						</view>
+
+						<!-- 这一份里还没复习的词 -->
+						<view v-if="hasDaily && !dailyDone && dailyWords.length > 0" class="eh-section">
+							<view class="eh-section-head">
+								<text class="eh-h2 eh-grow">{{ '这份里还没复习的 ' + dailyWords.length + ' 个' }}</text>
+								<text class="eh-t-xs">点喇叭先听一遍</text>
+							</view>
+							<view class="eh-card mc-list">
+								<view v-for="(w, i) in dailyShown" :key="w['word_id']" :class="i > 0 ? 'eh-li eh-li-line mc-wl' : 'eh-li mc-wl'">
+									<view class="eh-grow mc-wl-mid">
+										<text class="mc-w">{{ w['word'] }}</text>
+										<text class="mc-meta">{{ meaningOf(w) }}</text>
+									</view>
+									<view v-if="dailyTier(w) != ''" :class="'eh-chip ' + chipBg(toneOf(dailyTier(w)))"><text :class="chipText(toneOf(dailyTier(w)))">{{ chipLabel(dailyTier(w)) }}</text></view>
+									<view class="mc-speak" hover-class="mc-speak-down" @click="speak(w)"><image class="mc-speak-ico" src="/static/icons/speaker-white.png" mode="aspectFit" /></view>
+								</view>
+								<view v-if="dailyWords.length > DAILY_PREVIEW" class="eh-li eh-li-line mc-more" @click="showDailyAll = !showDailyAll">
+									<text class="eh-grow mc-more-t">{{ showDailyAll ? '收起' : ('看全部 ' + dailyWords.length + ' 个') }}</text>
+									<image class="mc-chev" :style="{ transform: showDailyAll ? 'rotate(-90deg)' : 'rotate(90deg)' }" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+								</view>
+							</view>
+						</view>
+
+						<!-- 做完还想多复习: 按记得的程度分三组,各自开练 -->
+						<view v-if="due" class="eh-section">
+							<view class="eh-section-head">
+								<text class="eh-h2 eh-grow">{{ hasDaily ? '做完还想多复习' : '按记得的程度挑着复习' }}</text>
+								<text v-if="hasDaily && !dailyDone" class="eh-t-xs">先把今天这份做完</text>
+							</view>
+							<view v-for="(t, ti) in TIER_ORDER" :key="t" :class="tierGroup(t).length == 0 ? 'eh-card mc-tier mc-tier-off' : 'eh-card mc-tier'" :style="{ marginTop: ti > 0 ? '10px' : '0px' }" :hover-class="tierGroup(t).length == 0 || startingReview ? 'none' : 'eh-press'" @click="startTier(t)">
+								<view :class="'eh-tile-ico ' + tileBg(toneOf(t)) + (tierGroup(t).length == 0 ? ' mc-tile-off' : '')"><text class="mc-emoji">{{ EMOJI[t] }}</text></view>
+								<view class="eh-grow mc-tier-mid">
+									<text class="eh-h3">{{ NAME[t] }}</text>
+									<text class="eh-t-sm">{{ tierGroup(t).length == 0 ? '这组今天没有要复习的词' : HINT[t] }}</text>
+								</view>
+								<view v-if="tierGroup(t).length > 0" class="eh-btn eh-btn-sm eh-btn-ghost mc-tier-go"><text class="mc-ghost-t">{{ tierGroup(t).length > REVIEW_BATCH ? ('再背 ' + REVIEW_BATCH + ' 个') : ('复习这 ' + tierGroup(t).length + ' 个') }}</text></view>
+							</view>
+							<view v-if="hasDaily" class="mc-anyway" @click="startBatch"><text class="mc-anyway-t">{{ startingReview ? '正在准备…' : ('不分组,再多复习 ' + Math.min(REVIEW_BATCH, reviewWords.length) + ' 个') }}</text></view>
+						</view>
+
+						<!-- 到期的词都有哪些(收着,点开分页看) -->
+						<view v-if="reviewWords.length > 0" class="eh-section">
+							<view class="eh-card mc-all">
+								<view class="eh-row mc-all-head" @click="showWordList = !showWordList">
+									<view class="eh-tile-ico eh-bg-sky"><image class="mc-tile-img" :src="asset('/eh/ico/clipboard.webp')" mode="aspectFit" /></view>
+									<view class="eh-grow mc-tier-mid">
+										<text class="eh-h3">到了复习时间的词</text>
+										<text class="eh-t-sm">想看看都有哪些,点开一页页翻</text>
+									</view>
+									<image class="mc-chev" :style="{ transform: showWordList ? 'rotate(-90deg)' : 'rotate(90deg)' }" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+								</view>
+								<view v-if="showWordList">
+									<view v-for="w in pagedWords" :key="w['word_id']" class="eh-li eh-li-line mc-all-li">
+										<view class="eh-grow mc-wl-mid">
+											<view class="mc-wrow">
+												<text class="mc-w">{{ w['word'] }}</text>
+												<view v-if="strOf(w['phonetic']) != ''" class="mc-ipa"><cl-ipa :phonetic="strOf(w['phonetic'])" mode="line" :size="13" :center="false" /></view>
+											</view>
+											<text v-if="strOf(w['meaning']) != ''" class="mc-meta mc-meta-wrap">{{ meaningOf(w) }}</text>
+										</view>
+										<view :class="'eh-chip ' + chipBg(badgeTone(w))"><text :class="chipText(badgeTone(w))">{{ badgeText(w) }}</text></view>
+									</view>
+									<view v-if="allPages > 1" class="eh-row mc-pager">
+										<view :class="reviewPage <= 1 ? 'eh-btn eh-btn-sm eh-btn-ghost mc-dim' : 'eh-btn eh-btn-sm eh-btn-ghost'" @click="prevPage"><text class="mc-ghost-t">上一页</text></view>
+										<view class="eh-row mc-pager-mid">
+											<text class="mc-pnum mc-pnum-b">{{ reviewPage }}</text>
+											<text class="eh-t-sm">{{ ' / ' }}</text>
+											<text class="mc-pnum">{{ allPages }}</text>
+											<text class="eh-t-sm">{{ ' 页' }}</text>
+										</view>
+										<view :class="reviewPage >= allPages ? 'eh-btn eh-btn-sm eh-btn-ghost mc-dim' : 'eh-btn eh-btn-sm eh-btn-ghost'" @click="nextPage"><text class="mc-ghost-t">下一页</text></view>
+									</view>
+								</view>
+							</view>
+						</view>
+					</view>
+
+					<!-- ===== 右栏(手机上接在下面) ===== -->
+					<view :style="{ width: rightW + 'px', marginLeft: wide ? '24px' : '0px' }">
+						<view :class="wide ? '' : 'eh-section'">
+							<view class="eh-card eh-pad">
+								<view v-if="wide" class="mc-who-d"><rv-who /></view>
+								<view :class="wide ? 'eh-row mc-nums mc-nums-line' : 'eh-row mc-nums'">
+									<view class="mc-num">
+										<text class="mc-num-v">{{ numLearned }}</text>
+										<text class="mc-num-k">学过的词</text>
+									</view>
+									<view class="mc-num mc-num-sep">
+										<text class="mc-num-v mc-c-green">{{ numMastered }}</text>
+										<text class="mc-num-k">记住了</text>
+									</view>
+									<view class="mc-num mc-num-sep">
+										<text class="mc-num-v mc-c-orange">{{ numGraduated }}</text>
+										<text class="mc-num-k">已毕业</text>
+									</view>
+								</view>
+								<text class="mc-foot">{{ footLine }}</text>
+							</view>
+						</view>
+
+						<!-- 复习过 vs 没复习的保持率(样本不足时后端给 null,阈值只在后端一处) -->
+						<view v-if="compare != null" class="eh-section">
+							<view class="eh-card eh-pad">
+								<text class="eh-h3">复习有没有用?</text>
+								<text class="eh-t-sm mc-p">一周前学的词,现在还记得多少:</text>
+								<view class="eh-row mc-rb">
+									<text class="mc-rb-k">复习过的</text>
+									<view class="eh-bar eh-grow"><view class="eh-bar-fill mc-fill-green" :style="{ width: cmpRate('reviewed') + '%' }" /></view>
+									<text class="mc-rb-v mc-c-green">{{ cmpRate('reviewed') + '%' }}</text>
+								</view>
+								<view class="eh-row mc-rb">
+									<text class="mc-rb-k">没复习的</text>
+									<view class="eh-bar eh-grow"><view class="eh-bar-fill mc-fill-ink" :style="{ width: cmpRate('unreviewed') + '%' }" /></view>
+									<text class="mc-rb-v">{{ cmpRate('unreviewed') + '%' }}</text>
+								</view>
+								<text class="eh-t-xs mc-p10">{{ '复习过的 ' + cmpTotal('reviewed') + ' 个词 · 没复习的 ' + cmpTotal('unreviewed') + ' 个词。每天做完一份,记住的就多一截。' }}</text>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 复习规则(学生版) -->
+		<eh-sheet v-if="showRules" title="复习是怎么安排的" @close="showRules = false">
+			<text class="eh-t-sm">照着遗忘曲线排:刚学完忘得快,所以先隔得近,记住了再隔得远。</text>
+			<view class="mc-ladder">
+				<view v-for="(s, i) in LADDER" :key="s" class="mc-step-wrap">
+					<view class="mc-step"><text class="mc-step-t">{{ s }}</text></view>
+					<text class="mc-step-arrow">›</text>
+				</view>
+				<view class="mc-step mc-step-end"><text class="mc-step-t mc-step-t-end">🏆 已毕业</text></view>
+			</view>
+			<view class="eh-inset mc-rules">
+				<view v-for="(r, i) in RULES" :key="i" :class="i > 0 ? 'mc-rule mc-rule-line' : 'mc-rule'">
+					<view :class="'mc-rule-ico ' + tileBg(String(r['tone']))">
+						<image v-if="String(r['ico']) != ''" class="mc-rule-img" :src="asset(String(r['ico']))" mode="aspectFit" />
+						<text v-else class="mc-rule-emo">{{ r['emo'] }}</text>
+					</view>
+					<view class="eh-grow mc-rule-mid">
+						<text class="mc-rule-b">{{ r['b'] }}</text>
+						<text class="eh-t-sm">{{ r['t'] }}</text>
+					</view>
+				</view>
+			</view>
+			<view class="eh-btn eh-btn-primary mc-rules-ok" hover-class="eh-btn-down" @click="showRules = false"><text class="eh-btn-t">知道了</text></view>
+		</eh-sheet>
+		<!-- 悬浮宠物(网页 FloatingPetWidget): 宽 ≥ 900 才有,手机上网页这页有底部导航、不放 -->
+		<eh-petfloat :bottom="screen.bottomInset" :poke="petPoke" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { go, back } from '@/common/nav'
+	import { get } from '@/common/http'
+	import { errText } from '@/common/http'
+	import { play } from '@/common/audio'
+	import { posMeaning } from '@/common/wordMeaning'
+	import { startReviewSession } from '@/common/rvStart'
+	import { readAllStages, stageOf, tierByStage, isGraduated, stageFromMastery } from '@/common/rvTier'
+
+	const petPoke = ref(0)
+	/** 一批最多背多少: 避免一档几百个词一次性涌出来。背完回到本页,列表会刷新出下一批 */
+	const REVIEW_BATCH = 20
+	const REVIEW_PAGE_SIZE = 20
+	/** 「今天这一份」里先露几个词,其余点开再看 */
+	const DAILY_PREVIEW = 5
+	// 三档: 快忘了(最该补) / 有点模糊 / 还记得。对孩子不说「薄弱」
+	const TIER_ORDER = ['weak', 'medium', 'fluent']
+	const EMOJI: any = { weak: '🌱', medium: '⚡', fluent: '✨' }
+	const NAME: any = { weak: '快忘了的', medium: '有点模糊的', fluent: '还记得的' }
+	const HINT: any = { weak: '错过的、刚学没几天的,先把它们拿下', medium: '对过几次,再巩固一遍就稳了', fluent: '快毕业了,确认一遍就过' }
+	// 复习规则的台阶(和后端记忆曲线同一套: 每答对一次进下一档)
+	const LADDER = ['5 分钟', '30 分钟', '12 小时', '1 天', '2 天', '4 天', '7 天', '15 天', '30 天']
+	const RULES: any[] = [
+		{ tone: 'green', ico: '', emo: '✓', b: '答对', t: '往上走一阶,下次隔得更久,越熟越少打扰你。' },
+		{ tone: 'coral', ico: '', emo: '↩', b: '答错', t: '退两阶,不会一下回到起点。' },
+		{ tone: 'yellow', ico: '/eh/ico/trophy.webp', emo: '', b: '走完 9 阶就毕业', t: '之后每 30 天回来考一次,确认没忘。' },
+		{ tone: 'sky', ico: '/eh/ico/box.webp', emo: '', b: '每天一份 20 个', t: '第一次打开时挑好,当天不变。先挑最近两周学过、快要忘的,再捡回几个以前的。做完这一份就是今天完成。' },
+		{ tone: 'orange', ico: '/eh/ico/calendar.webp', emo: '', b: '没做完也不会丢', t: '剩下的词明天和明天到期的一起再排。' },
+	]
+
+	const stats = ref<any | null>(null)
+	const progress = ref<any | null>(null)
+	const reviewWords = ref<any[]>([])
+	const daily = ref<any | null>(null)
+	const loading = ref(true)
+	// 加载失败要单独说清楚(以前失败时页面写「今日复习已清零」,孩子以为做完了)
+	const loadError = ref('')
+	const showWordList = ref(false)
+	const startingReview = ref(false)
+	const startingDaily = ref(false)
+	const reviewPage = ref(1)
+	const showRules = ref(false)
+	const showDailyAll = ref(false)
+	const recap = ref<any | null>(null)
+	// 档位表(本机存的复习晋级记录),每次加载完读一次
+	const stageMap = ref<any>({})
+	let firstShown = false
+
+	// ---- 布局 ----
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	const leftW = computed((): number => wide.value ? Math.round((contentW.value - 24) * 1.45 / 2.45) : contentW.value)
+	const rightW = computed((): number => wide.value ? (contentW.value - 24 - leftW.value) : contentW.value)
+	const slabPadX = computed((): number => wide.value ? 26 : 18)
+	const slabInnerW = computed((): number => leftW.value - slabPadX.value * 2)
+	const slabStyle = computed((): any => ({
+		paddingLeft: slabPadX.value + 'px', paddingRight: slabPadX.value + 'px',
+		paddingTop: (wide.value ? 24 : 18) + 'px', paddingBottom: (wide.value ? 24 : 18) + 'px',
+		minHeight: (wide.value ? 200 : 164) + 'px',  // 网页 248 / 200 含上下 padding,App 的 min-height 不含
+	}))
+	const mascotStyle = computed((): any => wide.value ? { width: '196px', top: '0px', right: '0px' } : { width: '132px', top: '6px', right: '-8px' })
+	const bigSize = computed((): number => wide.value ? 56 : 48)
+	const goStyle = computed((): any => screen.width <= 420 ? { width: '100%' } : { minWidth: '236px', alignSelf: 'flex-start' })
+
+	// ---- 数据口径 ----
+	const hasDaily = computed((): boolean => daily.value != null && Number(daily.value!['total']) > 0)
+	const dailyDone = computed((): boolean => daily.value != null && daily.value!['completed'] == true)
+	const dailyWords = computed((): any[] => {
+		if (daily.value == null) return []
+		const w = daily.value!['words']
+		return Array.isArray(w) ? (w as any[]) : []
+	})
+	const dailyShown = computed((): any[] => showDailyAll.value ? dailyWords.value : dailyWords.value.slice(0, DAILY_PREVIEW))
+	const due = computed((): boolean => stats.value != null && Number(stats.value!['due_today']) > 0)
+	const neverLearned = computed((): boolean => stats.value != null && Number(stats.value!['total_learned']) == 0)
+	// 用去重后的实际待复习词数,与下方三档卡片口径一致
+	const dueTotal = computed((): number => {
+		if (reviewWords.value.length > 0) return reviewWords.value.length
+		if (progress.value != null) return Number(progress.value!['review_due_today'])
+		if (stats.value != null) return Number(stats.value!['due_today'])
+		return 0
+	})
+	const batch = computed((): number => Math.min(REVIEW_BATCH, dueTotal.value))
+	const doneToday = computed((): number => progress.value != null ? Number(progress.value!['review_done_today']) : 0)
+	const dueToday = computed((): number => progress.value != null ? Number(progress.value!['review_due_today']) : 0)
+	const dueTomorrow = computed((): number => stats.value != null ? Number(stats.value!['due_tomorrow'] ?? 0) : 0)
+
+	/** 一个词在哪一档: 有晋级记录按档位,已毕业返回 graduated(从列表隐藏);没复习过的按 mastery_level 定 */
+	function tierOf(w: any): string {
+		const st = stageOf(stageMap.value, Number(w['word_id']))
+		if (st != null) {
+			if (isGraduated(st)) return 'graduated'
+			return tierByStage(st)
+		}
+		return tierByStage(stageFromMastery(Number(w['mastery_level'] ?? 0)))
+	}
+	const tierGroups = computed((): any => {
+		const g: any = { weak: [] as any[], medium: [] as any[], fluent: [] as any[] }
+		for (const w of reviewWords.value) {
+			const t = tierOf(w)
+			if (t == 'graduated') continue  // 毕业的不再出现在今日复习
+			const arr = g[t] as any[]
+			arr.push(w)
+		}
+		return g
+	})
+	function tierGroup(t: string): any[] { return tierGroups.value[t] as any[] }
+	function dailyTier(w: any): string { const t = tierOf(w); return t == 'graduated' ? '' : t }
+
+	// 门槛和原来一样(毕业 / 熟练 / 一般 / 薄弱),只是对孩子换成不带「弱」字的说法
+	function badgeTone(w: any): string {
+		const stage = Number(w['review_stage'] ?? 0)
+		const level = Number(w['mastery_level'] ?? 0)
+		if (stage >= 9) return 'green'
+		if (level >= 4) return 'sky'
+		if (level >= 2) return 'yellow'
+		return 'coral'
+	}
+	function badgeText(w: any): string {
+		const t = badgeTone(w)
+		if (t == 'green') return '已毕业'
+		if (t == 'sky') return '还记得'
+		if (t == 'yellow') return '有点模糊'
+		return '快忘了'
+	}
+	function toneOf(tier: string): string { return tier == 'weak' ? 'coral' : (tier == 'medium' ? 'yellow' : 'green') }
+	function chipLabel(tier: string): string { return tier == 'weak' ? '快忘了' : (tier == 'medium' ? '有点模糊' : '还记得') }
+	const numLearned = computed((): string => stats.value != null ? String(stats.value!['total_learned'] ?? '—') : '—')
+	const numMastered = computed((): string => stats.value != null ? String(stats.value!['total_mastered'] ?? '—') : '—')
+	const numGraduated = computed((): string => progress.value != null ? String(progress.value!['graduated_words'] ?? '—') : '—')
+	function tileBg(tone: string): string { return 'eh-bg-' + tone }
+	function chipBg(tone: string): string { return 'mc-chip mc-chip-' + tone }
+	function chipText(tone: string): string { return 'mc-chip-t mc-chip-t-' + tone }
+	function strOf(v: any): string { return typeof v === 'string' ? (v as string) : '' }
+	function meaningOf(w: any): string { return posMeaning({ part_of_speech: strOf(w['part_of_speech']), meaning: strOf(w['meaning']) }) }
+
+	// ---- 上面那一大块 ----
+	/** daily-todo / daily-done / due / clear / '' */
+	const slabKind = computed((): string => {
+		if (hasDaily.value) return dailyDone.value ? 'daily-done' : 'daily-todo'
+		if (due.value) return 'due'
+		if (!neverLearned.value) return 'clear'
+		return ''
+	})
+	const slabArt = computed((): string => (slabKind.value == 'daily-done' || slabKind.value == 'clear') ? '/eh/art/result-review-great.webp' : '/eh/art/review.webp')
+	const slabTitle = computed((): string => {
+		const k = slabKind.value
+		if (k == 'daily-done') return '今天这一份做完了'
+		if (k == 'daily-todo') return '今天这一份'
+		if (k == 'due') return '今天要复习'
+		return '今天要复习的都做完了'
+	})
+	const slabBig = computed((): string => {
+		const k = slabKind.value
+		const d = daily.value
+		if (k == 'daily-done' && d != null) return String(d!['total'])
+		if (k == 'daily-todo' && d != null) return String(d!['remaining'])
+		if (k == 'due') return String(batch.value)
+		return String(doneToday.value)
+	})
+	const slabOf = computed((): string => {
+		const k = slabKind.value
+		const d = daily.value
+		if (k == 'daily-done') return '个都复习过了'
+		if (k == 'daily-todo' && d != null) return '个还没复习 · 一共 ' + d!['total'] + ' 个'
+		if (k == 'due') return '个该回顾的词' + (dueTotal.value > batch.value ? ',背完自动出下一批' : '')
+		return '个今天复习过了'
+	})
+	/** 进度条百分比,-1 = 不画 */
+	const slabBar = computed((): number => {
+		const k = slabKind.value
+		const d = daily.value
+		if (k == 'daily-done') return 100
+		if (k == 'daily-todo' && d != null) return Number(d!['total']) > 0 ? Math.round(Number(d!['done']) / Number(d!['total']) * 100) : 0
+		if (k == 'due' && (doneToday.value > 0 || dueToday.value > 0)) {
+			const tot = doneToday.value + dueToday.value
+			return tot > 0 ? Math.round(doneToday.value / tot * 100) : 0
+		}
+		return -1
+	})
+	const slabNote = computed((): string => {
+		const k = slabKind.value
+		const d = daily.value
+		if (k == 'daily-done') return '做完这一份就是今天完成了。明天会给你挑新的一份' + (dueTomorrow.value > 0 ? (',明天有 ' + dueTomorrow.value + ' 个到复习的时候') : '') + '。'
+		if (k == 'daily-todo' && d != null) return (Number(d!['done']) > 0 ? ('做了 ' + d!['done'] + ' 个。') : '') + '先复习最近学过、快要忘的,再捡回几个以前的。每天做完这一份就好。'
+		if (k == 'due') return (doneToday.value > 0 || dueToday.value > 0) ? ('今天复习了 ' + doneToday.value + ' 个。先啃快忘了的,再确认还记得的。') : ''
+		return dueTomorrow.value > 0 ? ('明天有 ' + dueTomorrow.value + ' 个等你回顾。') : '继续保持节奏。'
+	})
+	const slabBtn = computed((): string => {
+		const k = slabKind.value
+		const d = daily.value
+		if (k == 'daily-todo' && d != null) {
+			if (startingDaily.value) return '正在准备…'
+			return Number(d!['done']) > 0 ? ('接着复习(还剩 ' + d!['remaining'] + ' 个)') : ('开始复习(' + d!['remaining'] + ' 个)')
+		}
+		if (k == 'due') return startingReview.value ? '正在准备…' : ('开始复习(' + batch.value + ' 个)')
+		return ''
+	})
+	const slabBtnBusy = computed((): boolean => startingDaily.value || startingReview.value || (slabKind.value == 'daily-todo' && dailyWords.value.length == 0))
+	function onSlabBtn() {
+		if (slabKind.value == 'daily-todo') startDaily()
+		else if (slabKind.value == 'due') startBatch()
+	}
+
+	const recapLine = computed((): string => {
+		const r = recap.value
+		if (r == null) return ''
+		return '刚才复习了 ' + r!['done'] + ' 个' + (Number(r!['promoted']) > 0 ? (',其中 ' + r!['promoted'] + ' 个记得更牢了') : '') + '。'
+	})
+	const recapHint = computed((): string => {
+		const r = recap.value
+		if (r == null) return ''
+		return Number(r!['promoted']) == Number(r!['done']) ? '全对,下次会更晚再考。' : '答对的往后隔得更久才再考,答错的过一会儿再练一次。'
+	})
+
+	const allPages = computed((): number => Math.ceil(reviewWords.value.length / REVIEW_PAGE_SIZE))
+	const pagedWords = computed((): any[] => reviewWords.value.slice((reviewPage.value - 1) * REVIEW_PAGE_SIZE, reviewPage.value * REVIEW_PAGE_SIZE))
+	function prevPage() { if (reviewPage.value > 1) reviewPage.value = reviewPage.value - 1 }
+	function nextPage() { if (reviewPage.value < allPages.value) reviewPage.value = reviewPage.value + 1 }
+
+	const footLine = computed((): string => {
+		let s = '今天复习了 ' + doneToday.value + ' 个'
+		if (stats.value != null) s += ' · 保留率 ' + stats.value!['retention_rate'] + '%'
+		return s
+	})
+	const compare = computed((): any | null => {
+		if (stats.value == null) return null
+		const c = stats.value!['retention_compare']
+		return c != null ? c : null
+	})
+	function cmpRate(k: string): number { const c = compare.value; if (c == null) return 0; const x = c[k]; return x != null ? Number(x['rate']) : 0 }
+	function cmpTotal(k: string): number { const c = compare.value; if (c == null) return 0; const x = c[k]; return x != null ? Number(x['total']) : 0 }
+
+	// ---- 加载 ----
+	/** 单元隔离后同一拼写在不同单元各有一条,到期会一起涌进来。按拼写去重: 同拼写只留掌握度最低那条,保持后端顺序 */
+	function dedupBySpelling(list: any[]): any[] {
+		const best = new Map<string, any>()
+		for (const w of list) {
+			const key = strOf(w['word']).trim().toLowerCase()
+			const prev = best.get(key)
+			if (prev == null || Number(w['mastery_level'] ?? 0) < Number(prev['mastery_level'] ?? 0)) best.set(key, w)
+		}
+		const kept = new Set<number>()
+		best.forEach((w: any) => { kept.add(Number(w['word_id'])) })
+		return list.filter((w: any): boolean => kept.has(Number(w['word_id'])))
+	}
+
+	/** 背完返回: 用复习前快照对比现状。还在到期列表里 = 取最新掌握度比;不在了 = 答对推到以后 = 算记得更牢 */
+	function readRecap(words: any[]) {
+		let raw: any = null
+		try { raw = uni.getStorageSync('review_snapshot') } catch (e) { raw = null }
+		if (typeof raw !== 'string' || raw == '') return
+		try { uni.removeStorageSync('review_snapshot') } catch (e) { /* 删不掉下次再算一遍也没事 */ }
+		try {
+			const snap = JSON.parse(raw as string)
+			if (!Array.isArray(snap) || (snap as any[]).length == 0) return
+			const nowLevel = new Map<number, number>()
+			for (const w of words) nowLevel.set(Number(w['word_id']), Number(w['mastery_level'] ?? 0))
+			let promoted = 0
+			for (const s of (snap as any[])) {
+				const cur = nowLevel.get(Number((s as any)['id']))
+				if (cur == null || cur > Number((s as any)['level'])) promoted++
+			}
+			recap.value = { done: (snap as any[]).length, promoted: promoted }
+		} catch (e) { /* 快照坏了就不显示小结 */ }
+	}
+
+	async function loadData() {
+		loading.value = true
+		loadError.value = ''
+		try {
+			const pStats = get<any>('/student/memory-curve-stats')
+			const pWords = get<any>('/student/review-due?limit=500&randomize=false')  // 把今日全部到期词都拿回来
+			const pProg = get<any>('/student/review-progress').catch((): any | null => null)
+			const pDaily = get<any>('/student/daily-review?words=true').catch((): any | null => null)
+			const s = await pStats
+			const ws = await pWords
+			const pr = await pProg
+			const dl = await pDaily
+			const list = Array.isArray(ws) ? (ws as any[]) : []
+			stats.value = s
+			daily.value = dl
+			progress.value = pr
+			stageMap.value = readAllStages()
+			reviewWords.value = dedupBySpelling(list)
+			if (reviewPage.value > Math.max(1, allPages.value)) reviewPage.value = 1
+			readRecap(list)
+		} catch (e) {
+			loadError.value = errText(e, '网络没连上,或者服务器这会儿忙')
+		} finally {
+			loading.value = false
+			startingDaily.value = false
+			startingReview.value = false
+		}
+	}
+
+	// ---- 开练 ----
+	function startDaily() {
+		if (startingDaily.value || dailyWords.value.length == 0) return
+		startingDaily.value = true
+		try { startReviewSession(dailyWords.value) }
+		catch (e) { startingDaily.value = false; uni.showToast({ title: '没能开始复习,再点一次试试', icon: 'none' }) }
+	}
+	function startSubset(source: any[]) {
+		if (startingReview.value || source.length == 0) return
+		startingReview.value = true
+		try { startReviewSession(source.slice(0, REVIEW_BATCH)) }  // 自动分批: 这次只背前 20 个
+		catch (e) { startingReview.value = false; uni.showToast({ title: '没能开始复习,再点一次试试', icon: 'none' }) }
+	}
+	function startBatch() { startSubset(reviewWords.value) }
+	function startTier(t: string) { startSubset(tierGroup(t)) }
+
+	function speak(w: any) { play(strOf(w['word']), Number(w['word_id'])) }
+	function goHome() { go('/student/dashboard') }
+
+	onLoad(() => { loadData() })
+	// 背完从复习流程回来要刷新(数字、三档、小结都变了)
+	onShow(() => {
+		refreshScreen()
+		if (firstShown) loadData()
+		firstShown = true
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.mc-head { padding: 2px 0 12px 0; }
+	.mc-back { width: 44px; height: 44px; margin-left: -8px; align-items: center; justify-content: center; border-radius: 14px; }
+	.mc-back-ico { width: 22px; height: 22px; }
+	.mc-headart { width: 56px; height: 56px; margin-right: 2px; }
+	.mc-h1 { font-size: 26px; line-height: 32px; margin-left: 6px; }
+	.mc-ghost-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.mc-who-m { margin-top: -4px; margin-bottom: 12px; }
+	.mc-who-d { padding-bottom: 12px; margin-bottom: 10px; border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: $line; }
+
+	.mc-skel { border-radius: 22px; background-color: #F3E9DE; }
+	.mc-skel-slab { height: 220px; border-radius: 26px; }
+	.mc-skel-row { height: 64px; margin-top: 12px; }
+	.mc-skel-list { height: 220px; margin-top: 24px; }
+	.mc-loading-t { text-align: center; margin-top: 16px; }
+	.mc-state { margin-top: 8px; }
+	.mc-state-btn { min-width: 200px; }
+
+	/* 绿色大卡(网页 .eh-slab.eh-green) */
+	.mc-slab { position: relative; border-radius: 26px; overflow: hidden; background-color: #23A455; box-shadow: 0 4px 0 #17793D; }
+	.mc-mascot { position: absolute; }
+	.mc-title { font-weight: 700; color: #FFFFFF; }
+	.mc-share { flex-direction: row; flex-wrap: wrap; align-items: flex-end; margin-top: 10px; }
+	.mc-big { font-family: 'HQNum'; color: #FFFFFF; margin-right: 8px; }
+	.mc-of { font-size: 15px; line-height: 22px; font-weight: 700; color: rgba(255, 255, 255, 0.92); margin-bottom: 8px; }
+	.mc-bar { height: 8px; border-radius: 4px; background-color: rgba(255, 255, 255, 0.3); overflow: hidden; margin-top: 12px; }
+	.mc-bar-fill { height: 8px; border-radius: 4px; background-color: #FFFFFF; }
+	.mc-note { font-size: 13px; line-height: 19px; color: rgba(255, 255, 255, 0.88); margin-top: 10px; }
+	.mc-go { flex-direction: row; align-items: center; justify-content: center; min-height: 58px; padding: 0 22px; border-radius: 16px; background-color: #FFFFFF; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.18); margin-top: 16px; }
+	.mc-go-busy { opacity: 0.7; }
+	.mc-go-t { font-size: 18px; font-weight: 700; color: $orange-deep; }
+
+	.mc-recap { flex-direction: row; align-items: center; padding: 12px 14px; margin-top: 12px; }
+	.mc-recap-mid { margin-left: 12px; margin-right: 8px; }
+	.mc-recap-b { font-size: 13px; line-height: 19px; font-weight: 700; color: $ink; }
+	.mc-tile-img { width: 28px; height: 28px; }
+	.mc-textbtn { height: 44px; padding: 0 6px; align-items: center; justify-content: center; }
+	.mc-textbtn-t { font-size: 13px; font-weight: 700; color: $ink2; }
+
+	.mc-list { overflow: hidden; }
+	/* App 上 min-height 不含 padding: 网页 60 = 40 + 上下 10 */
+	.mc-wl { min-height: 40px; padding: 10px 14px; }
+	.mc-wl-mid { margin-right: 12px; }
+	.mc-w { font-family: 'BoardWord'; font-size: 18px; line-height: 22px; font-weight: 700; color: $ink; }
+	.mc-meta { font-size: 12px; line-height: 17px; color: $ink2; lines: 1; text-overflow: ellipsis; }
+	.mc-meta-wrap { lines: 2; }
+	.mc-speak { width: 36px; height: 36px; border-radius: 18px; background-color: $sky; align-items: center; justify-content: center; box-shadow: 0 2px 0 $sky-edge; margin-left: 12px; }
+	.mc-speak-down { box-shadow: 0 0 0 $sky-edge; transform: translateY(2px); }
+	.mc-speak-ico { width: 18px; height: 18px; }
+	.mc-more { min-height: 26px; }
+	.mc-more-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.mc-chev { width: 18px; height: 18px; opacity: 0.45; }
+
+	.mc-chip { margin-right: 0; margin-bottom: 0; }
+	.mc-chip-coral { background-color: $coral-soft; }
+	.mc-chip-yellow { background-color: $yellow-soft; }
+	.mc-chip-green { background-color: $green-soft; }
+	.mc-chip-sky { background-color: $sky-soft; }
+	.mc-chip-t { font-size: 12px; font-weight: 700; }
+	.mc-chip-t-coral { color: $coral-deep; }
+	.mc-chip-t-yellow { color: $yellow-deep; }
+	.mc-chip-t-green { color: $green-deep; }
+	.mc-chip-t-sky { color: $sky-deep; }
+
+	.mc-tier { flex-direction: row; align-items: center; padding: 12px 14px; }
+	.mc-tier-off { background-color: $paper2; box-shadow: 0 0 0 $edge; }
+	.mc-tile-off { opacity: 0.6; }
+	.mc-emoji { font-size: 20px; }
+	.mc-tier-mid { margin-left: 12px; margin-right: 10px; }
+	.mc-tier-go { }
+	.mc-anyway { height: 44px; align-items: center; justify-content: center; margin-top: 8px; }
+	.mc-anyway-t { font-size: 14px; font-weight: 700; color: $ink2; }
+
+	.mc-all { overflow: hidden; }
+	.mc-all-head { padding: 12px 14px; min-height: 40px; }
+	.mc-all-li { min-height: 34px; }
+	.mc-wrow { flex-direction: row; flex-wrap: wrap; align-items: center; }
+	.mc-ipa { margin-left: 8px; }
+	.mc-pager { justify-content: center; padding: 12px 14px 16px 14px; border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.mc-pager-mid { margin-left: 14px; margin-right: 14px; align-items: center; }
+	.mc-pnum { font-family: 'HQNum'; font-size: 14px; line-height: 18px; color: $ink2; }
+	.mc-pnum-b { color: $ink; }
+	.mc-dim { opacity: 0.45; }
+
+	.mc-nums { align-items: stretch; }
+	.mc-nums-line { }
+	.mc-num { flex: 1; align-items: center; padding: 2px 4px 0 4px; }
+	.mc-num-sep { border-left-width: 1px; border-left-style: solid; border-left-color: $line; }
+	.mc-num-v { font-family: 'HQNum'; font-size: 22px; line-height: 28px; color: $ink; }
+	.mc-num-k { font-size: 12px; color: $ink2; }
+	.mc-c-green { color: $green-deep; }
+	.mc-c-orange { color: $orange-deep; }
+	.mc-foot { font-size: 12px; line-height: 17px; color: $ink2; text-align: center; margin-top: 10px; }
+
+	.mc-p { margin-top: 4px; }
+	.mc-p10 { margin-top: 10px; line-height: 17px; }
+	.mc-rb { margin-top: 10px; align-items: center; }
+	.mc-rb-k { width: 70px; font-size: 13px; font-weight: 700; color: $ink; }
+	.mc-rb-v { width: 44px; margin-left: 10px; text-align: right; font-family: 'HQNum'; font-size: 14px; line-height: 18px; color: $ink; }
+	.mc-fill-green { background-color: $green-btn; }
+	.mc-fill-ink { background-color: $ink3; }
+
+	/* 复习规则 */
+	.mc-ladder { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+	.mc-step-wrap { flex-direction: row; align-items: center; margin-bottom: 6px; }
+	.mc-step { height: 30px; padding: 0 10px; border-radius: 15px; background-color: $sky-soft; align-items: center; justify-content: center; }
+	.mc-step-t { font-size: 12px; font-weight: 700; color: $sky-deep; }
+	.mc-step-arrow { font-size: 12px; font-weight: 700; color: $ink3; margin-left: 6px; margin-right: 6px; }
+	.mc-step-end { background-color: $yellow-soft; margin-bottom: 6px; }
+	.mc-step-t-end { color: $yellow-deep; }
+	.mc-rules { margin-top: 16px; }
+	.mc-rule { flex-direction: row; align-items: flex-start; padding: 10px 0; }
+	.mc-rule-line { border-top-width: 1px; border-top-style: dashed; border-top-color: $line; }
+	.mc-rule-ico { width: 36px; height: 36px; border-radius: 12px; align-items: center; justify-content: center; }
+	.mc-rule-img { width: 24px; height: 24px; }
+	.mc-rule-emo { font-size: 17px; font-weight: 700; color: $ink; }
+	.mc-rule-mid { margin-left: 10px; }
+	.mc-rule-b { font-size: 13px; line-height: 19px; font-weight: 700; color: $ink; }
+	.mc-rules-ok { width: 100%; margin-top: 16px; }
+</style>

@@ -1,0 +1,275 @@
+<template>
+	<!-- 单元复习(网页 components/classify/recap/UnitRecapPhase.tsx + FlashStage.tsx + RecapSummary.tsx,
+	     样式 styles/pages/result.css「单元复习」那段)。只在最后一组过关之后出现,三步:
+	     1. 过一遍: 本单元的词一张张闪过(入场 0.4s → 停 1.5s → 出场 0.4s → 间隔 0.2s),每张自动读一遍;都认识就「跳过」
+	     2. 挑一挑: cl-pool,把卡分进「我会了 / 再练」
+	     3. 小结: 要再练的马上听写一遍(这次听写不记成绩、不交学习记录,网页同样),或者直接去结算;全部「我会了」= 单元收官 · 完美
+	     词数 ≤ 2 的单元不复习(外壳那边直接进小结)。上一页那一下点穿过来的不算: 过一遍 700ms、小结 350ms 内的点击不认。 -->
+	<view class="rc-root">
+		<!-- 1. 过一遍(深色铺在顶栏下面) -->
+		<view v-if="sub == 'flash'" class="rc-flash" :style="{ paddingBottom: (16 + bottomInset) + 'px' }">
+			<template v-if="!curtain">
+				<view class="eh-row rc-flashtop" :style="{ width: flashTopW + 'px' }">
+					<text class="rc-flashcnt eh-grow">{{ shown }} / {{ words.length }}</text>
+					<view class="eh-row rc-skip" hover-class="rc-skip-down" @click="skip">
+						<text class="rc-skip-t">都认识,跳过 ›</text>
+					</view>
+				</view>
+				<view class="rc-flashmid">
+					<view v-if="current != null" :key="'fc-' + current!.id" class="rc-flashcard"
+						:style="{ width: (areaW - 32) + 'px', opacity: cardState == 'on' ? 1 : 0,
+							transform: cardState == 'in' ? 'translateY(10px) scale(0.86)' : (cardState == 'out' ? 'scale(1.06)' : 'scale(1)') }">
+						<cl-word :word="current!.word" :syllables="current!.syllables" :size="wide ? 84 : 54" :center="true" ink="" />
+						<text v-if="current!.phonetic != null && current!.phonetic != ''" class="rc-flashipa">{{ current!.phonetic }}</text>
+						<text class="rc-flashmn" :style="{ fontSize: (wide ? 28 : 22) + 'px', lineHeight: Math.round((wide ? 28 : 22) * 1.35) + 'px' }">{{ meaningOf(current!) }}</text>
+					</view>
+				</view>
+				<view class="rc-flashfoot" :style="{ width: Math.min(420, areaW - 32) + 'px' }">
+					<view class="rc-tick"><view class="rc-tickfill" :style="{ width: (shown / Math.max(1, words.length) * 100) + '%' }" /></view>
+					<text class="rc-flashcap">每张停 2.5 秒,会自动读 · 读完 {{ words.length }} 张进入「挑一挑」</text>
+				</view>
+			</template>
+			<view v-else class="rc-curtain" :style="{ opacity: curtainOn ? 0.9 : 0 }">
+				<text class="rc-curtain-t">现在挑一挑:哪些会了、哪些要再练</text>
+			</view>
+		</view>
+
+		<!-- 2. 挑一挑 -->
+		<cl-pool v-else-if="sub == 'pool'" :words="words" :area-w="areaW" :area-h="areaH" :bottom-inset="bottomInset"
+			@complete="onPoolDone" @report="onReport" @touch="emit('touch')" />
+
+		<!-- 3. 小结 -->
+		<view v-else class="rc-sumroot">
+			<scroll-view class="rc-sumscroll" :style="{ width: areaW + 'px' }" direction="vertical" :show-scrollbar="false">
+				<view class="rc-suminner" :style="{ width: sumW + 'px' }">
+					<view v-if="isPerfect" class="rc-sum">
+						<view class="rc-burst" :style="{ transform: burstOn ? 'scale(4)' : 'scale(0)', opacity: burstOn ? 0 : 0.8 }" />
+						<image class="rc-sumart rc-sumart-lg" :src="asset('/eh/art/result-review-great.webp')" mode="aspectFit" />
+						<text class="eh-h2 eh-text-center rc-mt10">单元收官 · 完美</text>
+						<text class="rc-sumtext rc-mt10"><text class="rc-sumtext">{{ unitName != '' ? ('《' + unitName + '》') : '' }}全部 </text><text class="rc-sumtext rc-sumtext-b">{{ masteredIds.length }}</text><text class="rc-sumtext"> 个词都被你认领,了不起。</text></text>
+						<text class="rc-sumtotal rc-mt10">共 {{ sumTotal }} 个词</text>
+					</view>
+					<view v-else class="rc-sum">
+						<image class="rc-sumart" :src="asset('/eh/art/review.webp')" mode="aspectFit" />
+						<text class="eh-h2 eh-text-center rc-mt10">单元复习完成</text>
+						<view class="eh-row rc-chips rc-mt10">
+							<view class="eh-row rc-chip rc-chip-k"><text class="rc-chip-t rc-chip-tk">我会了 </text><text class="rc-chip-n rc-chip-tk">{{ masteredIds.length }}</text></view>
+							<view class="eh-row rc-chip rc-chip-r rc-ml8"><text class="rc-chip-t rc-chip-tr">再练 </text><text class="rc-chip-n rc-chip-tr">{{ practiceWords.length }}</text></view>
+						</view>
+						<template v-if="practiceWords.length > 0">
+							<text class="rc-sumtext rc-mt10">这 {{ practiceWords.length }} 个再听写一遍,记得更牢</text>
+							<view class="eh-row eh-wrap rc-wchips rc-mt10">
+								<view v-for="w in chipWords" :key="w.id" class="rc-wchip"><text class="rc-wchip-t">{{ w.word }}</text></view>
+								<view v-if="practiceWords.length > SHOW_CHIPS" class="rc-wchip"><text class="rc-wchip-more">+{{ practiceWords.length - SHOW_CHIPS }}</text></view>
+							</view>
+						</template>
+						<text class="rc-sumtotal rc-mt10">本单元一共 {{ sumTotal }} 个词</text>
+					</view>
+				</view>
+			</scroll-view>
+			<view class="rc-dock" :style="{ width: sumW + 'px', paddingBottom: (14 + bottomInset) + 'px' }">
+				<view v-if="isPerfect" class="eh-btn eh-btn-green rc-lg" hover-class="eh-btn-down" @click="doSkip">
+					<text class="eh-btn-t rc-lg-t">领取奖励</text>
+				</view>
+				<template v-else>
+					<view :class="practiceWords.length == 0 ? 'eh-btn eh-btn-off rc-lg' : 'eh-btn eh-btn-primary rc-lg'" :hover-class="practiceWords.length == 0 ? '' : 'eh-btn-down'" @click="doRetry">
+						<text :class="practiceWords.length == 0 ? 'eh-btn-t-off rc-lg-t' : 'eh-btn-t rc-lg-t'">立刻听写这 {{ practiceWords.length }} 个</text>
+					</view>
+					<view class="rc-textbtn" hover-class="eh-press" @click="doSkip"><text class="rc-textbtn-t">跳过,去结算</text></view>
+				</template>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { type Word, meaningOf } from '@/common/classify'
+	import { asset } from '@/common/env'
+	import { play, stop } from '@/common/audio'
+
+	const props = defineProps<{
+		words: Word[]
+		unitName: string
+		/** App 切到后台: 过一遍先停下,回来从这一张接着放 */
+		hidden: boolean
+		areaW: number
+		areaH: number
+		bottomInset: number
+	}>()
+	const emit = defineEmits(['retry', 'skip', 'report', 'touch'])
+
+	const ENTER_MS = 400
+	const HOLD_MS = 1500
+	const EXIT_MS = 400
+	const GAP_MS = 200
+	const PER_CARD_MS = ENTER_MS + HOLD_MS + EXIT_MS + GAP_MS
+	const MOUNT_GUARD_MS = 700
+	const SHOW_CHIPS = 12
+
+	const sub = ref('flash')
+	const wide = computed((): boolean => props.areaW >= 900)
+	const flashTopW = computed((): number => Math.min(760, props.areaW - 32))
+	const sumW = computed((): number => Math.min(props.areaW, wide.value ? 560 : 760))
+	function onReport(r: any) { emit('report', r) }
+
+	// ---- 1. 过一遍 ----
+	const index = ref(0)
+	const skipped = ref(false)
+	const cardState = ref('in')
+	const curtainOn = ref(false)
+	const curtain = computed((): boolean => skipped.value || index.value >= props.words.length)
+	const shown = computed((): number => Math.min(index.value + 1, props.words.length))
+	const current = computed((): Word | null => (index.value < props.words.length ? props.words[index.value] : null))
+	let tIn = 0
+	let tAudio = 0
+	let tOut = 0
+	let tNext = 0
+	let tDone = 0
+	let flashGone = false
+	const mountedAt = Date.now()
+
+	function clearCard() {
+		if (tIn != 0) { clearTimeout(tIn); tIn = 0 }
+		if (tAudio != 0) { clearTimeout(tAudio); tAudio = 0 }
+		if (tOut != 0) { clearTimeout(tOut); tOut = 0 }
+		if (tNext != 0) { clearTimeout(tNext); tNext = 0 }
+	}
+	function toPool() {
+		if (flashGone) return
+		flashGone = true
+		clearCard()
+		if (tDone != 0) { clearTimeout(tDone); tDone = 0 }
+		sub.value = 'pool'
+	}
+	function showCurtain(wait: number) {
+		curtainOn.value = false
+		setTimeout(() => { curtainOn.value = true }, 100)
+		if (tDone != 0) clearTimeout(tDone)
+		tDone = setTimeout(() => { tDone = 0; toPool() }, wait)
+	}
+	function runCard() {
+		clearCard()
+		if (sub.value != 'flash' || skipped.value || props.hidden) return
+		if (index.value >= props.words.length) { showCurtain(800); return }
+		const w = props.words[index.value]
+		cardState.value = 'in'
+		emit('report', { count: shown.value + '/' + props.words.length, progress: props.words.length > 0 ? (shown.value / props.words.length) * 0.34 : 0 })
+		emit('touch')
+		tIn = setTimeout(() => { tIn = 0; cardState.value = 'on' }, 100)
+		tAudio = setTimeout(() => { tAudio = 0; play(w.word, w.id, 1) }, ENTER_MS - 200)
+		tOut = setTimeout(() => { tOut = 0; cardState.value = 'out' }, ENTER_MS + HOLD_MS)
+		tNext = setTimeout(() => {
+			tNext = 0
+			index.value = index.value + 1
+			runCard()
+		}, PER_CARD_MS)
+	}
+	function skip() {
+		if (curtain.value) return
+		if (Date.now() - mountedAt < MOUNT_GUARD_MS) return
+		skipped.value = true
+		clearCard()
+		stop()
+		showCurtain(500)
+	}
+
+	// ---- 2. 挑一挑的结果 ----
+	const masteredIds = ref<number[]>([])
+	const practiceWords = ref<Word[]>([])
+	let sumShownAt = 0
+	const burstOn = ref(false)
+	function onPoolDone(m: number[], p: Word[]) {
+		masteredIds.value = m
+		practiceWords.value = p
+		sumShownAt = Date.now()
+		sub.value = 'summary'
+		const total = m.length + p.length
+		emit('report', { count: total + '/' + total, progress: 0.9 })
+		if (p.length == 0 && m.length > 0) setTimeout(() => { burstOn.value = true }, 120)
+	}
+
+	// ---- 3. 小结 ----
+	const isPerfect = computed((): boolean => practiceWords.value.length == 0 && masteredIds.value.length > 0)
+	const sumTotal = computed((): number => masteredIds.value.length + practiceWords.value.length)
+	const chipWords = computed((): Word[] => practiceWords.value.slice(0, SHOW_CHIPS))
+	function tooEarly(): boolean { return Date.now() - sumShownAt < 350 }
+	function doRetry() {
+		if (tooEarly() || practiceWords.value.length == 0) return
+		emit('retry', practiceWords.value)
+	}
+	function doSkip() {
+		if (tooEarly()) return
+		emit('skip')
+	}
+
+	onMounted(() => {
+		if (props.words.length <= 2) { emit('skip'); return }
+		runCard()
+	})
+	watch((): boolean => props.hidden, (h: boolean) => {
+		if (sub.value != 'flash' || curtain.value) return
+		if (h) { clearCard(); stop() } else runCard()
+	})
+	onUnmounted(() => {
+		clearCard()
+		if (tDone != 0) clearTimeout(tDone)
+		if (sub.value == 'flash') stop()
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.rc-root { flex: 1; }
+	.rc-mt10 { margin-top: 10px; }
+	.rc-ml8 { margin-left: 8px; }
+
+	.rc-flash { flex: 1; background-color: $ink; padding: 12px 16px 16px; align-items: center; }
+	.rc-flashtop { justify-content: space-between; }
+	.rc-flashcnt { font-family: 'HQNum'; font-size: 15px; font-weight: 700; color: #FFFFFF; opacity: 0.82; }
+	.rc-skip { height: 44px; padding: 0 16px; border-radius: 22px; background-color: rgba(255, 255, 255, 0.12); border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.18); }
+	.rc-skip-down { background-color: rgba(255, 255, 255, 0.2); transform: translateY(1px); }
+	.rc-skip-t { font-size: 14px; font-weight: 700; color: #FFFFFF; }
+	.rc-flashmid { flex: 1; align-self: stretch; align-items: center; justify-content: center; }
+	.rc-flashcard { align-items: center; padding: 0 8px; transition-property: opacity, transform; transition-duration: 400ms; transition-timing-function: ease-out; }
+	.rc-flashipa { margin-top: 12px; font-size: 18px; color: #FFFFFF; opacity: 0.8; text-align: center; }
+	.rc-flashmn { margin-top: 12px; font-weight: 700; color: #FFFFFF; text-align: center; }
+	.rc-flashfoot { align-items: stretch; }
+	.rc-tick { height: 4px; border-radius: 9px; background-color: rgba(255, 255, 255, 0.16); overflow: hidden; }
+	.rc-tickfill { height: 4px; border-radius: 9px; background-color: $yellow; transition-property: width; transition-duration: 400ms; }
+	.rc-flashcap { margin-top: 8px; text-align: center; font-size: 12px; color: #FFFFFF; opacity: 0.66; }
+	.rc-curtain { flex: 1; align-self: stretch; align-items: center; justify-content: center; transition-property: opacity; transition-duration: 300ms; }
+	.rc-curtain-t { font-size: 18px; font-weight: 700; color: #FFFFFF; text-align: center; }
+
+	.rc-sumroot { flex: 1; align-items: center; }
+	.rc-sumscroll { flex: 1; }
+	.rc-suminner { align-self: center; padding: 12px 16px 16px; }
+	.rc-sum { background-color: $paper; border-radius: 26px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge;
+		padding: 20px 18px 18px; align-items: center; overflow: hidden; }
+	.rc-burst { position: absolute; left: 50%; top: 84px; width: 96px; height: 96px; margin-left: -48px; margin-top: -48px; border-radius: 48px; background-color: $yellow;
+		transition-property: transform, opacity; transition-duration: 1600ms; transition-timing-function: ease-out; }
+	.rc-sumart { width: 130px; height: 130px; }
+	.rc-sumart-lg { width: 140px; height: 140px; }
+	.rc-chips { justify-content: center; }
+	.rc-chip { height: 34px; padding: 0 14px; border-radius: 17px; }
+	.rc-chip-k { background-color: $green-soft; }
+	.rc-chip-r { background-color: $coral-soft; }
+	.rc-chip-t { font-size: 14px; font-weight: 700; }
+	.rc-chip-n { font-family: 'HQNum'; font-size: 16px; font-weight: 700; margin-left: 2px; }
+	.rc-chip-tk { color: $green-deep; }
+	.rc-chip-tr { color: $coral-deep; }
+	.rc-sumtext { font-size: 14px; font-weight: 600; color: $ink2; text-align: center; }
+	.rc-sumtext-b { font-family: 'HQNum'; font-size: 17px; font-weight: 700; color: $green-deep; }
+	.rc-sumtotal { font-size: 12px; color: $ink3; text-align: center; }
+	.rc-wchips { justify-content: center; }
+	.rc-wchip { height: 30px; padding: 0 11px; border-radius: 15px; background-color: $paper2; border-width: 1px; border-style: solid; border-color: $line;
+		justify-content: center; margin-left: 3px; margin-right: 3px; margin-bottom: 6px; }
+	.rc-wchip-t { font-family: 'BoardWord'; font-size: 15px; font-weight: 700; color: $ink; }
+	.rc-wchip-more { font-family: 'HQNum'; font-size: 13px; font-weight: 700; color: $ink3; }
+
+	.rc-dock { padding: 18px 16px 14px; }
+	.rc-lg { height: 58px; }
+	.rc-lg-t { font-size: 18px; }
+	.rc-textbtn { height: 44px; margin-top: 8px; align-items: center; justify-content: center; }
+	.rc-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+</style>

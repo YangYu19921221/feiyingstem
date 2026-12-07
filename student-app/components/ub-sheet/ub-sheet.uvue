@@ -1,0 +1,45 @@
+<template>
+	<!-- 底部弹层,和 components/eh-sheet 一样(手机贴底、≥ 900 居中),只多一个 center-w: 居中时最宽多少。
+	     网页「选练法」那个弹层在电脑上宽 680(book.css .eh-bsheet:has(.eh-bk-sheet)),eh-sheet 写死 480,所以另写一份。
+	     eh-sheet 以后加了宽度参数,这个可以删掉换回 eh-sheet。 -->
+	<view v-if="open" class="ub-sheet-scrim" :style="{ justifyContent: center ? 'center' : 'flex-end' }" @click="onScrim">
+		<view :class="center ? 'ub-sheet-box ub-sheet-box-c' : 'ub-sheet-box'"
+			:style="{ width: boxW + 'px', maxHeight: maxH + 'px', paddingBottom: (18 + (center ? 0 : screen.bottomInset)) + 'px' }" @click.stop="noop">
+			<view v-if="!center" class="ub-sheet-grab" />
+			<view v-if="title != '' || dismissible" class="eh-row ub-sheet-head">
+				<text class="eh-h2 eh-grow">{{ title }}</text>
+				<view v-if="dismissible" class="ub-sheet-x" hover-class="ub-sheet-x-down" @click="emit('close')">
+					<image class="ub-sheet-x-ico" src="/static/icons/close-ink.png" mode="aspectFit" />
+				</view>
+			</view>
+			<scroll-view direction="vertical" :style="{ maxHeight: (maxH - 80) + 'px' }">
+				<slot></slot>
+			</scroll-view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+
+	const props = withDefaults(defineProps<{ open?: boolean; title?: string; dismissible?: boolean; centerW?: number }>(), { open: true, title: '', dismissible: true, centerW: 480 })
+	const emit = defineEmits(['close'])
+	const center = computed((): boolean => screen.width >= 900)
+	const boxW = computed((): number => Math.min(screen.width, center.value ? props.centerW : 560))
+	const maxH = computed((): number => Math.round(screen.height * 0.88))
+	function onScrim() { if (props.dismissible) emit('close') }
+	function noop() {}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.ub-sheet-scrim { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(43, 33, 24, 0.45); align-items: center; z-index: 60; }
+	.ub-sheet-box { background-color: $paper; border-top-left-radius: 26px; border-top-right-radius: 26px; padding-top: 10px; padding-left: 18px; padding-right: 18px;
+		box-shadow: 0 -20px 40px rgba(0, 0, 0, 0.18); }
+	.ub-sheet-box-c { border-radius: 26px; padding-top: 18px; }
+	.ub-sheet-grab { width: 44px; height: 5px; border-radius: 9px; background-color: $edge; align-self: center; margin-bottom: 12px; }
+	.ub-sheet-head { margin-bottom: 6px; }
+	.ub-sheet-x { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; }
+	.ub-sheet-x-down { background-color: $paper2; }
+	.ub-sheet-x-ico { width: 22px; height: 22px; }
+</style>

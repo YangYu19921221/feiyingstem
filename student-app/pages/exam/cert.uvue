@@ -1,0 +1,95 @@
+<template>
+	<!-- 「保存成绩卡,发给家长」那一页(网页 ShareImageDialog + drawExamCert): 一张能存进相册 / 发微信的成绩图。
+	     图 = 按等级换颜色的底 + 顶上「飞鹰AI英语 · 单元考试成绩」+ 成绩卡(和成绩页上那张同一个组件)+ 最底下一句。
+	     数据从成绩页那份交卷结果里取(和成绩页同一份,不另调接口);没有就写清楚原因。 -->
+	<hx-share-shell title="成绩卡" :text="shareText" :ready="h != null" :img-w="imgW">
+		<view v-if="h == null" :style="{ width: imgW + 'px' }">
+			<eh-state kind="error" title="没有找到这次考试成绩" desc="成绩卡要交卷后从成绩页打开;可能这一页是从别的地方进来的。回到单元以后,可以重新考一次。">
+				<view class="eh-btn eh-btn-primary eh-btn-sm" hover-class="eh-btn-down" @click="back()"><text class="eh-btn-t-sm">返回</text></view>
+			</eh-state>
+		</view>
+		<view v-else :class="'xs-img xs-' + tone" :style="{ width: imgW + 'px', paddingLeft: pad + 'px', paddingRight: pad + 'px' }">
+			<!-- 彩纸点只放在字和卡纸以外的空处(两边留白、顶上两段字中间、最底下那行字两头),点盖在字上像错字 -->
+			<view class="xs-dot" :style="{ left: Math.round(imgW * 0.5) + 'px', top: '5px', backgroundColor: '#FFFFFF' }" />
+			<view class="xs-dot" :style="{ left: (imgW - 15) + 'px', top: '62px', backgroundColor: '#FFD23F' }" />
+			<view class="xs-dot" :style="{ left: '5px', top: Math.round(imgW * 0.42) + 'px', backgroundColor: '#FFFFFF' }" />
+			<view class="xs-dot" :style="{ left: (imgW - 15) + 'px', top: Math.round(imgW * 0.9) + 'px', backgroundColor: '#FFD23F' }" />
+			<view class="xs-dot" :style="{ left: '14px', bottom: '12px', backgroundColor: '#FFFFFF' }" />
+			<view class="xs-dot" :style="{ left: (imgW - 26) + 'px', bottom: '6px', backgroundColor: '#FFD23F' }" />
+			<view class="eh-row xs-top">
+				<image class="xs-mark" src="/static/eagle-mark.png" mode="aspectFit" />
+				<text class="xs-brand eh-grow">飞鹰AI英语</text>
+				<text class="xs-what">单元考试成绩</text>
+			</view>
+			<ex-cert :tone="tone" :name="name" :what="what" :shown="h!.result.score" :grade="grade" :grade-text="gradeText(grade)"
+				:facts="facts" :foot="foot" :date="dateText" :mascot="asset(gradeArt(grade))" :w="imgW - pad * 2" :stamp-in="true" />
+			<text class="xs-bottom">飞鹰AI英语 · 每天背单词,学了什么看得见</text>
+		</view>
+	</hx-share-shell>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { back } from '@/common/nav'
+	import { asset } from '@/common/env'
+	import { getUser } from '@/common/auth'
+	import { reportChildName } from '@/common/mhReport'
+	import { takeExamResult, gradeArt, gradeText, typeLabel, formatSpent } from '@/common/exApi'
+	import type { ExamHandoff } from '@/common/exApi'
+
+	const h = ref<ExamHandoff | null>(null)
+	const name = ref('')
+	const now = new Date()
+
+	const imgW = computed((): number => Math.min(screen.width - 32, 480))
+	const pad = computed((): number => Math.round(imgW.value * 0.06))
+	const grade = computed((): string => (h.value != null ? h.value!.result.grade : 'D'))
+	const tone = computed((): string => (grade.value == 'A' ? 'great' : 'good'))
+	const what = computed((): string => (h.value != null && h.value!.unitName != '' ? (h.value!.unitName + ' · 单元考试') : '单元考试'))
+	function two(n: number): string { return n < 10 ? ('0' + n) : ('' + n) }
+	const dateText = (now.getMonth() + 1) + ' 月 ' + now.getDate() + ' 日 ' + two(now.getHours()) + ':' + two(now.getMinutes())
+	const facts = computed((): string[][] => {
+		const r = h.value != null ? h.value!.result : null
+		if (r == null) return [] as string[][]
+		return [[r.correctCount + '/' + r.totalQuestions, '答对'], [formatSpent(r.timeSpent), '用时'], [Math.round(r.accuracy) + '%', '正确率']]
+	})
+	const foot = computed((): string => {
+		const r = h.value != null ? h.value!.result : null
+		if (r == null) return ''
+		const names: string[] = []
+		for (const t of r.typeStats) names.push(typeLabel(t.type))
+		return r.totalQuestions + ' 道题 · ' + names.join('、')
+	})
+	const shareText = computed((): string => {
+		const r = h.value != null ? h.value!.result : null
+		if (r == null) return ''
+		return (name.value != '' ? (name.value + ' ') : '') + what.value + ':' + r.score + ' 分(' + grade.value + ' 级 · ' + gradeText(grade.value) + '),答对 '
+			+ r.correctCount + '/' + r.totalQuestions + ' 题,用时 ' + Math.floor(r.timeSpent / 60) + ' 分 ' + (r.timeSpent % 60) + ' 秒。—— 飞鹰AI英语'
+	})
+
+	onLoad((o) => {
+		const raw = o['paperId']
+		const id = typeof raw == 'string' ? parseInt(raw as string) : -1
+		const got = takeExamResult(isNaN(id) ? -1 : id)
+		// D 级不出成绩卡(成绩页上也没有这个按钮)
+		h.value = got != null && got.result.grade != 'D' ? got : null
+		const u = getUser()
+		name.value = u != null ? reportChildName(u.full_name, u.username) : ''
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.xs-img { padding-top: 18px; padding-bottom: 20px; overflow: hidden; }
+	.xs-great { background-color: $green-btn; }
+	.xs-good { background-color: $orange; }
+	.xs-dot { position: absolute; width: 10px; height: 10px; border-radius: 5px; opacity: 0.55; }
+	.xs-top { margin-bottom: 14px; }
+	.xs-mark { width: 22px; height: 22px; margin-right: 8px; }
+	.xs-brand { font-size: 15px; line-height: 21px; font-weight: 700; color: #FFFFFF; }
+	.xs-what { font-size: 13px; line-height: 19px; font-weight: 700; color: rgba(255, 255, 255, 0.92); }
+	.xs-bottom { margin-top: 34px; font-size: 12px; line-height: 17px; font-weight: 700; color: rgba(255, 255, 255, 0.92); text-align: center; }
+</style>

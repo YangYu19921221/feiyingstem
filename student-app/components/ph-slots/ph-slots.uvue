@@ -1,0 +1,93 @@
+<template>
+	<!-- 答案格 [ _ _ _ ](网页 components/phonetics/AnswerSlots.tsx skin="eh" + styles/pages/phonetic-practice.css .eh-pp-slot*)。
+	     格子数 = 答案音素个数。元音橙字、辅音天蓝字;对的绿格、错的红格;第二遍服务端回填的辅音是虚线灰格;重音符印好不可填。
+	     size: xxs / xs / compact / md / lg,空串是默认档;宽屏(≥ 900 / ≥ 1200)卡片上的 xxs / xs 大一档,和网页的媒体查询一致。 -->
+	<view class="phs-row">
+		<view v-for="(v, i) in slots" :key="i" class="phs-cell" :style="{ marginLeft: (i > 0 ? dims.sg : 0) + 'px' }">
+			<text v-if="isStress(i)" class="phs-stress" :style="{ fontSize: dims.sf + 'px', lineHeight: dims.sf + 'px' }">ˈ</text>
+			<view v-else :class="slotClass(i)" :style="{ minWidth: dims.sw + 'px', height: dims.sh + 'px', borderRadius: (size == 'xxs' ? 6 : 8) + 'px' }" @click.stop="onTap(i)">
+				<text :class="textClass(i)" :style="{ fontSize: dims.sf + 'px', lineHeight: (dims.sf + 4) + 'px' }">{{ v == null ? '' : v }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { isVowel, STRESS_MARK } from '@/common/ipaPhonemes'
+
+	const props = withDefaults(defineProps<{
+		/** 每格当前内容,null = 空 */
+		slots: (string | null)[]
+		/** 可编辑的格下标(第一遍 = 全部,第二遍 = 只有元音格) */
+		editable: number[]
+		/** 当前光标所在格;-1 = 这一行不是作答行 */
+		cursor: number
+		/** 判过之后每格对错;没判也要传空数组(所有数组 prop 都要传,见 pr-README) */
+		correct: (boolean | null)[]
+		size?: string
+	}>(), { size: '' })
+	const emit = defineEmits(['slot'])
+
+	const dims = computed((): { sw: number; sh: number; sf: number; sg: number } => {
+		const t = screen.width >= 1200 ? 2 : (screen.width >= 900 ? 1 : 0)
+		const s = props.size
+		if (s == 'xxs') return t == 2 ? { sw: 21, sh: 38, sf: 19, sg: 2 } : (t == 1 ? { sw: 15, sh: 32, sf: 15, sg: 2 } : { sw: 12, sh: 28, sf: 13, sg: 1 })
+		if (s == 'xs') return t == 2 ? { sw: 32, sh: 42, sf: 22, sg: 4 } : (t == 1 ? { sw: 28, sh: 38, sf: 20, sg: 3 } : { sw: 24, sh: 30, sf: 17, sg: 2 })
+		if (s == 'compact') return { sw: 27, sh: 36, sf: 18, sg: 3 }
+		if (s == 'md') return { sw: 34, sh: 44, sf: 22, sg: 4 }
+		if (s == 'lg') return { sw: 44, sh: 52, sf: 26, sg: 5 }
+		return { sw: 26, sh: 34, sf: 18, sg: 3 }
+	})
+
+	function editing(i: number): boolean { return props.editable.indexOf(i) >= 0 }
+	function judged(i: number): boolean | null {
+		if (props.correct.length <= i) return null
+		return props.correct[i]
+	}
+	/** 重音符那一格: 印好、不可填(网页 aria-label「重音记号,已印好不用填」) */
+	function isStress(i: number): boolean { return props.slots[i] == STRESS_MARK && !editing(i) }
+
+	function state(i: number): string {
+		const j = judged(i)
+		if (j === true) return 'ok'
+		if (j === false) return 'bad'
+		if (!editing(i)) return 'pre'
+		if (i == props.cursor) return 'cur'
+		return 'n'
+	}
+	function slotClass(i: number): string { return 'phs-slot phs-b-' + state(i) }
+	function textClass(i: number): string {
+		const st = state(i)
+		if (st == 'ok') return 'phs-t phs-t-ok'
+		if (st == 'bad') return 'phs-t phs-t-bad'
+		if (st == 'pre') return 'phs-t phs-t-pre'
+		const v = props.slots[i]
+		if (v == null) return 'phs-t'
+		return isVowel(v) ? 'phs-t phs-t-v' : 'phs-t phs-t-c'
+	}
+	function onTap(i: number) {
+		if (!editing(i) || judged(i) != null) return
+		emit('slot', i)
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.phs-row { flex-direction: row; align-items: center; justify-content: center; }
+	.phs-cell { align-items: center; justify-content: center; }
+	.phs-slot { align-items: center; justify-content: center; padding: 0 1px; border-width: 1.5px; border-style: solid; border-color: $edge; background-color: $paper; }
+	.phs-b-n { border-color: $edge; background-color: $paper; }
+	.phs-b-cur { border-color: $orange; background-color: #FFF8F3; }
+	.phs-b-ok { border-color: $green-btn; background-color: $green-soft; }
+	.phs-b-bad { border-color: $coral; background-color: $coral-soft; }
+	.phs-b-pre { border-color: $edge; border-style: dashed; background-color: $paper2; }
+	.phs-t { font-weight: 700; color: $ink; text-align: center; }
+	.phs-t-v { color: $orange-deep; }
+	.phs-t-c { color: $sky-deep; }
+	.phs-t-ok { color: $green-deep; }
+	.phs-t-bad { color: $coral-deep; }
+	.phs-t-pre { color: $ink3; }
+	.phs-stress { font-weight: 800; color: $ink; margin-left: -1px; margin-right: -1px; }
+</style>

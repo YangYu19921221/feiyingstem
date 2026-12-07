@@ -1,0 +1,1060 @@
+<template>
+	<!-- 分类记忆(网页 pages/WordClassifyLearning.tsx + styles/pages/classify.css)。
+	     一个单元分几组,每组: 分类 → 听写 → 过关检测 → 小结;规则和网页同一套(common/classify.ts 文件头写着真源在哪)。
+	     顶栏(✕ / 哪本书哪个单元第几组 / 第几个 + 步骤条 + 作业一行)外壳管,下面每一步一个组件。 -->
+	<view class="eh-screen cl-root" :style="{ height: screen.height + 'px' }" @touchstart="onTouch">
+		<!-- 过关页(拍给家长的那张)铺满整屏,顶栏不画 -->
+		<cl-victory v-if="phase == 'result' && examResult != null" :key="'victory-' + groupIndex + '-' + examAttempt"
+			:score="examResult!.score" :correct="examResult!.correct" :total="examResult!.total" :seconds="examResult!.seconds" :wrong="examResult!.wrong"
+			:pass-line="passLine" :book-name="bookName" :unit-name="unitName" :group-no="hwGroup > 0 ? hwGroup : (groupIndex + 1)" :total-groups="hwGroup > 0 ? 1 : totalGroups"
+			:is-last="isLastGroup" :is-hw-group="hwGroup > 0" :bottom-inset="screen.bottomInset" :last-label="words.length > 2 ? '去快速复习一遍' : '去看本单元小结'"
+			@pass="onVictoryPass" @retry="onVictoryRetry" @relearn="onVictoryRelearn" />
+		<view v-if="phase != 'result'" :style="{ height: screen.topInset + 'px' }" />
+		<view v-if="phase != 'result'" class="cl-top" :style="{ paddingLeft: topPadX + 'px', paddingRight: topPadX + 'px', paddingTop: (screen.width >= 900 ? 10 : 6) + 'px', paddingBottom: (screen.width >= 900 ? 10 : 8) + 'px' }">
+			<view class="eh-row cl-line1" :style="{ width: topW + 'px' }">
+				<view class="cl-ibtn" hover-class="eh-press" @click="onBack">
+					<image class="cl-ibtn-ico" src="/static/icons/close-ink.png" mode="aspectFit" />
+				</view>
+				<view class="eh-grow eh-row cl-where">
+					<text class="cl-where-t">{{ whereName }}</text>
+					<text v-if="ready && groupText != ''" class="cl-where-t cl-where-g">{{ groupText }}</text>
+				</view>
+				<text class="cl-count">{{ ready ? stageCount : '' }}</text>
+			</view>
+			<view v-if="ready" class="eh-row cl-steps" :style="{ width: (topW - 12) + 'px' }">
+				<view v-for="(name, i) in stepNames" :key="name" class="cl-s" :style="{ marginLeft: i > 0 ? '6px' : '0px' }">
+					<view class="cl-s-bar"><view class="cl-s-fill" :style="stepFill(i)" /></view>
+					<text :class="i < stepNow ? 'cl-s-t cl-s-done' : (i == stepNow ? 'cl-s-t cl-s-now' : 'cl-s-t')">{{ name }}</text>
+				</view>
+			</view>
+			<view v-if="ready && unitTask != null && !taskHidden" :class="taskDone ? 'eh-row cl-task cl-task-done' : 'eh-row cl-task'" :style="{ width: (topW - 12) + 'px' }">
+				<text class="cl-task-ico">{{ taskDone ? '✅' : '📌' }}</text>
+				<text v-if="taskDone" class="cl-task-t eh-grow"><text class="cl-task-t cl-task-b cl-task-bdone">任务完成!</text><text class="cl-task-t"> {{ taskTitle }}</text></text>
+				<text v-else class="cl-task-t eh-grow"><text class="cl-task-t cl-task-b">{{ taskTitle }}</text><text class="cl-task-t"> · 目标 {{ taskTarget }} 分</text><text v-if="taskTried" class="cl-task-t cl-task-gap"> · 上次 {{ taskBest }} 分,差 {{ taskGap }} 分</text><text v-if="taskDeadline != ''" class="cl-task-t"> · 截止 {{ taskDeadline }}</text></text>
+				<text v-if="!taskDone" class="cl-task-rule">{{ totalGroups > 1 ? (totalGroups + ' 组都学完才交卷') : ('学完自动交卷,到 ' + taskTarget + ' 分任务消除') }}</text>
+			</view>
+		</view>
+
+		<view v-if="phase != 'result'" class="cl-area">
+			<!-- 正在取词 -->
+			<view v-if="loading" class="cl-state" :style="{ width: stateW + 'px' }">
+				<view class="cl-skel-card">
+					<view class="cl-skel" style="height: 6px;" />
+					<view class="cl-skel cl-mt20" style="height: 46px; width: 62%; align-self: center;" />
+					<view class="cl-skel cl-mt12" style="height: 18px; width: 40%; align-self: center;" />
+					<view class="cl-skel cl-mt12" style="height: 22px; width: 52%; align-self: center;" />
+					<view class="cl-skel cl-mt12" style="height: 40px;" />
+				</view>
+				<view class="eh-grow" />
+				<view class="eh-row cl-skel-sort" :style="{ marginBottom: (14 + screen.bottomInset) + 'px' }">
+					<view class="cl-skel cl-skel-btn" /><view class="cl-skel cl-skel-btn cl-ml10" /><view class="cl-skel cl-skel-btn cl-ml10" />
+				</view>
+			</view>
+
+			<!-- 还没签到 -->
+			<view v-else-if="needCheckin" class="cl-state" :style="{ width: narrowW + 'px' }">
+				<view class="cl-statecard">
+					<image class="cl-stateart" :src="asset('/eh/art/checkin.webp')" mode="aspectFit" />
+					<text class="eh-h2 eh-text-center">今天还没签到</text>
+					<text class="eh-t-sm eh-text-center cl-statep">先签到再开始学习,老师那边就能看到你来了。</text>
+				</view>
+				<view class="eh-grow" />
+				<view class="cl-statedock" :style="{ paddingBottom: (14 + screen.bottomInset) + 'px' }">
+					<view :class="checkinBusy ? 'eh-btn eh-btn-off cl-lg' : 'eh-btn eh-btn-primary cl-lg'" hover-class="eh-btn-down" @click="checkinAndStart">
+						<text :class="checkinBusy ? 'eh-btn-t-off' : 'eh-btn-t'">{{ checkinBusy ? '签到中…' : '签到并开始学习' }}</text>
+					</view>
+					<view class="cl-textbtn" hover-class="eh-press" @click="leave"><text class="cl-textbtn-t">返回</text></view>
+				</view>
+			</view>
+
+			<!-- 出错 -->
+			<view v-else-if="error != ''" class="cl-state" :style="{ width: narrowW + 'px' }">
+				<view class="cl-statecard">
+					<image class="cl-stateart" :src="asset(errorKind == 'empty' ? '/eh/art/empty.webp' : '/eh/art/error.webp')" mode="aspectFit" />
+					<text class="eh-h2 eh-text-center">{{ errorKind == 'empty' ? '这个单元还没有单词' : (errorKind == 'network' ? '没连上,单词没取到' : '这个单元现在进不去') }}</text>
+					<text class="eh-t-sm eh-text-center cl-statep">{{ errorKind == 'empty' ? '老师还没往这个单元里放词,先去学别的单元吧。' : (errorKind == 'network' ? '可能是网络不稳。学过的进度都还在,再试一次就好。' : error) }}</text>
+				</view>
+				<view class="eh-grow" />
+				<view class="cl-statedock" :style="{ paddingBottom: (14 + screen.bottomInset) + 'px' }">
+					<view v-if="errorKind == 'network'" class="eh-btn eh-btn-primary cl-lg" hover-class="eh-btn-down" @click="retryLoad">
+						<text class="eh-btn-t">再试一次</text>
+					</view>
+					<view v-if="errorKind == 'network'" class="cl-textbtn" hover-class="eh-press" @click="leave"><text class="cl-textbtn-t">返回单元</text></view>
+					<view v-else class="eh-btn eh-btn-primary cl-lg" hover-class="eh-btn-down" @click="leave"><text class="eh-btn-t">返回单元</text></view>
+				</view>
+			</view>
+
+			<!-- 第一步: 分类 -->
+			<cl-sort v-else-if="phase == 'classify'" :key="'sort-' + groupIndex + '-' + relearnSeq"
+				:words="groupWords" :group-label="groupLabel" :persist-key="progressKey != '' ? (progressKey + '_g' + groupIndex + '_round') : ''"
+				:paused="netIdle" :wide="wide" :area-w="screen.width" :area-h="areaH" :bottom-inset="screen.bottomInset"
+				@complete="onClassifyComplete" @mistakes="onRoundMistakes" @familiar="onRoundFamiliar" @report="onStageReport" />
+
+			<!-- 第二步: 听写 -->
+			<cl-dict v-else-if="phase == 'dictation'" :key="'dict-' + groupIndex + '-' + dictSource"
+				:words="dictSource == 'recap' ? recapRetry : groupWords" :copy-required="practiceKind == 'review' ? 1 : 3" :paused="netIdle" :hidden="hidden"
+				:area-w="screen.width" :area-h="areaH" :bottom-inset="screen.bottomInset"
+				@complete="onDictationDone" @stuck="onStuck" @report="onStageReport" @touch="onTouch" />
+
+			<!-- 第三步: 过关检测 -->
+			<cl-exam v-else-if="phase == 'exam'" :key="'exam-' + groupIndex + '-' + examAttempt"
+				:words="groupWords" :hidden="hidden" :area-w="screen.width" :area-h="areaH" :bottom-inset="screen.bottomInset"
+				@finish="onExamFinish" @report="onStageReport" @touch="onTouch" />
+
+			<!-- 最后一组过关后: 单元复习(过一遍 → 挑一挑 → 要再练的再听写一遍) -->
+			<cl-recap v-else-if="phase == 'recap'" :key="'recap-' + groupIndex"
+				:words="words" :unit-name="unitName" :hidden="hidden" :area-w="screen.width" :area-h="areaH" :bottom-inset="screen.bottomInset"
+				@retry="onRecapRetry" @skip="goSummary" @report="onStageReport" @touch="onTouch" />
+
+			<!-- 小结: 一组学完 / 整个单元学完 -->
+			<cl-summary v-else-if="phase == 'summary'" :key="'sum-' + groupIndex + (isLastGroup ? '-final' : '')"
+				:mode="isLastGroup ? 'final' : 'group'" :dict="isLastGroup ? finalDict : dictResults" :total-words="isLastGroup ? finalWords : groupWords.length"
+				:seconds="summarySeconds" :group-index="groupIndex" :total-groups="totalGroups" :task-target="unitTask != null ? taskTarget : 0"
+				:area-w="screen.width" :bottom-inset="screen.bottomInset" @next="onNextGroup" @back="finishAndLeave"
+				:report-open="reportOpen" :report-lock="reportLock" :report-retry="reportRetry" :today-report="isLastGroup && todayAllDone"
+				@report="openLearningReport" @retry-report="refreshTodayReport" @today-report="openTodayReport" />
+
+			<!-- 还没搬完的几步(开发中) -->
+			<view v-else class="cl-state" :style="{ width: narrowW + 'px' }">
+				<view class="cl-statecard">
+					<image class="cl-stateart" :src="asset('/eh/art/st-busy.webp')" mode="aspectFit" />
+					<text class="eh-h2 eh-text-center">「{{ phaseName }}」还在搬进 App</text>
+				</view>
+			</view>
+		</view>
+
+		<eh-focus :nudge="nudge && ready && phase != 'summary' && phase != 'result'" :block="netIdle && ready && phase != 'summary' && phase != 'result' && !hidden" :hidden="hidden" :back-at="backAt" :back-ms="backMs"
+			:nudge-top="screen.topInset + topH + 8" page="/student/units/classify" @wake="onTouch" />
+
+		<!-- 退出确认(所有学习模式同一个样子) -->
+		<view v-if="showExit" class="cl-sheetmask" @click="showExit = false">
+			<view class="cl-sheet" :style="{ width: sheetW + 'px', paddingBottom: (16 + screen.bottomInset) + 'px', borderBottomLeftRadius: sheetFloat ? '26px' : '0px', borderBottomRightRadius: sheetFloat ? '26px' : '0px', marginBottom: sheetFloat ? 'auto' : '0px' }" @click.stop="noop">
+				<view class="eh-row cl-sheethead">
+					<text class="eh-h2 eh-grow">先退出吗?</text>
+					<view class="cl-ibtn" hover-class="eh-press" @click="showExit = false">
+						<image class="cl-ibtn-ico" src="/static/icons/close-ink.png" mode="aspectFit" />
+					</view>
+				</view>
+				<view class="eh-row cl-exithead">
+					<image class="cl-exitart" :src="asset('/eh/art/result-retry.webp')" mode="aspectFit" />
+					<text class="eh-t-sm eh-grow">学到哪儿都记下了,24 小时内回来从这里接着学。{{ totalGroups > 1 ? ('现在是第 ' + (groupIndex + 1) + ' 组(共 ' + totalGroups + ' 组)。') : '' }}</text>
+				</view>
+				<view v-if="unitTask != null && !taskDone" class="eh-row-top cl-warn">
+					<text class="cl-warn-ico">📣</text>
+					<text class="cl-warn-t eh-grow"><text class="cl-warn-t cl-warn-b">现在退出,任务不会完成。</text><text class="cl-warn-t">「{{ taskTitle }}」要</text><text class="cl-warn-t cl-warn-b">学完本单元全部 {{ totalGroups }} 组</text><text class="cl-warn-t">才会自动交卷{{ totalGroups > 1 ? ('(还剩 ' + (totalGroups - groupIndex - 1) + ' 组)') : '' }},达到 {{ taskTarget }} 分老师那边的任务才会消除。</text></text>
+				</view>
+				<view class="eh-btn eh-btn-primary cl-lg cl-mt12" hover-class="eh-btn-down" @click="showExit = false">
+					<text class="eh-btn-t">接着学</text>
+				</view>
+				<view class="cl-textbtn" hover-class="eh-press" @click="leave"><text class="cl-textbtn-t">先退出</text></view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { asset, isDevBuild } from '@/common/env'
+	import { back } from '@/common/nav'
+	import { getUser } from '@/common/auth'
+	import { get, errText, errCode, errStatus } from '@/common/http'
+	import { shortName } from '@/common/ehCover'
+	import { createNetTimer } from '@/common/netTime'
+	import { promoteReviewWords, demoteReviewWords } from '@/common/rvTier'
+	import {
+		type Word, type DictResult, type DoneGroup, type ExamResult, toWords, splitIntoGroups, getGroupSize, loadJson, writeJson, localDay,
+		loadDoneGroups, saveDoneGroups, upsertDoneGroup, pickRestorableGroups, pruneStaleDoneGroups, clearProgressKeys, parseDictResults, removeKey,
+	} from '@/common/classify'
+	import {
+		type RecordItem, startLearning, doCheckin, createRecords, updateProgress, reportStudyTime, createSession, updateSession,
+		myHomework, presenceBeat, presenceSwitch, reportStuckWord, submitGroupExam, autopilotAttempt, submitHomework, earnFood, createReviewRecords,
+	} from '@/common/learnApi'
+	import { setCamBeat } from '@/common/camPresence'
+	import { learningReportLeft, saveLearningReportInput, type ReportWord, type DictItem } from '@/common/mhReport'
+
+	type GroupResult = { classify: any[]; dict: DictResult[]; words: Word[] }
+	/** 步骤条一行(条 6 + 间距 5 + 字 15)、作业一行的高度,样式里写死同样的数 */
+	const STEPS_H = 26
+	const TASK_H = 34
+
+	// ---- 进来带的参数 ----
+	const unitId = ref(0)
+	const assignmentId = ref(0)
+	/** 按组布置的作业只学这一组(从 1 数);自学整单元是 0 */
+	const hwGroup = ref(0)
+	const fromHomework = ref(false)
+	/** 单元 0 = 记忆曲线复习(review)/ 错题练习(mistake): 词表由复习页、错题本写进本机(和网页 sessionStorage 同名的键) */
+	const practiceKind = ref('')
+	/** 开发用(上线前删): 直接进某一步 */
+	let devPhase = ''
+	let devGroup = 0
+
+	// ---- 取词 ----
+	const loading = ref(true)
+	const needCheckin = ref(false)
+	const checkinBusy = ref(false)
+	const error = ref('')
+	const errorKind = ref('network')
+	const words = ref<Word[]>([])
+	const unitName = ref('')
+	const bookName = ref('')
+	/** 学习报告落款用(unit_info.org_name;加盟机构的家长看到的是本机构的名字) */
+	const orgName = ref('')
+	const gradeLevel = ref('')
+	const groupSizeCustom = ref(0)
+	const passLine = ref(80)
+	const ready = computed((): boolean => !loading.value && !needCheckin.value && error.value == '' && words.value.length > 0)
+
+	// ---- 分组和这一组走到哪 ----
+	const groups = computed((): Word[][] => splitIntoGroups(words.value, gradeLevel.value != '' ? gradeLevel.value : null, groupSizeCustom.value))
+	const groupIndex = ref(0)
+	const totalGroups = computed((): number => groups.value.length)
+	const groupWords = computed((): Word[] => (groupIndex.value < groups.value.length ? groups.value[groupIndex.value] : ([] as Word[])))
+	const isLastGroup = computed((): boolean => groupIndex.value >= totalGroups.value - 1)
+	const phase = ref('classify')
+	const relearnSeq = ref(0)
+	/** 过关检测第几次(再测一次 = 换一份新卷子) */
+	const examAttempt = ref(0)
+	const examResult = ref<ExamResult | null>(null)
+	/** 小结上写的学习用时(进小结那一刻定住) */
+	const summarySeconds = ref(0)
+	const classifyResults = ref<any[]>([])
+	const dictResults = ref<DictResult[]>([])
+	const allGroupResults = ref<GroupResult[]>([])
+	let familiarSubmitted: number[] = []
+	/** 单元复习里「立刻听写这 N 个」: 这一遍听写不记成绩、不交学习记录(网页同样),听完直接去小结 */
+	const dictSource = ref('normal')
+	const recapRetry = ref<Word[]>([])
+
+	// ---- 学习会话(第一组学完才建,点进来没学不留空会话) ----
+	let sessionId = 0
+	let sessionWords = 0
+	let sessionCorrect = 0
+	let sessionWrong = 0
+
+	// ---- 用时(净活动时长,和网页同一个口径) ----
+	const net = createNetTimer()
+	const netIdle = computed((): boolean => net.idle.value)
+	let priorSeconds = 0
+	let groupStartNet = 0
+	function unitSeconds(): number { return priorSeconds + net.seconds() }
+
+	// ---- 本单元的待办作业(横幅 + 学完交卷) ----
+	const unitTask = ref<any | null>(null)
+	const taskDone = ref(false)
+	const taskHidden = ref(false)
+	const taskTitle = computed((): string => (unitTask.value != null ? String(unitTask.value!['title'] ?? '') : ''))
+	const taskTarget = computed((): number => (unitTask.value != null ? Number(unitTask.value!['target_score'] ?? 0) : 0))
+	const taskBest = computed((): number => (unitTask.value != null ? Number(unitTask.value!['best_score'] ?? 0) : 0))
+	const taskTried = computed((): boolean => (unitTask.value != null ? Number(unitTask.value!['attempts_count'] ?? 0) > 0 : false))
+	const taskGap = computed((): number => Math.max(0, taskTarget.value - taskBest.value))
+	const taskDeadline = computed((): string => {
+		if (unitTask.value == null) return ''
+		const d = unitTask.value!['deadline']
+		if (d == null || String(d) == '') return ''
+		const t = new Date(String(d))
+		if (isNaN(t.getTime())) return ''
+		return (t.getMonth() + 1) + '/' + t.getDate()
+	})
+
+	// ---- 顶栏 ----
+	const stageCount = ref('')
+	const stageProgress = ref(-1)
+	const wide = computed((): boolean => screen.width >= 1100)
+	const topPadX = computed((): number => (screen.width >= 900 ? 24 : 10))
+	const topW = computed((): number => {
+		const max = screen.width >= 1100 ? 1064 : (screen.width >= 900 ? 896 : 100000)
+		return Math.min(max, screen.width - topPadX.value * 2)
+	})
+	const stateW = computed((): number => Math.min(screen.width, screen.width >= 900 && screen.width < 1100 ? 896 : 760))
+	const narrowW = computed((): number => Math.min(stateW.value, screen.width >= 641 ? 592 : 760))
+	const sheetFloat = computed((): boolean => screen.width >= 641)
+	const sheetW = computed((): number => (sheetFloat.value ? Math.min(480, screen.width - 32) : screen.width))
+	const whereName = computed((): string => {
+		const sn = bookName.value != '' ? shortName({ name: bookName.value, grade_level: gradeLevel.value }).t : ''
+		const un = unitName.value != '' ? unitName.value : '分类记忆'
+		return sn != '' ? (sn + ' ' + un) : un
+	})
+	const groupText = computed((): string => {
+		if (totalGroups.value > 1) return ' · 第 ' + (groupIndex.value + 1) + ' 组(共 ' + totalGroups.value + ' 组)'
+		if (hwGroup.value > 0) return ' · 第 ' + hwGroup.value + ' 组'
+		return ''
+	})
+	const groupLabel = computed((): string => {
+		const n = groupWords.value.length
+		if (totalGroups.value > 1) return '第 ' + (groupIndex.value + 1) + ' 组 · ' + n + ' 个词'
+		if (hwGroup.value > 0) return '第 ' + hwGroup.value + ' 组 · ' + n + ' 个词'
+		return n + ' 个词'
+	})
+	/** 最后一组多一步「复习」(单元复习) */
+	const stepNames = computed((): string[] => (isLastGroup.value ? ['分类', '听写', '过关', '复习', '小结'] : ['分类', '听写', '过关', '小结']))
+	const stepNow = computed((): number => {
+		const p = phase.value
+		if (p == 'classify') return 0
+		if (p == 'dictation') return dictSource.value == 'recap' ? 3 : 1
+		if (p == 'exam' || p == 'result') return 2
+		if (p == 'recap') return 3
+		return stepNames.value.length
+	})
+	const phaseName = computed((): string => {
+		const i = stepNow.value
+		return i < stepNames.value.length ? stepNames.value[i] : '小结'
+	})
+	function stepFill(i: number): any {
+		const now = stepNow.value
+		if (i < now) return { width: '100%', backgroundColor: '#2FA84F' }
+		if (i > now) return { width: '0%' }
+		if (stageProgress.value < 0) return { width: '100%', backgroundColor: 'rgba(255,107,53,0.38)' }
+		return { width: (Math.max(0.06, Math.min(1, stageProgress.value)) * 100) + '%', backgroundColor: '#FF6B35' }
+	}
+
+	// ---- 顶栏多高(按各行定死的高度算;下面那块 = 屏高 - 状态栏 - 顶栏)。
+	//      量元素在安卓上拿到过旧的高度(顶栏只算到第一行),所以不量 ----
+	const topH = computed((): number => {
+		const pad = screen.width >= 900 ? 20 : 14
+		let h = pad + 48
+		if (ready.value) h += STEPS_H
+		if (ready.value && unitTask.value != null && !taskHidden.value) h += TASK_H + 8
+		return h
+	})
+	const areaH = computed((): number => Math.max(200, screen.height - screen.topInset - topH.value))
+
+	// ---- 存档 key(带用户 id: 机构里常几个孩子共用一台平板) ----
+	function uidStr(): string {
+		const u = getUser()
+		return u != null ? String(u.id) : 'anon'
+	}
+	const keySuffix = computed((): string => (hwGroup.value > 0 ? ('_hwg' + hwGroup.value) : ''))
+	const progressKey = computed((): string => (unitId.value > 0 ? ('classify_progress_' + uidStr() + '_' + unitId.value + keySuffix.value) : ''))
+	const doneKey = computed((): string => (unitId.value > 0 ? ('classify_done_' + uidStr() + '_' + unitId.value + keySuffix.value) : ''))
+
+	function saveLocal() {
+		if (progressKey.value == '' || phase.value == 'summary' || words.value.length == 0) return
+		writeJson(progressKey.value, {
+			groupIndex: groupIndex.value,
+			phase: phase.value == 'result' ? 'exam' : phase.value,
+			classifyResults: classifyResults.value,
+			dictationResults: dictResults.value,
+			dictationSource: dictSource.value,
+			recapRetryIds: recapRetryIds(),
+			familiarSubmitted: familiarSubmitted,
+			timestamp: Date.now(),
+		})
+	}
+	function clearLocal() {
+		clearProgressKeys(progressKey.value)
+	}
+	function recapRetryIds(): number[] {
+		const out: number[] = []
+		if (dictSource.value == 'recap') for (const w of recapRetry.value) out.push(w.id)
+		return out
+	}
+
+	// ---- 取词 + 接着上次 ----
+	function classifiedAll(saved: any[], ids: number[]): boolean {
+		if (ids.length == 0) return false
+		const set = new Set<number>()
+		for (const e of saved) {
+			if (Array.isArray(e) && (e as any[]).length >= 2) set.add(Number((e as any[])[0]))
+		}
+		for (const id of ids) if (!set.has(id)) return false
+		return true
+	}
+
+	async function load() {
+		loading.value = true
+		error.value = ''
+		needCheckin.value = false
+		try {
+			const data = practiceKind.value != '' ? practiceData() : await startLearning(unitId.value, 'classify', hwGroup.value, assignmentId.value)
+			if (data == null) {
+				error.value = (practiceKind.value == 'review' ? '记忆曲线复习' : '错题练习') + '数据丢失，请返回重试'
+				errorKind.value = 'other'
+				loading.value = false
+				return
+			}
+			const list = toWords(data['words'])
+			if (list.length == 0) {
+				error.value = '该单元没有单词'
+				errorKind.value = 'empty'
+				loading.value = false
+				return
+			}
+			const info = data['unit_info']
+			if (info != null) {
+				unitName.value = String(info['name'] ?? '')
+				bookName.value = String(info['book_name'] ?? '')
+				orgName.value = String(info['org_name'] ?? '')
+				gradeLevel.value = String(info['grade_level'] ?? '')
+				groupSizeCustom.value = Number(info['group_size'] ?? 0)
+			}
+			passLine.value = Number(data['pass_line'] ?? 80)
+			words.value = list
+
+			const size = getGroupSize(gradeLevel.value != '' ? gradeLevel.value : null, groupSizeCustom.value)
+			const total = Math.ceil(list.length / size)
+			let startIdx = 0
+			let startPhase = 'classify'
+			let resumed = false
+			const saved = progressKey.value != '' ? loadJson(progressKey.value) : null
+			if (saved != null) {
+				const ts = Number(saved['timestamp'] ?? 0)
+				const gi = Number(saved['groupIndex'] ?? -1)
+				if (ts > 0 && Date.now() - ts < 24 * 3600 * 1000 && gi >= 0 && gi < total) {
+					startIdx = gi
+					const sc = saved['classifyResults']
+					const savedClassify: any[] = Array.isArray(sc) ? (sc as any[]) : []
+					classifyResults.value = savedClassify
+					dictResults.value = parseDictResults(saved['dictationResults'])
+					const fs = saved['familiarSubmitted']
+					familiarSubmitted = []
+					if (Array.isArray(fs)) for (const id of (fs as any[])) familiarSubmitted.push(Number(id))
+					let restored = String(saved['phase'] ?? 'classify')
+					if (restored != 'classify' && restored != 'dictation' && restored != 'exam' && restored != 'recap') restored = 'classify'
+					if (restored != 'classify') {
+						const ids: number[] = []
+						for (const w of list.slice(gi * size, (gi + 1) * size)) ids.push(w.id)
+						if (!classifiedAll(savedClassify, ids)) restored = 'classify'
+					}
+					// 单元复习里的再听写: 接着听那几个;词对不上了就回到复习
+					if (restored == 'dictation' && String(saved['dictationSource'] ?? '') == 'recap') {
+						const want: number[] = []
+						const ri = saved['recapRetryIds']
+						if (Array.isArray(ri)) for (const x of (ri as any[])) want.push(Number(x))
+						const back: Word[] = []
+						for (const w of list) if (want.indexOf(w.id) >= 0) back.push(w)
+						if (back.length > 0) {
+							recapRetry.value = back
+							dictSource.value = 'recap'
+						} else restored = 'recap'
+					}
+					startPhase = restored
+					resumed = true
+				}
+			}
+			if (!resumed) {
+				const cwi = Number(data['current_word_index'] ?? 0)
+				if (data['has_existing_progress'] == true && cwi > 0) {
+					startIdx = Math.min(Math.floor((cwi + 1) / size), total - 1)
+					if (startIdx > 0) uni.showToast({ title: '接着上次继续:第 ' + (startIdx + 1) + '/' + total + ' 组', icon: 'none' })
+				}
+			}
+			if (isDevBuild() && devGroup > 0 && devGroup <= total) startIdx = devGroup - 1
+			groupIndex.value = startIdx
+			phase.value = startPhase
+			// 开发用(上线前删): pages.json 启动条件带 devPhase=exam 时直接进过关检测,不用每次先分类听写一遍
+			if (isDevBuild() && devPhase != '' && devPhase != 'classify') {
+				const fake: any[] = []
+				for (const w of list.slice(startIdx * size, (startIdx + 1) * size)) fake.push([w.id, 'unknown'])
+				classifyResults.value = fake
+				phase.value = devPhase
+			}
+
+			// 接上今天已学完的组(刷新 / 重进后结算页、作业交卷仍按整单元算)
+			if (doneKey.value != '') {
+				const today = localDay()
+				pruneStaleDoneGroups(today)
+				const gw: number[][] = []
+				for (const g of groups.value) {
+					const ids: number[] = []
+					for (const w of g) ids.push(w.id)
+					gw.push(ids)
+				}
+				const picked = pickRestorableGroups(loadDoneGroups(doneKey.value), gw, startIdx, today)
+				const carry = (startPhase == 'exam' || startPhase == 'recap' || dictSource.value == 'recap') && picked.current != null ? picked.current!.seconds : 0
+				const restoredGroups: GroupResult[] = []
+				for (const e of picked.groups) restoredGroups.push({ classify: e.classifyResults, dict: e.dictationResults, words: groups.value[e.groupIndex] })
+				allGroupResults.value = restoredGroups
+				priorSeconds = picked.seconds + carry
+				groupStartNet = -carry
+			}
+		} catch (e) {
+			const code = errCode(e)
+			const msg = errText(e, '')
+			const status = errStatus(e)
+			if (code == 'need_checkin' || msg.indexOf('签到') >= 0) {
+				needCheckin.value = true
+			} else if ((status == 403 || status == 404) && msg != '') {
+				error.value = msg
+				errorKind.value = 'other'
+			} else {
+				error.value = '加载失败,请重试'
+				errorKind.value = 'network'
+			}
+		}
+		loading.value = false
+	}
+
+	/** 复习 / 错题: 从本机取词表,拼成和 startLearning 一样的样子(网页 initLearning 里 unit 0 那支) */
+	function practiceData(): any | null {
+		const review = practiceKind.value == 'review'
+		const label = review ? '记忆曲线复习' : '错题练习'
+		let raw: any = null
+		try { raw = uni.getStorageSync(review ? 'review_practice_words' : 'mistake_practice_words') } catch (e) { raw = null }
+		try { uni.removeStorageSync('is_review_practice') } catch (e) { /* 没有就算了 */ }
+		try { uni.removeStorageSync('is_mistake_practice') } catch (e) { /* 没有就算了 */ }
+		if (typeof raw !== 'string' || raw == '') return null
+		let list: any = null
+		try { list = JSON.parse(raw as string) } catch (e) { return null }
+		if (!Array.isArray(list)) return null
+		return {
+			has_existing_progress: false, current_word_index: 0, completed_words: 0, total_words: (list as any[]).length, progress_percentage: 0,
+			message: label, pass_line: 80,
+			unit_info: { id: 0, unit_number: 0, name: label, description: null, book_id: 0, grade_level: null, group_size: 0, book_name: '' },
+			words: list,
+		}
+	}
+
+	/** 复习模式的本地档位(网页 utils/reviewTier): 答错直接跌回薄弱,组末答对 / 已会的升一档 —— 只在复习模式,错题练习不动档位 */
+	function tierDemote(ids: number[]) {
+		if (practiceKind.value != 'review' || ids.length == 0) return
+		demoteReviewWords(ids)
+	}
+	function tierPromote(ids: number[]) {
+		if (practiceKind.value != 'review' || ids.length == 0) return
+		promoteReviewWords(ids, 0)
+	}
+
+	function retryLoad() {
+		load()
+	}
+
+	async function checkinAndStart() {
+		if (checkinBusy.value) return
+		checkinBusy.value = true
+		try {
+			await doCheckin()
+			needCheckin.value = false
+			await load()
+		} catch (e) {
+			uni.showToast({ title: errText(e, '签到失败,请返回首页重试'), icon: 'none' })
+		}
+		checkinBusy.value = false
+	}
+
+	async function loadTask() {
+		if (unitId.value <= 0) return
+		try {
+			const all = await myHomework()
+			if (!Array.isArray(all)) return
+			let found: any | null = null
+			for (const h of (all as any[])) {
+				if (assignmentId.value > 0 && Number(h['id']) == assignmentId.value) { found = h; break }
+			}
+			if (found == null) {
+				for (const h of (all as any[])) {
+					const st = String(h['status'] ?? '')
+					if (Number(h['unit_id']) == unitId.value && h['is_locked'] != true && (st == 'pending' || st == 'in_progress')) { found = h; break }
+				}
+			}
+			unitTask.value = found
+			} catch (e) { /* 取不到作业就不显示横幅 */ }
+	}
+
+	// ---- 学习记录(错的当场交,对的组末交;没网先存本机,联网补交) ----
+	function submitWrong(ids: number[], mode: string, spellings: DictResult[]) {
+		if (unitId.value <= 0 && practiceKind.value == '') return
+		const recs: RecordItem[] = []
+		if (spellings.length > 0) {
+			for (const r of spellings) recs.push({ word_id: r.wordId, is_correct: false, time_spent: r.ms, learning_mode: 'spelling', user_answer: r.userInput, stuck: false })
+		} else {
+			for (const id of ids) recs.push({ word_id: id, is_correct: false, time_spent: 0, learning_mode: mode, user_answer: null, stuck: false })
+		}
+		if (recs.length == 0) return
+		const avg = Math.round((net.seconds() * 1000) / recs.length)
+		for (const r of recs) if (r.time_spent <= 0) r.time_spent = avg
+		if (unitId.value <= 0) {
+			const wrongIds: number[] = []
+			for (const r of recs) wrongIds.push(r.word_id)
+			tierDemote(wrongIds)
+			createReviewRecords(recs, net.takeDelta()).catch(() => {})
+			return
+		}
+		createRecords(unitId.value, recs[0].learning_mode, recs, net.takeDelta()).catch(() => {})
+	}
+
+	function onRoundMistakes(ids: number[]) {
+		submitWrong(ids, 'classify', [] as DictResult[])
+	}
+
+	function onRoundFamiliar(ids: number[]) {
+		const fresh: number[] = []
+		for (const id of ids) if (familiarSubmitted.indexOf(id) < 0) fresh.push(id)
+		if (fresh.length == 0 || (unitId.value <= 0 && practiceKind.value == '')) return
+		for (const id of fresh) familiarSubmitted.push(id)
+		saveLocal()
+		const avg = Math.round((net.seconds() * 1000) / fresh.length)
+		const recs: RecordItem[] = []
+		for (const id of fresh) recs.push({ word_id: id, is_correct: true, time_spent: avg, learning_mode: 'classify', user_answer: null, stuck: false })
+		if (unitId.value <= 0) { createReviewRecords(recs, net.takeDelta()).catch(() => {}); return }
+		createRecords(unitId.value, 'classify', recs, net.takeDelta()).catch(() => {})
+	}
+
+	function onStuck(info: any) {
+		if (dictSource.value == 'recap') return
+		reportStuckWord(Number(info['wordId']), unitId.value, Number(info['ms']), String(info['outcome'])).catch(() => {})
+	}
+
+	function onClassifyComplete(res: any[]) {
+		classifyResults.value = res
+		phase.value = 'dictation'
+		stageProgress.value = -1
+		stageCount.value = ''
+	}
+
+	function onStageReport(r: any) {
+		stageCount.value = String(r['count'] ?? '')
+		const p = r['progress']
+		stageProgress.value = p == null ? -1 : Number(p)
+	}
+
+	/** 组末: 对的记录、进度、会话(网页 saveGroupProgress) */
+	async function saveGroupProgress(dict: DictResult[]) {
+		if ((unitId.value <= 0 && practiceKind.value == '') || words.value.length == 0) return
+		const totalTime = net.seconds()
+		const avg = Math.round((totalTime * 1000) / words.value.length)
+		const cat = new Map<number, string>()
+		for (const e of classifyResults.value) {
+			if (Array.isArray(e) && (e as any[]).length >= 2) cat.set(Number((e as any[])[0]), String((e as any[])[1]))
+		}
+		const dmap = new Map<number, DictResult>()
+		for (const r of dict) dmap.set(r.wordId, r)
+		const recs: RecordItem[] = []
+		let passed = 0
+		const passedIds: number[] = []
+		for (const w of groupWords.value) {
+			const d = dmap.get(w.id)
+			if (d != null && d.isCorrect) {
+				recs.push({ word_id: w.id, is_correct: true, time_spent: d.ms > 0 ? d.ms : avg, learning_mode: 'spelling', user_answer: null, stuck: d.stuck })
+				passed++
+				passedIds.push(w.id)
+			}
+			if ((cat.get(w.id) ?? 'unknown') == 'familiar' && d == null) {
+				if (familiarSubmitted.indexOf(w.id) < 0) recs.push({ word_id: w.id, is_correct: true, time_spent: avg, learning_mode: 'classify', user_answer: null, stuck: false })
+				passed++
+				passedIds.push(w.id)
+			}
+		}
+		familiarSubmitted = []
+		// 复习 / 错题(单元 0): 答对的升一档、记录走 review-records;没有单元进度和学习会话
+		if (unitId.value <= 0) {
+			tierPromote(passedIds)
+			try { await createReviewRecords(recs, net.takeDelta()) } catch (e) { /* 进了本机队列 */ }
+			return
+		}
+		try { await createRecords(unitId.value, 'classify', recs, net.takeDelta()) } catch (e) { /* 进了本机队列 */ }
+
+		let endIndex = 0
+		for (let i = 0; i <= groupIndex.value && i < groups.value.length; i++) endIndex += groups.value[i].length
+		if (hwGroup.value == 0) {
+			try { await updateProgress(unitId.value, 'classify', endIndex - 1, isLastGroup.value) } catch (e) { /* 进了本机队列 */ }
+		}
+		sessionWords += groupWords.value.length
+		sessionCorrect += passed
+		sessionWrong += groupWords.value.length - passed
+		try {
+			if (sessionId == 0) {
+				const s = await createSession(unitId.value, 'classify', words.value.length)
+				sessionId = Number(s['id'] ?? 0)
+			}
+			if (sessionId > 0) await updateSession(sessionId, sessionWords, sessionCorrect, sessionWrong, totalTime)
+		} catch (e) { /* 会话没建上不挡学习 */ }
+	}
+
+	/** 听写交卷之后(下一步接过关检测) */
+	function onDictationDone(results: DictResult[]) {
+		if (dictSource.value == 'recap') {
+			// 复习里的再练: 不覆盖这一组的听写成绩、不再交学习记录(错的在正常听写里交过了,再交会让掌握度倒退)
+			dictSource.value = 'normal'
+			recapRetry.value = [] as Word[]
+			goSummary()
+			return
+		}
+		dictResults.value = results
+		if (doneKey.value != '') {
+			const ids: number[] = []
+			for (const w of groupWords.value) ids.push(w.id)
+			const entry: DoneGroup = {
+				groupIndex: groupIndex.value, wordIds: ids, dictationResults: results, classifyResults: classifyResults.value,
+				seconds: Math.max(0, net.seconds() - groupStartNet), day: localDay(),
+			}
+			saveDoneGroups(doneKey.value, upsertDoneGroup(loadDoneGroups(doneKey.value), entry))
+		}
+		const wrong: DictResult[] = []
+		for (const r of results) if (!r.isCorrect) wrong.push(r)
+		if (wrong.length > 0) submitWrong([] as number[], 'spelling', wrong)
+		saveGroupProgress(results)
+		phase.value = 'exam'
+	}
+
+	// ---- 过关检测 → 过关页 ----
+	/** 考完一次(过了没过都报): 小鹰老师按「当天第一次」的分数定过关线,今天派的作业这几组都过了就在服务器那边标完成 */
+	function onExamFinish(r: ExamResult) {
+		examResult.value = r
+		phase.value = 'result'
+		stageProgress.value = -1
+		stageCount.value = ''
+		if (unitId.value <= 0) return
+		const ids: number[] = []
+		for (const w of groupWords.value) ids.push(w.id)
+		autopilotAttempt(unitId.value, ids, r.score).then((res: any) => {
+			if (res != null && res['coin_awarded'] == true) uni.showToast({ title: '🪙 今天的任务全部完成,金币 +1!', icon: 'none', duration: 2500 })
+		}).catch(() => {})
+	}
+
+	/** 过了: 报这一组的成绩,组存档补上过关检测这段用时;最后一组去单元复习(词数 ≤ 2 不复习,直接小结) */
+	function onVictoryPass() {
+		const r = examResult.value
+		if (r != null && unitId.value > 0 && r.total > 0) {
+			submitGroupExam(unitId.value, groupIndex.value, r.correct, r.total, r.score, r.seconds).catch(() => {})
+		}
+		if (doneKey.value != '') {
+			const list = loadDoneGroups(doneKey.value)
+			for (const e of list) {
+				if (e.groupIndex == groupIndex.value) {
+					const entry: DoneGroup = {
+						groupIndex: e.groupIndex, wordIds: e.wordIds, dictationResults: e.dictationResults, classifyResults: e.classifyResults,
+						seconds: Math.max(0, net.seconds() - groupStartNet), day: e.day,
+					}
+					saveDoneGroups(doneKey.value, upsertDoneGroup(list, entry))
+					break
+				}
+			}
+		}
+		if (isLastGroup.value && words.value.length > 2) {
+			phase.value = 'recap'
+			stageProgress.value = 0
+			return
+		}
+		goSummary()
+	}
+	function goSummary() {
+		summarySeconds.value = unitSeconds()
+		phase.value = 'summary'
+		clearLocal()
+	}
+	function onRecapRetry(list: Word[]) {
+		recapRetry.value = list
+		dictSource.value = 'recap'
+		stageProgress.value = -1
+		stageCount.value = ''
+		phase.value = 'dictation'
+	}
+	function onVictoryRetry() {
+		examAttempt.value = examAttempt.value + 1
+		phase.value = 'exam'
+	}
+	function onVictoryRelearn() {
+		relearnSeq.value = relearnSeq.value + 1
+		phase.value = 'classify'
+	}
+
+	// ---- 小结 ----
+	const finalDict = computed((): DictResult[] => {
+		const out: DictResult[] = []
+		for (const g of allGroupResults.value) for (const d of g.dict) out.push(d)
+		for (const d of dictResults.value) out.push(d)
+		return out
+	})
+	const finalWords = computed((): number => {
+		let n = groupWords.value.length
+		for (const g of allGroupResults.value) n += g.words.length
+		return n
+	})
+	function onNextGroup() {
+		const done: GroupResult = { classify: classifyResults.value, dict: dictResults.value, words: groupWords.value }
+		allGroupResults.value = allGroupResults.value.concat([done])
+		groupStartNet = net.seconds()
+		groupIndex.value = groupIndex.value + 1
+		classifyResults.value = []
+		dictResults.value = []
+		examResult.value = null
+		examAttempt.value = 0
+		phase.value = 'classify'
+	}
+
+	/** 整个单元学完(一次): 给宠物发粮、清掉今天的组存档、有作业就交卷 */
+	let finalDone = false
+	function onFinalSummary() {
+		if (finalDone) return
+		finalDone = true
+		if (doneKey.value != '') removeKey(doneKey.value)
+		let correct = 0
+		for (const d of finalDict.value) if (d.isCorrect) correct++
+		const total = Math.max(finalWords.value, 1)
+		earnFood(correct, total, 'classify').catch(() => { finalDone = false })
+		// 作业: 带进来的 assignmentId 优先,否则用本单元查到的待办任务(孩子自己点进单元学完,任务同样算完成)
+		let submitId = assignmentId.value
+		if (submitId <= 0 && unitTask.value != null) submitId = Number(unitTask.value!['id'] ?? 0)
+		if (submitId <= 0) return
+		submittingHw.value = true
+		submitHomework(submitId, Math.round((correct / total) * 100), Math.max(1, unitSeconds()), correct, total - correct, total).then((res: any) => {
+			const passedHw = res['is_passed'] == true
+			if (passedHw) taskDone.value = true
+			const sc = Number(res['score'] ?? 0)
+			uni.showToast({ title: passedHw ? ('🎉 作业达标!得分 ' + sc) : ('作业已提交,得分 ' + sc + '(目标未达,还可再试 ' + Number(res['remaining_attempts'] ?? 0) + ' 次)'), icon: 'none', duration: 2500 })
+			if (res['coin_awarded'] == true) {
+				setTimeout(() => { uni.showToast({ title: '🪙 今天的任务全部完成,金币 +1!', icon: 'none', duration: 2500 }) }, 2600)
+			} else if (passedHw) {
+				const hint = res['coin_hint']
+				const msg = hint != null ? String(hint['message'] ?? '') : ''
+				if (msg != '') setTimeout(() => { uni.showToast({ title: '🪙 ' + msg, icon: 'none', duration: 3000 }) }, 2600)
+			}
+		}).catch((e: any) => {
+			const st = errStatus(e)
+			if (st == 0 || st >= 500) uni.showToast({ title: '📡 网络不稳,成绩已保存,恢复后会自动提交', icon: 'none', duration: 2500 })
+			else uni.showToast({ title: errText(e, '作业没交上,请回作业页再试一次'), icon: 'none', duration: 2500 })
+		}).finally(() => {
+			// 这份可能就是今天最后一份: 交完卷再查一次今天的任务做没做完(学习报告的闸门)
+			submittingHw.value = false
+			refreshTodayReport()
+		})
+	}
+
+	// ---- 学习报告(网页 WordClassifyLearning 那一段): 老师今天布置的任务全部做完才能生成(用户 10-22) ----
+	// 判据和今日学习报告同一份数据(GET /student/today-report)。进小结查一次、作业交完再查一次;连发时只认最后一次。
+	// na = 不是学生(老师备课进来,接口 403): 没有「老师布置的任务」这回事,不拦
+	const trStatus = ref('idle')
+	const trData = ref<any | null>(null)
+	const submittingHw = ref(false)
+	let trSeq = 0
+	function refreshTodayReport() {
+		const seq = ++trSeq
+		trStatus.value = 'loading'
+		get<any>('/student/today-report').then((d) => {
+			if (seq != trSeq) return
+			trData.value = d
+			trStatus.value = 'ok'
+		}).catch((e: any) => {
+			if (seq != trSeq) return
+			trStatus.value = errStatus(e) == 403 ? 'na' : 'error'
+		})
+	}
+	const reportOpen = computed((): boolean => trStatus.value == 'na' || (trData.value != null && learningReportLeft(trData.value!) == 0))
+	const reportRetry = computed((): boolean => !reportOpen.value && !submittingHw.value && trStatus.value != 'loading' && (trData.value != null || trStatus.value == 'error'))
+	const reportLock = computed((): string => {
+		if (reportOpen.value) return ''
+		if (submittingHw.value) return '正在交卷,稍等一下…'
+		// 交完卷正在重查时,手里那份还是交卷前的(差 1 份),先别说「没做完」
+		if (trStatus.value == 'loading') return '正在查今天的任务…'
+		if (trData.value != null) return '老师今天布置的任务还有 ' + learningReportLeft(trData.value!) + ' 份没做完,全部做完才能生成学习报告。'
+		if (trStatus.value == 'error') return '没查到今天的任务做没做完,学习报告暂时生成不了。'
+		return '正在查今天的任务…'
+	})
+	const todayAllDone = computed((): boolean => trData.value != null && trData.value!['all_done'] == true)
+	function openLearningReport() {
+		if (!reportOpen.value) return
+		// 学了哪几组: allGroupResults 含今天刷新/重进前学完的组;前几天学的、或换设备学的组不在里面,报告也不算它们
+		const firstGroup = Math.max(0, groupIndex.value - allGroupResults.value.length)
+		let progressText: string | null = null
+		if (totalGroups.value > 1) {
+			if (isLastGroup.value && firstGroup == 0) progressText = totalGroups.value + ' 组全部学完'
+			else if (firstGroup == groupIndex.value) progressText = '第 ' + (groupIndex.value + 1) + '/' + totalGroups.value + ' 组'
+			else progressText = '第 ' + (firstGroup + 1) + '–' + (groupIndex.value + 1) + ' 组(共 ' + totalGroups.value + ' 组)'
+		}
+		const ws: ReportWord[] = []
+		const ds: DictItem[] = []
+		const all: GroupResult[] = allGroupResults.value.concat([{ classify: classifyResults.value, dict: dictResults.value, words: groupWords.value } as GroupResult])
+		for (const g of all) {
+			for (const w of g.words) ws.push({ id: w.id, word: w.word, meaning: w.meaning } as ReportWord)
+			for (const d of g.dict) ds.push({ wordId: d.wordId, isCorrect: d.isCorrect, userInput: d.userInput } as DictItem)
+		}
+		saveLearningReportInput(bookName.value, unitName.value, progressText, orgName.value != '' ? orgName.value : null, ws, ds, summarySeconds.value)
+		uni.navigateTo({ url: '/pages/report/learning' })
+	}
+	function openTodayReport() {
+		uni.navigateTo({ url: '/pages/report/today' })
+	}
+	function finishAndLeave() {
+		clearLocal()
+		leave()
+	}
+
+	// ---- 退出 ----
+	const showExit = ref(false)
+	let leaving = false
+	function onBack() {
+		if (phase.value == 'summary' && isLastGroup.value) { clearLocal(); leave(); return }
+		if (!ready.value) { leave(); return }
+		saveLocal()
+		showExit.value = true
+	}
+	function leave() {
+		if (leaving) return
+		leaving = true
+		showExit.value = false
+		back()
+	}
+
+	// ---- 操作 / 发呆 / 切出 App ----
+	const nudge = ref(false)
+	const hidden = ref(false)
+	const backAt = ref(0)
+	const backMs = ref(0)
+	let lastTouchAt = Date.now()
+	let hiddenAt = 0
+	let tick = 0
+	let beat = 0
+	function onTouch() {
+		lastTouchAt = Date.now()
+		if (nudge.value) nudge.value = false
+		net.touch()
+	}
+	function sendBeat() {
+		if (!ready.value) return
+		presenceBeat(unitId.value, unitName.value, net.idle.value, !hidden.value).catch(() => {})
+	}
+
+	// ---- 页面生命周期 ----
+	function intArg(v: any): number {
+		if (typeof v !== 'string') return 0
+		const n = parseInt(v as string)
+		return isNaN(n) ? 0 : n
+	}
+	function noop() {}
+	onLoad((q) => {
+		unitId.value = intArg(q['unitId'])
+		assignmentId.value = intArg(q['assignmentId'])
+		hwGroup.value = intArg(q['groupIndex'])
+		fromHomework.value = q['fromHomework'] === '1'
+		devPhase = typeof q['devPhase'] === 'string' ? (q['devPhase'] as string) : ''
+		devGroup = intArg(q['devGroup'])
+		if (unitId.value <= 0) {
+			let isReview = false
+			let isMistake = false
+			try {
+				isReview = uni.getStorageSync('is_review_practice') === 'true'
+				const mw = uni.getStorageSync('mistake_practice_words')
+				isMistake = uni.getStorageSync('is_mistake_practice') === 'true' || (typeof mw === 'string' && mw != '')
+			} catch (e) { /* 读不到就当没有 */ }
+			if (isReview || isMistake) {
+				practiceKind.value = isReview ? 'review' : 'mistake'
+				load()
+				return
+			}
+		}
+		if (unitId.value <= 0) {
+			loading.value = false
+			error.value = '没找到要学的单元'
+			errorKind.value = 'other'
+			return
+		}
+		load()
+		loadTask()
+	})
+	onShow(() => {
+		refreshScreen()
+		if (hidden.value) {
+			hidden.value = false
+			net.show()
+			lastTouchAt = Date.now()
+			if (hiddenAt > 0) {
+				backMs.value = Date.now() - hiddenAt
+				backAt.value = Date.now()
+				hiddenAt = 0
+			}
+			presenceSwitch(false).catch(() => {})
+		}
+	})
+	onHide(() => {
+		hidden.value = true
+		hiddenAt = Date.now()
+		net.hide()
+		saveLocal()
+		presenceSwitch(true).catch(() => {})
+	})
+	onResize(() => {
+		refreshScreen()
+	})
+	onReady(() => {
+		refreshScreen()
+		tick = setInterval(() => {
+			if (!nudge.value && !hidden.value && Date.now() - lastTouchAt >= 30000 && !net.idle.value) nudge.value = true
+		}, 1000)
+		beat = setInterval(() => { sendBeat() }, 15000)
+		// 摄像头里看不到人 / 人回来了: 马上补一次心跳(家长端的「现在」不用等 15 秒)
+		setCamBeat(() => { sendBeat() })
+	})
+	onUnload(() => {
+		if (tick != 0) clearInterval(tick)
+		if (beat != 0) clearInterval(beat)
+		setCamBeat(null)
+		const tail = net.takeDelta()
+		if (tail > 0) reportStudyTime(tail).catch(() => {})
+		net.stop()
+	})
+	// 系统返回键 / iOS 侧滑: 学到一半先问一句
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving || !ready.value || (phase.value == 'summary' && isLastGroup.value)) return false
+		if (showExit.value) { showExit.value = false; return true }
+		saveLocal()
+		showExit.value = true
+		return true
+	})
+
+	watch([phase, groupIndex, classifyResults, dictResults], () => { saveLocal() })
+	watch(ready, (v: boolean) => { if (v) sendBeat() })
+	watch(phase, (p: string) => {
+		if (p == 'summary') refreshTodayReport()
+		if (p == 'summary' && isLastGroup.value) onFinalSummary()
+		// 过关页顶上是深色舞台: 状态栏的字换白的
+		uni.setNavigationBarColor({ frontColor: p == 'result' ? '#ffffff' : '#000000', backgroundColor: p == 'result' ? '#000000' : '#FFF8F0' })
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.cl-root { flex-direction: column; }
+	.cl-top { align-items: center; background-color: $ground; }
+	.cl-line1 { height: 48px; }
+	.cl-ibtn { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; }
+	.cl-ibtn-ico { width: 22px; height: 22px; }
+	.cl-where { justify-content: center; margin-left: 4px; margin-right: 4px; overflow: hidden; }
+	.cl-where-t { lines: 1; text-overflow: ellipsis; font-size: 13px; font-weight: 700; color: $ink2; }
+	.cl-where-g { flex-shrink: 0; }
+	.cl-count { min-width: 44px; text-align: right; font-size: 15px; font-weight: 700; color: $ink; padding-right: 6px; font-family: 'HQNum'; }
+	.cl-steps { align-items: flex-start; }
+	.cl-s { flex: 1; }
+	.cl-s-bar { height: 6px; border-radius: 9px; background-color: #EFE2D4; overflow: hidden; }
+	.cl-s-fill { height: 6px; border-radius: 9px; background-color: $orange; }
+	.cl-s-t { font-size: 11px; line-height: 15px; height: 15px; font-weight: 700; color: $ink3; text-align: center; margin-top: 5px; }
+	.cl-s-now { color: $orange-deep; }
+	.cl-s-done { color: $green-deep; }
+	.cl-task { margin-top: 8px; height: 34px; padding: 0 12px; border-radius: 12px; background-color: $yellow-soft; overflow: hidden; }
+	.cl-task-done { background-color: $green-soft; }
+	.cl-task-ico { font-size: 12px; margin-right: 8px; }
+	.cl-task-t { font-size: 12px; line-height: 18px; font-weight: 400; color: $yellow-deep; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+	.cl-task-b { font-weight: 700; color: $ink; }
+	.cl-task-bdone { color: $green-deep; }
+	.cl-task-gap { color: $orange-deep; font-weight: 700; }
+	.cl-task-rule { font-size: 12px; font-weight: 700; color: $orange-deep; margin-left: 8px; flex-shrink: 0; }
+
+	.cl-area { flex: 1; align-items: center; }
+	.cl-state { flex: 1; padding: 8px 16px 0; }
+	.cl-statecard { background-color: $paper; border-radius: 26px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 28px 20px; align-items: center; }
+	.cl-stateart { width: 150px; height: 150px; margin-bottom: 10px; }
+	.cl-statep { margin-top: 8px; }
+	.cl-statedock { padding-top: 18px; }
+	.cl-lg { height: 58px; }
+	.cl-textbtn { height: 48px; align-items: center; justify-content: center; margin-top: 6px; }
+	.cl-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+	.cl-mt12 { margin-top: 12px; }
+	.cl-mt20 { margin-top: 20px; }
+	.cl-ml10 { margin-left: 10px; }
+
+	.cl-skel-card { background-color: $paper; border-radius: 26px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 18px 18px 22px; }
+	.cl-skel { background-color: #F3E9DE; border-radius: 10px; }
+	.cl-skel-sort { padding-top: 18px; }
+	.cl-skel-btn { flex: 1; height: 76px; border-radius: 18px; }
+
+	.cl-sheetmask { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(43, 33, 24, 0.42); align-items: center; justify-content: flex-end; }
+	.cl-sheet { background-color: $paper; border-top-left-radius: 26px; border-top-right-radius: 26px; padding: 14px 18px 16px; margin-top: auto; }
+	.cl-sheethead { margin-bottom: 8px; }
+	.cl-exithead { margin-bottom: 4px; }
+	.cl-exitart { width: 76px; height: 76px; margin-right: 12px; }
+	.cl-warn { margin-top: 10px; padding: 10px 12px; border-radius: 14px; background-color: $coral-soft; }
+	.cl-warn-ico { font-size: 14px; margin-right: 8px; }
+	.cl-warn-t { font-size: 13px; line-height: 20px; color: $ink2; }
+	.cl-warn-b { font-weight: 700; color: $coral-deep; }
+</style>

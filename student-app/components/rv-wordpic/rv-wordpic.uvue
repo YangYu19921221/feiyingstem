@@ -1,0 +1,174 @@
+<template>
+	<!-- 错题本每个词下面的「看记忆图 / 画一张记忆图」(网页 components/tutor/WordPictureButton)。
+	     一个词全平台只画一张: 先问有没有(不扣次数);有就直接打开,没有才写「画一张(用 N 次)」,孩子点了才扣次数开画。
+	     按钮文字必须把「要不要用次数」说清楚 —— 次数是家长花钱买的。正在画时每 3 秒问一次(关了弹层也接着问)。 -->
+	<view class="wp-root">
+	<view v-if="noPic" class="wp-nopic"><text class="eh-t-xs">这个词还没有记忆图</text></view>
+	<view v-else :class="busy ? 'eh-btn eh-btn-sm eh-btn-ghost wp-btn wp-busy' : 'eh-btn eh-btn-sm eh-btn-ghost wp-btn'" :hover-class="busy ? 'none' : 'eh-press'" @click="onTap">
+		<text class="wp-btn-t">{{ btnText }}</text>
+	</view>
+
+	<eh-sheet v-if="open && pic != null" :title="word + ' 的记忆图'" @close="open = false">
+		<view v-if="status == 'ready' && picUrl != ''">
+			<image class="wp-pic" :style="{ width: picW + 'px', height: Math.round(picW * 1.25) + 'px' }" :src="picUrl" mode="aspectFit" @longpress="savePic" />
+			<view class="eh-btn eh-btn-ghost wp-say" hover-class="eh-press" @click="say">
+				<image class="wp-say-ico" src="/static/icons/speaker-ink.png" mode="aspectFit" />
+				<text class="eh-btn-t-ink">{{ '听 ' + word }}</text>
+			</view>
+			<text class="eh-t-xs wp-note">这张图画好了,以后再看不扣次数。长按可以存到相册。</text>
+		</view>
+		<view v-else-if="status == 'pending'" class="wp-wait" :style="{ width: picW + 'px', height: Math.round(picW * 1.25) + 'px' }">
+			<view class="wp-brush"><text class="wp-brush-t">🖌️</text></view>
+			<text class="wp-wait-b">{{ '正在画 ' + word }}</text>
+			<text class="eh-t-sm wp-wait-p">{{ secs >= 40 ? '这张画得久一点,马上好' : '大约 30 秒,关上弹层先看别的也行' }}</text>
+			<view class="eh-bar wp-bar"><view class="eh-bar-fill" :style="{ width: Math.min(95, Math.round(secs / 30 * 100)) + '%' }" /></view>
+		</view>
+		<view v-else class="eh-inset wp-fail">
+			<text class="eh-t-sm">{{ status == 'removed' ? '这张图被老师撤下了。' : '这张图没画出来,没扣次数。过一会儿再点一次「看记忆图」。' }}</text>
+		</view>
+	</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { get, post, errText } from '@/common/http'
+	import { apiOrigin } from '@/common/env'
+	import { play } from '@/common/audio'
+
+	const props = defineProps<{ wordId: number; word: string }>()
+
+	const POLL_MS = 3000
+	const MAX_POLL = 60  // 最多问 3 分钟(后端 5 分钟没画完算卡住)
+
+	const pic = ref<any | null>(null)
+	const asked = ref<any | null>(null)
+	const busy = ref(false)
+	const open = ref(false)
+	const secs = ref(0)
+	let tick = 0
+	let poll = 0
+	let polls = 0
+
+	const status = computed((): string => pic.value != null ? String(pic.value!['status']) : '')
+	const picUrl = computed((): string => {
+		if (pic.value == null) return ''
+		const u = pic.value!['url']
+		if (typeof u !== 'string' || u == '') return ''
+		return (u as string).startsWith('http') ? (u as string) : apiOrigin() + (u as string)
+	})
+	const picW = computed((): number => Math.min(340, Math.min(screen.width, 480) - 36))
+	const noPic = computed((): boolean => pic.value == null && asked.value != null && asked.value!['exists'] != true && asked.value!['enabled'] != true)
+	const btnText = computed((): string => {
+		if (pic.value != null) return status.value == 'pending' ? '正在画记忆图…' : '看记忆图'
+		if (asked.value != null && asked.value!['exists'] != true) return busy.value ? '正在开画…' : ('画一张记忆图(用 ' + asked.value!['cost'] + ' 次)')
+		return busy.value ? '正在找…' : '看记忆图'
+	})
+
+	function stopPoll() {
+		if (tick != 0) { clearInterval(tick); tick = 0 }
+		if (poll != 0) { clearInterval(poll); poll = 0 }
+	}
+	function startPoll() {
+		stopPoll()
+		if (status.value != 'pending' || pic.value == null) return
+		const id = Number(pic.value!['pic_id'])
+		polls = 0
+		tick = setInterval(() => { secs.value = secs.value + 1 }, 1000)
+		poll = setInterval(() => {
+			polls++
+			get<any>('/student/tutor/pictures/' + id).then((p: any): void => {
+				if (String(p['status']) != 'pending') { pic.value = p; stopPoll() }
+			}).catch((): void => { /* 网断了下次再问 */ })
+			if (polls >= MAX_POLL) {
+				stopPoll()
+				if (pic.value != null) { const c = pic.value!; c['status'] = 'failed'; pic.value = c }
+			}
+		}, POLL_MS)
+	}
+
+	async function look() {
+		if (busy.value) return
+		busy.value = true
+		try {
+			const r = await get<any>('/student/tutor/pictures/word/' + props.wordId)
+			asked.value = { exists: r['exists'] == true, cost: r['cost'] ?? 1, enabled: r['enabled'] == true }
+			if (r['exists'] == true && r['picture'] != null) { secs.value = 0; pic.value = r['picture']; open.value = true; startPoll() }
+		} catch (e) {
+			uni.showToast({ title: errText(e, '没查到,再点一次'), icon: 'none' })
+		} finally {
+			busy.value = false
+		}
+	}
+
+	async function draw() {
+		if (busy.value) return
+		busy.value = true
+		try {
+			const r = await post<any>('/student/tutor/pictures', { word_id: props.wordId })
+			secs.value = 0
+			pic.value = r
+			open.value = true
+			startPoll()
+			const charged = Number(r['charged'] ?? 0)
+			if (charged > 0) uni.showToast({ title: '开始画了,用掉 ' + charged + ' 次', icon: 'none' })
+		} catch (e) {
+			uni.showToast({ title: errText(e, '没画成,再点一次'), icon: 'none' })
+		} finally {
+			busy.value = false
+		}
+	}
+
+	function onTap() {
+		if (busy.value) return
+		if (pic.value != null) {
+			// 没画出来 / 被撤下: 再点一次重新问
+			if (status.value == 'failed' || status.value == 'removed') { pic.value = null; look() }
+			else open.value = true
+			return
+		}
+		if (asked.value != null && asked.value!['exists'] != true) { draw(); return }
+		look()
+	}
+
+	function say() { play(props.word, props.wordId) }
+
+	// 图里只有单词的画面,没有孩子的信息,所以能存到相册
+	function savePic() {
+		const url = picUrl.value
+		if (url == '') return
+		uni.downloadFile({
+			url: url,
+			success: (res) => {
+				uni.saveImageToPhotosAlbum({
+					filePath: res.tempFilePath,
+					success: () => { uni.showToast({ title: '存到相册了', icon: 'none' }) },
+					fail: () => { uni.showToast({ title: '没存上: 要在系统设置里允许访问相册', icon: 'none' }) },
+				})
+			},
+			fail: () => { uni.showToast({ title: '没存上: 网络不好,再长按一次', icon: 'none' }) },
+		})
+	}
+
+	onUnmounted(() => { stopPoll() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.wp-root { flex: 1; min-width: 130px; margin-top: 8px; }
+	.wp-btn { padding: 0 12px; }
+	.wp-busy { opacity: 0.6; }
+	.wp-btn-t { font-size: 14px; font-weight: 700; color: $ink; text-align: center; }
+	.wp-nopic { justify-content: center; padding: 0 4px; height: 40px; }
+	.wp-pic { align-self: center; border-radius: 22px; background-color: $paper2; margin-top: 6px; }
+	.wp-say { margin-top: 12px; }
+	.wp-say-ico { width: 20px; height: 20px; margin-right: 6px; }
+	.wp-note { text-align: center; margin-top: 8px; }
+	.wp-wait { align-self: center; border-radius: 22px; background-color: $paper2; align-items: center; justify-content: center; padding: 18px; margin-top: 6px; }
+	.wp-brush { width: 64px; height: 64px; border-radius: 32px; background-color: $paper; align-items: center; justify-content: center; }
+	.wp-brush-t { font-size: 34px; }
+	.wp-wait-b { font-size: 15px; font-weight: 700; color: $ink; margin-top: 8px; }
+	.wp-wait-p { text-align: center; margin-top: 8px; }
+	.wp-bar { position: absolute; left: 18px; right: 18px; bottom: 16px; }
+	.wp-fail { margin-top: 6px; }
+</style>

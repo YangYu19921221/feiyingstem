@@ -1,0 +1,36 @@
+import { FaceCount } from '../interface'
+import Bitmap from 'android.graphics.Bitmap'
+import Matrix from 'android.graphics.Matrix'
+import FaceDetector from 'android.media.FaceDetector'
+
+// 系统自带的 android.media.FaceDetector(API 1 起就有,不联网、不用另装库)。
+// 它只认 RGB_565、宽度必须是双数;前置摄像头的帧常是横着的,转 0 / 270 / 90 度各试一次,看到就停。
+export const faceCount : FaceCount = function (data : ArrayBuffer, width : number, height : number) : number {
+	try {
+		const w = width.toInt()
+		const h = height.toInt()
+		if (w <= 0 || h <= 0) return -1
+		const buf = data.toByteBuffer()
+		if (buf.capacity() < w * h * 4) return -1
+		buf.rewind()
+		const src = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+		src.copyPixelsFromBuffer(buf)
+		const turns : number[] = [0, 270, 90]
+		for (let i = 0; i < turns.length; i++) {
+			const m = new Matrix()
+			m.postRotate(turns[i].toFloat())
+			const rot = Bitmap.createBitmap(src, 0, 0, w, h, m, false)
+			let rw = rot.getWidth()
+			if (rw % 2 == 1) rw = rw - 1
+			if (rw <= 0) continue
+			const rgb = Bitmap.createBitmap(rot, 0, 0, rw, rot.getHeight()).copy(Bitmap.Config.RGB_565, false)
+			const fd = new FaceDetector(rgb.getWidth(), rgb.getHeight(), 1)
+			const faces = arrayOfNulls<FaceDetector.Face>(1)
+			const n = fd.findFaces(rgb, faces)
+			if (n > 0) return n
+		}
+		return 0
+	} catch (e) {
+		return -1
+	}
+}

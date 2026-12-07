@@ -1,0 +1,29 @@
+<template>
+	<!-- 每组五步的小流程(网页 components/sentence/ui.tsx SentenceFlow + .eh-sn-flow):听读 → 连词成句 → 开口背 → 默写 → 过关 -->
+	<view class="sfl-row">
+		<view v-for="(s, i) in steps" :key="i" class="sfl-item">
+			<text v-if="i > 0" class="sfl-arrow">→</text>
+			<view class="sfl-pill"><text class="sfl-t">{{ s }}</text></view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { SENTENCE_FLOW } from '@/common/srModel'
+
+	const steps: string[] = SENTENCE_FLOW
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.sfl-row { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+	.sfl-item { flex-direction: row; align-items: center; margin-right: 6px; margin-bottom: 4px; }
+	.sfl-arrow { font-size: 12px; font-weight: 700; color: $ink3; margin-right: 6px; }
+	/* 安卓自带字体里「→」画得偏下,和旁边的小圆块对不齐 */
+	/* #ifdef APP-ANDROID */
+	.sfl-arrow { margin-bottom: 4px; }
+	/* #endif */
+	.sfl-pill { background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; border-radius: 12px; padding: 3px 9px; }
+	.sfl-t { font-size: 12px; line-height: 16px; font-weight: 700; color: $ink2; }
+</style>

@@ -1,0 +1,1263 @@
+<template>
+	<!-- 学习数据(网页 pages/LearningAnalytics.tsx + styles/pages/analytics.css + components/SpellingDiagnosisCard.tsx)。
+	     五个接口、7/14/30 天切换(换天数时五个接口一起重取)、按月 / 按年(/analytics/word-trends)都和网页一样。
+	     图不用图表库: 柱状图是一根根 view;记忆曲线把网页那张 340×200 的 SVG 按卡片宽度等比放大,线段是转了角度的细 view。
+	     手机一栏按「今天 → 走势 → 一共 → 学过的词 → 各种练习 → 拼写 → 最近 → 记忆曲线」排;宽 ≥ 900 左右两栏,和网页同一份内容。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top title="学习数据" :lined="true">
+			<template #right>
+				<view :class="loading ? 'an-refresh an-refresh-off' : 'an-refresh'" hover-class="an-refresh-down" @click="onRefresh">
+					<image class="an-refresh-ico" src="/static/icons/refresh-ink.png" mode="aspectFit" />
+				</view>
+			</template>
+		</eh-top>
+
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: (wide ? 22 : 12) + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+
+				<!-- 第一次进来: 整页骨架(切 7/14/30 天时页面不变白,只有走势图变淡) -->
+				<view v-if="loading && overview == null && error == ''">
+					<view class="an-skel" :style="{ height: '68px', borderRadius: '22px' }" />
+					<view :class="wide ? 'eh-row-top an-mt12' : 'an-mt12'">
+						<view :style="{ width: leftW + 'px' }">
+							<view class="an-skel" :style="{ height: '132px', borderRadius: '22px' }" />
+							<view class="an-skel an-mt12" :style="{ height: '320px', borderRadius: '22px' }" />
+						</view>
+						<view :style="{ width: rightW + 'px', marginLeft: (wide ? 24 : 0) + 'px', marginTop: (wide ? 0 : 12) + 'px' }">
+							<view class="an-skel" :style="{ height: '180px', borderRadius: '22px' }" />
+							<view class="an-skel an-mt12" :style="{ height: '160px', borderRadius: '22px' }" />
+						</view>
+					</view>
+				</view>
+
+				<!-- 出错: 写原因 + 重新加载 -->
+				<view v-else-if="error != ''" class="eh-card">
+					<eh-state kind="error" title="学习数据没加载出来" :desc="error + '。你学过的记录都在,再试一次。'">
+						<view class="an-err-acts">
+							<view :class="loading ? 'eh-btn eh-btn-off an-wide' : 'eh-btn eh-btn-primary an-wide'" hover-class="eh-btn-down" @click="onRefresh">
+								<text :class="loading ? 'eh-btn-t-off' : 'eh-btn-t'">{{ loading ? '正在重新加载…' : '重新加载' }}</text>
+							</view>
+							<view class="an-textbtn" hover-class="eh-press" @click="back"><text class="an-textbtn-t">返回</text></view>
+						</view>
+					</eh-state>
+				</view>
+
+				<view v-else>
+					<!-- 学生身份: 家长拍照发群里,一眼知道是谁、哪天几点的数据 -->
+					<view class="eh-card eh-row an-who">
+						<view class="an-avatar"><text class="an-avatar-t">{{ myName.substring(0, 1) }}</text></view>
+						<view class="eh-grow an-who-mid">
+							<view class="eh-row">
+								<text class="eh-h3 an-trunc an-shrink">{{ myName }}</text>
+								<text v-if="fullName != '' && account != ''" class="eh-t-xs an-trunc an-ml8 an-shrink">{{ '@' + account }}</text>
+							</view>
+							<text class="eh-t-xs">{{ loadedText }}</text>
+						</view>
+					</view>
+
+					<view :class="wide ? 'eh-row-top an-mt14' : 'an-mt12'">
+						<view v-for="(col, ci) in columns" :key="ci" :style="{ width: (ci == 0 ? leftW : rightW) + 'px', marginLeft: (ci == 1 ? 24 : 0) + 'px' }">
+							<view v-for="(k, bi) in col" :key="k" :style="{ marginTop: blockTop(k, bi) + 'px' }">
+
+								<!-- ===== 今天 ===== -->
+								<view v-if="k == 'today'" class="eh-card eh-pad">
+									<view class="eh-row eh-between">
+										<text class="eh-h2">今天</text>
+										<text class="eh-t-xs">学完一段,点右上角刷新</text>
+									</view>
+									<view v-if="todayEmpty" class="eh-row an-mt12">
+										<image class="an-art72" :src="asset('/eh/art/empty.webp')" mode="aspectFit" />
+										<view class="eh-grow an-ml12">
+											<text class="eh-h3">今天还没开始</text>
+											<text class="eh-t-sm">{{ '学完一小段,这里马上就有数。' + (num(overview!['total_words']) > 0 ? '下面是以前的记录。' : '') }}</text>
+										</view>
+										<view class="eh-btn eh-btn-primary eh-btn-sm an-ml12" hover-class="eh-btn-down" @click="goStart"><text class="eh-btn-t-sm">去学</text></view>
+									</view>
+									<view v-else class="eh-row an-mt12">
+										<view class="eh-grow an-k4">
+											<text class="an-v an-c-orange"><text class="an-v an-c-orange">{{ num(overview!['today_words']) }}</text><text class="an-vs">词</text></text>
+											<text class="an-k an-text-center">学了</text>
+										</view>
+										<view class="eh-grow an-k4 an-k4-line">
+											<text class="an-v"><text class="an-v">{{ Math.floor(num(overview!['today_duration']) / 60) }}</text><text class="an-vs">分</text></text>
+											<text class="an-k an-text-center">用时</text>
+										</view>
+										<view class="eh-grow an-k4 an-k4-line">
+											<text class="an-v an-c-green"><text class="an-v an-c-green">{{ num(overview!['today_accuracy']).toFixed(0) }}</text><text class="an-vs">%</text></text>
+											<text class="an-k an-text-center">答对</text>
+										</view>
+										<view class="eh-grow an-k4 an-k4-line">
+											<text class="an-v"><text class="an-v">{{ num(overview!['today_sessions']) }}</text><text class="an-vs">次</text></text>
+											<text class="an-k an-text-center">练了</text>
+										</view>
+									</view>
+								</view>
+
+								<!-- ===== 走势: 7/14/30 天 + 按月 / 按年 ===== -->
+								<view v-else-if="k == 'trend'" class="eh-card eh-pad">
+									<view :class="wide ? 'eh-row eh-between eh-wrap' : ''">
+										<text class="eh-h2">{{ trendTitle }}</text>
+										<view :class="wide ? 'eh-row an-tabs an-tabs-w' : 'eh-row an-tabs an-mt8'">
+											<view v-for="t in TABS" :key="t.id" :class="tabClass(t.id)" @click="choose(t.id)">
+												<text :class="isOn(t.id) ? 'an-tab-t an-tab-t-on' : 'an-tab-t'">{{ t.label }}</text>
+											</view>
+										</view>
+									</view>
+
+									<view v-if="mode == 'month'" class="eh-row an-nav">
+										<view class="an-navbtn" hover-class="eh-press" @click="goPrev"><image class="an-ico18" src="/static/icons/back-ink.png" mode="aspectFit" /></view>
+										<text class="an-navl">{{ navLabel }}</text>
+										<view :class="canNext ? 'an-navbtn' : 'an-navbtn an-navbtn-off'" hover-class="eh-press" @click="goNext"><image class="an-ico18" src="/static/icons/chevron-ink.png" mode="aspectFit" /></view>
+										<view class="eh-grow" />
+										<view v-if="drillM > 0" class="an-up" hover-class="eh-press" @click="goUp"><text class="an-up-t">{{ '看 ' + drillY + ' 年每个月' }}</text></view>
+									</view>
+
+									<!-- 按月 / 按年没取到 -->
+									<view v-if="mode != 'days' && trendError != ''" class="eh-row eh-wrap an-chart-msg">
+										<image class="an-art72" :src="asset('/eh/art/error.webp')" mode="aspectFit" />
+										<view class="eh-grow an-ml12 an-msg-mid">
+											<text class="eh-h3">这张图没取到</text>
+											<text class="eh-t-sm">{{ trendError + '。别的数都不受影响。' }}</text>
+										</view>
+										<view class="eh-btn eh-btn-ghost eh-btn-sm an-ml12" hover-class="eh-press" @click="retryTrend"><text class="eh-btn-t-ink">再试一次</text></view>
+									</view>
+									<view v-else-if="mode != 'days' && !trendOk" class="an-skel an-mt16" :style="{ height: '210px' }" />
+									<!-- 这段时间一个词都没学 -->
+									<view v-else-if="!hasData" :class="loadingNow ? 'eh-row eh-wrap an-chart-msg an-dim' : 'eh-row eh-wrap an-chart-msg'">
+										<image class="an-art72" :src="asset('/eh/art/pg-analytics.webp')" mode="aspectFit" />
+										<view class="eh-grow an-ml12 an-msg-mid">
+											<text class="eh-h3">这段时间还没有学习记录</text>
+											<text class="eh-t-sm">完成一次练习后,柱子就会长出来。</text>
+										</view>
+										<view class="eh-btn eh-btn-primary eh-btn-sm an-ml12" hover-class="eh-btn-down" @click="goStart"><text class="eh-btn-t-sm">开始一次学习</text></view>
+									</view>
+									<view v-else :class="loadingNow ? 'an-dimable an-dim' : 'an-dimable'">
+										<!-- 柱子 -->
+										<!-- 绝对定位是相对直接父元素算的,所以柱子 / 绿点 / 数字 / 点击区都直接挂在 an-chart 下面,不套一层 -->
+										<view class="an-chart" :style="{ width: chartW + 'px', height: chartH + 'px' }">
+											<view v-if="avgShown" class="an-avg" :style="{ bottom: hPx(avg) + 'px' }" />
+											<view v-for="d in drawBars" :key="'b' + d.b.key" :class="'an-b ' + barTone(d.b, d.i) + (grown ? ' an-b-grow' : '')"
+												:style="barStyle(d.b, d.i)" />
+											<view v-for="d in dotBars" :key="'m' + d.b.key" class="an-md"
+												:style="{ left: (colX(d.i) + colW / 2 - 4.5) + 'px', bottom: (hPx(d.b.mastered) - 4.5) + 'px' }" />
+											<view v-for="d in drawBars" :key="'n' + d.b.key" class="an-n-box"
+												:style="{ left: (colX(d.i) + colW / 2 - 32) + 'px', bottom: (barH(d.b) + 4) + 'px', opacity: labelShown(d.i) ? 1 : 0 }">
+												<view :class="labelBubble(d.i) ? 'an-n-in an-n-bub' : 'an-n-in'"><text :class="numClass(d.b)">{{ d.b.value }}</text></view>
+											</view>
+											<!-- 点这一根: 整根柱子那么高的一条都能点 -->
+											<view v-for="d in drawBars" :key="'h' + d.b.key" class="an-hit" :style="{ left: colX(d.i) + 'px', width: colW + 'px' }" @click="onPick(d.i)" />
+										</view>
+										<view class="an-axis" :style="{ width: chartW + 'px' }" />
+										<view class="an-days" :style="{ width: chartW + 'px' }">
+											<view v-for="(b, i) in bars" :key="b.key" class="an-day" :style="{ left: (colX(i) + colW / 2 - 24) + 'px' }">
+												<text :class="b.now ? 'an-day-t an-day-now' : 'an-day-t'">{{ b.showLabel ? b.label : '' }}</text>
+											</view>
+										</view>
+
+										<!-- 点了哪根就写哪根的数,没点写这段时间一共 -->
+										<view class="eh-row eh-wrap an-read">
+											<template v-if="shownBar != null">
+												<text class="an-read-t an-sb an-mr10">{{ shownBar!.detail }}</text>
+												<view v-if="mode == 'month' && drillM == 0 && shownBar!.drillM > 0 && shownBar!.value > 0" class="eh-row an-drill" hover-class="eh-press" @click="drillInto(shownBar!)">
+													<text class="an-drill-t">{{ '看 ' + shownBar!.drillM + ' 月每天' }}</text>
+													<image class="an-ico14" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+												</view>
+											</template>
+											<text v-else class="an-read-t">{{ footerText }}</text>
+										</view>
+										<view class="eh-row eh-wrap an-legend">
+											<view v-if="avgShown" class="eh-row an-leg-i">
+												<view class="an-lavg" />
+												<text class="an-leg-t"><text class="an-leg-t">{{ '平均每' + unitWord + ' ' }}</text><text class="an-leg-b">{{ Math.round(avg) }}</text><text class="an-leg-t"> 个词</text></text>
+											</view>
+											<view v-if="hasMastered" class="eh-row an-leg-i">
+												<view class="an-lb" /><text class="an-leg-t">学的词</text>
+											</view>
+											<view v-if="hasMastered" class="eh-row an-leg-i">
+												<view class="an-lm" /><text class="an-leg-t">记住的词</text>
+											</view>
+										</view>
+
+										<!-- 按月 / 按年下面的小结 -->
+										<view v-if="summary != null" class="an-sum">
+											<view class="eh-row eh-wrap">
+												<view v-for="(c, i) in summary!.cells" :key="i" class="an-cell"
+													:style="{ width: cellW + 'px', marginLeft: (i % cellCols == 0 ? 0 : 8) + 'px', marginTop: (i >= cellCols ? 8 : 0) + 'px' }">
+													<text :class="c.plain ? 'an-cell-bt' : 'an-cell-b'">{{ c.v }}</text>
+													<text class="an-cell-k">{{ c.k }}</text>
+												</view>
+											</view>
+											<view v-if="summary!.change != null || summary!.msgs.length > 0" class="eh-row eh-wrap an-msgs">
+												<view v-if="summary!.change != null" :class="chgClass">
+													<text :class="chgTextClass">{{ chgText }}</text>
+												</view>
+												<text v-for="m in summary!.msgs" :key="m" class="eh-t-sm an-msg">{{ m }}</text>
+											</view>
+										</view>
+									</view>
+								</view>
+
+								<!-- ===== 一共 ===== -->
+								<view v-else-if="k == 'totals'">
+									<view class="eh-section-head"><text class="eh-h2">一共</text></view>
+									<view class="eh-row eh-wrap">
+										<view v-for="(t, i) in totals" :key="i" class="eh-inset" :style="{ width: totW(ci) + 'px', marginLeft: (i % 2 == 0 ? 0 : 10) + 'px', marginTop: (i >= 2 ? 10 : 0) + 'px' }">
+											<text class="an-tv">
+												<text v-for="(s, si) in t.segs" :key="si" :class="s.small ? 'an-tvs' : 'an-tv'">{{ s.t }}</text>
+											</text>
+											<text class="an-k">{{ t.k }}</text>
+										</view>
+									</view>
+									<view v-if="quality != null && num(quality!['total_sessions']) > 0" class="eh-card an-qual">
+										<view class="eh-row eh-between">
+											<text class="eh-h3">练得怎么样</text>
+											<text class="eh-t-xs"><text class="eh-t-xs">一共练完 </text><text class="an-qual-n">{{ num(quality!['total_sessions']) }}</text><text class="eh-t-xs"> 轮</text></text>
+										</view>
+										<view class="eh-row eh-wrap">
+											<view v-for="(q, i) in qualityCells" :key="i" class="eh-row an-qg" :style="{ width: qualW(ci) + 'px', marginLeft: (i % 2 == 0 ? 0 : 12) + 'px' }">
+												<text class="an-qg-b"><text class="an-qg-b">{{ q.v }}</text><text class="an-qg-s">{{ q.unit }}</text></text>
+												<text class="an-qg-k an-ml6 eh-grow">{{ q.k }}</text>
+											</view>
+										</view>
+									</view>
+								</view>
+
+								<!-- ===== 学过的词现在怎么样 ===== -->
+								<view v-else-if="k == 'mastery'" class="eh-card eh-pad">
+									<text class="eh-h2">学过的词现在怎么样</text>
+									<view class="eh-row an-stack">
+										<view class="an-stack-i an-bg-green" :style="{ width: (shareOf('mastered_words') * 100) + '%' }" />
+										<view :class="shareOf('mastered_words') > 0 ? 'an-stack-i an-bg-yellow an-stack-sep' : 'an-stack-i an-bg-yellow'" :style="{ width: (shareOf('learning_words') * 100) + '%' }" />
+										<view :class="(shareOf('mastered_words') + shareOf('learning_words')) > 0 ? 'an-stack-i an-bg-coral an-stack-sep' : 'an-stack-i an-bg-coral'" :style="{ width: (shareOf('weak_words') * 100) + '%' }" />
+									</view>
+									<view class="eh-row-top an-mt12">
+										<view class="eh-grow">
+											<view class="eh-row"><view class="an-dot an-bg-green" /><text class="an-k">记住了</text></view>
+											<text class="an-lv an-c-green">{{ num(overview!['mastered_words']) }}</text>
+											<text class="eh-t-xs">{{ masteryRate + '%' }}</text>
+										</view>
+										<view class="eh-grow an-ml8">
+											<view class="eh-row"><view class="an-dot an-bg-yellow" /><text class="an-k">在学</text></view>
+											<text class="an-lv">{{ num(overview!['learning_words']) }}</text>
+											<text class="eh-t-xs">{{ (shareOf('learning_words') * 100).toFixed(0) + '%' }}</text>
+										</view>
+										<view class="eh-grow an-ml8">
+											<view class="eh-row"><view class="an-dot an-bg-coral" /><text class="an-k">要多练</text></view>
+											<text class="an-lv an-c-coral">{{ num(overview!['weak_words']) }}</text>
+											<text class="eh-t-xs">{{ (shareOf('weak_words') * 100).toFixed(0) + '%' }}</text>
+										</view>
+									</view>
+									<text class="eh-t-xs an-p">「记住了」是掌握度到 3 级的词;「要多练」是答错过、还没记住的词。</text>
+									<view v-if="num(overview!['weak_words']) > 0" class="eh-btn eh-btn-ghost an-mt12" hover-class="eh-press" @click="goMistakes">
+										<text class="eh-btn-t-ink">去错题本练练要多练的词</text>
+									</view>
+								</view>
+
+								<!-- ===== 各种练习学完了多少(learning_progress: 学完的词 / 单元的词) ===== -->
+								<view v-else-if="k == 'modes'" class="eh-card eh-pad">
+									<text class="eh-h2">各种练习学完了多少</text>
+									<text class="eh-t-xs an-p">按单元算:学完的词占这些单元的多少</text>
+									<text v-if="modeStats.length == 0" class="eh-t-sm an-none">完成练习后,这里会显示各种练习练过几个单元、学完了多少。</text>
+									<view v-else class="an-modes">
+										<view v-for="(stat, i) in modeStats" :key="i" :class="i > 0 ? 'eh-row an-m an-m-line' : 'eh-row an-m'">
+											<view :class="'an-mico ' + modeOf(str(stat['mode'])).tone"><text class="an-mico-t">{{ modeOf(str(stat['mode'])).ico }}</text></view>
+											<view class="eh-grow an-ml12">
+												<view class="eh-row eh-between">
+													<text class="an-sb an-mname eh-grow">{{ modeOf(str(stat['mode'])).name }}</text>
+													<text :class="pctOf(stat) >= 90 ? 'an-mv an-c-green' : 'an-mv'">{{ num(stat['avg_accuracy']).toFixed(0) + '%' }}</text>
+												</view>
+												<view class="an-thin an-mt6"><view :class="pctOf(stat) >= 90 ? 'an-thin-fill an-bg-green' : 'an-thin-fill'" :style="{ width: pctOf(stat) + '%' }" /></view>
+												<text class="an-msub an-mt6">{{ '练过 ' + num(stat['count']) + ' 个单元 · 学完 ' + num(stat['total_words']) + ' 个词' }}</text>
+											</view>
+										</view>
+									</view>
+								</view>
+
+								<!-- ===== 拼写上的老习惯(数据不够时这块整个不出现) ===== -->
+								<view v-else-if="k == 'diag'" class="eh-card eh-pad">
+									<text class="eh-h2">拼写上的老习惯</text>
+									<text class="eh-t-xs an-p">{{ '从你最近 ' + num(diag!['analyzed_mistakes']) + ' 次拼错里找出来的' }}</text>
+									<view class="an-mt4">
+										<view v-for="(p, i) in diagPatterns" :key="i" :class="i > 0 ? 'eh-row-top an-diag an-diag-line' : 'eh-row-top an-diag'">
+											<view class="an-mico eh-bg-coral"><text class="an-mico-t">✏️</text></view>
+											<view class="eh-grow an-ml10">
+												<text class="an-diag-t">
+													<text v-for="(s, si) in patternSegs(p)" :key="si" :class="s.cls">{{ s.t }}</text>
+												</text>
+												<text v-if="arr(p['examples']).length > 0" class="an-diag-ex an-mt4"><text class="an-diag-ex">出错的词:</text><text class="an-diag-exw">{{ joinEx(p) }}</text></text>
+											</view>
+										</view>
+									</view>
+								</view>
+
+								<!-- ===== 最近练过的单元 ===== -->
+								<view v-else-if="k == 'recent'">
+									<view class="eh-section-head"><text class="eh-h2">最近练过的单元</text></view>
+									<view v-if="recent.length == 0" class="eh-card eh-pad"><text class="eh-t-sm">还没有练习记录,练完一个单元这里就有了。</text></view>
+									<view v-else class="eh-card">
+										<view v-for="(a, i) in recent" :key="i" :class="i > 0 ? 'eh-row an-rec eh-li-line' : 'eh-row an-rec'">
+											<view :class="'an-mico ' + modeOf(str(a['mode'])).tone"><text class="an-mico-t">{{ modeOf(str(a['mode'])).ico }}</text></view>
+											<view class="eh-grow an-ml12 an-rec-mid">
+												<text class="eh-h3 an-trunc">{{ str(a['unit_name']) + ' · ' + modeOf(str(a['mode'])).name }}</text>
+												<text class="eh-t-xs">{{ whenText(str(a['date'])) }}</text>
+											</view>
+											<view class="an-sc an-ml10">
+												<text :class="recentPct(a) == '100' ? 'an-sc-t an-c-green' : 'an-sc-t'">{{ num(a['score']) + '/' + num(a['total']) }}</text>
+												<text class="an-sc-s">{{ '学完 ' + recentPct(a) + '%' }}</text>
+											</view>
+										</view>
+									</view>
+								</view>
+
+								<!-- ===== 记忆曲线 ===== -->
+								<view v-else-if="k == 'retention'" class="eh-card eh-pad">
+									<text class="eh-h2">记忆曲线</text>
+									<text class="eh-t-xs an-p">{{ retentionMsg }}</text>
+									<view class="an-curve an-mt10" :style="{ width: rtW(ci) + 'px', height: (rtW(ci) / RT_W * RT_H) + 'px' }">
+										<view v-for="g in rtGrid(ci)" :key="'g' + g.t" class="an-grid" :style="{ left: g.x + 'px', top: g.y + 'px', width: g.w + 'px' }" />
+										<view v-for="g in rtGrid(ci)" :key="'gl' + g.t" class="an-rtl" :style="{ left: '-6px', top: (g.y - g.lh / 2) + 'px', width: (g.lx + 6) + 'px', height: g.lh + 'px' }">
+											<text class="an-rtl-t an-rtl-r" :style="{ fontSize: g.fs + 'px', lineHeight: g.lh + 'px' }">{{ g.t }}</text>
+										</view>
+										<view v-for="x in rtXLabels(ci)" :key="'x' + x.t" class="an-rtl" :style="{ left: (x.x - 24) + 'px', top: x.y + 'px', width: '48px', height: x.lh + 'px' }">
+											<text class="an-rtl-t an-rtl-c" :style="{ fontSize: x.fs + 'px', lineHeight: x.lh + 'px' }">{{ x.t }}</text>
+										</view>
+										<view v-for="(s, si) in rtSegs(ci, true)" :key="'t' + si" class="an-seg-t"
+											:style="{ left: s.left + 'px', top: s.top + 'px', width: s.w + 'px', height: s.h + 'px', borderTopWidth: s.h + 'px', transform: 'rotate(' + s.deg + 'deg)' }" />
+										<view v-for="(s, si) in rtSegs(ci, false)" :key="'a' + si" class="an-seg-a"
+											:style="{ left: s.left + 'px', top: s.top + 'px', width: s.w + 'px', height: s.h + 'px', borderRadius: (s.h / 2) + 'px', transform: 'rotate(' + s.deg + 'deg)' }" />
+										<view v-for="(d, di) in rtDots(ci, true)" :key="'td' + di" class="an-dot-t"
+											:style="{ left: (d.x - d.r) + 'px', top: (d.y - d.r) + 'px', width: (d.r * 2) + 'px', height: (d.r * 2) + 'px', borderRadius: d.r + 'px' }" />
+										<view v-for="(d, di) in rtDots(ci, false)" :key="'ad' + di" class="an-dot-a"
+											:style="{ left: (d.x - d.r) + 'px', top: (d.y - d.r) + 'px', width: (d.r * 2) + 'px', height: (d.r * 2) + 'px', borderRadius: d.r + 'px', borderWidth: d.b + 'px' }" />
+										<view v-for="(d, di) in rtDots(ci, false)" :key="'al' + di" class="an-rtl" :style="{ left: (d.x - 30) + 'px', top: (d.ly - d.lh / 2) + 'px', width: '60px', height: d.lh + 'px' }">
+											<text class="an-rtl-c an-rtl-v" :style="{ fontSize: d.fs + 'px', lineHeight: d.lh + 'px' }">{{ d.t }}</text>
+										</view>
+									</view>
+									<view class="eh-row eh-wrap an-legend">
+										<view class="eh-row an-leg-i"><view class="an-lt" /><text class="an-leg-t">理论遗忘曲线(不复习)</text></view>
+										<view class="eh-row an-leg-i"><view class="an-la" /><text class="an-leg-t">你实际还记得</text></view>
+									</view>
+								</view>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { get, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { go, back } from '@/common/nav'
+	import { getUser } from '@/common/auth'
+	import { num, str, arr, pad2 } from '@/common/mhText'
+
+	/** 一根柱子(网页 Bar);drillM > 0 = 按月那张图里能点进去看那个月每天的 */
+	type Bar = { key: string; value: number; label: string; showLabel: boolean; now: boolean; future: boolean; mastered: number; detail: string; drillY: number; drillM: number }
+	type ModeInfo = { name: string; ico: string; tone: string }
+	type Seg = { t: string; small: boolean }
+	type TotalCell = { segs: Seg[]; k: string }
+	type QualCell = { v: string; unit: string; k: string }
+	type SumCell = { v: string; k: string; plain: boolean }
+	type Summary = { cells: SumCell[]; change: number | null; prevLabel: string; msgs: string[] }
+	type TxtSeg = { t: string; cls: string }
+	type GridLine = { t: string; x: number; y: number; w: number; lx: number; fs: number; lh: number }
+	type XLabel = { t: string; x: number; y: number; fs: number; lh: number }
+	type RtSeg = { left: number; top: number; w: number; h: number; deg: number }
+	type RtDot = { x: number; y: number; r: number; b: number; t: string; ly: number; fs: number; lh: number }
+	type Tab = { id: string; label: string }
+	type DrawBar = { b: Bar; i: number }
+
+	const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+	const TABS: Tab[] = [
+		{ id: '7', label: '7 天' }, { id: '14', label: '14 天' }, { id: '30', label: '30 天' },
+		{ id: 'month', label: '按月' }, { id: 'year', label: '按年' },
+	]
+
+	// ---- 页面数据(五个接口) ----
+	const overview = ref<any | null>(null)
+	const dailyStats = ref<any[]>([])
+	const modeStats = ref<any[]>([])
+	const recent = ref<any[]>([])
+	const retention = ref<any | null>(null)
+	const quality = ref<any | null>(null)
+	const diag = ref<any | null>(null)
+	const loading = ref(true)
+	const error = ref('')
+	const selectedDays = ref(7)
+	const loadedAt = ref<Date | null>(null)
+
+	const me = getUser()
+	const fullName = me != null && me.full_name != null ? String(me.full_name) : ''
+	const account = me != null ? String(me.username) : ''
+	const myName = fullName != '' ? fullName : (account != '' ? account : '同学')
+
+	// ---- 布局: 手机一栏,宽 ≥ 900 左 1.45 : 右 1,中间 24 ----
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	const leftW = computed((): number => wide.value ? Math.round((contentW.value - 24) * 1.45 / 2.45) : contentW.value)
+	const rightW = computed((): number => wide.value ? (contentW.value - 24 - leftW.value) : contentW.value)
+
+	/** 每一栏放哪几块。数据不够的块(学过的词 = 0、拼写诊断不够 5 条)整个不出现,和网页一样 */
+	const columns = computed((): string[][] => {
+		const ov = overview.value
+		const hasToday = ov != null
+		const hasMastery = ov != null && num(ov['total_words']) > 0
+		const hasDiag = diagPatterns.value.length > 0
+		const left: string[] = []
+		if (hasToday) left.push('today')
+		left.push('trend')
+		left.push('modes')
+		left.push('recent')
+		const right: string[] = ['totals']
+		if (hasMastery) right.push('mastery')
+		if (hasDiag) right.push('diag')
+		right.push('retention')
+		if (wide.value) return [left, right]
+		const one: string[] = []
+		if (hasToday) one.push('today')
+		one.push('trend')
+		one.push('totals')
+		if (hasMastery) one.push('mastery')
+		one.push('modes')
+		if (hasDiag) one.push('diag')
+		one.push('recent')
+		one.push('retention')
+		return [one]
+	})
+	/** 块之间的距离: 网页 .eh-an-blk 14;「一共」「最近练过的」上面是标题,空 22;每栏第一块贴顶 */
+	function blockTop(k: string, idx: number): number {
+		if (idx == 0) return 0
+		if (k == 'totals' || k == 'recent') return 22
+		return 14
+	}
+	function colWidth(ci: number): number { return ci == 0 ? leftW.value : rightW.value }
+
+	// ---- 身份条 ----
+	const loadedText = computed((): string => {
+		const d = loadedAt.value
+		if (d == null) return ''
+		return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 ' + WEEK[d.getDay()] + ' · ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ' 的数据'
+	})
+
+	// ---- 今天 ----
+	const todayEmpty = computed((): boolean => {
+		const ov = overview.value
+		return ov != null && num(ov['today_words']) == 0 && num(ov['today_sessions']) == 0
+	})
+
+	// ---- 一共(和网页同一套公式;total_duration 是秒) ----
+	function minSegs(mins: number): Seg[] {
+		const m = Math.max(0, Math.round(mins))
+		if (m < 60) return [{ t: '' + m, small: false }, { t: '分钟', small: true }] as Seg[]
+		const h = Math.floor(m / 60)
+		const r = m % 60
+		const out: Seg[] = [{ t: '' + h, small: false }, { t: '小时', small: true }]
+		if (r > 0) { out.push({ t: '' + r, small: false } as Seg); out.push({ t: '分', small: true } as Seg) }
+		return out
+	}
+	const totals = computed((): TotalCell[] => {
+		const ov = overview.value
+		const tw = ov != null ? num(ov['total_words']) : 0
+		const days = ov != null ? num(ov['total_study_days']) : 0
+		const streak = ov != null ? num(ov['current_streak']) : 0
+		const mins = ov != null ? Math.floor(num(ov['total_duration']) / 60) : 0
+		const avgw = ov != null ? num(ov['avg_daily_words']) : 0
+		return [
+			{ segs: [{ t: '' + tw, small: false }] as Seg[], k: '学过的词' },
+			{ segs: [{ t: '' + days, small: false }, { t: '天', small: true }] as Seg[], k: '学过的天数 · 连着 ' + streak + ' 天' },
+			{ segs: minSegs(mins), k: '一共学了' },
+			{ segs: [{ t: '' + avgw, small: false }] as Seg[], k: '平均每天学的词' },
+		] as TotalCell[]
+	})
+	function totW(ci: number): number { return Math.floor((colWidth(ci) - 10) / 2) }
+	const qualityCells = computed((): QualCell[] => {
+		const q = quality.value
+		if (q == null) return [] as QualCell[]
+		const total = num(q['total_sessions'])
+		const perfect = num(q['perfect_sessions'])
+		return [
+			{ v: '' + perfect, unit: '', k: '满分轮次' },
+			{ v: '' + (total > 0 ? Math.round(perfect / total * 100) : 0), unit: '%', k: '满分率' },
+			{ v: '' + num(q['first_time_accuracy']), unit: '%', k: '第一次就答对' },
+			{ v: '' + num(q['total_points']), unit: '', k: '积分 · 拿成就攒的' },
+		] as QualCell[]
+	})
+	// 练得怎么样那张小卡: 卡片左右 padding 14 + 边 1,两列中间 12
+	function qualW(ci: number): number { return Math.floor((colWidth(ci) - 30 - 12) / 2) }
+
+	// ---- 学过的词现在怎么样 ----
+	/** 占比: 已学词数为 0 时给 0,不然百分比会显示 NaN% */
+	function shareOf(key: string): number {
+		const ov = overview.value
+		if (ov == null) return 0
+		const total = num(ov['total_words'])
+		return total > 0 ? num(ov[key]) / total : 0
+	}
+	const masteryRate = computed((): string => {
+		const ov = overview.value
+		if (ov == null || num(ov['total_words']) <= 0) return '0'
+		return (num(ov['mastered_words']) / num(ov['total_words']) * 100).toFixed(0)
+	})
+
+	// ---- 各种练习 / 最近练过(名字和网页一样;图标是内容图标格里的 emoji) ----
+	function modeOf(mode: string): ModeInfo {
+		if (mode == 'classify') return { name: '分类学习', ico: '🧠', tone: 'eh-bg-orange' } as ModeInfo
+		if (mode == 'spelling') return { name: '拼写练习', ico: '✍️', tone: 'eh-bg-sky' } as ModeInfo
+		if (mode == 'fillblank') return { name: '填空练习', ico: '🧩', tone: 'eh-bg-amber' } as ModeInfo
+		if (mode == 'quiz') return { name: '选择测试', ico: '📋', tone: 'eh-bg-yellow' } as ModeInfo
+		if (mode == 'dictation') return { name: '听写练习', ico: '🎧', tone: 'eh-bg-sky' } as ModeInfo
+		if (mode == 'flashcard') return { name: '分类记忆', ico: '🗂️', tone: 'eh-bg-orange' } as ModeInfo
+		if (mode == 'sentencefill' || mode == 'sentence_fill') return { name: '句子填空', ico: '🧩', tone: 'eh-bg-amber' } as ModeInfo
+		if (mode == 'handwriting') return { name: '纸笔听写', ico: '📷', tone: 'eh-bg-coral' } as ModeInfo
+		if (mode == 'competition') return { name: '竞赛练习', ico: '⚡', tone: 'eh-bg-amber' } as ModeInfo
+		return { name: mode, ico: '📘', tone: 'eh-bg-sky' } as ModeInfo
+	}
+	function pctOf(stat: any): number { return Math.max(0, Math.min(100, num(stat['avg_accuracy']))) }
+	function recentPct(a: any): string {
+		const total = num(a['total'])
+		return total > 0 ? (num(a['score']) / total * 100).toFixed(0) : '0'
+	}
+	/** 后端 last_studied_at 是 utcnow() 存的、不带时区,补 Z 再按本机时间显示 */
+	function parseServerTime(s: string): Date {
+		return new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(s) ? s : s + 'Z')
+	}
+	function whenText(s: string): string {
+		const d = parseServerTime(s)
+		if (isNaN(d.getTime())) return ''
+		const now = new Date()
+		const hm = pad2(d.getHours()) + ':' + pad2(d.getMinutes())
+		const diff = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+			- new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000)
+		if (diff == 0) return '今天 ' + hm
+		if (diff == 1) return '昨天 ' + hm
+		const md = (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日'
+		return (d.getFullYear() == now.getFullYear() ? md : d.getFullYear() + ' 年 ' + md) + ' ' + hm
+	}
+
+	// ---- 拼写上的老习惯(网页 SpellingDiagnosisCard;不足 5 条错误样本时不展示) ----
+	const diagPatterns = computed((): any[] => {
+		const d = diag.value
+		if (d == null || d['enough_data'] != true) return [] as any[]
+		return arr(d['patterns'])
+	})
+	/** 后端差异块为空时填的占位: expected 是「(漏写)」= 孩子多写了 got;got 是「(多写)」= 孩子漏掉了 expected。两个占位字和意思是反着的,这里按实际意思说 */
+	function isGap(s: string): boolean { return s.startsWith('(') }
+	function patternSegs(p: any): TxtSeg[] {
+		const exp = str(p['expected'])
+		const got = str(p['got'])
+		const times: TxtSeg = { t: ' · ' + num(p['count']) + ' 次', cls: 'an-diag-m' }
+		if (isGap(exp)) return [{ t: '常多写了 ', cls: 'an-diag-t' }, { t: got, cls: 'an-pair an-c-coral' }, times] as TxtSeg[]
+		if (isGap(got)) return [{ t: '该写 ', cls: 'an-diag-t' }, { t: exp, cls: 'an-pair an-c-green' }, { t: ' 的地方常漏掉', cls: 'an-diag-t' }, times] as TxtSeg[]
+		return [{ t: '该写 ', cls: 'an-diag-t' }, { t: exp, cls: 'an-pair an-c-green' }, { t: ' 的地方常写成 ', cls: 'an-diag-t' }, { t: got, cls: 'an-pair an-c-coral' }, times] as TxtSeg[]
+	}
+	function joinEx(p: any): string { return arr(p['examples']).map((x: any): string => str(x)).join('、') }
+
+	// =================== 走势图 ===================
+	const mode = ref('days') // days / month / year
+	const year = ref(new Date().getFullYear())
+	const drillY = ref(0)
+	const drillM = ref(0) // > 0 = 按月里点进了某个月看每天
+	const trend = ref<any | null>(null)
+	const trendLoading = ref(false)
+	const trendError = ref('')
+	const retry = ref(0)
+	const pick = ref(-1)
+	const grown = ref(false)
+	let trendSeq = 0
+	let growTimer = 0
+
+	function parseDay(s: string): Date {
+		const ps = s.split('-')
+		const y = ps.length > 0 ? parseInt(ps[0]) : 1970
+		const m = ps.length > 1 ? parseInt(ps[1]) : 1
+		const d = ps.length > 2 ? parseInt(ps[2]) : 1
+		return new Date(y, (isNaN(m) ? 1 : m) - 1, isNaN(d) ? 1 : d)
+	}
+	function dayKey(d: Date): string { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) }
+	/** 分钟 → 「26 分钟」「3 小时 20 分」 */
+	function fmtMin(mins: number): string {
+		const m = Math.max(0, Math.round(mins))
+		if (m < 60) return m + ' 分钟'
+		const h = Math.floor(m / 60)
+		const r = m % 60
+		return r > 0 ? h + ' 小时 ' + r + ' 分' : h + ' 小时'
+	}
+	function itemDetail(when: string, it: any): string {
+		const parts: string[] = [num(it['words_learned']) + ' 个词']
+		if (num(it['words_mastered']) > 0) parts.push('记住 ' + num(it['words_mastered']) + ' 个')
+		if (num(it['study_days']) > 0) parts.push('学了 ' + num(it['study_days']) + ' 天')
+		if (num(it['duration_minutes']) > 0) parts.push(fmtMin(num(it['duration_minutes'])))
+		return when + ':' + parts.join(' · ')
+	}
+
+	// 按月 / 按年: 和网页同一个接口(/analytics/word-trends)
+	function loadTrend() {
+		if (mode.value == 'days') return
+		const seq = ++trendSeq
+		const q: Record<string, string | number | boolean | null> = {}
+		if (mode.value == 'year') { q['period'] = 'yearly' }
+		else if (drillM.value > 0) { q['period'] = 'daily'; q['year'] = drillY.value; q['month'] = drillM.value }
+		else { q['period'] = 'monthly'; q['year'] = year.value }
+		trendLoading.value = true
+		trendError.value = ''
+		get<any>('/analytics/word-trends', { query: q }).then((r) => {
+			if (seq != trendSeq) return
+			trend.value = r
+		}).catch((e) => {
+			if (seq != trendSeq) return
+			trend.value = null
+			trendError.value = errText(e, '这张图没取到')
+		}).finally(() => { if (seq == trendSeq) trendLoading.value = false })
+	}
+	watch([mode, year, drillY, drillM, retry], () => { loadTrend() })
+	/** 手上的数是不是这一种图的(按年 / 按月 / 某个月每天)。换了种类、新数还没回来时先出骨架,
+	 *  不拿上一种的数硬画(网页这一下会用旧数画一帧,比如按年的数画成按月,横轴写 0) */
+	const trendOk = computed((): boolean => {
+		const t = trend.value
+		if (t == null || mode.value == 'days') return false
+		const want = mode.value == 'year' ? 'yearly' : (drillM.value > 0 ? 'daily' : 'monthly')
+		return str(t['period']) == want
+	})
+
+	function choose(id: string) {
+		pick.value = -1
+		if (id == '7' || id == '14' || id == '30') {
+			trendSeq++ // 正在取的按月 / 按年作废
+			mode.value = 'days'
+			const n = parseInt(id)
+			if (selectedDays.value != n) { selectedDays.value = n; loadData() }
+			return
+		}
+		if (id == 'month') { drillY.value = 0; drillM.value = 0 }
+		mode.value = id
+	}
+	function isOn(id: string): boolean {
+		if (id == '7' || id == '14' || id == '30') return mode.value == 'days' && selectedDays.value == parseInt(id)
+		return mode.value == id
+	}
+	/** 手机上五个切换平分一整行;电脑上跟在标题右边,按字宽 */
+	function tabClass(id: string): string {
+		const base = wide.value ? 'an-tab an-tab-w' : 'an-tab an-tab-f'
+		return isOn(id) ? base + ' an-tab-on' : base
+	}
+
+	const todayKey = dayKey(new Date())
+	const thisMonthKey = todayKey.substring(0, 7)
+
+	/** 每一种视图拼成同一种柱子(网页 TrendCard 里那一段,一模一样) */
+	const bars = computed((): Bar[] => {
+		const today = new Date()
+		const out: Bar[] = []
+		if (mode.value == 'days') {
+			const all = dailyStats.value
+			const rows = all.slice(Math.max(0, all.length - selectedDays.value))
+			const step = Math.max(1, Math.ceil(rows.length / 7))
+			for (let i = 0; i < rows.length; i++) {
+				const stat = rows[i]
+				const d = parseDay(str(stat['date']))
+				const isToday = dayKey(d) == todayKey
+				const fromEnd = rows.length - 1 - i
+				const wl = num(stat['words_learned'])
+				out.push({
+					key: str(stat['date']), value: wl,
+					label: isToday ? '今天' : (rows.length <= 7 ? WEEK[d.getDay()] : '' + d.getDate()),
+					showLabel: fromEnd % step == 0, now: isToday, future: false, mastered: 0,
+					detail: (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 ' + WEEK[d.getDay()] + ':' + wl + ' 个词 · ' + Math.floor(num(stat['duration']) / 60) + ' 分钟',
+					drillY: 0, drillM: 0,
+				} as Bar)
+			}
+			return out
+		}
+		if (!trendOk.value) return out
+		const t = trend.value!
+		const items = arr(t['data'])
+		if (mode.value == 'year') {
+			for (const it of items) {
+				const date = str(it['date'])
+				out.push({
+					key: date, value: num(it['words_learned']), label: str(it['label']).replace('年', ''), showLabel: true,
+					now: date.substring(0, 4) == '' + today.getFullYear(), future: false, mastered: num(it['words_mastered']),
+					detail: itemDetail(str(it['label']), it), drillY: 0, drillM: 0,
+				} as Bar)
+			}
+		} else if (drillM.value > 0) {
+			for (let i = 0; i < items.length; i++) {
+				const it = items[i]
+				const d = parseDay(str(it['date']))
+				const k = dayKey(d)
+				out.push({
+					key: str(it['date']), value: num(it['words_learned']), label: k == todayKey ? '今天' : '' + d.getDate(),
+					showLabel: k == todayKey || i % 5 == 0, now: k == todayKey, future: k > todayKey, mastered: num(it['words_mastered']),
+					detail: itemDetail((d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 ' + WEEK[d.getDay()], it), drillY: 0, drillM: 0,
+				} as Bar)
+			}
+		} else {
+			for (const it of items) {
+				const date = str(it['date'])
+				const month = parseInt(date.substring(5, 7))
+				out.push({
+					key: date, value: num(it['words_learned']), label: '' + month, showLabel: true,
+					now: date == thisMonthKey, future: date > thisMonthKey, mastered: num(it['words_mastered']),
+					detail: itemDetail(year.value + ' 年 ' + month + ' 月', it), drillY: year.value, drillM: month,
+				} as Bar)
+			}
+		}
+		return out
+	})
+	const trendTitle = computed((): string => {
+		if (mode.value == 'year' && trendOk.value) return '每年学了多少词'
+		if (mode.value == 'month' && trendOk.value) return drillM.value > 0 ? drillM.value + ' 月每天学了多少词' : year.value + ' 年每个月学了多少词'
+		return '每天学了多少词'
+	})
+	const unitWord = computed((): string => {
+		if (mode.value == 'year' && trendOk.value) return '年'
+		if (mode.value == 'month' && trendOk.value && drillM.value == 0) return '月'
+		return '天'
+	})
+	const loadingNow = computed((): boolean => mode.value == 'days' ? loading.value : trendLoading.value)
+	const hasData = computed((): boolean => bars.value.some((b: Bar): boolean => b.value > 0))
+	const hasMastered = computed((): boolean => bars.value.some((b: Bar): boolean => b.mastered > 0))
+	/** 画出来的柱子(还没到的日子 / 月份只占位,不画);i 是它在 bars 里的位置 */
+	const drawBars = computed((): DrawBar[] => {
+		const out: DrawBar[] = []
+		const bs = bars.value
+		for (let i = 0; i < bs.length; i++) { if (!bs[i].future) out.push({ b: bs[i], i: i } as DrawBar) }
+		return out
+	})
+	const dotBars = computed((): DrawBar[] => drawBars.value.filter((d: DrawBar): boolean => d.b.mastered > 0))
+	const shownBar = computed((): Bar | null => pick.value >= 0 && pick.value < bars.value.length ? bars.value[pick.value] : null)
+	// 平均线: 还没到的日子 / 月份不算进去;按年不画(开始学之前那几年都是 0,平均没有意义)
+	const avg = computed((): number => {
+		if (mode.value == 'year') return 0
+		const counted = bars.value.filter((b: Bar): boolean => !b.future)
+		if (counted.length == 0) return 0
+		let s = 0
+		for (const b of counted) s += b.value
+		return s / counted.length
+	})
+	const avgShown = computed((): boolean => avg.value > 0 && bars.value.length > 1)
+
+	const navLabel = computed((): string => drillM.value > 0 ? drillY.value + ' 年 ' + drillM.value + ' 月' : year.value + ' 年')
+	const canNext = computed((): boolean => {
+		const t = new Date()
+		if (drillM.value > 0) return drillY.value < t.getFullYear() || (drillY.value == t.getFullYear() && drillM.value < t.getMonth() + 1)
+		return year.value < t.getFullYear()
+	})
+	function goPrev() {
+		pick.value = -1
+		if (drillM.value > 0) {
+			if (drillM.value == 1) { drillY.value = drillY.value - 1; drillM.value = 12 } else drillM.value = drillM.value - 1
+		} else year.value = year.value - 1
+	}
+	function goNext() {
+		if (!canNext.value) return
+		pick.value = -1
+		if (drillM.value > 0) {
+			if (drillM.value == 12) { drillY.value = drillY.value + 1; drillM.value = 1 } else drillM.value = drillM.value + 1
+		} else year.value = year.value + 1
+	}
+	function goUp() {
+		pick.value = -1
+		year.value = drillY.value
+		drillY.value = 0
+		drillM.value = 0
+	}
+	function drillInto(b: Bar) {
+		pick.value = -1
+		drillY.value = b.drillY
+		drillM.value = b.drillM
+	}
+	function retryTrend() { retry.value = retry.value + 1 }
+	function onPick(i: number) { pick.value = pick.value == i ? -1 : i }
+
+	const footerText = computed((): string => {
+		let s = ''
+		if (mode.value == 'days') {
+			const bs = bars.value
+			let studied = 0
+			let sum = 0
+			for (const b of bs) { if (b.value > 0) studied++; sum += b.value }
+			s = '这 ' + bs.length + ' 天学了 ' + studied + ' 天,一共 ' + sum + ' 个词。'
+		}
+		if (mode.value == 'month' && drillM.value == 0) return s + '点一个月份看看,还能看那个月每天的。'
+		if (mode.value == 'year') return s + '点柱子看那一年的数。'
+		return s + '点柱子看那一天的数。'
+	})
+
+	// ---- 柱子的几何(网页 .eh-an-chart: 手机高 190、电脑 220;柱子最宽 44;柱高 = 数 ÷ 最大数 × 82%) ----
+	const chartW = computed((): number => leftW.value - 34) // 卡片左右 padding 16 + 边 1
+	const chartH = computed((): number => wide.value ? 220 : 190)
+	const density = computed((): string => {
+		const n = bars.value.length
+		return n <= 7 ? 'few' : (n <= 14 ? 'mid' : 'many')
+	})
+	const gapW = computed((): number => {
+		const d = density.value
+		if (d == 'few') return wide.value ? 14 : 8
+		if (d == 'mid') return 5
+		return wide.value ? 4 : 2
+	})
+	const colW = computed((): number => {
+		const n = Math.max(1, bars.value.length)
+		return (chartW.value - gapW.value * (n - 1)) / n
+	})
+	const maxV = computed((): number => {
+		let m = 1
+		for (const b of bars.value) m = Math.max(m, b.value, b.mastered)
+		return m
+	})
+	function colX(i: number): number { return i * (colW.value + gapW.value) }
+	function hPx(v: number): number { return Math.min(v, maxV.value) / maxV.value * 0.82 * chartH.value }
+	function barH(b: Bar): number { return b.value > 0 ? hPx(b.value) : 3 }
+	function barStyle(b: Bar, i: number): any {
+		const bw = Math.min(colW.value, 44)
+		const d = density.value
+		const r1 = b.value == 0 ? 2 : (d == 'few' ? 10 : (d == 'mid' ? 7 : 3))
+		const r2 = b.value == 0 ? 2 : (d == 'few' ? 4 : (d == 'mid' ? 3 : 1))
+		return {
+			left: (colX(i) + (colW.value - bw) / 2) + 'px',
+			width: bw + 'px',
+			height: barH(b) + 'px',
+			borderTopLeftRadius: r1 + 'px', borderTopRightRadius: r1 + 'px',
+			borderBottomLeftRadius: r2 + 'px', borderBottomRightRadius: r2 + 'px',
+			transitionDelay: (b.value > 0 ? Math.min(i, 30) * 18 : 0) + 'ms',
+		}
+	}
+	function barTone(b: Bar, i: number): string {
+		if (b.value == 0) return 'an-b-zero'
+		const picked = pick.value == i
+		if (b.now) return picked ? 'an-b-nowpick' : 'an-b-now'
+		return picked ? 'an-b-pick' : 'an-b-sky'
+	}
+	/** 数字: 7 根时都写;14 根时手机上只写点了的那根;更多时只写点了的那根(带白底) */
+	function labelShown(i: number): boolean {
+		const d = density.value
+		if (d == 'few') return true
+		if (d == 'mid' && screen.width >= 640) return true
+		return pick.value == i
+	}
+	function labelBubble(i: number): boolean {
+		const d = density.value
+		if (d == 'few') return false
+		if (d == 'mid' && screen.width >= 640) return false
+		return pick.value == i
+	}
+	function numClass(b: Bar): string {
+		const base = density.value == 'few' ? 'an-n' : 'an-n an-n-sm'
+		if (b.value == 0) return base + ' an-n-zero'
+		if (b.now) return base + ' an-n-now'
+		return base
+	}
+	// 柱子从底下长出来(网页 eh-an-grow 0.45s,一根比一根晚 18ms)。换了一组柱子就重新长一次
+	function regrow() {
+		grown.value = false
+		if (growTimer != 0) clearTimeout(growTimer)
+		growTimer = setTimeout(() => { growTimer = 0; grown.value = true }, 100)
+	}
+	watch(bars, () => { regrow() })
+
+	// ---- 按月 / 按年下面的小结(网页 TrendSummary;话是同学的口气) ----
+	const summary = computed((): Summary | null => {
+		if (mode.value == 'days' || !trendOk.value) return null
+		const t = trend.value!
+		const s = t['summary'] as any | null
+		if (s == null) return null
+		const all = arr(t['data'])
+		const items = all.filter((d: any): boolean => num(d['words_learned']) > 0)
+		if (items.length == 0) return null
+		const period = str(t['period'])
+		const prevLabel = period == 'daily' ? '上个月' : '去年'
+		const prev = s['prev_total_words']
+		const total = num(s['total_words'])
+		const change: number | null = prev != null && num(prev) > 0 ? Math.round((total - num(prev)) / num(prev) * 100) : null
+		const msgs: string[] = []
+		if (change != null) {
+			if (change > 20) msgs.push('比' + prevLabel + '多学了不少,进步很大!')
+			else if (change > 0) msgs.push('比' + prevLabel + '多学了一些,接着保持。')
+			else if (change == 0) msgs.push('和' + prevLabel + '学得一样多,多来一天就能超过。')
+			else msgs.push('比' + prevLabel + '学得少一点,多来几天就追回来了。')
+		}
+		if (period == 'daily') {
+			let passed = all.filter((d: any): boolean => dayKey(parseDay(str(d['date']))) <= todayKey).length
+			if (passed == 0) passed = all.length
+			const ratio = items.length / passed
+			if (ratio >= 0.8) msgs.push('几乎天天都来学,很规律。')
+			else if (ratio >= 0.5) msgs.push('一多半的日子来学了,再稳一点更好。')
+			else msgs.push('试着每天都来学一会儿,记得更牢。')
+		}
+		if (items.length >= 4) {
+			const half = Math.floor(items.length / 2)
+			let a = 0
+			let b = 0
+			for (let i = 0; i < items.length; i++) {
+				if (i < half) a += num(items[i]['words_learned'])
+				else b += num(items[i]['words_learned'])
+			}
+			a = a / half
+			b = b / (items.length - half)
+			if (b > a * 1.2) msgs.push('后半段学得越来越多,势头很好。')
+			else if (b < a * 0.7) msgs.push('后半段学得少了一些,注意保持。')
+		}
+		const hasAvg = s['avg_daily_words'] != null
+		const cells: SumCell[] = [
+			{ v: '' + total, k: '学的词', plain: false },
+			{ v: s['total_mastered'] != null ? '' + num(s['total_mastered']) : '—', k: '记住的', plain: false },
+			{ v: fmtMin(num(s['total_duration_minutes'])), k: '用时', plain: true },
+			{ v: '' + (hasAvg ? num(s['avg_daily_words']) : num(s['study_days'])), k: hasAvg ? '平均每天的词' : '学了几天', plain: false },
+		]
+		return { cells: cells, change: change, prevLabel: prevLabel, msgs: msgs.slice(0, 2) } as Summary
+	})
+	const cellCols = computed((): number => screen.width >= 640 ? 4 : 2)
+	const cellW = computed((): number => Math.floor((chartW.value - 8 * (cellCols.value - 1)) / cellCols.value))
+	const chgClass = computed((): string => {
+		const c = summary.value != null ? summary.value!.change : null
+		if (c == null) return 'an-chg'
+		return c > 0 ? 'an-chg an-chg-green' : (c < 0 ? 'an-chg an-chg-yellow' : 'an-chg')
+	})
+	const chgTextClass = computed((): string => {
+		const c = summary.value != null ? summary.value!.change : null
+		if (c == null) return 'an-chg-t'
+		return c > 0 ? 'an-chg-t an-c-green' : (c < 0 ? 'an-chg-t an-c-yellow' : 'an-chg-t')
+	})
+	const chgText = computed((): string => {
+		const sm = summary.value
+		if (sm == null || sm.change == null) return ''
+		const c = sm.change!
+		return '比' + sm.prevLabel + ' ' + (c > 0 ? '+' : '') + c + '%'
+	})
+
+	// =================== 记忆曲线(网页那张 SVG: 340×200,对数横轴 1–720 小时) ===================
+	const RT_W = 340
+	const RT_H = 200
+	const PAD_L = 36
+	const PAD_R = 14
+	const PAD_T = 18
+	const PAD_B = 26
+	const DEFAULT_POINTS: any[] = [
+		{ hours_since_learning: 1, label: '1小时', theoretical_retention: 97.3, actual_retention: null },
+		{ hours_since_learning: 24, label: '1天', theoretical_retention: 51.3, actual_retention: null },
+		{ hours_since_learning: 48, label: '2天', theoretical_retention: 26.4, actual_retention: null },
+		{ hours_since_learning: 96, label: '4天', theoretical_retention: 7.0, actual_retention: null },
+		{ hours_since_learning: 168, label: '7天', theoretical_retention: 0.9, actual_retention: null },
+		{ hours_since_learning: 336, label: '14天', theoretical_retention: 0.0, actual_retention: null },
+		{ hours_since_learning: 720, label: '30天', theoretical_retention: 0.0, actual_retention: null },
+	]
+	const rtPoints = computed((): any[] => {
+		const r = retention.value
+		const ps = r != null ? arr(r['data_points']) : ([] as any[])
+		return ps.length > 0 ? ps : DEFAULT_POINTS
+	})
+	const retentionMsg = computed((): string => {
+		const r = retention.value
+		const m = r != null ? str(r['message']) : ''
+		return m != '' ? m : '系统参考曲线和你的实际保留率'
+	})
+	function rtW(ci: number): number { return colWidth(ci) - 34 }
+	function rtK(ci: number): number { return rtW(ci) / RT_W }
+	function xScale(hours: number): number {
+		const lv = Math.log(Math.max(hours, 1))
+		return PAD_L + (lv / Math.log(720)) * (RT_W - PAD_L - PAD_R)
+	}
+	function yScale(v: number): number { return PAD_T + (RT_H - PAD_T - PAD_B) - (v / 100) * (RT_H - PAD_T - PAD_B) }
+	function rtFs(ci: number): number { return Math.round(11 * rtK(ci) * 10) / 10 }
+	function rtGrid(ci: number): GridLine[] {
+		const k = rtK(ci)
+		const fs = rtFs(ci)
+		const out: GridLine[] = []
+		const vals = [0, 25, 50, 75, 100]
+		for (const v of vals) {
+			out.push({ t: v + '%', x: PAD_L * k, y: yScale(v) * k, w: (RT_W - PAD_R - PAD_L) * k, lx: (PAD_L - 6) * k, fs: fs, lh: Math.round(fs * 1.3) } as GridLine)
+		}
+		return out
+	}
+	function rtXLabels(ci: number): XLabel[] {
+		const k = rtK(ci)
+		const fs = rtFs(ci)
+		const lh = Math.round(fs * 1.3)
+		return rtPoints.value.map((p: any): XLabel => ({ t: str(p['label']), x: xScale(num(p['hours_since_learning'])) * k, y: (RT_H - 10) * k - lh / 2, fs: fs, lh: lh } as XLabel))
+	}
+	/** 折线: 相邻两点之间一根转了角度的细 view(理论线虚线 2、实际线实线 3) */
+	function rtSegs(ci: number, theory: boolean): RtSeg[] {
+		const k = rtK(ci)
+		const pts = theory ? rtPoints.value : rtPoints.value.filter((p: any): boolean => p['actual_retention'] != null)
+		const out: RtSeg[] = []
+		if (pts.length < 2) return out
+		const th = (theory ? 2 : 3) * k
+		for (let i = 1; i < pts.length; i++) {
+			const a = pts[i - 1]
+			const b = pts[i]
+			const ka = theory ? 'theoretical_retention' : 'actual_retention'
+			const x1 = xScale(num(a['hours_since_learning'])) * k
+			const y1 = yScale(num(a[ka])) * k
+			const x2 = xScale(num(b['hours_since_learning'])) * k
+			const y2 = yScale(num(b[ka])) * k
+			const len = Math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
+			const deg = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI
+			out.push({ left: (x1 + x2) / 2 - len / 2, top: (y1 + y2) / 2 - th / 2, w: len, h: th, deg: deg } as RtSeg)
+		}
+		return out
+	}
+	function rtDots(ci: number, theory: boolean): RtDot[] {
+		const k = rtK(ci)
+		const fs = rtFs(ci)
+		const lh = Math.round(fs * 1.3)
+		const out: RtDot[] = []
+		let ai = 0
+		for (const p of rtPoints.value) {
+			const x = xScale(num(p['hours_since_learning'])) * k
+			if (theory) {
+				out.push({ x: x, y: yScale(num(p['theoretical_retention'])) * k, r: 2.5 * k, b: 0, t: '', ly: 0, fs: fs, lh: lh } as RtDot)
+			} else if (p['actual_retention'] != null) {
+				const v = num(p['actual_retention'])
+				const y = yScale(v) * k
+				// 相邻两个点挨得近(4 天 / 7 天),数字一上一下错开,不叠在一起
+				const ly = y + (ai % 2 == 1 ? 13 : -13) * k
+				out.push({ x: x, y: y, r: 6 * k, b: 1.5 * k, t: v + '%', ly: ly, fs: fs, lh: lh } as RtDot)
+				ai++
+			}
+		}
+		return out
+	}
+
+	// =================== 取数 ===================
+	function loadData() {
+		loading.value = true
+		error.value = ''
+		Promise.all([
+			get<any>('/analytics/overview'),
+			get<any>('/analytics/daily-stats', { query: { days: selectedDays.value } }),
+			get<any>('/analytics/mode-stats'),
+			get<any>('/analytics/recent-activities', { query: { limit: 10 } }),
+			get<any>('/analytics/retention-curve').catch((): any | null => null),
+		]).then((res) => {
+			overview.value = res[0]
+			dailyStats.value = arr(res[1])
+			modeStats.value = arr(res[2])
+			recent.value = arr(res[3])
+			retention.value = res[4]
+			loadedAt.value = new Date()
+		}).catch((e) => {
+			error.value = errText(e, '学习数据暂时没有加载出来')
+		}).finally(() => { loading.value = false })
+	}
+	// 「练得怎么样」(/student/stats)和拼写诊断: 取不到就不出那一块,不影响别的
+	function loadSide() {
+		get<any>('/student/stats').then((r) => { quality.value = r }).catch(() => { quality.value = null })
+		get<any>('/student/spelling-diagnosis').then((r) => { diag.value = r }).catch(() => { })
+	}
+	function onRefresh() {
+		if (loading.value) return
+		loadData()
+	}
+	function goStart() { go('/student/dashboard') }
+	function goMistakes() { go('/student/mistake-book') }
+
+	let shownOnce = false
+	onLoad(() => { loadData(); loadSide() })
+	onShow(() => {
+		refreshScreen()
+		// 网页从错题本退回来是重新打开这一页、数是新的;App 上这页还在栈里,回来时把数重取一遍(不出骨架,走势图变淡)
+		if (shownOnce && !loading.value) { loadData(); loadSide() }
+		shownOnce = true
+	})
+	onReady(() => { refreshScreen(); regrow() })
+	onResize(() => { refreshScreen() })
+	onUnload(() => { if (growTimer != 0) clearTimeout(growTimer) })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.an-mt4 { margin-top: 4px; }
+	.an-mt6 { margin-top: 6px; }
+	.an-mt8 { margin-top: 8px; }
+	.an-mt10 { margin-top: 10px; }
+	.an-mt12 { margin-top: 12px; }
+	.an-mt14 { margin-top: 14px; }
+	.an-mt16 { margin-top: 16px; }
+	.an-ml6 { margin-left: 6px; }
+	.an-ml8 { margin-left: 8px; }
+	.an-ml10 { margin-left: 10px; }
+	.an-ml12 { margin-left: 12px; }
+	.an-mr10 { margin-right: 10px; }
+	.an-skel { background-color: #F3E7DA; border-radius: 8px; }
+	.an-trunc { lines: 1; text-overflow: ellipsis; }
+	.an-shrink { flex-shrink: 1; }
+	.an-sb { font-weight: 700; }
+	.an-text-center { text-align: center; }
+	.an-c-orange { color: $orange-deep; }
+	.an-c-green { color: $green-deep; }
+	.an-c-coral { color: $coral-deep; }
+	.an-c-yellow { color: $yellow-deep; }
+	.an-bg-green { background-color: $green-btn; }
+	.an-bg-yellow { background-color: $yellow; }
+	.an-bg-coral { background-color: $coral; }
+
+	/* 顶栏右边刷新 */
+	.an-refresh { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; }
+	.an-refresh-off { opacity: 0.4; }
+	.an-refresh-down { background-color: $paper2; }
+	.an-refresh-ico { width: 22px; height: 22px; }
+
+	.an-err-acts { align-items: center; }
+	.an-wide { min-width: 200px; }
+	.an-textbtn { height: 44px; padding: 0 16px; align-items: center; justify-content: center; margin-top: 4px; }
+	.an-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+
+	/* 身份条 */
+	.an-who { padding: 12px 14px; }
+	.an-who-mid { margin-left: 12px; }
+	.an-avatar { width: 44px; height: 44px; border-radius: 22px; background-color: $orange-soft; align-items: center; justify-content: center; }
+	.an-avatar-t { font-size: 18px; font-weight: 700; color: $orange-deep; }
+
+	/* 今天 */
+	.an-art72 { width: 72px; height: 72px; }
+	.an-k4 { align-items: center; padding: 2px 4px; }
+	.an-k4-line { border-left-width: 1px; border-left-style: solid; border-left-color: $line; }
+	.an-v { font-family: 'HQNum'; font-size: 26px; line-height: 31px; color: $ink; }
+	.an-vs { font-size: 13px; font-weight: 700; color: $ink2; }
+	.an-k { font-size: 12px; font-weight: 700; color: $ink2; }
+
+	/* 走势: 切换 */
+	.an-tabs { padding: 3px; background-color: $paper2; border-radius: 14px; }
+	.an-tab { height: 38px; border-radius: 11px; align-items: center; justify-content: center; }
+	.an-tab-f { flex: 1; padding: 0 6px; }
+	.an-tab-w { padding: 0 14px; }
+	.an-tab-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.an-tabs-w { margin-top: 4px; margin-bottom: 4px; }
+	.an-tab-t { font-size: 14px; font-weight: 700; color: $ink2; lines: 1; }
+	.an-tab-t-on { color: $ink; }
+	.an-nav { margin-top: 10px; }
+	.an-navbtn { width: 40px; height: 40px; border-radius: 12px; background-color: $paper2; align-items: center; justify-content: center; }
+	.an-navbtn-off { opacity: 0.35; }
+	.an-ico18 { width: 18px; height: 18px; }
+	.an-ico14 { width: 14px; height: 14px; margin-left: 2px; }
+	.an-navl { min-width: 104px; text-align: center; font-family: 'HQNum'; font-size: 15px; line-height: 18px; color: $ink; margin-left: 4px; margin-right: 4px; }
+	.an-up { height: 40px; padding: 0 8px; justify-content: center; }
+	.an-up-t { font-size: 13px; font-weight: 700; color: $orange-deep; }
+
+	/* 走势: 图 */
+	.an-dimable { opacity: 1; transition-property: opacity; transition-duration: 200ms; }
+	.an-dim { opacity: 0.45; }
+	.an-chart { position: relative; margin-top: 14px; overflow: visible; }
+	.an-axis { height: 1.5px; background-color: $line; }
+	.an-b { position: absolute; bottom: 0; transform: scaleY(0); transform-origin: 50% 100%; }
+	.an-b-grow { transform: scaleY(1); transition-property: transform; transition-duration: 450ms; transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
+	.an-b-sky { background-color: $sky; }
+	.an-b-pick { background-color: $sky-deep; }
+	.an-b-now { background-color: $orange-btn; }
+	.an-b-nowpick { background-color: $orange-deep; }
+	.an-b-zero { background-color: $line; transform: scaleY(1); }
+	/* 记住的词: 柱子里的一个绿点 */
+	.an-md { position: absolute; width: 9px; height: 9px; border-radius: 5px; background-color: $green-btn; border-width: 2px; border-style: solid; border-color: #FFFFFF; }
+	.an-avg { position: absolute; left: 0; right: 0; height: 1.5px; border-top-width: 1.5px; border-top-style: dashed; border-top-color: $ink3; }
+	.an-n-box { position: absolute; width: 64px; align-items: center; }
+	.an-n-in { padding: 1px 4px; border-radius: 6px; }
+	/* 14 根 / 30 根时数字平时不写,点了那根才写,带白底免得压在别的柱子上 */
+	.an-n-bub { background-color: $paper; box-shadow: 0 1px 0 $edge; }
+	.an-n { font-family: 'HQNum'; font-size: 14px; line-height: 17px; color: $ink; text-align: center; }
+	.an-n-sm { font-size: 12px; line-height: 15px; }
+	.an-n-zero { color: $ink3; }
+	.an-n-now { color: $orange-deep; }
+	.an-hit { position: absolute; top: 0; bottom: 0; }
+	.an-days { position: relative; height: 18px; margin-top: 6px; overflow: visible; }
+	.an-day { position: absolute; top: 0; width: 48px; height: 18px; align-items: center; }
+	.an-day-t { font-size: 12px; line-height: 18px; font-weight: 700; color: $ink2; text-align: center; lines: 1; }
+	.an-day-now { color: $orange-deep; }
+
+	.an-read { min-height: 44px; margin-top: 8px; }
+	.an-read-t { font-size: 13px; line-height: 19px; color: $ink2; }
+	.an-drill { height: 36px; padding: 0 10px 0 12px; border-radius: 12px; background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; box-shadow: 0 3px 0 $edge; }
+	.an-drill-t { font-size: 13px; font-weight: 700; color: $ink; }
+	.an-legend { margin-top: 4px; }
+	.an-leg-i { margin-right: 16px; margin-top: 6px; }
+	.an-leg-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.an-leg-b { font-family: 'HQNum'; font-size: 12px; color: $ink; }
+	.an-lavg { width: 18px; height: 1.5px; border-top-width: 1.5px; border-top-style: dashed; border-top-color: $ink3; margin-right: 6px; }
+	.an-lb { width: 10px; height: 10px; border-radius: 3px; background-color: $sky; margin-right: 6px; }
+	.an-lm { width: 9px; height: 9px; border-radius: 5px; background-color: $green-btn; margin-right: 6px; }
+	.an-lt { width: 18px; height: 2px; border-top-width: 2px; border-top-style: dashed; border-top-color: $ink3; margin-right: 6px; }
+	.an-la { width: 18px; height: 3px; border-radius: 2px; background-color: $sky; margin-right: 6px; }
+
+	.an-chart-msg { margin-top: 16px; padding: 14px; border-radius: 16px; background-color: $paper2; }
+	.an-msg-mid { min-width: 160px; }
+
+	/* 按月 / 按年下面的小结 */
+	.an-sum { margin-top: 12px; padding-top: 12px; border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.an-cell { background-color: $paper2; border-radius: 12px; padding: 8px 12px; }
+	.an-cell-b { font-family: 'HQNum'; font-size: 19px; line-height: 23px; color: $ink; }
+	.an-cell-bt { font-size: 15px; line-height: 23px; font-weight: 700; color: $ink; }
+	.an-cell-k { font-size: 12px; font-weight: 700; color: $ink2; }
+	.an-msgs { margin-top: 10px; }
+	.an-chg { height: 28px; padding: 0 10px; border-radius: 14px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 10px; margin-top: 6px; }
+	.an-chg-green { background-color: $green-soft; }
+	.an-chg-yellow { background-color: $yellow-soft; }
+	.an-chg-t { font-family: 'HQNum'; font-size: 13px; color: $ink2; }
+	.an-msg { margin-right: 10px; margin-top: 6px; }
+
+	/* 各种练习 */
+	.an-p { margin-top: 4px; }
+	.an-none { margin-top: 10px; }
+	.an-modes { margin-top: 6px; }
+	.an-m { padding: 10px 0; }
+	.an-m-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.an-mico { width: 36px; height: 36px; border-radius: 12px; align-items: center; justify-content: center; }
+	.an-mico-t { font-size: 18px; line-height: 22px; }
+	.an-mname { font-size: 13px; line-height: 19px; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.an-mv { font-family: 'HQNum'; font-size: 16px; line-height: 19px; color: $ink; margin-left: 8px; }
+	.an-thin { height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; }
+	.an-thin-fill { height: 6px; border-radius: 3px; background-color: $orange; }
+	.an-msub { font-size: 12px; color: $ink2; }
+
+	/* 最近练过的 */
+	.an-rec { min-height: 40px; padding: 10px 14px; }
+	.an-rec-mid { flex-shrink: 1; }
+	.an-sc { align-items: flex-end; }
+	.an-sc-t { font-family: 'HQNum'; font-size: 16px; line-height: 19px; color: $ink; text-align: right; }
+	.an-sc-s { font-size: 11px; font-weight: 700; color: $ink2; text-align: right; }
+
+	/* 一共 */
+	.an-tv { font-family: 'HQNum'; font-size: 22px; line-height: 26px; color: $ink; }
+	.an-tvs { font-size: 13px; font-weight: 700; color: $ink2; }
+	.an-qual { padding: 12px 14px; margin-top: 10px; }
+	.an-qual-n { font-family: 'HQNum'; font-size: 12px; color: $ink; }
+	.an-qg { margin-top: 8px; align-items: flex-end; }
+	.an-qg-b { font-family: 'HQNum'; font-size: 19px; line-height: 23px; color: $ink; }
+	.an-qg-s { font-size: 12px; font-weight: 700; color: $ink2; }
+	.an-qg-k { font-size: 12px; font-weight: 700; color: $ink2; lines: 2; text-overflow: ellipsis; }
+
+	/* 学过的词现在怎么样 */
+	.an-stack { height: 18px; border-radius: 9px; overflow: hidden; margin-top: 12px; background-color: $paper2; }
+	.an-stack-i { height: 18px; }
+	.an-stack-sep { border-left-width: 2px; border-left-style: solid; border-left-color: #FFFFFF; }
+	.an-lv { font-family: 'HQNum'; font-size: 20px; line-height: 24px; color: $ink; margin-top: 2px; }
+	.an-dot { width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+
+	/* 拼写上的老习惯 */
+	.an-diag { padding: 10px 0; }
+	.an-diag-line { border-top-width: 1px; border-top-style: dashed; border-top-color: $line; }
+	.an-diag-t { font-size: 13px; line-height: 21px; color: $ink; }
+	.an-diag-m { font-size: 13px; line-height: 21px; color: $ink2; }
+	.an-pair { font-family: 'BoardWord'; font-size: 17px; line-height: 21px; font-weight: 700; }
+	.an-diag-ex { font-size: 12px; line-height: 17px; color: $ink2; }
+	.an-diag-exw { font-family: 'BoardWord'; font-size: 12px; line-height: 17px; font-weight: 700; color: $ink2; }
+
+	/* 记忆曲线 */
+	.an-curve { position: relative; overflow: visible; }
+	.an-grid { position: absolute; height: 1px; background-color: $line; }
+	.an-rtl { position: absolute; justify-content: center; }
+	.an-rtl-t { color: $ink3; }
+	.an-rtl-r { text-align: right; }
+	.an-rtl-c { text-align: center; }
+	.an-rtl-v { color: $sky-deep; font-weight: 700; }
+	.an-seg-t { position: absolute; border-top-style: dashed; border-top-color: $ink3; }
+	.an-seg-a { position: absolute; background-color: $sky; }
+	.an-dot-t { position: absolute; background-color: $ink3; }
+	.an-dot-a { position: absolute; background-color: $sky; border-style: solid; border-color: #FFFFFF; }
+</style>

@@ -1,0 +1,645 @@
+<template>
+	<!-- 今日小卷(网页 pages/StudentPaperQuiz.tsx,规则真源 backend/app/services/paper_bank.py)。
+	     一天一份,从老师传的真题卷里挑他不会的点和没记牢的单词。一次一题: 选择题点选项就交,填空在格子里写;
+	     交了才告诉他对没对、正确答案、错在哪(那个错选项代表的错法)。每题只认第一次交的(交过的回来还是那个结果)。
+	     做完看「今天练了这些」—— 只和自己比,不出现「弱」字。签到才能做;没签到给一个签到按钮(签到仍是孩子自己按的)。
+	     防误触 350ms(交完 / 换题后),填空「不会」= 交空答案(照样算第一次交的、算没做对)。
+	     题目里的图要登录才能取: 先下载到本机再显示。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<!-- 做完了: 网页这里不是通用结算页,是它自己的一版(styles/pages/tasks.css .eh-tk-hero):
+		     上面一块底边圆角、✕ 在右边、小鹰在半透明圆里、分数、一句「明天还有一份新的」放在小胶囊里;下面「今天练了这些」;底部「回今天」。
+		     大平板(≥ 1100)左右两栏。 -->
+		<view v-if="mode == 'done'" class="pq-res" :style="{ height: screen.height + 'px' }">
+			<view v-if="!wideRes" class="pq-res-col">
+				<scroll-view class="pq-res-scroll" direction="vertical" :show-scrollbar="false">
+					<view :class="'pq-hero pq-hero-' + doneTone" :style="{ paddingTop: (screen.topInset + (screen.width >= 900 ? 26 : 18)) + 'px' }">
+						<view class="pq-dot" :style="{ left: Math.round(screen.width * 0.12) + 'px', top: (screen.topInset + 70) + 'px', width: '10px', height: '10px', backgroundColor: '#FFD23F' }" />
+						<view class="pq-dot" :style="{ right: Math.round(screen.width * 0.14) + 'px', top: (screen.topInset + 46) + 'px', width: '8px', height: '8px', backgroundColor: '#FFFFFF' }" />
+						<view class="pq-dot" :style="{ right: Math.round(screen.width * 0.08) + 'px', top: (screen.topInset + 300) + 'px', width: '10px', height: '10px', backgroundColor: '#FFFFFF' }" />
+						<view class="pq-dot" :style="{ left: Math.round(screen.width * 0.2) + 'px', top: (screen.topInset + 270) + 'px', width: '7px', height: '7px', backgroundColor: '#FFFFFF' }" />
+						<view class="eh-row pq-topline" :style="{ width: Math.min(screen.width - 36, 724) + 'px' }">
+							<view class="pq-topside" />
+							<text class="pq-res-where eh-grow">今日小卷</text>
+							<view class="pq-topside pq-close" hover-class="eh-press" @click="goHome"><image class="pq-close-ico" src="/static/icons/close-white.png" mode="aspectFit" /></view>
+						</view>
+						<view class="pq-resart"><image class="pq-resart-img" :src="asset(doneArt)" mode="aspectFit" /></view>
+						<view class="eh-row pq-scorerow"><text class="pq-score">{{ right }}</text><text class="pq-score-s">{{ '/' + total }}</text></view>
+						<text class="pq-res-h1">今天的小卷做完了</text>
+						<view class="pq-passline"><text class="pq-passline-t">{{ doneSub }}</text></view>
+					</view>
+					<view class="pq-res-body" :style="{ width: Math.min(screen.width, 720) + 'px', marginTop: (screen.width >= 900 ? -26 : -18) + 'px' }">
+							<view v-if="summary == null" class="eh-card eh-pad">
+								<view class="pr-skel" style="height: 22px; width: 40%;" />
+								<view v-for="i in skel3" :key="i" class="pr-skel pr-mt12" style="height: 52px;" />
+							</view>
+							<view v-else-if="summary!.length > 0">
+								<view class="eh-card">
+									<view class="pq-sumh"><text class="eh-h2">今天练了这些</text></view>
+									<view v-for="(p, i) in summary!" :key="str(p['kp'])" :class="i > 0 ? 'eh-row pq-kp pq-kp-line' : 'eh-row pq-kp'">
+										<view :class="p['lit'] === true ? 'pq-kpico pq-kpico-y' : 'pq-kpico pq-kpico-s'"><text class="pq-kpico-t">{{ p['lit'] === true ? '⭐' : '📘' }}</text></view>
+										<view class="eh-grow pr-ml10">
+											<text class="eh-h3">{{ str(p['kid']) }}</text>
+											<text class="eh-t-sm eh-c-muted">{{ '对了 ' + num(p['right']) + ' 道,共 ' + num(p['n']) + ' 道' }}</text>
+										</view>
+										<view v-if="p['lit'] === true" class="pq-lit"><text class="pq-lit-t">点亮了</text></view>
+									</view>
+								</view>
+								<view class="eh-inset pr-mt12"><text class="eh-t-sm">没做对的不用担心,过几天会换一道题再考你;连着做对就点亮了。</text></view>
+							</view>
+					</view>
+				</scroll-view>
+				<view class="pq-res-dock" :style="{ paddingBottom: (14 + screen.bottomInset) + 'px' }">
+					<view class="eh-btn eh-btn-primary pr-lg" :style="{ width: (Math.min(screen.width, 720) - 32) + 'px' }" hover-class="eh-btn-down" @click="goHomeFromDone"><text class="eh-btn-t">回今天</text></view>
+				</view>
+			</view>
+			<view v-else class="eh-row pq-res-wide">
+				<view :class="'pq-hero pq-hero-w pq-hero-' + doneTone" :style="{ width: heroWideW + 'px', height: (screen.height - 40) + 'px' }">
+					<view class="pq-dot" :style="{ left: '40px', top: '90px', width: '10px', height: '10px', backgroundColor: '#FFD23F' }" />
+					<view class="pq-dot" :style="{ right: '60px', top: '70px', width: '8px', height: '8px', backgroundColor: '#FFFFFF' }" />
+					<view class="pq-dot" :style="{ right: '44px', bottom: '160px', width: '10px', height: '10px', backgroundColor: '#FFFFFF' }" />
+					<view class="eh-row pq-topline pq-topline-w">
+						<view class="pq-topside" />
+						<text class="pq-res-where eh-grow">今日小卷</text>
+						<view class="pq-topside pq-close" hover-class="eh-press" @click="goHome"><image class="pq-close-ico" src="/static/icons/close-white.png" mode="aspectFit" /></view>
+					</view>
+					<view class="pq-resart pq-resart-w"><image class="pq-resart-img" :src="asset(doneArt)" mode="aspectFit" /></view>
+					<view class="eh-row pq-scorerow"><text class="pq-score pq-score-w">{{ right }}</text><text class="pq-score-s">{{ '/' + total }}</text></view>
+					<text class="pq-res-h1">今天的小卷做完了</text>
+					<view class="pq-passline"><text class="pq-passline-t">{{ doneSub }}</text></view>
+				</view>
+				<scroll-view class="eh-grow" direction="vertical" :show-scrollbar="false">
+					<view class="pq-res-right">
+							<view v-if="summary == null" class="eh-card eh-pad">
+								<view class="pr-skel" style="height: 22px; width: 40%;" />
+								<view v-for="i in skel3" :key="i" class="pr-skel pr-mt12" style="height: 52px;" />
+							</view>
+							<view v-else-if="summary!.length > 0">
+								<view class="eh-card">
+									<view class="pq-sumh"><text class="eh-h2">今天练了这些</text></view>
+									<view v-for="(p, i) in summary!" :key="str(p['kp'])" :class="i > 0 ? 'eh-row pq-kp pq-kp-line' : 'eh-row pq-kp'">
+										<view :class="p['lit'] === true ? 'pq-kpico pq-kpico-y' : 'pq-kpico pq-kpico-s'"><text class="pq-kpico-t">{{ p['lit'] === true ? '⭐' : '📘' }}</text></view>
+										<view class="eh-grow pr-ml10">
+											<text class="eh-h3">{{ str(p['kid']) }}</text>
+											<text class="eh-t-sm eh-c-muted">{{ '对了 ' + num(p['right']) + ' 道,共 ' + num(p['n']) + ' 道' }}</text>
+										</view>
+										<view v-if="p['lit'] === true" class="pq-lit"><text class="pq-lit-t">点亮了</text></view>
+									</view>
+								</view>
+								<view class="eh-inset pr-mt12"><text class="eh-t-sm">没做对的不用担心,过几天会换一道题再考你;连着做对就点亮了。</text></view>
+							</view>
+		
+						<view class="eh-btn eh-btn-primary pr-lg pr-mt16" hover-class="eh-btn-down" @click="goHomeFromDone"><text class="eh-btn-t">回今天</text></view>
+					</view>
+				</scroll-view>
+			</view>
+		</view>
+
+		<pr-status v-else-if="mode == 'loading'" kind="loading" where="今日小卷" loading-text="正在打开今天的小卷…" back-text="回今天" />
+
+		<!-- 没签到 / 没开放 / 没题 / 出错 -->
+		<pr-stage v-else-if="mode != 'quiz'" where="今日小卷" :steps="noSteps" :dock="true" @exit="goHome">
+			<view v-if="mode == 'checkin'" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w pq-center' : 'pr-qcard pq-center'">
+				<image class="pq-art" :src="asset('/eh/art/checkin.webp')" mode="aspectFit" />
+				<text class="eh-h1 eh-text-center pr-mt12">今天还没签到</text>
+				<text class="eh-t-md eh-c-muted eh-text-center pr-mt8">签到以后才能做今天的小卷。</text>
+			</view>
+			<view v-else class="pr-qcard">
+				<eh-state :kind="mode == 'locked' ? 'locked' : (mode == 'empty' ? 'empty' : 'error')"
+					:art="mode == 'locked' || mode == 'empty' ? '/eh/art/pg-quiz.webp' : ''"
+					:title="mode == 'locked' ? '今日小卷还没开放' : (mode == 'empty' ? '今天还没有能做的题' : '小卷没打开')"
+					:desc="mode == 'locked' || mode == 'empty' ? errMsg : (trimEnd(errMsg) + '。做过的题都记下了,再试一次会接着做。')" />
+			</view>
+			<template #dock>
+				<view v-if="mode == 'checkin'" :class="checking ? 'eh-btn eh-btn-off pr-lg' : 'eh-btn eh-btn-primary pr-lg'" :hover-class="checking ? 'none' : 'eh-btn-down'" @click="checkin">
+					<text :class="checking ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">{{ checking ? '正在签到…' : '签到,开始做' }}</text>
+				</view>
+				<view v-else-if="mode == 'error'" class="eh-row">
+					<view class="eh-btn eh-btn-ghost pr-lg pq-half" hover-class="eh-btn-down" @click="goHome"><text class="eh-btn-t eh-btn-t-ink">回今天</text></view>
+					<view class="eh-btn eh-btn-primary pr-lg pq-half pr-ml10" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t">再试一次</text></view>
+				</view>
+				<view v-else class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="goHome"><text class="eh-btn-t">回今天</text></view>
+			</template>
+		</pr-stage>
+
+		<!-- 做题 -->
+		<pr-stage v-else :where="quizMode == 'diagnose' ? '今日小卷 · 先摸摸底' : '今日小卷'" :count="Math.min(idx + 1, total) + '/' + total"
+			:steps="noSteps" :bar="progressPct" :bar-text="'已做 ' + answered + ' 题 · 共 ' + total + ' 题'" :lift="kbH" :dock="true" :side="true" @exit="goHome">
+			<view v-if="item != null" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<view v-if="diagnoseTip" class="pq-tip">
+					<text class="pq-tip-t pq-b">先做几道摸摸底</text>
+					<text class="pq-tip-t">看看哪些你已经会了。不会的猜一个就行。</text>
+				</view>
+				<view :class="diagnoseTip ? 'eh-row eh-wrap pq-head pr-mt16' : 'eh-row eh-wrap pq-head'">
+					<text class="pq-qno eh-grow">{{ '第 ' + (idx + 1) + ' 题 · ' + (isMc ? '单项选择' : '填空') }}</text>
+					<view v-if="str(item!['base_word']) != ''" class="eh-row pq-use">
+						<text class="pq-use-k">用这个词:</text>
+						<text class="pq-use-w">{{ str(item!['base_word']) }}</text>
+					</view>
+				</view>
+
+				<!-- 题干: 空的地方边写边填进去(橙),交了以后对的绿、没对的红 -->
+				<view class="eh-row eh-wrap pq-stem pr-mt12">
+					<template v-for="(tk, ti) in stemTokens" :key="ti">
+						<text v-if="tk.blank < 0" class="pq-stem-t" :style="{ fontSize: stemSize + 'px', lineHeight: stemLine + 'px', marginRight: tk.gapR ? gapW + 'px' : '0px' }">{{ tk.text }}</text>
+						<view v-else :class="'pq-blank ' + blankCls(tk.blank)" :style="{ marginRight: tk.gapR ? gapW + 'px' : '0px', height: stemLine + 'px' }">
+							<text :class="'pq-blank-t ' + blankTextCls(tk.blank)" :style="{ fontSize: stemSize + 'px', lineHeight: (stemLine - 4) + 'px' }">{{ blankText(tk.blank) }}</text>
+						</view>
+					</template>
+				</view>
+				<image v-if="imgPath != ''" class="pq-img pr-mt12" :src="imgPath" mode="widthFix" :style="{ width: Math.min(440, cardInnerW) + 'px' }" />
+
+				<!-- 选择题: 点一个就交 -->
+				<view v-if="isMc" class="eh-row eh-wrap pr-mt16">
+					<view v-for="(o, oi) in options" :key="itemId + '-' + oi" :class="optClass(oi)"
+						:style="{ width: optW + 'px', marginRight: (twoCol && oi % 2 == 0 ? 10 : 0) + 'px' }"
+						:hover-class="res != null || sending ? 'none' : 'eh-press'" @click="pick(oi)">
+						<view :class="letterClass(oi)"><text :class="oi == rightIdx || oi == mineIdx ? 'pq-letter-t pq-letter-t-w' : 'pq-letter-t'">{{ oi == rightIdx ? '✓' : letters[oi] }}</text></view>
+						<text class="pq-opt-t eh-grow">{{ o }}</text>
+						<text v-if="oi == mineIdx && oi != rightIdx" class="pq-opt-tag">你选的</text>
+					</view>
+				</view>
+
+				<!-- 填空 -->
+				<view v-if="!isMc && res == null" class="pr-mt16">
+					<view v-for="(v, vi) in seeds" :key="itemId + '-in-' + vi" :class="vi > 0 ? 'pr-mt10' : ''">
+						<text v-if="seeds.length > 1" class="pq-fill-k">{{ '第 ' + (vi + 1) + ' 个空' }}</text>
+						<input class="pq-input" type="text" :value="v" :focus="focusAt == vi" :disabled="sending" confirm-type="done"
+							:placeholder="seeds.length > 1 ? ('第 ' + (vi + 1) + ' 个空') : '写在这里'" placeholder-style="font-size: 18px; font-weight: 600; color: #B9A794; text-align: center;"
+							:adjust-position="false" @input="(e: UniInputEvent) => onInput(vi, e)" @confirm="onConfirm(vi)" @blur="focusAt = -1" />
+					</view>
+				</view>
+
+				<!-- 交了以后: 对没对、正确答案、错在哪、讲解 -->
+				<view v-if="res != null" :class="res!['correct'] === true ? 'pq-fb pq-fb-ok pr-mt16' : 'pq-fb pq-fb-no pr-mt16'">
+					<text :class="res!['correct'] === true ? 'pq-fb-title pq-c-green' : 'pq-fb-title pq-c-coral'">{{ res!['correct'] === true ? '对啦!' : '这题没对' }}</text>
+					<view v-if="res!['correct'] !== true" class="eh-row eh-wrap pr-mt6">
+						<text class="eh-t-sm pq-b">{{ '正确答案:' + str(res!['answer_text']) }}</text>
+						<text v-if="yoursNote != ''" class="eh-t-sm">{{ yoursNote }}</text>
+					</view>
+					<view v-if="res!['correct'] !== true && str(res!['why']) != ''" class="pq-why pr-mt6">
+						<text class="eh-t-sm pq-b">{{ isMc && mineIdx >= 0 ? ('选 ' + str(res!['yours']) + ' 错在哪') : '错在哪' }}</text>
+						<text class="eh-t-sm pr-mt4">{{ str(res!['why']) }}</text>
+					</view>
+					<view v-if="str(res!['explain']) != ''" class="pr-mt6">
+						<text class="eh-t-sm pq-b">讲解</text>
+						<text class="eh-t-sm pr-mt4">{{ str(res!['explain']) }}</text>
+					</view>
+				</view>
+			</view>
+
+			<template #dock>
+				<!-- 底部这一块一直在,按阶段换字(安卓上拆掉带按压效果的按钮后,同一位置新出来的按钮会吞掉第一下) -->
+				<view v-show="res != null" class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="next">
+					<text class="eh-btn-t">{{ isLast ? '看今天练了什么' : '下一题' }}</text>
+				</view>
+				<view v-show="res == null && isMc" class="pq-dockhint"><text class="pq-dockhint-t">{{ sending ? '正在交…' : '点一个选项就交了' }}</text></view>
+				<view v-show="res == null && !isMc" class="eh-row">
+					<view :class="sending ? 'eh-btn eh-btn-off pr-lg pq-half' : 'eh-btn pq-dunno pr-lg pq-half'" :hover-class="sending ? 'none' : 'eh-btn-down'" @click="dunno">
+						<text :class="sending ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t eh-btn-t-ink'">不会</text>
+					</view>
+					<view :class="fillReady && !sending ? 'eh-btn eh-btn-primary pr-lg pq-half pr-ml10' : 'eh-btn eh-btn-off pr-lg pq-half pr-ml10'"
+						:hover-class="fillReady && !sending ? 'eh-btn-down' : 'none'" @click="submitFill">
+						<text :class="fillReady && !sending ? 'eh-btn-t' : 'eh-btn-t eh-btn-t-off'">{{ sending ? '正在交…' : '交这一题' }}</text>
+					</view>
+				</view>
+			</template>
+
+			<template #side>
+				<pr-side :cells="cells" :map-title="total + ' 道题'" :map-small="'在做第 ' + Math.min(idx + 1, total) + ' 道'" :legend="legend"
+					note="每道只认第一次交的,交了就不能改。" :tips="quizMode == 'diagnose' ? diagnoseTips : noTips" tips-title="这一份是摸底" />
+			</template>
+		</pr-stage>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { get, post, errText, errCode, errStatus } from '@/common/http'
+	import { asset, apiBase } from '@/common/env'
+	import { getToken } from '@/common/auth'
+	import { go, back } from '@/common/nav'
+	import { num, str, arr } from '@/common/mhText'
+	import { doCheckin } from '@/common/learnApi'
+	import { isNeedCheckin } from '@/common/ubApi'
+	import { createTapGuard } from '@/common/prGuard'
+	import { stageBodyW } from '@/common/prModel'
+	import type { PrLegend } from '@/common/prModel'
+
+	/** glue: 紧贴着前一块(空后面直接跟标点);gapR: 后面要不要留一个词间距(间距放在右边,换行后行首就不会缩进) */
+	type Tok = { text: string; blank: number; glue: boolean; gapR: boolean }
+
+	const letters = 'ABCDEF'
+	const noSteps: string[] = []
+	const noTips: string[] = []
+	const skel3: number[] = [1, 2, 3]
+	const diagnoseTips: string[] = ['题库里考得多的点各出一道,再加几个你背单词时错过的词。', '做完就知道哪些你已经会了,之后先练还没会的。']
+	const legend: PrLegend[] = [
+		{ swatch: '#E4F8E4', text: '对了' } as PrLegend,
+		{ swatch: '#FFE6E6', text: '没对' } as PrLegend,
+		{ swatch: 'cur', text: '现在' } as PrLegend,
+	]
+	const guard = createTapGuard(350)
+
+	/** loading / checkin / locked / empty / error / quiz / done */
+	const mode = ref('loading')
+	const errMsg = ref('')
+	const quiz = ref<any | null>(null)
+	const items = ref<any[]>([])
+	const idx = ref(0)
+	const answered = ref(0)
+	const right = ref(0)
+	const total = ref(0)
+	const quizMode = ref('daily')
+	const sending = ref(false)
+	const checking = ref(false)
+	const summary = ref<any[] | null>(null)
+	/** 填空: 绑到输入框上的值只在换题时改(每打一个字就改会把安卓输入法打乱),孩子写的另存 */
+	const seeds = ref<string[]>([])
+	const values = ref<string[]>([])
+	const focusAt = ref(-1)
+	const imgPath = ref('')
+	/** 键盘高度: 填空时把底部「不会 / 交这一题」托到键盘上面 */
+	const kbH = ref(0)
+	let kbId = 0
+	let startedAt = 0
+	let imgSeq = 0
+
+	const item = computed((): any | null => (idx.value < items.value.length ? items.value[idx.value] : null))
+	const itemId = computed((): number => (item.value != null ? num(item.value!['id']) : 0))
+	const res = computed((): any | null => (item.value != null ? item.value!['result'] : null))
+	const isMc = computed((): boolean => item.value != null && str(item.value!['kind']) == 'mc')
+	const options = computed((): string[] => {
+		if (item.value == null) return []
+		return arr(item.value!['options']).map((x: any): string => str(x))
+	})
+	const rightIdx = computed((): number => (res.value != null ? letters.indexOf(answerLetter(res.value!['answer'])) : -1))
+	const mineIdx = computed((): number => (res.value != null ? letters.indexOf(str(res.value!['yours'])) : -1))
+	const isLast = computed((): boolean => idx.value + 1 >= total.value)
+	const diagnoseTip = computed((): boolean => quizMode.value == 'diagnose' && idx.value == 0 && res.value == null)
+	const progressPct = computed((): number => Math.round((answered.value / Math.max(1, total.value)) * 100))
+	const fillReady = computed((): boolean => values.value.length > 0 && values.value.every((v: string): boolean => v.trim() != ''))
+
+	const twoCol = computed((): boolean => screen.width >= 640)
+	const cardInnerW = computed((): number => stageBodyW(screen.width, true) - 2 - (screen.width >= 900 ? 64 : 36))
+	const optW = computed((): number => (twoCol.value ? Math.floor((cardInnerW.value - 10 - 2) / 2) : cardInnerW.value))
+	const stemSize = computed((): number => (screen.width >= 900 ? 24 : 20))
+	const stemLine = computed((): number => Math.round(stemSize.value * 1.75))
+	const gapW = computed((): number => Math.round(stemSize.value * 0.28))
+
+	const wideRes = computed((): boolean => screen.width >= 1100)
+	const heroWideW = computed((): number => Math.max(400, Math.round(screen.width * 0.42)) - 40)
+	const doneArt = computed((): string => '/eh/art/result-choice-' + doneTone.value + '.webp')
+	const doneTone = computed((): string => (right.value >= total.value ? 'great' : (right.value * 2 >= total.value ? 'good' : 'retry')))
+	const doneSub = computed((): string => {
+		let lit = 0
+		if (summary.value != null) for (const p of summary.value!) if (p['lit'] === true) lit++
+		return (lit > 0 ? ('有 ' + lit + ' 个点点亮了 · ') : '') + '明天还有一份新的'
+	})
+
+	const cells = computed((): string[] => {
+		const out: string[] = []
+		for (let i = 0; i < items.value.length; i++) {
+			const r = items.value[i]['result']
+			if (r != null) out.push(r['correct'] === true ? 'ok' : 'no')
+			else out.push(i == idx.value ? 'cur' : '')
+		}
+		return out
+	})
+
+	/** 题干切成一个个词和空(空的编号从 0 起),好按词换行 */
+	const stemTokens = computed((): Tok[] => {
+		const out: Tok[] = []
+		if (item.value == null) return out
+		const parts = str(item.value!['stem']).split('___')
+		for (let pi = 0; pi < parts.length; pi++) {
+			const p = parts[pi]
+			const words = p.split(/\s+/)
+			const startsGlued = p.length > 0 && !/^\s/.test(p)
+			let first = true
+			for (const w of words) {
+				if (w == '') { first = false; continue }
+				out.push({ text: w, blank: -1, glue: first && startsGlued && pi > 0, gapR: false } as Tok)
+				first = false
+			}
+			if (pi < parts.length - 1) out.push({ text: '', blank: pi, glue: p.length > 0 && !/\s$/.test(p) && out.length > 0, gapR: false } as Tok)
+		}
+		for (let i = 0; i + 1 < out.length; i++) out[i].gapR = !out[i + 1].glue
+		return out
+	})
+
+	/** 空里显示什么: 写着的时候是孩子写的,交了以后选择题填正确答案(只有一个空时)、填空填孩子写的 */
+	function blankValues(): string[] {
+		const r = res.value
+		if (isMc.value) {
+			const nBlank = stemTokens.value.filter((t: Tok): boolean => t.blank >= 0).length
+			if (r != null && nBlank == 1 && rightIdx.value >= 0 && rightIdx.value < options.value.length) return [options.value[rightIdx.value]]
+			return []
+		}
+		if (r != null) return str(r['yours']).split(' / ')
+		return values.value
+	}
+	function blankText(i: number): string {
+		const vs = blankValues()
+		const v = i < vs.length ? vs[i].trim() : ''
+		return v != '' ? v : ' '
+	}
+	function blankTone(i: number): string {
+		const vs = blankValues()
+		const v = i < vs.length ? vs[i].trim() : ''
+		if (v == '') return ''
+		if (isMc.value) return res.value != null ? 'ok' : ''
+		if (res.value != null) return res.value!['correct'] === true ? 'ok' : 'no'
+		return 'typing'
+	}
+	function blankCls(i: number): string {
+		const t = blankTone(i)
+		return t == '' ? '' : ('pq-blank-' + t)
+	}
+	function blankTextCls(i: number): string {
+		const t = blankTone(i)
+		return t == '' ? '' : ('pq-blank-t-' + t)
+	}
+
+	function optClass(oi: number): string {
+		const base = twoCol.value ? 'eh-row pq-opt' : 'eh-row pq-opt'
+		if (res.value == null) return base
+		if (oi == rightIdx.value) return base + ' pq-opt-right'
+		if (oi == mineIdx.value) return base + ' pq-opt-wrong'
+		return base + ' pq-opt-dim'
+	}
+	function letterClass(oi: number): string {
+		if (res.value != null && oi == rightIdx.value) return 'pq-letter pq-letter-right'
+		if (res.value != null && oi == mineIdx.value) return 'pq-letter pq-letter-wrong'
+		return 'pq-letter'
+	}
+
+	const yoursNote = computed((): string => {
+		const r = res.value
+		if (r == null || r['correct'] === true) return ''
+		const yours = str(r['yours'])
+		if (isMc.value) {
+			const mi = mineIdx.value
+			return mi >= 0 ? ('(你选的是 ' + yours + ' ' + (mi < options.value.length ? options.value[mi] : '') + ')') : ''
+		}
+		return yours != '' && yours.replace(/[\s/]/g, '') != '' ? ('(你写的是 ' + yours + ')') : ''
+	})
+
+	function answerLetter(a: any): string {
+		if (a == null) return ''
+		const list = arr(a)
+		if (list.length > 0) return str(list[0])
+		return str(a)
+	}
+	function trimEnd(s: string): string {
+		return s.replace(/[。.!!]+$/, '')
+	}
+
+	// ---------------------------------------------------------------- 题图(要登录才能取,下载到本机)
+	function loadImage() {
+		imgPath.value = ''
+		const it = item.value
+		if (it == null || it['has_image'] !== true) return
+		const mySeq = ++imgSeq
+		const id = num(it['id'])
+		uni.downloadFile({
+			url: apiBase() + '/student/paper-quiz/items/' + id + '/image',
+			header: { Authorization: 'Bearer ' + getToken() },
+			filePath: uni.env.CACHE_PATH + 'eh-pq-' + id + '.img',
+			success: (r: DownloadFileSuccess) => {
+				if (mySeq != imgSeq || r.statusCode != 200) return
+				imgPath.value = r.tempFilePath
+			},
+			fail: (_: DownloadFileFail) => { /* 取不到就不显示图,题目照样能做 */ },
+		})
+	}
+
+	// ---------------------------------------------------------------- 换题
+	function enterItem() {
+		const it = item.value
+		focusAt.value = -1
+		if (it == null) return
+		if (str(it['kind']) == 'fill') {
+			const n = Math.max(1, num(it['blanks']))
+			const blank: string[] = []
+			for (let i = 0; i < n; i++) blank.push('')
+			seeds.value = blank.slice(0)
+			values.value = blank.slice(0)
+		} else {
+			seeds.value = []
+			values.value = []
+		}
+		startedAt = Date.now()
+		guard.mark()
+		loadImage()
+		if (str(it['kind']) == 'fill' && it['result'] == null) setTimeout(() => { focusAt.value = 0 }, 80)
+	}
+
+	function applyQuiz(q: any) {
+		quiz.value = q
+		items.value = arr(q['items'])
+		answered.value = num(q['answered'])
+		right.value = num(q['right'])
+		total.value = num(q['total'])
+		quizMode.value = str(q['mode'])
+		let first = -1
+		for (let i = 0; i < items.value.length; i++) {
+			if (items.value[i]['result'] == null) { first = i; break }
+		}
+		idx.value = first < 0 ? items.value.length : first
+		if (idx.value >= items.value.length) finish()
+		else { mode.value = 'quiz'; enterItem() }
+	}
+
+	function load() {
+		mode.value = 'loading'
+		errMsg.value = ''
+		post<any>('/student/paper-quiz/today', {}).then((q: any) => { applyQuiz(q) }).catch((e: any) => {
+			errMsg.value = errText(e, '小卷没打开')
+			if (isNeedCheckin(e)) mode.value = 'checkin'
+			else if (errStatus(e) == 403) mode.value = 'locked'
+			else if (errCode(e) == 'no_bank') mode.value = 'empty'
+			else mode.value = 'error'
+		})
+	}
+
+	function finish() {
+		mode.value = 'done'
+		guard.mark()
+		if (summary.value != null || quiz.value == null) return
+		get<any>('/student/paper-quiz/' + num(quiz.value!['id']) + '/summary').then((r: any) => {
+			summary.value = arr(r['points'])
+		}).catch(() => { summary.value = [] })
+	}
+
+	// ---------------------------------------------------------------- 交
+	function submit(answer: any) {
+		const it = item.value
+		if (quiz.value == null || it == null || it['result'] != null || sending.value) return
+		sending.value = true
+		const body: UTSJSONObject = { item_id: num(it['id']), answer: answer, ms: Date.now() - startedAt }
+		const at = idx.value
+		post<any>('/student/paper-quiz/' + num(quiz.value!['id']) + '/answer', body).then((r: any) => {
+			answered.value = num(r['answered'])
+			right.value = num(r['right'])
+			const list = items.value.slice(0)
+			if (at < list.length) {
+				const copy: any = JSON.parse(JSON.stringify(list[at]))
+				copy['result'] = r['result']
+				list[at] = copy
+			}
+			items.value = list
+			guard.mark()
+		}).catch((e: any) => {
+			uni.showToast({ title: errText(e, '没交上,再点一次'), icon: 'none' })
+		}).finally(() => { sending.value = false })
+	}
+
+	function pick(oi: number) {
+		if (res.value != null || sending.value || guard.accidental()) return
+		if (oi < 0 || oi >= letters.length) return
+		submit(letters.substring(oi, oi + 1))
+	}
+	function onInput(i: number, e: UniInputEvent) {
+		const list = values.value.slice(0)
+		if (i < list.length) list[i] = e.detail.value
+		values.value = list
+	}
+	function onConfirm(i: number) {
+		if (i + 1 < values.value.length) { focusAt.value = i + 1; return }
+		submitFill()
+	}
+	function submitFill() {
+		if (!fillReady.value || sending.value || guard.accidental()) return
+		submit(values.value.length == 1 ? values.value[0] : values.value.slice(0))
+	}
+	function dunno() {
+		if (sending.value || guard.accidental()) return
+		const blank: string[] = values.value.map((_: string): string => '')
+		submit(blank.length == 1 ? blank[0] : blank)
+	}
+	function next() {
+		if (res.value == null || guard.accidental()) return
+		idx.value = idx.value + 1
+		if (idx.value >= items.value.length) finish()
+		else enterItem()
+	}
+
+	function checkin() {
+		if (checking.value) return
+		checking.value = true
+		doCheckin().then(() => { load() }).catch((e: any) => {
+			uni.showToast({ title: errText(e, '没签上'), icon: 'none' })
+		}).finally(() => { checking.value = false })
+	}
+
+	function goHome() {
+		back()
+	}
+	/** 结算页出来 350ms 内的点击不算(最后一题「看今天练了什么」和「回今天」在同一个位置) */
+	function goHomeFromDone() {
+		if (guard.accidental()) return
+		back()
+	}
+
+	onLoad(() => {
+		kbId = uni.onKeyboardHeightChange((r: OnKeyboardHeightChangeCallbackResult) => { kbH.value = r.height })
+		load()
+	})
+	onUnload(() => { uni.offKeyboardHeightChange(kbId) })
+	onResize(() => { refreshScreen(); guard.shift() })
+	onReady(() => { refreshScreen() })
+	onShow(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.pq-center { align-items: center; }
+	.pq-art { width: 132px; height: 132px; }
+	.pq-half { flex-grow: 1; flex-basis: 0px; }
+	.pq-tip { background-color: $sky-soft; border-radius: 14px; padding: 12px 14px; }
+	.pq-tip-t { font-size: 14px; line-height: 22px; color: $sky-deep; }
+		.pq-head { align-items: center; }
+	.pq-qno { font-size: 13px; font-weight: 700; color: $ink3; }
+	.pq-use { align-items: center; padding: 6px 12px; border-radius: 12px; background-color: $sky-soft; }
+	.pq-use-k { font-size: 14px; font-weight: 700; color: $sky-deep; }
+	.pq-use-w { font-family: 'BoardWord'; font-size: 17px; font-weight: 700; color: $sky-deep; margin-left: 4px; }
+	.pq-stem { align-items: flex-end; }
+	.pq-stem-t { font-weight: 600; color: $ink; }
+	.pq-blank { min-width: 92px; padding: 0 6px; border-bottom-width: 3px; border-bottom-style: solid; border-bottom-color: $ink3; align-items: center; justify-content: flex-end; }
+	.pq-blank-typing { border-bottom-color: $orange; }
+	.pq-blank-ok { border-bottom-color: $green-btn; }
+	.pq-blank-no { border-bottom-color: $coral; }
+	.pq-blank-t { font-weight: 600; color: $ink; text-align: center; }
+	.pq-blank-t-typing { font-family: 'BoardWord'; font-weight: 700; color: $orange-deep; }
+	.pq-blank-t-ok { font-family: 'BoardWord'; font-weight: 700; color: $green-deep; }
+	.pq-blank-t-no { font-family: 'BoardWord'; font-weight: 700; color: $coral-deep; }
+	.pq-img { border-radius: 14px; border-width: 1px; border-style: solid; border-color: $line; }
+	/* 不写 min-height: 安卓上换行排列(eh-wrap)时把 min-height 当成不含内边距的高度去排行距,选项之间会多出 20 多的空 */
+	.pq-opt { align-items: center; padding: 9px 14px; margin-bottom: 10px; border-radius: 16px; background-color: $paper;
+		border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 3px 0 $edge; }
+	.pq-opt-right { border-color: $green-btn; background-color: $green-soft; box-shadow: 0 3px 0 #BFE8C6; }
+	.pq-opt-wrong { border-color: $coral; background-color: $coral-soft; box-shadow: 0 3px 0 #F6C2C2; }
+	.pq-opt-dim { opacity: 0.5; }
+	.pq-letter { width: 30px; height: 30px; border-radius: 10px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 12px; }
+	.pq-letter-right { background-color: $green-btn; }
+	.pq-letter-wrong { background-color: $coral; }
+	.pq-letter-t { font-family: 'HQNum'; font-weight: 700; font-size: 15px; color: $ink2; }
+	.pq-letter-t-w { color: #FFFFFF; }
+	.pq-opt-t { font-size: 16px; line-height: 22px; font-weight: 600; color: $ink; }
+	.pq-opt-tag { font-size: 12px; font-weight: 700; color: $coral-deep; margin-left: 8px; }
+	.pq-fill-k { font-size: 12px; font-weight: 700; color: $ink3; margin-bottom: 4px; }
+	.pq-input { height: 58px; border-radius: 16px; border-width: 2px; border-style: solid; border-color: $line; background-color: $paper;
+		font-family: 'BoardWord'; font-size: 24px; font-weight: 700; color: $ink; text-align: center; padding: 0 12px; }
+	.pq-fb { border-radius: 22px; padding: 14px 16px; border-width: 2px; border-style: solid; }
+	.pq-fb-ok { background-color: $green-soft; border-color: #BFE8C6; }
+	.pq-fb-no { background-color: $coral-soft; border-color: #F6C2C2; }
+	.pq-fb-title { font-size: 17px; line-height: 24px; font-weight: 700; }
+	.pq-c-green { color: $green-deep; }
+	.pq-c-coral { color: $coral-deep; }
+	.pq-b { font-weight: 700; }
+	.pq-why { background-color: $paper; border-radius: 12px; padding: 10px 12px; }
+	.pq-dockhint { min-height: 58px; align-items: center; justify-content: center; }
+	.pq-dockhint-t { font-size: 12px; color: $ink3; text-align: center; }
+	.pq-dunno { background-color: $paper; border-width: 2px; border-style: dashed; border-color: $edge; box-shadow: none; }
+	.pq-sumh { padding: 14px 14px 4px 14px; }
+	.pq-kp { align-items: center; padding: 12px 14px; }
+	.pq-kp-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.pq-kpico { width: 40px; height: 40px; border-radius: 12px; align-items: center; justify-content: center; }
+	.pq-kpico-y { background-color: $yellow-soft; }
+	.pq-kpico-s { background-color: $sky-soft; }
+	.pq-kpico-t { font-size: 20px; }
+	.pq-lit { height: 24px; padding: 0 8px; border-radius: 12px; background-color: $yellow-soft; align-items: center; justify-content: center; }
+	.pq-lit-t { font-size: 12px; font-weight: 700; color: $yellow-deep; }
+
+	/* 做完了(网页 tasks.css .eh-tk-hero / .eh-tk-res-body) */
+	.pq-res { background-color: $ground; }
+	.pq-res-col { flex: 1; }
+	.pq-res-scroll { flex: 1; }
+	.pq-hero { padding: 18px 18px 30px; align-items: center; overflow: hidden; border-bottom-left-radius: 34px; border-bottom-right-radius: 34px; }
+	.pq-hero-w { border-radius: 34px; padding: 34px 28px 40px; justify-content: center; margin-left: 20px; margin-top: 20px; }
+	.pq-hero-great { background-color: #2FA84F; }
+	.pq-hero-good { background-color: #FF6B35; }
+	.pq-hero-retry { background-color: #1FA2E0; }
+	.pq-dot { position: absolute; border-radius: 6px; opacity: 0.55; }
+	.pq-topline { min-height: 44px; align-items: center; }
+	.pq-topline-w { position: absolute; left: 24px; right: 24px; top: 22px; }
+	.pq-topside { width: 44px; height: 44px; }
+	.pq-close { border-radius: 14px; align-items: center; justify-content: center; }
+	.pq-close-ico { width: 22px; height: 22px; }
+	.pq-res-where { font-size: 13px; font-weight: 700; color: #FFFFFF; text-align: center; }
+	.pq-resart { width: 150px; height: 150px; border-radius: 75px; background-color: rgba(255, 255, 255, 0.18); align-items: center; justify-content: center; margin-top: 4px; }
+	.pq-resart-w { width: 230px; height: 230px; border-radius: 115px; }
+	.pq-resart-img { width: 86%; height: 86%; }
+	.pq-scorerow { margin-top: 14px; align-items: flex-end; justify-content: center; }
+	/* HQNum 字身偏高: 行高要给到字号的 1.2 倍,不然数字顶上被切掉 */
+	.pq-score { font-family: 'HQNum'; font-weight: 700; font-size: 64px; line-height: 77px; color: #FFFFFF; }
+	.pq-score-w { font-size: 88px; line-height: 106px; }
+	.pq-score-s { font-family: 'HQNum'; font-weight: 700; font-size: 24px; line-height: 29px; color: rgba(255, 255, 255, 0.85); margin-left: 2px; margin-bottom: 12px; }
+	.pq-res-h1 { font-size: 26px; line-height: 32px; font-weight: 700; color: #FFFFFF; margin-top: 10px; text-align: center; }
+	.pq-passline { margin-top: 10px; padding: 6px 12px; border-radius: 16px; background-color: rgba(255, 255, 255, 0.2); }
+	.pq-passline-t { font-size: 13px; line-height: 18px; font-weight: 700; color: #FFFFFF; text-align: center; }
+	.pq-res-body { align-self: center; padding: 16px; }
+	.pq-res-dock { padding: 12px 16px 14px; align-items: center; background-color: $ground; }
+	.pq-res-wide { flex: 1; align-items: stretch; }
+	.pq-res-right { padding: 40px 40px 40px 24px; max-width: 640px; }
+</style>

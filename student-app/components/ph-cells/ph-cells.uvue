@@ -1,0 +1,127 @@
+<template>
+	<!-- 读音标这一节的格子(网页 PhonemeCell + .eh-pp-cells + .eh-pp-tally + .eh-pp-legend):一格一个音标,读对后下面翻出单词。
+	     颜色 = 状态(2026-10-31 用户「完全不对的差别大的标红 接近标黄 完全正确就绿」): green 读对了 / yellow 过了但接近 / near 没过但差一点(黄)/ red 差得多(红);
+	     选中的格子边框橙色 + 右上角小橙点。绿 / 黄 / 红各几个单独数出来,一眼看出这一页读得怎么样。
+	     手机上格子多时在卡片里面滚(maxH),不把大音标和「按这里读」挤出屏幕。App 没有庆祝特效(绿光 + 星星),只变色。 -->
+	<view class="eh-card phc-card">
+		<view class="eh-row eh-between phc-head">
+			<text class="eh-h3">{{ '这一节 ' + items.length + ' 个' }}</text>
+			<text class="eh-t-xs">{{ allDone ? '都读过了' : ('读过 ' + doneCount + ' 个') }}</text>
+		</view>
+		<!-- 三种颜色各几个 -->
+		<view class="eh-row eh-wrap phc-tally">
+			<view class="eh-row phc-k"><view class="phc-kd phc-kd-g" /><text class="phc-kt">绿 </text><text class="phc-kn">{{ greenCount }}</text></view>
+			<view class="eh-row phc-k"><view class="phc-kd phc-kd-y" /><text class="phc-kt">黄 </text><text class="phc-kn">{{ yellowCount }}</text></view>
+			<view class="eh-row phc-k"><view class="phc-kd phc-kd-r" /><text class="phc-kt">红 </text><text class="phc-kn">{{ redCount }}</text></view>
+		</view>
+		<scroll-view class="phc-scroll" direction="vertical" :show-scrollbar="false" :scroll-top="scrollTop" :scroll-with-animation="true" :style="{ height: boxH + 'px' }">
+			<view class="eh-row eh-wrap phc-grid">
+				<view v-for="(it, i) in items" :key="it.id" :class="cellClass(i)" :style="{ width: cellW + 'px', marginRight: ((i % cols) == cols - 1 ? 0 : gap) + 'px', marginBottom: gap + 'px', minHeight: (wide ? 46 : 44) + 'px' }" @click="emit('pick', i)">
+					<view v-if="i == active" class="phc-dot" />
+					<ph-ipa :text="it.phonetic" :size="ipaSize(it.phonetic)" :center="true" />
+					<view class="phc-w">
+						<text v-if="isPassed(i)" :class="status[i] == 'green' ? 'phc-wt phc-wt-g' : 'phc-wt phc-wt-y'">{{ it.word_reveal }}</text>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+		<!-- 颜色说明: 第一次看到红黄格子的孩子要知道是什么意思 -->
+		<view class="phc-legend">
+			<view class="eh-row phc-lg"><view class="phc-sw phc-sw-g" /><text class="eh-t-xs">读对了</text></view>
+			<view class="eh-row phc-lg"><view class="phc-sw phc-sw-y" /><text class="eh-t-xs">接近,再读一次能变绿</text></view>
+			<view class="eh-row phc-lg"><view class="phc-sw phc-sw-r" /><text class="eh-t-xs">差得多,先听标准音</text></view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { segmentIpa } from '@/common/ipaPhonemes'
+
+	const props = defineProps<{
+		items: any[]
+		/** 每格状态: todo / green / yellow / near / red */
+		status: string[]
+		active: number
+		/** 卡片外宽 */
+		width: number
+		/** 格子区最高多少(0 = 不限);格子多、屏幕矮时在里面滚 */
+		maxH: number
+		/** 大平板右栏: 每行 4 格、格子高 46 */
+		wide: boolean
+	}>()
+	const emit = defineEmits(['pick'])
+
+	const cols = computed((): number => (props.wide ? 4 : 5))
+	const gap = computed((): number => (props.wide ? 6 : 5))
+	const cellW = computed((): number => Math.floor((props.width - 34 - gap.value * (cols.value - 1)) / cols.value))
+	const rowH = computed((): number => (props.wide ? 46 : 44) + gap.value + 2)
+	const rows = computed((): number => Math.ceil(props.items.length / cols.value))
+	const boxH = computed((): number => {
+		const full = rows.value * rowH.value
+		return props.maxH > 0 ? Math.min(full, props.maxH) : full
+	})
+	const scrollTop = ref(0)
+	watch(() => props.active, (a: number) => {
+		// 跳到下一格时把它所在那一排放到格子区中间附近
+		const r = Math.floor(a / cols.value)
+		scrollTop.value = Math.max(0, Math.round(r * rowH.value - (boxH.value - rowH.value) / 2))
+	})
+
+	function isPassed(i: number): boolean { return props.status[i] == 'green' || props.status[i] == 'yellow' }
+	const doneCount = computed((): number => props.status.filter((s: string): boolean => s == 'green' || s == 'yellow').length)
+	const greenCount = computed((): number => props.status.filter((s: string): boolean => s == 'green').length)
+	const yellowCount = computed((): number => props.status.filter((s: string): boolean => s == 'yellow' || s == 'near').length)
+	const redCount = computed((): number => props.status.filter((s: string): boolean => s == 'red').length)
+	const allDone = computed((): boolean => props.items.length > 0 && doneCount.value == props.items.length)
+
+	/** 音标字数(决定字要不要收一档);重音符、括号不算 */
+	function ipaLen(t: string): number {
+		let n = 0
+		for (const s of segmentIpa(t)) { if (s.kind != 'other') n += s.text.length }
+		return n
+	}
+	function ipaSize(t: string): number { return ipaLen(t) > 6 ? (props.wide ? 13 : 12) : (props.wide ? 16 : 15) }
+	function cellClass(i: number): string {
+		const st = props.status[i]
+		let c = 'phc-cell'
+		if (st == 'green') c += ' phc-g'
+		else if (st == 'yellow' || st == 'near') c += ' phc-y'
+		else if (st == 'red') c += ' phc-r'
+		if (i == props.active) c += ' phc-now'
+		return c
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.phc-card { padding: 12px 16px 14px; }
+	.phc-head { margin-bottom: 2px; }
+	.phc-tally { margin-top: 6px; }
+	.phc-k { padding: 3px 9px; border-radius: 12px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; margin-right: 6px; margin-bottom: 4px; }
+	.phc-kd { width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; }
+	.phc-kd-g { background-color: $green-btn; }
+	.phc-kd-y { background-color: #E0A800; }
+	.phc-kd-r { background-color: $coral; }
+	.phc-kt { font-size: 12px; line-height: 16px; font-weight: 700; color: $ink2; }
+	/* HQNum 字身偏上: 行高给足、往下压 1px,和旁边的「绿」对齐 */
+	.phc-kn { font-size: 13px; font-weight: 700; color: $ink2; font-family: 'HQNum'; line-height: 16px; margin-top: 2px; }
+	.phc-scroll { margin-top: 4px; }
+	.phc-grid { padding-top: 4px; }
+	.phc-cell { align-items: center; justify-content: center; padding: 3px 2px; border-radius: 10px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line; }
+	.phc-g { background-color: $green-soft; border-color: $green-btn; }
+	.phc-y { background-color: $yellow-soft; border-color: #E0A800; }
+	.phc-r { background-color: $coral-soft; border-color: $coral; }
+	.phc-now { border-color: $orange; }
+	.phc-dot { position: absolute; right: 4px; top: 4px; width: 6px; height: 6px; border-radius: 3px; background-color: $orange; }
+	.phc-w { width: 100%; height: 14px; align-items: center; justify-content: center; }
+	.phc-wt { font-family: 'BoardWord'; font-size: 11px; line-height: 13px; font-weight: 700; lines: 1; text-overflow: ellipsis; color: $ink2; }
+	.phc-wt-g { color: $green-deep; }
+	.phc-wt-y { color: $yellow-deep; }
+	.phc-legend { margin-top: 6px; }
+	.phc-lg { margin-top: 3px; }
+	.phc-sw { width: 12px; height: 12px; border-radius: 4px; margin-right: 6px; }
+	.phc-sw-g { background-color: $green-soft; }
+	.phc-sw-y { background-color: $yellow-soft; }
+	.phc-sw-r { background-color: $coral-soft; }
+</style>

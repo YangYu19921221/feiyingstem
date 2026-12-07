@@ -1,0 +1,731 @@
+<template>
+	<!-- 「今天」这一格,照网页版学生首页画(pages/StudentDashboard_New.tsx + components/home/TodayQuest.tsx):
+	     打招呼 → 标题(手机) → 闯关地图 → 选中的那一件 → 还想多练 → 老师的话 / 问小鹰老师 / 单词王 / 错题本 → 里程碑 → 我的作业 + 金币。
+	     ≥ 1100 宽(大平板横放): 地图和「还想多练」在左,选中的那件和那几行在右边一栏(360 宽),和网页一样。 -->
+	<view class="td-root" :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: topPad + 'px' }">
+		<view class="eh-row hq-hello">
+			<image class="hq-greetart" :style="{ width: artD + 'px', height: artD + 'px' }" :src="greetUrl" mode="aspectFit" />
+			<view class="eh-grow hq-hello-mid">
+				<text class="hq-hi">{{ greeting }},{{ name }}</text>
+				<view v-if="streak > 0" class="eh-row">
+					<text class="hq-meta">已经连着学了 </text>
+					<text class="hq-meta-b">{{ streak }}</text>
+					<text class="hq-meta"> 天</text>
+				</view>
+				<text v-else class="hq-meta">今天也一起进步</text>
+			</view>
+			<view class="eh-row hq-coin" hover-class="eh-press" @click="openCoins('detail')">
+				<view class="hq-coin-dot" />
+				<text class="hq-coin-t">{{ balance != null ? balance : '—' }}</text>
+			</view>
+		</view>
+
+		<view v-if="!wideMap" class="hq-titlerow">
+			<text class="hq-h1">{{ title }}</text>
+			<text class="hq-sub">{{ subtitle }}</text>
+		</view>
+
+		<view v-if="loadError" class="hq-error eh-row eh-wrap">
+			<text class="hq-error-t">今天的任务没取到(网络慢或服务器忙)。</text>
+			<text class="hq-error-a" @click="load(false)">再试一次</text>
+		</view>
+
+		<view :class="twoCol ? 'eh-row-top' : ''">
+			<!-- 左边(手机 / 平板就是整列的上半截): 地图 -->
+			<view :style="{ width: mainW + 'px' }">
+				<view v-if="!loaded" class="hq-maploading" :style="{ width: mainW + 'px', height: (wideMap ? Math.round(mainW * 2 / 3) : 300) + 'px' }">
+					<view class="hq-loading">
+						<text class="hq-loading-t">在把今天的路铺好…</text>
+					</view>
+				</view>
+				<quest-map v-else :road="view.road" :now-index="view.nowIndex" :selected="current" :all-done="view.allDone"
+					:chest-shown="view.hasTasks" :wide="wideMap" :width="mainW" :pet-url="petUrl" :say="say" :title="title"
+					:subtitle="subtitle" @select="choose" />
+				<text v-if="wideMap" class="hq-hint">点路上任意一格,看看是什么</text>
+				<quest-bonus v-if="twoCol && loaded" class="td-bonus-left" :bonus="view.bonus" :later="view.later" :has-tasks="view.hasTasks"
+					:width="mainW" :multi="wideMap" :busy="busy !== ''" @run="runKey" />
+			</view>
+
+			<!-- 右边一栏(手机 / 平板接在地图下面): 选中的那一件 + 陪伴那几行 -->
+			<view :class="twoCol ? 'td-side' : 'td-below'" :style="{ width: sideW + 'px' }">
+				<view class="eh-card hq-pick" :style="twoCol ? { minHeight: '130px' } : {}">
+					<view v-if="!loaded" class="hq-skel" />
+
+					<view v-else-if="current < 0">
+						<view class="eh-row">
+							<view class="hq-ico eh-bg-yellow">
+								<text class="hq-ico-t">{{ view.allDone ? '🎉' : '🎁' }}</text>
+							</view>
+							<view class="eh-grow hq-pick-mid">
+								<text class="hq-tt">{{ view.allDone ? '今天到宝箱啦!' : '终点: 宝箱' }}</text>
+								<text class="hq-ss">{{ chestSub }}</text>
+							</view>
+						</view>
+						<view v-if="view.allDone && reportReady" class="hq-btn hq-btn-green hq-gap" hover-class="hq-btn-down-green" @click="openTodayReport">
+							<text class="hq-btn-t">生成今日学习报告</text>
+						</view>
+						<text v-else-if="view.allDone" class="hq-tip hq-gap">老师布置的都过关了才能生成今日学习报告</text>
+						<view v-else class="hq-btn hq-btn-ghost hq-gap" hover-class="hq-btn-down-ghost" @click="choose(view.nowIndex >= 0 ? view.nowIndex : 0)">
+							<text class="hq-btn-t-ink">先去做第 {{ Math.max(1, view.nowIndex + 1) }} 格</text>
+						</view>
+						<view v-if="view.allDone && extraNode != null" class="hq-btn-text" hover-class="eh-press" @click="run(extraNode)">
+							<text class="hq-btn-text-t">还想学,再来一份</text>
+						</view>
+					</view>
+
+					<view v-else-if="sel != null">
+						<view class="eh-row">
+							<view :class="'hq-ico ' + icoBg(sel)">
+								<text class="hq-ico-t">{{ sel.done && sel.failed !== true ? '✅' : sel.icon }}</text>
+							</view>
+							<view class="eh-grow hq-pick-mid">
+								<view class="eh-row eh-wrap">
+									<text class="hq-tt">{{ sel.title }}</text>
+									<view :class="'hq-tag ' + tagClass">
+										<text :class="'hq-tag-t ' + tagTextClass">{{ tagText }}</text>
+									</view>
+								</view>
+								<text class="hq-ss">{{ sel.sub }}</text>
+							</view>
+						</view>
+						<view v-if="sel.chips.length > 0" class="eh-row eh-wrap hq-chips">
+							<view v-for="c in sel.chips" :key="c" class="hq-chip">
+								<text class="hq-chip-t">{{ c }}</text>
+							</view>
+						</view>
+						<view v-if="btnText !== ''" :class="busy !== '' ? 'hq-btn hq-btn-off hq-gap' : (isNow ? 'hq-btn hq-btn-primary hq-gap' : 'hq-btn hq-btn-ghost hq-gap')"
+							:hover-class="busy !== '' ? 'none' : (isNow ? 'hq-btn-down-primary' : 'hq-btn-down-ghost')" @click="run(sel)">
+							<text :class="busy !== '' ? 'hq-btn-t-off' : (isNow ? 'hq-btn-t' : 'hq-btn-t-ink')">{{ busy === sel.key ? '打开中…' : btnLabel }}</text>
+						</view>
+						<view v-else-if="sel.done && sel.kind === 'word' && sel.failed !== true && sel.action != null" class="hq-btn-text"
+							hover-class="eh-press" @click="run(sel)">
+							<text class="hq-btn-text-t">再做一遍</text>
+						</view>
+						<view v-else-if="sel.done && view.nowIndex >= 0" class="hq-btn hq-btn-ghost hq-gap" hover-class="hq-btn-down-ghost"
+							@click="choose(view.nowIndex)">
+							<text class="hq-btn-t-ink">去现在这一格</text>
+						</view>
+					</view>
+				</view>
+
+				<quest-bonus v-if="!twoCol && loaded" class="td-gap" :bonus="view.bonus" :later="view.later" :has-tasks="view.hasTasks"
+					:width="sideW" :multi="wideMap" :busy="busy !== ''" @run="runKey" />
+
+				<view v-if="note != null" class="eh-card hq-note td-gap">
+					<text class="hq-note-who">💬 {{ note['author_name'] }} {{ noteWhen }}对你说</text>
+					<text class="hq-note-text">{{ note['content'] }}</text>
+				</view>
+
+				<template v-if="tutor != null && tutor['enabled'] === true">
+					<view v-if="tutor['review'] != null" class="eh-card eh-row hq-row td-gap" hover-class="eh-press" @click="goReview">
+						<view class="hq-ico-sm eh-bg-sky"><text class="hq-ico-sm-t">⚡</text></view>
+						<view class="eh-grow hq-row-mid">
+							<text class="hq-row-b">{{ tutor['review']['since'] }}的「{{ tutor['review']['topic'] }}」</text>
+							<text class="hq-row-s">小鹰老师 10 秒考考你</text>
+						</view>
+						<text class="hq-chev">›</text>
+					</view>
+					<view class="eh-card eh-row hq-row td-gap" hover-class="eh-press" @click="goPath('/student/tutor')">
+						<image class="hq-avatar" src="/static/tutor-avatar.jpg" mode="aspectFill" />
+						<view class="eh-grow hq-row-mid">
+							<text class="hq-row-b">问小鹰老师</text>
+							<text class="hq-row-s">不会的题问它 · 还能问 {{ tutor['left'] }} 次</text>
+						</view>
+						<text class="hq-chev">›</text>
+					</view>
+					<view class="eh-card eh-row hq-row td-gap" hover-class="eh-press" @click="goPath('/student/homework-check')">
+						<view class="hq-ico-sm eh-bg-orange"><text class="hq-ico-sm-t">📸</text></view>
+						<view class="eh-grow hq-row-mid">
+							<text class="hq-row-b">作业做完了?拍一页</text>
+							<text class="hq-row-s">小鹰老师逐题批改,错的先给提示</text>
+						</view>
+						<text class="hq-chev">›</text>
+					</view>
+				</template>
+
+				<view v-if="race != null && race['in_class'] === true && (race['tip'] ?? '') !== ''" class="eh-card eh-row hq-row td-gap"
+					hover-class="eh-press" @click="goPath('/student/leaderboard')">
+					<view class="hq-ico-sm eh-bg-yellow"><text class="hq-ico-sm-t">🏆</text></view>
+					<view class="eh-grow hq-row-mid">
+						<text class="hq-row-b">今天的单词王</text>
+						<text class="hq-row-s">{{ race['tip'] }}</text>
+					</view>
+					<text class="hq-chev">›</text>
+				</view>
+
+				<view v-if="mistakes > 0" class="eh-card eh-row hq-row td-gap" hover-class="eh-press" @click="goPath('/student/mistake-book')">
+					<view class="hq-ico-sm eh-bg-coral"><text class="hq-ico-sm-t">📒</text></view>
+					<view class="eh-grow hq-row-mid">
+						<text class="hq-row-b">错题本 {{ mistakes }} 个词还要多练</text>
+						<text class="hq-row-s">点进去一个个攻克</text>
+					</view>
+					<text class="hq-chev">›</text>
+				</view>
+			</view>
+		</view>
+
+		<!-- 到了一个里程碑(连学 7/30/100 天、背过 100…5000 个词): 一次只出最大的那张,「收下」后这台设备记住 -->
+		<view v-if="milestone != null" class="eh-card eh-row hm-ms">
+			<image class="hm-msart" :style="{ width: msD + 'px', height: msD + 'px' }" :src="asset('/eh/art/' + milestone.art + '.webp')" mode="aspectFit" />
+			<view class="eh-grow hm-ms-mid">
+				<text class="eh-h3">{{ milestone.title }}</text>
+				<text class="eh-t-sm">{{ milestone.desc }}</text>
+			</view>
+			<view class="eh-btn eh-btn-primary eh-btn-sm" hover-class="eh-btn-down" @click="takeMilestone">
+				<text class="eh-btn-t-sm">收下</text>
+			</view>
+		</view>
+
+		<!-- 我的作业 + 金币: 手机一上一下;≥ 900 一行(1 : 2) -->
+		<view :class="moreRow ? 'eh-row-top hm-more' : 'hm-more'">
+			<view :class="moreRow ? 'eh-card hm-hw hm-hw-col' : 'eh-card eh-row hm-hw'" :style="moreRow ? { width: hwW + 'px', alignSelf: 'stretch' } : {}"
+				hover-class="eh-press" @click="goPath('/student/homework')">
+				<view class="eh-tile-ico eh-bg-orange">
+					<image class="eh-tile-img" :src="asset('/eh/ico/clipboard.webp')" mode="aspectFit" />
+				</view>
+				<view :class="moreRow ? 'hm-hw-body-col' : 'eh-grow hm-hw-body'">
+					<text class="eh-h3">我的作业</text>
+					<view v-if="pendingCount != null && pendingCount > 0" class="eh-row">
+						<text class="eh-t-sm">现在能做的还有 </text>
+						<text class="eh-t-sm eh-b eh-c-orange">{{ pendingCount }}</text>
+						<text class="eh-t-sm"> 份</text>
+					</view>
+					<text v-else class="eh-t-sm">{{ pendingCount == null ? '老师布置的都在这里,按天排好' : '能做的都做完了,看看以前的' }}</text>
+				</view>
+				<image v-if="!moreRow" class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+			</view>
+			<view :class="moreRow ? 'hm-coins-row' : 'hm-coins'" :style="moreRow ? { width: coinW + 'px' } : {}">
+				<coin-card :balance="balance ?? 0" :today="coinsToday" :race="race" :is-king="isKing" @detail="openCoins('detail')"
+					@shop="openCoins('shop')" @rules="rulesOpen = true" />
+			</view>
+		</view>
+		<!-- 金币规则(网页 CoinRulesModal,学生口吻;数字走 /student/coins/today) -->
+		<hx-coin-rules :open="rulesOpen" :auto-coin="coinsToday == null || coinsToday!['auto_coin'] != false" :rules="coinsToday" @close="rulesOpen = false" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, contentWidth, pagePad } from '@/common/screen'
+	import { get, post, errText, errCode } from '@/common/http'
+	import { getUser, displayName } from '@/common/auth'
+	import { asset } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { openHomework, dailyReviewToday } from '@/common/learnApi'
+	import { startReviewSession } from '@/common/rvStart'
+	import { buildQuest, type QuestNode, type QuestView } from '@/common/questModel'
+	import { getPetImage } from '@/common/petSpecies'
+	import { greetArt } from '@/common/ehArt'
+
+	const props = defineProps<{ tick: number }>()
+
+	const TAP_GUARD_MS = 350
+	const EMPTY: QuestView = { road: [], bonus: [], later: [], nowIndex: -1, hasTasks: false, allDone: false, left: 0, checkedIn: false, waitingCheckin: false }
+
+	// ---- 取到的数据 ----
+	const checkin = ref<any | null>(null)
+	const homework = ref<any[] | null>(null)
+	const content = ref<any[] | null>(null)
+	const autopilot = ref<any | null>(null)
+	const dailyReview = ref<any | null>(null)
+	const quiz = ref<any | null>(null)
+	const coinsToday = ref<any | null>(null)
+	const balance = ref<number | null>(null)
+	const race = ref<any | null>(null)
+	const note = ref<any | null>(null)
+	const tutor = ref<any | null>(null)
+	const isKing = ref(false)
+	const streak = ref(0)
+	const uniqueWords = ref<number | null>(null)
+	const statsLoaded = ref(false)
+	const mistakes = ref(0)
+	const resumeBook = ref<any | null>(null)
+	const reportReady = ref(false)
+	const petUrl = ref(asset('/eagle-original-cutout-v3.png'))
+	const loaded = ref(false)
+	const loadError = ref(false)
+	const busy = ref('')
+
+	const user = getUser()
+	const uid = user != null ? (user['id'] ?? 0) : 0
+	const name = displayName(user)
+
+	// ---- 排版(和网页版的分界线一样) ----
+	const pad = computed(() => pagePad())
+	/** 内容最宽 1180,再宽两边留白居中 */
+	const side = computed(() => pad.value + Math.max(0, (contentWidth() - 1180) / 2))
+	const inner = computed(() => Math.min(1180, contentWidth()) - pad.value * 2)
+	const topPad = computed(() => (screen.width >= 900 ? 20 : 10) - 4)
+	const wideMap = computed(() => screen.width >= 700)
+	const twoCol = computed(() => screen.width >= 1100)
+	const sideW = computed(() => (twoCol.value ? 360 : inner.value))
+	const mainW = computed(() => (twoCol.value ? inner.value - 360 - 20 : inner.value))
+	const artD = computed(() => (screen.width >= 700 ? 76 : 64))
+	const msD = computed(() => (screen.width >= 700 ? 96 : 76))
+	const moreRow = computed(() => screen.width >= 900)
+	const hwW = computed(() => (inner.value - 12) / 3)
+	const coinW = computed(() => ((inner.value - 12) * 2) / 3)
+
+	// ---- 路 ----
+	const view = computed((): QuestView => {
+		if (!loaded.value) return EMPTY
+		return buildQuest({
+			checkin: checkin.value, homework: homework.value, content: content.value, autopilot: autopilot.value,
+			dailyReview: dailyReview.value, quiz: quiz.value, resumeBook: resumeBook.value,
+		})
+	})
+
+	// 选中哪一格: -1 = 宝箱;孩子没手动挑过就跟着现在该做的那一格走
+	const picked = ref<number | null>(null)
+	let lastSwitch = 0
+	const current = computed((): number => {
+		const v = view.value
+		const p = picked.value
+		if (p != null && (p < 0 ? v.hasTasks : p < v.road.length)) return p
+		if (v.nowIndex >= 0) return v.nowIndex
+		return v.hasTasks ? -1 : 0
+	})
+	const sel = computed((): QuestNode | null => {
+		const i = current.value
+		return i >= 0 && i < view.value.road.length ? view.value.road[i] : null
+	})
+	const isNow = computed(() => current.value === view.value.nowIndex)
+	const extraNode = computed((): QuestNode | null => {
+		for (const b of view.value.bonus) if (b.kind === 'extra') return b
+		return null
+	})
+
+	function choose(i: number) {
+		picked.value = i
+		lastSwitch = Date.now()
+	}
+
+	// ---- 字 ----
+	const now = new Date()
+	const greeting = computed(() => {
+		const h = new Date().getHours()
+		if (h < 5) return '夜深了'
+		if (h < 11) return '早上好'
+		if (h < 13) return '中午好'
+		if (h < 18) return '下午好'
+		return '晚上好'
+	})
+	const greetUrl = computed(() => {
+		const v = view.value
+		const noTask = loaded.value && v.checkedIn && !v.hasTasks && !v.waitingCheckin
+		return asset('/eh/art/' + greetArt(now, { noTaskToday: noTask }) + '.webp')
+	})
+	const title = computed(() => {
+		const v = view.value
+		if (!v.checkedIn) return '先签个到,出发!'
+		if (!v.hasTasks) return '今天老师没布置任务'
+		if (v.allDone) return '今天到宝箱啦!'
+		return '今天还剩 ' + v.left + ' 格到宝箱'
+	})
+	const coinLine = computed(() => {
+		const c = coinsToday.value
+		const v = view.value
+		if (c == null || c['auto_coin'] !== true || (c['tasks_total'] ?? 0) === 0) return ''
+		if (c['task_coin_earned'] === true) return '金币 +' + c['task_reward'] + ' 已到账'
+		// 都做完了金币却没到(补做的 / 在家做的不发,见金币规则): 不再许诺 +1
+		if (c['tasks_all_done'] === true || v.allDone) return ''
+		// 在家做的不进金币分母,路上又标着「在家做」: 有这种格子时说清是电教室那几件
+		const atHome = v.road.some((t) => t.chips.indexOf('在家做') >= 0)
+		return (atHome ? '电教室的' : '今天的') + ' ' + c['tasks_total'] + ' 件做完,金币 +' + c['task_reward']
+	})
+	const subtitle = computed(() => {
+		const v = view.value
+		if (!v.checkedIn) return v.waitingCheckin ? '签了到,小鹰老师马上把今天要学的排在路上' : '签到后才能做作业,老师也看得到你来了'
+		if (!v.hasTasks) return '可以先复习、做做小卷,或者接着学书'
+		if (v.allDone) return coinLine.value !== '' ? coinLine.value : '今天要做的都做完了'
+		const parts: string[] = []
+		if (coinLine.value !== '') parts.push(coinLine.value)
+		if (v.later.length > 0) parts.push('明天还有 ' + v.later.length + ' 件')
+		return parts.length > 0 ? parts.join(' · ') : '点路上任意一格,看看是什么'
+	})
+	const say = computed(() => {
+		const v = view.value
+		if (v.allDone) return '到啦!'
+		if (!v.checkedIn) return '出发吗?'
+		return v.hasTasks ? '一起做这件!' : '想练点什么?'
+	})
+	const chestSub = computed(() => {
+		const v = view.value
+		const c = coinsToday.value
+		if (v.allDone) {
+			const earned = c != null && c['task_coin_earned'] === true
+			return (earned ? '金币 +' + (c['task_reward'] ?? 1) + ' 已经到账,' : '') + '把今天学了什么发给爸爸妈妈看看'
+		}
+		return '路上还有 ' + v.left + ' 格,走完就能打开' + (coinLine.value !== '' ? ' · ' + coinLine.value : '')
+	})
+	const tagText = computed(() => {
+		const t = sel.value
+		if (t == null) return ''
+		if (t.done) return t.doneText ?? '做完了'
+		if (t.kind === 'wait') return '签到后出现'
+		return isNow.value ? '现在做这一件' : '第 ' + (current.value + 1) + ' 格'
+	})
+	const tagClass = computed(() => {
+		const t = sel.value
+		if (t == null) return ''
+		if (t.done) return t.failed === true ? 'hq-tag-fail' : 'hq-tag-done'
+		return isNow.value ? 'hq-tag-now' : ''
+	})
+	const tagTextClass = computed(() => {
+		const t = sel.value
+		if (t == null) return ''
+		if (t.done) return t.failed === true ? 'hq-tag-t-fail' : 'hq-tag-t-done'
+		return isNow.value ? 'hq-tag-t-now' : ''
+	})
+	const btnText = computed((): string => {
+		const t = sel.value
+		if (t == null || t.done || t.kind === 'wait') return ''
+		if (t.cta != null && t.cta !== '') return t.cta
+		return isNow.value ? '去做这一件' : '先做这一件'
+	})
+	/** 没签到: 「去做这一件」写成「签到并做这一件」(签到仍是孩子点的这一下) */
+	const btnLabel = computed((): string => {
+		const t = sel.value
+		const b = btnText.value
+		if (t == null) return b
+		if (!view.value.checkedIn && t.kind !== 'checkin') {
+			const rest = b.startsWith('先') || b.startsWith('去') ? b.substring(1) : b
+			return '签到并' + rest
+		}
+		return b
+	})
+	const noteWhen = computed(() => {
+		const n = note.value
+		if (n == null) return ''
+		if (n['is_today'] === true) return '今天'
+		const d = String(n['date'] ?? '')
+		const m = d.split('-')
+		return m.length === 3 ? parseInt(m[1]) + '月' + parseInt(m[2]) + '日' : ''
+	})
+
+	function icoBg(t: QuestNode): string {
+		const tone = t.done ? (t.failed === true ? 'gray' : 'green') : t.tone
+		if (tone === 'sky') return 'eh-bg-sky'
+		if (tone === 'green') return 'eh-bg-green'
+		if (tone === 'navy') return 'eh-bg-navy'
+		if (tone === 'yellow') return 'eh-bg-yellow'
+		if (tone === 'coral') return 'eh-bg-coral'
+		if (tone === 'gray') return 'hq-bg-gray'
+		return 'eh-bg-orange'
+	}
+
+	// ---- 里程碑(网页版 components/home/MilestoneCard.tsx 同一套) ----
+	type Milestone = { key: string; art: string; title: string; desc: string }
+	const STREAK_MS = [7, 30, 100]
+	const WORDS_MS = [100, 500, 1000, 3000, 5000]
+	const seenMs = ref<string[]>(readSeen())
+	function readSeen(): string[] {
+		try {
+			const raw = uni.getStorageSync('eh_ms_seen_' + uid)
+			if (typeof raw === 'string' && raw !== '') return JSON.parse(raw) as string[]
+		} catch (e) { /* 读不出来当没看过 */ }
+		return []
+	}
+	function reachedMs(): Milestone[] {
+		const out: Milestone[] = []
+		for (const n of STREAK_MS) {
+			if (streak.value >= n) {
+				out.push({
+					key: 'streak' + n, art: 'ms-streak' + n, title: '连着学了 ' + n + ' 天!',
+					desc: n >= 100 ? '一百天一天没落下,这份坚持比什么都厉害。' : n >= 30 ? '一个月天天都来,记住的词会越来越牢。' : '一周天天都来了,保持住,明天见。',
+				})
+			}
+		}
+		const w = uniqueWords.value
+		if (w != null) {
+			for (const n of WORDS_MS) {
+				if (w >= n) {
+					out.push({
+						key: 'words' + n, art: 'ms-words' + n, title: '背过 ' + n + ' 个词了!',
+						desc: n >= 3000 ? '这么多词,读英语文章会越来越轻松。' : n >= 1000 ? '一千个词了,课本里的大部分词你都见过了。' : '一个一个攒起来的,接着往下背。',
+					})
+				}
+			}
+		}
+		return out
+	}
+	const milestone = computed((): Milestone | null => {
+		if (!statsLoaded.value || uid === 0) return null
+		const fresh = reachedMs().filter((m) => seenMs.value.indexOf(m.key) < 0)
+		if (fresh.length === 0) return null
+		// 词数的里程碑比天数的难得,先给词数;同一种里挑最大的
+		const words = fresh.filter((m) => m.key.startsWith('words'))
+		return words.length > 0 ? words[words.length - 1] : fresh[fresh.length - 1]
+	})
+	function takeMilestone() {
+		const next = seenMs.value.slice()
+		for (const m of reachedMs()) if (next.indexOf(m.key) < 0) next.push(m.key)
+		try { uni.setStorageSync('eh_ms_seen_' + uid, JSON.stringify(next)) } catch (e) { /* 存不了就只在这次收起 */ }
+		seenMs.value = next
+	}
+
+	// ---- 我的作业那格: 只数现在能做的(未开放的不算) ----
+	const pendingCount = computed((): number | null => {
+		const list = homework.value
+		if (list == null) return null
+		return list.filter((h: any) => h['is_locked'] !== true && h['status'] !== 'completed' && h['status'] !== 'graded'
+			&& h['status'] !== 'failed' && h['status'] !== 'overdue').length
+	})
+
+	// ---- 取数据 ----
+	async function soft<T>(p: Promise<T>): Promise<T | null> {
+		try { return await p } catch (e) { return null }
+	}
+
+	let seq = 0
+	async function load(afterCheckin: boolean) {
+		const my = ++seq
+		// 自动班签到那一刻才派: 签完先等小鹰老师排好,再取作业列表,不然路上是空的
+		const apP = soft(get<any>('/student/autopilot/today', { timeout: 20000 }))
+		if (afterCheckin) await apP
+		const [ck, hw, ct, ap, dr, qz, ctd] = await Promise.all([
+			soft(get<any>('/student/checkin/today')),
+			soft(get<any[]>('/student/my-homework')),
+			soft(get<any[]>('/student/content-homework')),
+			apP,
+			soft(get<any>('/student/daily-review')),
+			soft(get<any>('/student/paper-quiz/status')),
+			soft(get<any>('/student/coins/today')),
+		])
+		if (my !== seq) return
+		let hwList = hw
+		// 小鹰老师刚派的作业还没出现在作业列表里(两个请求同时发的): 再取一次
+		if (hwList != null && ap != null && Array.isArray(ap['items'])) {
+			const missing = (ap['items'] as any[]).some((x: any) => x['is_content'] !== true && x['assignment_id'] != null
+				&& !hwList!.some((h: any) => h['id'] === x['assignment_id']))
+			if (missing) {
+				const again = await soft(get<any[]>('/student/my-homework'))
+				if (my !== seq) return
+				if (again != null) hwList = again
+			}
+		}
+		if (ck != null) checkin.value = ck
+		homework.value = hwList
+		content.value = ct != null ? ct : []
+		autopilot.value = ap
+		dailyReview.value = dr
+		quiz.value = qz
+		coinsToday.value = ctd
+		loadError.value = hw == null && ck == null
+		loaded.value = true
+	}
+
+	function loadSide() {
+		get<any>('/student/coins/me', { query: { page: 1, page_size: 1 } }).then((r) => { balance.value = r['balance'] ?? 0 }).catch(() => {})
+		get<any>('/student/word-king-race').then((r) => { race.value = r }).catch(() => {})
+		get<any>('/student/word-king-status').then((r) => { isKing.value = r['is_word_king'] === true }).catch(() => {})
+		get<any>('/student/coach-note').then((r) => { note.value = r['note'] ?? null }).catch(() => {})
+		get<any>('/student/tutor/status').then((r) => { tutor.value = r }).catch(() => { tutor.value = null })
+		get<any>('/student/mistake-book/stats').then((r) => { mistakes.value = r['unresolved_mistakes'] ?? 0 }).catch(() => {})
+		get<any>('/student/stats').then((r) => {
+			streak.value = r['streak_days'] ?? 0
+			uniqueWords.value = typeof r['unique_words'] === 'number' ? r['unique_words'] : null
+			statsLoaded.value = true
+		}).catch(() => {})
+		get<any[]>('/student/books').then((list) => {
+			let found: any | null = null
+			for (const b of list) {
+				const p = b['progress_percentage'] ?? 0
+				if (b['owned'] === true && p > 0 && p < 100) { found = { id: b['id'], name: b['name'] }; break }
+			}
+			resumeBook.value = found
+		}).catch(() => {})
+		get<any>('/student/pet').then((p) => {
+			if (p != null && p['species'] != null) petUrl.value = asset(getPetImage(p['species'], p['evolution_stage'] ?? 0))
+		}).catch(() => {})
+	}
+
+	watch(() => view.value.allDone, (done) => {
+		if (!done) { reportReady.value = false; return }
+		get<any>('/student/today-report').then((r) => { reportReady.value = r['all_done'] === true }).catch(() => { reportReady.value = false })
+	})
+
+	// ---- 去做 ----
+	// ---- 金币 / 今日学习报告(「我的」那一包搬过来的页面) ----
+	const rulesOpen = ref(false)
+	/** 金币明细 / 兑换奖励是同一页的两个标签(网页是两个弹窗) */
+	function openCoins(tab: string) {
+		uni.navigateTo({ url: '/pages/coins/coins?tab=' + tab })
+	}
+	function openTodayReport() {
+		uni.navigateTo({ url: '/pages/report/today' })
+	}
+	function goPath(route: string) {
+		go(route)
+	}
+	/** 首页「考考你」: 带上要考的那个点,进了小鹰老师那页自动发(一天第一次不扣次数;考什么服务器从笔记里拼) */
+	function goReview() {
+		const t = tutor.value
+		const r = t != null ? t!['review'] : null
+		if (r == null) { go('/student/tutor'); return }
+		go('/student/tutor?review=' + String(r['note_id']) + '&topic=' + encodeURIComponent(String(r['topic'])))
+	}
+
+	async function doCheckin(): Promise<boolean> {
+		try {
+			await post<any>('/student/checkin', {})
+			checkin.value = { checked_in: true, checkin_time: null }
+			picked.value = null
+			await load(true)
+			return true
+		} catch (e) {
+			uni.showToast({ title: errText(e, '签到没成功,稍后再试'), icon: 'none' })
+			return false
+		}
+	}
+
+	function runKey(key: string) {
+		lastSwitch = 0
+		for (const b of view.value.bonus) {
+			if (b.key === key) { run(b); return }
+		}
+	}
+
+	async function run(node: QuestNode) {
+		const a = node.action
+		if (a == null || busy.value !== '') return
+		if (Date.now() - lastSwitch < TAP_GUARD_MS) return
+		busy.value = node.key
+		try {
+			if (a.type === 'checkin') { await doCheckin(); return }
+			// 签到才能做作业: 没签就先签,签上了接着开(和网页的「签到并开始」一样)
+			if (!view.value.checkedIn && (a.type === 'homework' || a.type === 'content' || a.type === 'extra')) {
+				if (!(await doCheckin())) return
+			}
+			if (a.type === 'homework') {
+				await openHomework(a.assignmentId, a.mode ?? null)
+			} else if (a.type === 'content' || a.type === 'route') {
+				go(a.route)
+			} else if (a.type === 'review') {
+				const dr = await dailyReviewToday(true)
+				const ws = dr['words']
+				if (!Array.isArray(ws) || (ws as any[]).length === 0) {
+					uni.showToast({ title: '今天这一份已经复习完了', icon: 'none' })
+					load(false)
+					return
+				}
+				startReviewSession(ws as any[])
+			} else if (a.type === 'extra') {
+				await post<any>('/student/autopilot/extra', {})
+				uni.showToast({ title: '小鹰老师又给你排了一份,这份不算今天的任务', icon: 'none' })
+				picked.value = null
+				await load(false)
+			}
+		} catch (e) {
+			if (errCode(e) === 'need_checkin') {
+				uni.showToast({ title: '今天还没签到,签到后才能做作业', icon: 'none' })
+				load(false)
+			} else {
+				uni.showToast({ title: errText(e, '打不开这一件,稍后再试'), icon: 'none' })
+			}
+		} finally {
+			busy.value = ''
+		}
+	}
+
+	watch(() => props.tick, () => { load(false); loadSide() }, { immediate: true })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.td-root { padding-bottom: 28px; }
+	.td-gap { margin-top: 12px; }
+	.td-below { margin-top: 12px; }
+	.td-side { margin-left: 20px; }
+	.td-bonus-left { margin-top: 14px; }
+
+	/* 打招呼那一行(网页 .hq-hello) */
+	.hq-hello { padding-top: 2px; padding-bottom: 8px; overflow: visible; }
+	.hq-greetart { margin: -8px -4px -6px -6px; }
+	.hq-hello-mid { margin-left: 10px; margin-right: 10px; }
+	.hq-hi { font-size: 18px; font-weight: 700; line-height: 23px; color: $ink; }
+	.hq-meta { font-size: 13px; color: $ink2; line-height: 19px; }
+	.hq-meta-b { font-size: 13px; line-height: 19px; font-weight: 700; color: $orange-deep; font-family: 'HQNum'; }
+	.hq-coin { height: 40px; padding: 0 12px 0 8px; border-radius: 20px; background-color: #FFFFFF; border-width: 1px; border-style: solid;
+		border-color: $line; box-shadow: 0 2px 0 $edge; }
+	/* 网页是 radial-gradient 金色圆点 + 底下一道深色;App 只认 linear-gradient,用上亮下深代替 */
+	.hq-coin-dot { width: 24px; height: 24px; border-radius: 12px; background-image: linear-gradient(to bottom, #FFE680, #F5B800);
+		border-bottom-width: 2px; border-bottom-style: solid; border-bottom-color: #C98F00; }
+	.hq-coin-t { margin-left: 6px; font-size: 17px; font-weight: 700; color: $ink; font-family: 'HQNum'; }
+
+	.hq-titlerow { margin-top: 6px; margin-bottom: 10px; }
+	.hq-h1 { font-size: 24px; line-height: 30px; font-weight: 700; color: $ink; }
+	.hq-sub { margin-top: 4px; font-size: 13px; font-weight: 700; color: $ink2; line-height: 18px; }
+	.hq-error { margin-bottom: 10px; padding: 10px 14px; border-radius: 14px; background-color: #FFF1D6; }
+	.hq-error-t { font-size: 14px; font-weight: 700; color: #7A4B00; }
+	.hq-error-a { margin-left: 6px; font-size: 14px; font-weight: 700; color: #7A4B00; text-decoration: underline; }
+
+	.hq-maploading { border-radius: 26px; background-color: #9bd36a; align-items: center; justify-content: center; }
+	.hq-loading { padding: 8px 16px; border-radius: 18px; background-color: rgba(255, 255, 255, 0.9); }
+	.hq-loading-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.hq-hint { margin: 8px 4px 0 4px; font-size: 12px; color: $ink3; }
+
+	/* 选中的那一件(网页 .hq-pick) */
+	.hq-pick { padding: 14px 16px 16px 16px; }
+	.hq-pick-mid { margin-left: 12px; }
+	.hq-ico { width: 48px; height: 48px; border-radius: 15px; align-items: center; justify-content: center; }
+	.hq-ico-t { font-size: 24px; }
+	.hq-bg-gray { background-color: #EFE6DC; }
+	.hq-tt { font-size: 19px; font-weight: 700; line-height: 25px; color: $ink; margin-right: 6px; }
+	.hq-ss { margin-top: 3px; font-size: 13px; font-weight: 700; color: $ink2; line-height: 19px; }
+	.hq-tag { padding: 2px 9px; border-radius: 10px; background-color: $paper2; }
+	.hq-tag-t { font-size: 12px; font-weight: 700; color: $orange-deep; }
+	.hq-tag-now { background-color: $orange-btn; }
+	.hq-tag-t-now { color: #FFFFFF; }
+	.hq-tag-done { background-color: $green-btn; }
+	.hq-tag-t-done { color: #FFFFFF; font-size: 13px; font-family: 'HQNum'; }
+	.hq-tag-fail { background-color: #EFE6DC; }
+	.hq-tag-t-fail { color: #6F5A46; }
+	.hq-chips { margin-top: 10px; }
+	.hq-chip { padding: 3px 9px; border-radius: 10px; background-color: $paper2; margin-right: 6px; margin-bottom: 6px; }
+	.hq-chip-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.hq-tip { font-size: 13px; color: $ink2; }
+	.hq-gap { margin-top: 10px; }
+	.hq-skel { height: 100px; border-radius: 14px; background-color: $paper2; }
+
+	.hq-btn { flex-direction: row; align-items: center; justify-content: center; height: 56px; padding: 0 20px; border-radius: 16px; }
+	.hq-btn-primary { background-color: $orange-btn; box-shadow: 0 4px 0 $orange-edge; }
+	.hq-btn-green { background-color: $green-btn; box-shadow: 0 4px 0 $green-edge; }
+	.hq-btn-ghost { background-color: #FFFFFF; border-width: 1.5px; border-style: solid; border-color: $edge; box-shadow: 0 3px 0 $edge; }
+	.hq-btn-off { background-color: #EFE6DC; box-shadow: 0 3px 0 #E0D3C5; }
+	.hq-btn-down-primary { transform: translateY(3px); box-shadow: 0 1px 0 $orange-edge; }
+	.hq-btn-down-green { transform: translateY(3px); box-shadow: 0 1px 0 $green-edge; }
+	.hq-btn-down-ghost { transform: translateY(3px); box-shadow: 0 1px 0 $edge; }
+	.hq-btn-t { font-size: 18px; font-weight: 700; color: #FFFFFF; }
+	.hq-btn-t-ink { font-size: 18px; font-weight: 700; color: $ink; }
+	.hq-btn-t-off { font-size: 18px; font-weight: 700; color: #8C7660; }
+	.hq-btn-text { height: 44px; align-items: center; justify-content: center; margin-top: 4px; }
+	.hq-btn-text-t { font-size: 15px; font-weight: 700; color: $ink2; }
+
+	/* 老师的话 / 问小鹰老师 / 单词王 / 错题本(网页 .hq-note / .hq-row) */
+	.hq-note { padding: 12px 16px; background-color: #FFFBF7; }
+	.hq-note-who { margin-bottom: 4px; font-size: 13px; font-weight: 700; color: $orange-deep; }
+	.hq-note-text { font-size: 15px; line-height: 25px; color: $ink; }
+	.hq-row { padding: 12px 14px; }
+	.hq-row-mid { margin-left: 12px; margin-right: 12px; }
+	.hq-row-b { font-size: 15px; font-weight: 700; line-height: 20px; color: $ink; }
+	.hq-row-s { margin-top: 2px; font-size: 13px; color: $ink2; line-height: 19px; }
+	.hq-chev { font-size: 22px; color: $ink3; }
+	.hq-ico-sm { width: 40px; height: 40px; border-radius: 13px; align-items: center; justify-content: center; }
+	.hq-ico-sm-t { font-size: 20px; }
+	.hq-avatar { width: 40px; height: 40px; border-radius: 20px; background-color: $orange-soft; }
+
+	/* 里程碑(网页 .eh-home-ms) */
+	.hm-ms { overflow: visible; margin-top: 16px; padding: 10px 14px 10px 8px; background-color: $paper2; }
+	.hm-msart { margin-top: -6px; margin-bottom: -6px; }
+	.hm-ms-mid { margin-left: 12px; margin-right: 12px; }
+
+	/* 我的作业 + 金币(网页 .eh-home-more) */
+	.hm-more { margin-top: 16px; }
+	.hm-hw { padding: 14px 16px; }
+	.hm-hw-col { flex-direction: column; align-items: flex-start; justify-content: space-between; }
+	.hm-hw-body { margin-left: 12px; margin-right: 8px; }
+	.hm-hw-body-col { flex: 1; margin-top: 12px; }
+	.hm-coins { margin-top: 12px; }
+	.hm-coins-row { margin-left: 12px; }
+</style>

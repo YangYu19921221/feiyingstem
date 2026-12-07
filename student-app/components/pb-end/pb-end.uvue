@@ -1,0 +1,282 @@
+<template>
+	<!-- 对战结算(网页 components/battle/BattleEnd.tsx): 胜负 + 闯关星星 → 答对 / 粮食 / 经验 → 收服 →
+	     「这几个词再看一眼」(点一下能听)→ 今天还能打几场 → 受伤了去恢复训练 / 再打一场 / 回去。 -->
+	<view class="pbe-card">
+		<view :class="'eh-row pbe-head ' + headCls">
+			<image :class="!isWinner && !isDraw ? 'pbe-pet pbe-pet-dim' : 'pbe-pet'" :src="asset(petImg)" mode="aspectFit"
+				:style="{ transform: hop ? 'translateY(-10px)' : 'translateY(0px)' }" />
+			<view class="eh-grow pbe-ml14">
+				<text class="pbe-title">{{ title }}</text>
+				<view v-if="trialWon" class="eh-row pbe-stars">
+					<text v-for="i in starIdx" :key="i" :class="i <= stars ? 'pbe-star pbe-star-on' : 'pbe-star'"
+						:style="{ opacity: starsIn >= i ? 1 : 0, transform: starsIn >= i ? 'scale(1)' : 'scale(0.3)' }">★</text>
+				</view>
+				<text class="pbe-sub">{{ sub }}</text>
+				<text v-if="healed" class="pbe-healed">{{ (trial != null ? '过关了' : '打赢了') + ',' + petName + ' 的体力回满了' }}</text>
+				<text v-if="bonusText != ''" class="pbe-bonus">{{ bonusText }}</text>
+			</view>
+		</view>
+
+		<view class="pbe-body">
+			<view class="eh-row">
+				<view v-for="(it, ii) in stats" :key="it.label" :class="ii > 0 ? 'pbe-stat eh-grow pbe-ml8' : 'pbe-stat eh-grow'">
+					<text class="pbe-stat-v">{{ it.value }}</text>
+					<text class="pbe-stat-k">{{ it.label }}</text>
+				</view>
+			</view>
+
+			<view v-if="capture != null" :class="'pbe-cap pbe-cap-' + capture!.tone">
+				<text class="pbe-cap-ico">{{ captureOk ? '✨' : '◎' }}</text>
+				<text class="pbe-cap-t">{{ capture!.title }}</text>
+				<text class="pbe-cap-d">{{ capture!.detail }}</text>
+			</view>
+
+			<view v-if="total > 0" class="pbe-sec">
+				<text class="pbe-h2">{{ missed.length > 0 ? '这几个词再看一眼' : ('这一场 ' + total + ' 题全对') }}</text>
+				<view v-if="missed.length > 0">
+					<text class="pbe-note">{{ '学过的词答错了,会排进你后面的「今日复习」。' + (hasUnsure ? '标着「拿不准」的是防守时答对的,也再看一眼。' : '') + '点一下能听。' }}</text>
+					<view :class="cols2 ? 'eh-row eh-wrap pbe-miss' : 'pbe-miss'">
+						<view v-for="(r, ri) in missed" :key="r['_key']" class="eh-row pbe-mi" hover-class="eh-press"
+							:style="{ width: cols2 ? (missW + 'px') : 'auto', marginLeft: cols2 && ri % 2 == 1 ? '8px' : '0px' }" @click="speak(r)">
+							<text class="pbe-mi-ico">🔊</text>
+							<view class="eh-grow pbe-ml8">
+								<text class="pbe-mi-w">{{ r['word'] }}</text>
+								<text class="pbe-mi-m">{{ r['meaning'] }}</text>
+							</view>
+							<text v-if="r['spell'] === true" class="pbe-tag pbe-tag-amber">咒语拼错</text>
+							<text v-else-if="r['_unsure'] === true && r['_correct'] === true" class="pbe-tag pbe-tag-sky">拿不准</text>
+							<text v-else-if="r['_answered'] !== true" class="pbe-tag">没来得及答</text>
+						</view>
+					</view>
+				</view>
+			</view>
+
+			<pe-tickets v-if="tickets != null" :tickets="tickets" :compact="true" class="pbe-sec" />
+
+			<text v-if="hurt" class="pbe-hurt">体力不到一半,要先恢复才能再打。恢复训练是答几道学过的单词,答对就回血;不答的话它歇着也会慢慢好(每小时回一点,比较慢)。</text>
+			<text v-if="againErr != ''" class="pbe-err">{{ againErr }}</text>
+
+			<view :class="wide ? 'eh-row pbe-btns' : 'pbe-btns'">
+				<view v-if="hurt" class="eh-btn eh-btn-primary pbe-btn" :style="{ flexGrow: wide ? 1 : 0, flexBasis: wide ? '0px' : 'auto' }" hover-class="eh-btn-down" @click="emit('heal')">
+					<text class="eh-btn-t">{{ petName + ' 受伤了,去恢复训练' }}</text>
+				</view>
+				<view v-if="isAi && !hurt" :class="(starting || blockReason != '') ? 'eh-btn eh-btn-off pbe-btn' : 'eh-btn eh-btn-primary pbe-btn'"
+					:style="{ flexGrow: wide ? 1 : 0, flexBasis: wide ? '0px' : 'auto' }" :hover-class="(starting || blockReason != '') ? 'none' : 'eh-btn-down'" @click="again">
+					<text :class="(starting || blockReason != '') ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">{{ starting ? '正在进场…' : (blockReason != '' ? '今天的场数用完了' : againLabel) }}</text>
+				</view>
+				<view :class="(isAi || hurt) ? 'eh-btn eh-btn-ghost pbe-btn' : 'eh-btn eh-btn-primary pbe-btn'"
+					:style="{ flexGrow: wide ? 1 : 0, flexBasis: wide ? '0px' : 'auto', marginLeft: wide && (hurt || isAi) ? '8px' : '0px', marginTop: !wide && (hurt || isAi) ? '8px' : '0px' }"
+					hover-class="eh-btn-down" @click="emit('back')">
+					<text :class="(isAi || hurt) ? 'eh-btn-t eh-btn-t-ink' : 'eh-btn-t'">{{ backLabel }}</text>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { asset } from '@/common/env'
+	import { get, post, errText } from '@/common/http'
+	import { num, str, arr } from '@/common/mhText'
+	import { play } from '@/common/audio'
+	import { getPetImage } from '@/common/petSpecies'
+	import { captureStatus } from '@/common/pbBattle'
+	import { ticketBlockReason } from '@/common/peModel'
+
+	type Stat = { label: string; value: string }
+
+	const props = withDefaults(defineProps<{ result: any; battle: any; isP1: boolean; width?: number }>(), { width: 360 })
+	const emit = defineEmits<{
+		(e: 'back'): void
+		(e: 'heal'): void
+		(e: 'again', id: number): void
+	}>()
+
+	const wide = computed(() => props.width >= 520)
+	const cols2 = computed(() => props.width >= 560)
+	const missW = computed(() => Math.floor((props.width - 32 - 8) / 2))
+
+	const myId = computed(() => num(props.battle[props.isP1 ? 'player1_id' : 'player2_id']))
+	const myPet = computed((): any => props.battle[props.isP1 ? 'player1_pet' : 'player2_pet'])
+	const petName = computed(() => str(myPet.value['name']))
+	const petImg = computed(() => getPetImage(str(myPet.value['species']), num(myPet.value['evolution_stage'])))
+	const winnerId = computed(() => num(props.result['winner_id']))
+	const isDraw = computed(() => props.result['winner_id'] == null || winnerId.value == 0)
+	const isWinner = computed(() => !isDraw.value && winnerId.value == myId.value)
+	const myStats = computed((): any | null => props.result[props.isP1 ? 'player1_final_stats' : 'player2_final_stats'])
+	const capture = computed(() => captureStatus(props.result, myId.value))
+	const captureOk = computed(() => props.result['capture'] != null && props.result['capture']!['success'] === true)
+	const trial = computed((): any | null => props.result['trial'])
+	const shadow = computed((): any | null => props.battle['shadow'])
+	const trialWon = computed(() => trial.value != null && trial.value!['won'] === true)
+	const stars = computed(() => (trial.value != null ? num(trial.value!['stars']) : 0))
+	const starIdx: number[] = [1, 2, 3]
+	const starsIn = ref(0)
+	const hop = ref(false)
+
+	const headCls = computed(() => (isWinner.value ? 'pbe-head-win' : (isDraw.value ? 'pbe-head-draw' : 'pbe-head-lose')))
+
+	const title = computed((): string => {
+		const t = trial.value
+		if (t != null) return trialWon.value ? ('第 ' + num(t['stage']) + ' 关 通过!') : ('第 ' + num(t['stage']) + ' 关没过')
+		const s = shadow.value
+		if (s != null) {
+			const owner = str(s['owner_name'])
+			if (isWinner.value) return '打败了 ' + owner + ' 的影子!'
+			return isDraw.value ? '和影子打成平手' : (owner + ' 的影子守住了')
+		}
+		if (isDraw.value) return '平局'
+		return isWinner.value ? '胜利!' : '这一场没赢'
+	})
+	const sub = computed((): string => {
+		if (trial.value != null) {
+			if (trialWon.value) return stars.value >= 3 ? '一个都没错,三颗星' : (stars.value == 2 ? '只错了一个,差一点三颗星' : '过关了。少错几个能拿更多星')
+			return petName.value + ' 尽力了。把下面这几个词看一眼再来'
+		}
+		if (isDraw.value) return '两边打成平手'
+		return isWinner.value ? (petName.value + ' 赢下了这一场') : (petName.value + ' 尽力了,下一场再来')
+	})
+	const healed = computed(() => props.result['healed'] === true || (trial.value != null && trial.value!['healed'] === true))
+	const bonusText = computed((): string => {
+		const t = trial.value
+		if (t == null || t['first_clear'] !== true || t['bonus'] == null) return ''
+		const food = num(t['bonus']!['food'])
+		const xp = num(t['bonus']!['xp'])
+		if (food <= 0 && xp <= 0) return ''
+		return '第一次通过,多给了 ' + food + ' 粮食、' + xp + ' 经验(已经算在下面)'
+	})
+
+	// 「答对几题」只数选择题(念咒语拼错的词是另外一行)
+	const review = computed((): any[] => arr(props.result['review']))
+	const asked = computed((): any[] => review.value.filter((r: any): boolean => r['spell'] !== true))
+	const total = computed(() => asked.value.length)
+	const right = computed(() => asked.value.filter((r: any): boolean => r[props.isP1 ? 'player1_correct' : 'player2_correct'] === true).length)
+	const missed = computed((): any[] => {
+		const p = props.isP1 ? 'player1' : 'player2'
+		const out: any[] = []
+		for (const r of review.value) {
+			const correct = r[p + '_correct'] === true
+			const unsure = r[p + '_unsure'] === true
+			if ((correct && !unsure) || str(r['word']) == '') continue
+			const o: UTSJSONObject = {}
+			o['_key'] = num(r['round']) + '-' + (r['spell'] === true ? 'spell' : 'q')
+			o['word'] = str(r['word'])
+			o['meaning'] = str(r['meaning'])
+			o['word_id'] = num(r['word_id'])
+			o['spell'] = r['spell'] === true
+			o['_correct'] = correct
+			o['_unsure'] = unsure
+			o['_answered'] = r[p + '_answered'] === true
+			out.push(o)
+		}
+		return out
+	})
+	const hasUnsure = computed(() => missed.value.some((r: any): boolean => r['_unsure'] === true && r['_correct'] === true))
+
+	const stats = computed((): Stat[] => [
+		{ label: '答对', value: total.value > 0 ? (right.value + ' / ' + total.value) : ('' + (myStats.value != null ? num(myStats.value!['correct']) : 0)) } as Stat,
+		{ label: '粮食', value: '+' + num(props.result['food_earned']) } as Stat,
+		{ label: '经验', value: '+' + num(props.result['xp_earned']) } as Stat,
+	])
+
+	const isAi = computed(() => shadow.value == null && (str(props.battle['mode']) == 'ai' || props.battle['trial'] != null || trial.value != null))
+	// 打完体力不到一半 = 受伤了(后端同一条线);闯关 / 影子打赢了体力回满,不算
+	const hurt = computed(() => {
+		if (healed.value) return false
+		const hp = myStats.value != null ? num(myStats.value!['hp']) : num(myPet.value['max_hp'])
+		return hp < num(myPet.value['max_hp']) * 0.5
+	})
+	const trialTarget = computed((): number => {
+		const t = trial.value
+		if (t == null) return 0
+		if (trialWon.value && t['next_stage'] != null) return num(t['next_stage'])
+		return num(t['stage'])
+	})
+	const againLabel = computed((): string => {
+		const t = trial.value
+		if (t == null) return '再打一场'
+		return trialWon.value && t['next_stage'] != null ? ('下一关(第 ' + num(t['next_stage']) + ' 关)') : '再挑战一次'
+	})
+	const backLabel = computed(() => (trial.value != null ? '回闯关地图' : (shadow.value != null ? '回对战大厅,换一位同学' : '返回宠物页面')))
+
+	const tickets = ref<any | null>(null)
+	const blockReason = computed(() => ticketBlockReason(tickets.value))
+	const starting = ref(false)
+	const againErr = ref('')
+
+	function speak(r: any) {
+		play(str(r['word']), num(r['word_id']))
+	}
+
+	function again() {
+		if (starting.value || blockReason.value != '') return
+		againErr.value = ''
+		starting.value = true
+		const path = trialTarget.value > 0 ? ('/student/battle/trial/' + trialTarget.value + '/start') : '/student/battle/quick-match'
+		post<any>(path, {}).then((b) => {
+			emit('again', num(b['id']))
+		}).catch((e) => {
+			againErr.value = errText(e, '没匹配上,稍后再试')
+			starting.value = false
+		})
+	}
+
+	onMounted(() => {
+		get<any>('/student/battles/tickets').then((r) => { tickets.value = r }).catch(() => { tickets.value = null })
+		if (trialWon.value) {
+			for (let i = 1; i <= 3; i++) setTimeout(() => { starsIn.value = i }, 250 + i * 280)
+		}
+		if (isWinner.value) {
+			for (let i = 0; i < 4; i++) setTimeout(() => { hop.value = i % 2 == 0 }, 80 + i * 280)
+		}
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pbe-card { border-radius: 16px; background-color: #FFFAF3; overflow: hidden; }
+	.pbe-head { padding: 18px 18px; }
+	.pbe-head-win { background-color: #FFF0C9; }
+	.pbe-head-draw { background-color: #FFE9D9; }
+	.pbe-head-lose { background-color: #EEF1F5; }
+	.pbe-pet { width: 84px; height: 84px; transition-property: transform; transition-duration: 260ms; transition-timing-function: ease-out; }
+	.pbe-pet-dim { opacity: 0.8; }
+	.pbe-ml14 { margin-left: 14px; }
+	.pbe-ml8 { margin-left: 8px; }
+	.pbe-title { font-size: 28px; font-weight: 700; color: $ink; line-height: 34px; }
+	.pbe-stars { margin-top: 4px; }
+	.pbe-star { font-size: 30px; line-height: 36px; color: rgba(0, 0, 0, 0.18); margin-right: 4px;
+		transition-property: transform, opacity; transition-duration: 320ms; transition-timing-function: ease-out; }
+	.pbe-star-on { color: #FFC107; }
+	.pbe-sub { margin-top: 4px; font-size: 14px; color: $ink2; line-height: 20px; }
+	.pbe-healed { margin-top: 4px; font-size: 13px; font-weight: 700; color: #15803D; line-height: 18px; }
+	.pbe-bonus { margin-top: 4px; font-size: 13px; font-weight: 700; color: #B45309; line-height: 18px; }
+	.pbe-body { padding: 16px; }
+	.pbe-stat { border-radius: 12px; background-color: #F7F1EA; padding: 12px 6px; align-items: center; }
+	.pbe-stat-v { font-family: 'HQNum'; font-size: 21px; font-weight: 700; color: $orange; padding-top: 3px; line-height: 26px; }
+	.pbe-stat-k { margin-top: 2px; font-size: 12px; color: $ink2; }
+	.pbe-cap { margin-top: 14px; border-radius: 12px; border-width: 1px; border-style: solid; padding: 14px; align-items: center; }
+	.pbe-cap-emerald { border-color: #A7F3D0; background-color: #ECFDF5; }
+	.pbe-cap-red { border-color: #FECACA; background-color: #FEF2F2; }
+	.pbe-cap-amber { border-color: #FDE68A; background-color: #FFFBEB; }
+	.pbe-cap-gray { border-color: #EADFD3; background-color: #F7F1EA; }
+	.pbe-cap-ico { font-size: 34px; line-height: 40px; }
+	.pbe-cap-t { margin-top: 6px; font-size: 16px; font-weight: 700; color: $ink; text-align: center; line-height: 22px; }
+	.pbe-cap-d { margin-top: 4px; font-size: 13px; color: $ink2; text-align: center; line-height: 20px; }
+	.pbe-sec { margin-top: 14px; }
+	.pbe-h2 { font-size: 16px; font-weight: 700; color: $ink; }
+	.pbe-note { margin-top: 2px; font-size: 12px; line-height: 18px; color: $ink2; }
+	.pbe-miss { margin-top: 8px; }
+	.pbe-mi { min-height: 50px; border-radius: 12px; border-width: 1px; border-style: solid; border-color: #EADFD3; background-color: #FFFFFF;
+		padding: 7px 12px; margin-bottom: 8px; }
+	.pbe-mi-ico { font-size: 15px; }
+	.pbe-mi-w { font-size: 16px; font-weight: 700; color: $ink; line-height: 21px; }
+	.pbe-mi-m { font-size: 12px; color: $ink2; line-height: 18px; }
+	.pbe-tag { margin-left: 8px; font-size: 11px; color: $ink2; background-color: #F7F1EA; border-radius: 10px; padding: 2px 8px; }
+	.pbe-tag-amber { background-color: #FEF3C7; color: #92400E; font-weight: 700; }
+	.pbe-tag-sky { background-color: #E0F2FE; color: #075985; font-weight: 700; }
+	.pbe-hurt { margin-top: 14px; border-radius: 12px; background-color: #FFF4E5; padding: 9px 12px; font-size: 14px; line-height: 21px; color: #7C4A03; }
+	.pbe-err { margin-top: 10px; border-radius: 12px; background-color: #FEF2F2; padding: 9px 12px; font-size: 14px; font-weight: 700; color: #B91C1C; }
+	.pbe-btns { margin-top: 14px; }
+	.pbe-btn { min-height: 50px; }
+</style>

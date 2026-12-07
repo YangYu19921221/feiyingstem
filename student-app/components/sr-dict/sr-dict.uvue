@@ -1,0 +1,163 @@
+<template>
+	<!-- 第 4 步 默写(网页 components/sentence/DictationStage.tsx 的 DictationCard): 看中文 + 听录音,打出整句。
+	     逐词比对(大小写 / 标点 / 撇号 / 对话破折号 / 常见缩写不算错),只标写错和漏写的词。
+	     写错 → 照着正确的抄一遍(1 遍,分类学习是 3 遍;句子长,抄 3 遍是体力活不是记忆),这句放到本轮最后再默。
+	     首答进掌握度,stage='dictation',写错的原文一并上报给老师看。
+	     single=true 是过关检测里用的(交一次就结束,不抄写,不自动读,提交按钮放在卡片里);否则自带一屏「内容 + 底部主按钮」。 -->
+	<sr-frame :bare="single" :dock="!single">
+		<view :class="wide ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+			<view class="eh-row">
+				<view class="sdi-spk"><cl-speak :size="36" :disabled="false" :ring="false" @tap="say" /></view>
+				<text :class="wide ? 'eh-grow sr-zh-big sr-zh-big-w' : 'eh-grow sr-zh-big'">{{ sentence.chinese }}</text>
+			</view>
+			<view class="sr-mt8">
+				<sr-lead :hint="single ? '看中文,把英文整句写出来 · 大小写和标点不用管' : '看中文、听录音,把英文整句写出来 · 大小写和标点不用管'" :round="round" />
+			</view>
+			<view v-if="showWrong && result != null">
+				<text class="sdi-label sr-mt12">你写的</text>
+				<text class="sdi-mine sdi-mine-me">{{ result.answer }}</text>
+				<text class="sdi-label">正确的(标红的词写错或漏了)</text>
+				<view class="eh-row eh-wrap sdi-words">
+					<view v-for="(w, i) in result.words" :key="i" :class="w.ok ? 'sdi-w' : 'sdi-w sdi-w-bad'">
+						<text :class="w.ok ? 'sdi-mine' : 'sdi-mine sdi-x'">{{ w.text }}</text>
+					</view>
+				</view>
+				<view class="sr-fb sr-fb-no sr-mt12">
+					<text class="sr-fb-title sr-fb-title-no">照着正确的抄一遍</text>
+					<text class="eh-t-sm sr-mt4">抄对了才往下,这一句等会儿再默一次。</text>
+				</view>
+			</view>
+			<view v-if="result != null && result.ok && !single" class="sr-fb sr-fb-ok sr-mt12">
+				<view class="eh-row"><view class="sr-tick"><text class="sr-tick-t">✓</text></view><text class="sr-fb-title sr-fb-title-ok">全对!</text></view>
+			</view>
+			<view :class="inputOff ? 'sr-field sr-field-off sdi-field' : 'sr-field sdi-field'">
+				<input id="sr-dict-in" class="sr-input" type="text" :value="input" :disabled="inputOff" :focus="focusOn" :maxlength="300" confirm-type="done"
+					:placeholder="copying ? '照着上面抄一遍' : '在这里写英文'" placeholder-style="font-size: 16px; font-weight: 600; color: #B9A794;"
+					:adjust-position="true" :hold-keyboard="true" @input="onInput" @confirm="onConfirm" @blur="focusOn = false" @focus="onFocus" />
+			</view>
+			<text v-if="copying" :class="copyOk ? 'sdi-copyhint sdi-copyhint-good' : 'sdi-copyhint'">{{ copyOk ? '抄对了,按键盘上的「完成」或点「抄好了」' : '大小写和标点不用管' }}</text>
+			<view v-if="single && result == null" :class="input.trim() == '' ? 'eh-btn eh-btn-off sr-btn-lg sr-mt16' : 'eh-btn eh-btn-primary sr-btn-lg sr-mt16'" hover-class="eh-btn-down" @click="submit">
+				<text :class="input.trim() == '' ? 'eh-btn-t-off' : 'eh-btn-t'">交这一题</text>
+			</view>
+		</view>
+		<template #dock>
+			<view v-if="result != null && result.ok" class="eh-btn eh-btn-primary sr-btn-lg" hover-class="eh-btn-down" @click="next"><text class="eh-btn-t">下一句</text></view>
+			<view v-else :class="input.trim() == '' ? 'eh-btn eh-btn-off sr-btn-lg' : 'eh-btn eh-btn-primary sr-btn-lg'" hover-class="eh-btn-down" @click="submit">
+				<text :class="input.trim() == '' ? 'eh-btn-t-off' : 'eh-btn-t'">{{ copying ? '抄好了' : '写好了' }}</text>
+			</view>
+		</template>
+	</sr-frame>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { srPlayOnce, srStop } from '@/common/srAudio'
+	import { sentenceText } from '@/common/srModel'
+	import { checkSentence, stripDialogueDash } from '@/common/srCheck'
+	import type { WordDiff } from '@/common/srCheck'
+	import { createTapGuard } from '@/common/prGuard'
+	import type { LearnSentence } from '@/common/srApi'
+	// #ifdef APP
+	import { noSuggest } from '@/uni_modules/eh-no-suggest'
+	// #endif
+
+	type DictResult = { ok: boolean; words: WordDiff[]; answer: string }
+
+	const props = withDefaults(defineProps<{
+		sentence: LearnSentence
+		single?: boolean
+		autoPlay?: boolean
+		round?: number
+	}>(), { single: false, autoPlay: true, round: 1 })
+	/** (isCorrect, 孩子写的整句);single 下交一次就结束 */
+	const emit = defineEmits(['finish', 'touch'])
+
+	const guard = createTapGuard(350)
+	const wide = computed((): boolean => screen.width >= 900)
+	const input = ref('')
+	const result = ref<DictResult | null>(null)
+	const copying = ref(false)
+	const focusOn = ref(false)
+	let sayTimer = 0
+	let focusTimer = 0
+
+	const target = computed((): string => stripDialogueDash(props.sentence.english))
+	const copyOk = computed((): boolean => copying.value && checkSentence(input.value, props.sentence.english).isCorrect)
+	const showWrong = computed((): boolean => result.value != null && !result.value!.ok && !props.single)
+	// 判对了(或过关检测里交过了)输入框锁住
+	const inputOff = computed((): boolean => result.value != null && (result.value!.ok || props.single))
+
+	function say() { srPlayOnce(sentenceText(props.sentence)) }
+	function guardInput() {
+		// #ifdef APP
+		noSuggest('sr-dict-in')
+		// #endif
+	}
+	function focusNow() {
+		if (inputOff.value) return
+		focusOn.value = false
+		if (focusTimer != 0) clearTimeout(focusTimer)
+		focusTimer = setTimeout(() => { focusTimer = 0; guardInput(); focusOn.value = true }, 40)
+	}
+	function onFocus() { focusOn.value = true; guardInput() }
+	// 打字也算「人在」: 键盘是另一个窗口,点键盘不会碰到页面,不报的话写一句长的会被当成发呆(弹「小眼睛回来啦」、停计时)
+	function onInput(e: UniInputEvent) { input.value = e.detail.value; emit('touch') }
+	function onConfirm() {
+		const r = result.value
+		if (r != null && r.ok) next()
+		else submit()
+	}
+
+	function submit() {
+		if (input.value.trim() == '' || guard.accidental()) return
+		if (copying.value) {
+			// 抄写: 抄对了才算过,这句记为首答错(写错那次已经记了)
+			if (checkSentence(input.value, props.sentence.english).isCorrect) {
+				const prev = result.value
+				emit('finish', false, prev != null ? prev.answer : input.value)
+			}
+			return
+		}
+		const r = checkSentence(input.value, props.sentence.english)
+		result.value = { ok: r.isCorrect, words: r.words, answer: input.value }
+		guard.mark()
+		if (props.single) { emit('finish', r.isCorrect, input.value); return }
+		if (!r.isCorrect) {
+			copying.value = true
+			input.value = ''
+			focusNow()
+		}
+	}
+	function next() {
+		if (guard.accidental()) return
+		const r = result.value
+		if (r != null) emit('finish', true, r.answer)
+	}
+
+	onMounted(() => {
+		guard.mark()
+		if (props.autoPlay) sayTimer = setTimeout(() => { sayTimer = 0; say() }, 300)
+		focusTimer = setTimeout(() => { focusTimer = 0; focusNow() }, 200)
+	})
+	onUnmounted(() => {
+		if (sayTimer != 0) clearTimeout(sayTimer)
+		if (focusTimer != 0) clearTimeout(focusTimer)
+		srStop()
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.sdi-spk { margin-right: 12px; }
+	.sdi-label { font-size: 12px; font-weight: 700; color: $ink2; margin-top: 12px; }
+	.sdi-mine { font-family: 'BoardWord'; font-weight: 700; font-size: 19px; line-height: 28px; color: $ink; }
+	.sdi-mine-me { color: $ink2; margin-top: 2px; }
+	.sdi-words { margin-top: 2px; }
+	.sdi-w { margin-right: 6px; }
+	.sdi-w-bad { background-color: $coral-soft; border-radius: 6px; padding: 0 4px; }
+	.sdi-x { color: $coral-deep; text-decoration-line: underline; }
+	.sdi-field { margin-top: 14px; }
+	.sdi-copyhint { font-size: 12px; line-height: 17px; font-weight: 600; color: $ink3; margin-top: 6px; }
+	.sdi-copyhint-good { color: $green-deep; }
+</style>

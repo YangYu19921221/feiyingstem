@@ -1,0 +1,47 @@
+<template>
+	<!-- 还没搬进 App 的页面先到这里(common/nav.ts 的 PORTED 里没有的都来这)。只在开发阶段出现,上架前要一页页搬完。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px', paddingTop: screen.topInset + 'px' }">
+		<view class="eh-row sn-top">
+			<view class="sn-back" hover-class="eh-press" @click="back">
+				<image class="sn-back-ico" src="/static/icons/back-ink.png" mode="aspectFit" />
+			</view>
+			<text class="eh-h3 eh-grow eh-text-center">{{ name }}</text>
+			<view class="sn-back" />
+		</view>
+		<view class="sn-body" :style="{ maxWidth: '520px' }">
+			<image class="sn-art" :src="asset('/eh/art/st-busy.webp')" mode="aspectFit" />
+			<text class="eh-h2 eh-text-center">「{{ name }}」还在搬进 App</text>
+			<text class="eh-t-sm eh-text-center sn-line">这一页下一期做好。现在要用的话,在浏览器打开 es.feiyingsteam.com 登录同一个号,学习记录是通的。</text>
+			<view class="eh-btn eh-btn-primary sn-btn" hover-class="eh-btn-down" @click="back">
+				<text class="eh-btn-t">回去</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { back } from '@/common/nav'
+
+	const name = ref('这一页')
+	onLoad((q) => {
+		const n = q['name']
+		if (typeof n === 'string' && n !== '') name.value = decodeURIComponent(n)
+	})
+	onShow(() => { refreshScreen() })
+	/** 转屏、分屏时重排(只靠 onShow 的话,转完屏页面还停在原来的宽高) */
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.sn-top { height: 52px; padding-left: 8px; padding-right: 8px; }
+	.sn-back { width: 44px; height: 44px; align-items: center; justify-content: center; border-radius: 14px; }
+	.sn-back-ico { width: 22px; height: 22px; }
+	.sn-body { flex: 1; align-items: center; justify-content: center; padding: 24px; align-self: center; }
+	.sn-art { width: 160px; height: 160px; margin-bottom: 12px; }
+	.sn-line { margin-top: 10px; line-height: 21px; }
+	.sn-btn { margin-top: 22px; width: 220px; }
+</style>

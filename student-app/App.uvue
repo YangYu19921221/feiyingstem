@@ -1,0 +1,54 @@
+<script setup lang="ts">
+	import { watchScreen } from '@/common/screen'
+	import { startQueue, flushQueue } from '@/common/submitQueue'
+
+	// #ifdef APP-ANDROID || APP-HARMONY
+	let firstBackTime = 0
+	// #endif
+
+	onLaunch(() => {
+		watchScreen()
+		// 学习记录 / 交卷没送到的,在本机排着,联网后自动补交(common/submitQueue)
+		startQueue()
+	})
+
+	onShow(() => {
+		flushQueue()
+	})
+
+	// #ifdef APP-ANDROID || APP-HARMONY
+	onLastPageBackPress(() => {
+		if (firstBackTime == 0) {
+			uni.showToast({ title: '再按一次退出', position: 'bottom' })
+			firstBackTime = Date.now()
+			setTimeout(() => { firstBackTime = 0 }, 2000)
+		} else if (Date.now() - firstBackTime < 2000) {
+			firstBackTime = Date.now()
+			uni.exit()
+		}
+	})
+	// #endif
+</script>
+
+<style>
+	/* 公共样式在 common/eh.scss,每页自己 @import(App 端组件里拿不到这里的样式)。
+	   数字字体 HQNum 和网页版同一份(Baloo 2,只有拉丁字母和数字,汉字照旧走系统字体)。
+	   小程序的 @font-face 不认包里的文件,走线上那份(es.feiyingsteam.com 要在小程序后台 downloadFile 合法域名里)。 */
+	/* #ifdef APP */
+	@font-face { font-family: 'HQNum'; src: url('/static/fonts/baloo-2-latin-800.ttf'); }
+	/* 登录页「小鹰的一周」的字(网页 AuthShell.css 那几份,woff2 转成 ttf;BoardZh 是网页同一份中文子集,改登录页的中文要重出子集) */
+	@font-face { font-family: 'BoardHand'; src: url('/static/fonts/board-hand.ttf'); }
+	@font-face { font-family: 'BoardPen'; src: url('/static/fonts/board-pen.ttf'); }
+	@font-face { font-family: 'BoardMarker'; src: url('/static/fonts/board-marker.ttf'); }
+	@font-face { font-family: 'BoardZh'; src: url('/static/fonts/board-zh.ttf'); }
+	@font-face { font-family: 'BoardWord'; src: url('/static/fonts/board-word.ttf'); }
+	/* #endif */
+	/* #ifdef MP-WEIXIN */
+	@font-face { font-family: 'HQNum'; src: url('https://es.feiyingsteam.com/promo-card/fonts/baloo-2-latin-800.woff2'); }
+	@font-face { font-family: 'BoardHand'; src: url('https://es.feiyingsteam.com/fonts/chalk/schoolbell-latin-400.woff2'); }
+	@font-face { font-family: 'BoardPen'; src: url('https://es.feiyingsteam.com/fonts/chalk/patrick-hand-latin-400.woff2'); }
+	@font-face { font-family: 'BoardMarker'; src: url('https://es.feiyingsteam.com/fonts/chalk/gochi-hand-latin-400.woff2'); }
+	@font-face { font-family: 'BoardZh'; src: url('https://es.feiyingsteam.com/fonts/chalk/kuaile-board.woff2'); }
+	@font-face { font-family: 'BoardWord'; src: url('https://es.feiyingsteam.com/fonts/chalk/andika-latin-700.woff2'); }
+	/* #endif */
+</style>

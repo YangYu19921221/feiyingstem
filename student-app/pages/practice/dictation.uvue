@@ -1,0 +1,184 @@
+<template>
+	<!-- 独立听写练习(网页 pages/DictationPractice.tsx,原型 learn/dictation.html,外面是学习舞台的顶栏):
+	     加载单元全部单词,用 cl-dict(分类记忆第二步那个听写组件: 题目卡、底部按钮、大平板侧栏都由它画)。
+	     规矩(和网页一样): 只记首次拼对没有;一整单元写完上报进度、按净活动时长计入学习日历;「再来一次」重新取一遍这个单元;
+	     结算是统一结算页(pr-result)。独立听写页不交学习记录(网页同样)。 -->
+	<view class="eh-screen dc-root" :style="{ height: screen.height + 'px' }" @touchstart="onTouch">
+		<pr-status v-if="loading" kind="loading" :where="where" loading-text="正在准备听写…" />
+		<pr-load-error v-else-if="error != ''" :where="where" title="听写暂时没打开" :message="error" @retry="retry" />
+		<pr-status v-else-if="words.length == 0" kind="empty" :where="where" title="这个单元还没有单词" message="老师还没往这个单元里放单词,先去别的单元练吧。" />
+		<pr-result v-else-if="completed" art="spell" :where="where" :score="accuracy" :title="resultTitle" :sub="'一次拼对 ' + correctCount + '/' + totalCount + ' 个'"
+			:facts="facts" :words="resultWords" :actions="actions" @close="leave" @action="onAction" @speak="onSpeakResult" @touch="onTouch" />
+		<pr-stage v-else :where="where" :count="words.length + ' 个词'" exit-text="这次听写还没写完,退出后不保留,下次从头写。" :asking="asking" :steps="noSteps"
+			:bare="true" @ask="asking = true" @stay="asking = false" @exit="leave" @touch="onTouch">
+			<cl-dict :key="'dict-' + runKey" :words="words" :copy-required="3" :paused="netIdle" :hidden="hidden"
+				:area-w="screen.width" :area-h="areaH" :bottom-inset="screen.bottomInset" @complete="onComplete" @touch="onTouch" />
+		</pr-stage>
+
+		<eh-focus :nudge="nudge && ready && !completed" :block="netIdle && ready && !completed && !hidden" :hidden="hidden" :back-at="backAt" :back-ms="backMs"
+			:nudge-top="screen.topInset + 76" page="/student/units/dictation" @wake="onTouch" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { back } from '@/common/nav'
+	import { play, stop } from '@/common/audio'
+	import { errText } from '@/common/http'
+	import { createNetTimer } from '@/common/netTime'
+	import { createStageLife } from '@/common/prLife'
+	import { startLearning, updateProgress, reportStudyTime } from '@/common/learnApi'
+	import { toWords } from '@/common/classify'
+	import type { Word, DictResult } from '@/common/classify'
+	import { intArg } from '@/common/prModel'
+	import type { PrFact, PrResultWord, PrAction } from '@/common/prModel'
+
+	const net = createNetTimer()
+
+	const unitId = ref(-1)
+	const assignmentId = ref(0)
+	const fromHomework = ref(false)
+	const asking = ref(false)
+	let leaving = false
+
+	const words = ref<Word[]>([])
+	const unitName = ref('')
+	const loading = ref(true)
+	const error = ref('')
+	const ready = ref(false)
+	const completed = ref(false)
+	const results = ref<DictResult[]>([])
+	const runKey = ref(0)
+	const noSteps: string[] = []
+	let loadSeq = 0
+
+	const where = computed((): string => (unitName.value != '' ? unitName.value : '本单元') + ' · 听写练习')
+	// 听写这一块的高度 = 屏高 − 状态栏 − 顶栏(一行 48 + 上下留白;和 pr-stage 同一个算法)
+	const areaH = computed((): number => Math.max(200, screen.height - screen.topInset - (screen.width >= 900 ? 68 : 62)))
+
+	function load() {
+		if (unitId.value < 0) { loading.value = false; error.value = '加载失败'; return }
+		const my = ++loadSeq
+		loading.value = true
+		error.value = ''
+		startLearning(unitId.value, 'dictation', 0, assignmentId.value).then((data: any) => {
+			if (my != loadSeq) return
+			const info = data['unit_info']
+			unitName.value = info != null ? String(info['name'] ?? '') : ''
+			words.value = toWords(data['words'])
+			ready.value = words.value.length > 0
+			loading.value = false
+		}).catch((e: any) => {
+			if (my != loadSeq) return
+			error.value = errText(e, '加载失败')
+			loading.value = false
+		})
+	}
+	function retry() { load() }
+
+	// ---- 写完 ----
+	function reportTime() {
+		const d = net.takeDelta()
+		if (d > 0) reportStudyTime(d).catch(() => {})
+	}
+	function onComplete(res: DictResult[]) {
+		results.value = res
+		completed.value = true
+		reportTime()
+		// 上报进度(没存上不打扰孩子,下次进来照样能写)
+		if (unitId.value > 0) updateProgress(unitId.value, 'dictation', words.value.length - 1, true).catch(() => {})
+	}
+
+	const correctCount = computed((): number => {
+		let n = 0
+		for (const r of results.value) if (r.isCorrect) n++
+		return n
+	})
+	const totalCount = computed((): number => results.value.length)
+	const accuracy = computed((): number => (totalCount.value > 0 ? Math.round((correctCount.value / totalCount.value) * 100) : 0))
+	const wrongResults = computed((): DictResult[] => {
+		const out: DictResult[] = []
+		for (const r of results.value) if (!r.isCorrect) out.push(r)
+		return out
+	})
+	const resultTitle = computed((): string => (accuracy.value >= 100 ? '全部一次拼对!' : (accuracy.value >= 60 ? '听写完成!' : '听写写完了,再来一次会更好')))
+	const facts = computed((): PrFact[] => [
+		{ v: String(correctCount.value), k: '一次拼对', tone: 'green', small: '' },
+		{ v: String(wrongResults.value.length), k: '要多练', tone: wrongResults.value.length > 0 ? 'orange' : '', small: '' },
+		{ v: String(totalCount.value), k: '一共', tone: '', small: '' },
+	])
+	const resultWords = computed((): PrResultWord[] => {
+		const out: PrResultWord[] = []
+		for (const r of wrongResults.value) {
+			const wrote = r.userInput != '' && r.userInput != r.word
+			out.push({
+				key: String(r.wordId), head: r.word, mark: '', tail: '', sentence: false,
+				line: wrote ? '你写的' : '第一次没写出来', strike: wrote ? r.userInput : '', suffix: '', canSpeak: true,
+			})
+		}
+		return out
+	})
+	const actions: PrAction[] = [
+		{ label: '再来一次', kind: 'primary' },
+		{ label: '返回单元', kind: 'text' },
+	]
+	function onAction(i: number) {
+		if (i == 0) again()
+		else leave()
+	}
+	function again() {
+		completed.value = false
+		results.value = []
+		runKey.value = runKey.value + 1
+		load()
+	}
+	function onSpeakResult(i: number) {
+		if (i >= wrongResults.value.length) return
+		const r = wrongResults.value[i]
+		play(r.word, r.wordId > 0 ? r.wordId : null, 0.75)
+	}
+
+	// ---- 发呆 / 切出 / 时长 ----
+	const life = createStageLife(net, () => ({ unitId: unitId.value, unitName: unitName.value, ready: ready.value }), false, true)
+	const nudge = life.nudge
+	const hidden = life.hidden
+	const backAt = life.backAt
+	const backMs = life.backMs
+	const netIdle = computed((): boolean => net.idle.value)
+	function onTouch() { life.touch() }
+
+	function leave() {
+		if (leaving) return
+		leaving = true
+		asking.value = false
+		back()
+	}
+
+	onLoad((q) => {
+		const raw = q['unitId']
+		unitId.value = typeof raw === 'string' && !isNaN(parseInt(raw as string)) ? parseInt(raw as string) : -1
+		fromHomework.value = q['fromHomework'] === '1'
+		assignmentId.value = fromHomework.value ? intArg(q['assignmentId']) : 0
+		load()
+	})
+	onShow(() => { refreshScreen(); life.show() })
+	onHide(() => { life.hide() })
+	onReady(() => { refreshScreen(); life.ready() })
+	onResize(() => { refreshScreen() })
+	onUnload(() => {
+		life.unload()
+		stop()
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving || loading.value || error.value != '' || completed.value || !ready.value) return false
+		if (asking.value) { asking.value = false; return true }
+		asking.value = true
+		return true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.dc-root { flex-direction: column; }
+</style>

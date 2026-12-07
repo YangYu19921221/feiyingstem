@@ -1,0 +1,13 @@
+/**
+ * 给答题输入框关掉联想 / 自动大写 / 自动纠错。
+ * 和网页 utils/noSuggestInput.ts 同一个目的: 输入法候选栏会把正在拼的单词直接联想出来(等于给答案),
+ * iOS 还会把第一个字母自动改成大写(nice 变 Nice,判分区分大小写 → 写对了判错)。
+ * elementId = 输入框的 id。找不到这个元素或它不是输入框时什么都不做。
+ */
+export type NoSuggest = (elementId : string) => void
+
+/**
+ * 只关自动大写和自动纠错(登录的用户名用): 不能用 noSuggest ——
+ * 它在安卓上会让输入法只能打英文,而很多孩子的用户名就是中文名。
+ */
+export type NoAutoCap = (elementId : string) => void

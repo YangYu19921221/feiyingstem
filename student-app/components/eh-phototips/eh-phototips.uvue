@@ -1,0 +1,37 @@
+<template>
+	<!-- 拍作业 / 拍默写纸 / 拍学校卷子之前的四条小提示(网页 components/eh/PhotoTips.tsx),每条一张小鹰的图(图里没字)。
+	     传进来这一块能用的宽度: 520 以下两列,宽了一排四个。 -->
+	<view class="eh-row eh-wrap pt-box">
+		<view v-for="(x, i) in TIPS" :key="x.art" class="pt-tile" :style="{ width: tileW + 'px', marginLeft: (i % cols == 0 ? 0 : GAP) + 'px', marginTop: (i < cols ? 0 : GAP) + 'px' }">
+			<image class="pt-img" :src="asset('/eh/art/' + x.art + '.webp')" mode="aspectFit" />
+			<text class="pt-t">{{ x.t }}</text>
+			<text class="pt-d">{{ x.d }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { asset } from '@/common/env'
+
+	type Tip = { art: string; t: string; d: string }
+	const TIPS: Tip[] = [
+		{ art: 'tip-flat', t: '放平', d: '纸放在桌上拍' } as Tip,
+		{ art: 'tip-light', t: '亮一点', d: '开灯,别挡住光' } as Tip,
+		{ art: 'tip-full', t: '整页进来', d: '四个角都在画面里' } as Tip,
+		{ art: 'tip-straight', t: '摆正', d: '手机和纸对齐' } as Tip,
+	]
+	const GAP = 8
+
+	const props = withDefaults(defineProps<{ width: number }>(), { width: 320 })
+	const cols = computed((): number => (props.width >= 520 ? 4 : 2))
+	const tileW = computed((): number => Math.floor((props.width - GAP * (cols.value - 1)) / cols.value))
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pt-box { align-self: stretch; }
+	.pt-tile { align-items: center; padding: 10px 6px; border-radius: 14px; background-color: $paper2; }
+	.pt-img { width: 56px; height: 56px; }
+	.pt-t { font-size: 14px; font-weight: 700; color: $ink; margin-top: 4px; }
+	.pt-d { font-size: 12px; color: $ink2; margin-top: 2px; text-align: center; }
+</style>

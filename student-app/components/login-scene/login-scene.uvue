@@ -1,0 +1,498 @@
+<template>
+	<!-- 登录页「小鹰的一周」: 照网页 components/auth/AuthShell(场景、今日单词的规则在 common/loginScenes.ts、boardWords.ts,与网页同一份)。
+	     尺寸全按网页 AuthShell.css 的断点算(断点看整个窗口宽,和网页看视口宽一样),2026-12-05 在网页 390 / 820 / 1180 三种宽度上量过元素位置。
+	     网页上能做、这里做不了的: 手画的粉笔框 / 云朵 / 下划线是 SVG(这里用圆角框 + 圆点代替)、飘落的小东西和卫星绕圈的动画(没做)。 -->
+	<view class="ls-root" :style="rootStyle">
+		<!-- 背景: 周一是黑板面 + 粉笔槽,其余一张图按 cover 铺、底边对齐、左右按 focus 挑一边(和网页 useStageBox 同一个算法) -->
+		<image v-if="isMon" class="ls-abs" :style="boardStyle" :src="asset('/board-art/board-surface-960.webp')" mode="scaleToFill" />
+		<view v-if="isMon" class="ls-abs ls-mon-dim" :style="fillStyle" />
+		<image v-if="isMon" class="ls-abs" :style="ledgeStyle" :src="asset('/board-art/board-ledge.webp')" mode="scaleToFill" />
+		<view v-if="isMon" class="ls-abs ls-mon-fade" :style="ledgeFadeStyle" />
+		<image v-if="!isMon" class="ls-abs" :style="stageStyle" :src="asset(bgSrc)" mode="scaleToFill" />
+		<view v-if="shadeClass !== ''" :class="['ls-abs', shadeClass]" :style="fillStyle" />
+
+		<!-- 问候 -->
+		<view class="ls-abs ls-greet-box" :style="greetBoxStyle">
+			<view :key="'greet-' + scene.id" :class="isSat ? 'ls-ribbon' : 'ls-greet-plain'">
+				<view class="ls-en-row">
+					<text :style="enStyle">{{ greeting.en }}</text>
+					<!-- 字后面三道小光(网页是一段 SVG,这里按那三条线的端点画三根短线) -->
+					<view class="ls-sparkle" :style="sparkleBox">
+						<view v-for="(l, li) in sparkles" :key="li" class="ls-spark" :style="l" />
+					</view>
+				</view>
+				<view class="ls-underline" :style="underlineStyle" />
+				<text v-if="bp !== 'base'" :style="zhStyle">{{ greeting.zh }}</text>
+			</view>
+		</view>
+
+		<!-- 今日单词卡 -->
+		<!-- key 跟着那一天: uvue 换 class 时不会清掉旧 class 设过、新 class 没设的属性(周六木牌的底色会留到周一),所以每天重建一张 -->
+		<view :key="'card-' + scene.id" :class="['ls-abs', 'ls-card', 'ls-card-' + scene.card]" :style="cardStyle">
+			<view v-if="scene.card === 'note'" class="ls-tape" />
+			<view v-if="scene.card === 'orbit'" class="ls-orbit" />
+			<view v-if="scene.card === 'orbit'" class="ls-moon" />
+			<view v-if="scene.card === 'cloud'" class="ls-puff ls-puff-a" :style="puffA" />
+			<view v-if="scene.card === 'cloud'" class="ls-puff ls-puff-b" :style="puffB" />
+			<view v-if="scene.card === 'plank'" class="ls-nail" style="left: 9px; top: 9px;" />
+			<view v-if="scene.card === 'plank'" class="ls-nail" style="right: 9px; top: 9px;" />
+			<view v-if="scene.card === 'plank'" class="ls-nail" style="left: 9px; bottom: 9px;" />
+			<view v-if="scene.card === 'plank'" class="ls-nail" style="right: 9px; bottom: 9px;" />
+			<view v-if="scene.card === 'page'" class="ls-spine" />
+			<view v-if="scene.card === 'page'" class="ls-bookmark">
+				<view class="ls-bookmark-cut" />
+			</view>
+
+			<view class="ls-tag">
+				<text :style="tagStyle">今日单词</text>
+				<text v-if="bp === 'lg' || bp === 'xl'" :style="tagEnStyle">word of the day</text>
+			</view>
+			<text class="ls-word" :style="wordStyle">{{ word.word }}</text>
+			<view class="ls-meta" :style="{ marginTop: (bp === 'xl' ? 9.6 : 2.4) + 'px' }">
+				<view class="ls-speak" :style="speakStyle" hover-class="ls-speak-down" @click="speak">
+					<image :style="speakIcon" :src="'/static/icons/speak-' + scene.id + '.png'" mode="aspectFit" />
+				</view>
+				<text :style="ipaStyle">/{{ word.ipa }}/</text>
+				<!-- 词性和中文挨着(uvue 里 text 套 text 会把里面那段排到后面,所以并排两段) -->
+				<view class="ls-mean">
+					<text :style="posStyle">{{ word.pos }}</text>
+					<text :style="meaningStyle">{{ word.meaning }}</text>
+				</view>
+			</view>
+		</view>
+
+		<!-- 周五: 风筝 + 一根线(网页是弯的线,这里画直线;640 以下和网页一样不放) -->
+		<view v-if="kiteOn" class="ls-abs ls-string" :style="stringStyle" />
+		<image v-if="kiteOn" class="ls-abs" :style="kiteStyle" :src="asset('/board-art/week/fri-kite.webp')" mode="aspectFit" />
+
+		<!-- 小鹰: 脚踩在图里的地面上 -->
+		<image class="ls-abs" :style="eagleStyle" :src="asset(eagleSrc)" mode="aspectFit" />
+		<!-- 右上角: 日期 + 一周七天(点别的一天预览那天的样子,不记住)。放在最后画: 周三卡片外面那圈斜着的轨道会盖到它上面、把点按吃掉 -->
+		<view v-if="showCorner" class="ls-abs ls-corner" :style="cornerStyle">
+			<view :key="'date-' + scene.id" :class="isSat ? 'ls-date-pill' : 'ls-date-plain'">
+				<text :style="dateStyle">{{ date.zh }}</text>
+			</view>
+			<view class="ls-week" :style="{ marginTop: (bp === 'xl' ? 11.2 : 8.8) + 'px' }">
+				<view v-for="d in weekDays" :key="d.id" :class="d.active ? 'ls-day ls-day-on' : 'ls-day'"
+					:style="dayStyle" @click="preview(d.id, d.today)">
+					<text :class="d.active ? 'ls-day-t ls-day-t-on' : 'ls-day-t'" :style="{ fontSize: dayFont + 'px' }">{{ d.short }}</text>
+					<view v-if="d.today" :class="d.active ? 'ls-day-dot ls-day-dot-on' : 'ls-day-dot'" />
+				</view>
+			</view>
+		</view>
+
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { asset, apiBase } from '@/common/env'
+	import { sceneForDate, sceneById, WEEK_ORDER, type SceneId } from '@/common/loginScenes'
+	import { wordForScene, dayPart, boardDate } from '@/common/boardWords'
+
+	const props = defineProps({
+		/** 场景这一块的宽、高(高不含顶上状态栏那一截) */
+		width: { type: Number, default: 390 },
+		height: { type: Number, default: 264 },
+		/** 状态栏高度: 手机 / 竖屏平板时场景顶到最上面,字往下让开这么多 */
+		inset: { type: Number, default: 0 },
+		/** 整个窗口的宽、高(网页的断点和 vw / vh 都按窗口算) */
+		vw: { type: Number, default: 390 },
+		vh: { type: Number, default: 844 },
+	})
+
+	type Bp = 'xs' | 'base' | 'sm' | 'md' | 'lg' | 'xl'
+	/** 网页断点: <360 / <480 / 480 / 640 / 768 / 1024(左右分栏) */
+	const bp = computed((): Bp => {
+		const w = props.vw
+		if (w >= 1024) return 'xl'
+		if (w >= 768) return 'lg'
+		if (w >= 640) return 'md'
+		if (w >= 480) return 'sm'
+		if (w >= 360) return 'base'
+		return 'xs'
+	})
+	const small = computed(() => bp.value === 'xs' || bp.value === 'base')
+	const mid = computed(() => bp.value === 'sm' || bp.value === 'md')
+	const lowXl = computed(() => bp.value === 'xl' && props.vh <= 700)
+	const clamp = (lo: number, v: number, hi: number): number => Math.max(lo, Math.min(hi, v))
+
+	// ---- 今天是哪一天(页面开着过了饭点 / 半夜,跟着换;和网页一样 5 分钟看一次) ----
+	const now = ref(new Date())
+	let timer = 0
+	onMounted(() => { timer = setInterval(() => { now.value = new Date() }, 5 * 60000) })
+	onUnmounted(() => { clearInterval(timer) })
+	const previewId = ref('')
+	const today = computed(() => sceneForDate(now.value))
+	const scene = computed(() => (previewId.value !== '' ? sceneById(previewId.value as SceneId) : today.value))
+	const isMon = computed(() => scene.value.id === 'mon')
+	const isSat = computed(() => scene.value.id === 'sat')
+	function preview(id: string, isToday: boolean) { previewId.value = isToday ? '' : id }
+
+	const TIME_ZH = { morning: '早上好', noon: '中午好', afternoon: '下午好', evening: '晚上好' } as Record<string, string>
+	const TIME_EN = { morning: 'Good morning!', noon: 'Good afternoon!', afternoon: 'Good afternoon!', evening: 'Good evening!' } as Record<string, string>
+	const greeting = computed(() => {
+		const part = dayPart(now.value)
+		const en = scene.value.en
+		return { en: en != null ? en : TIME_EN[part], zh: `${TIME_ZH[part]}，${scene.value.zh}` }
+	})
+	const date = computed(() => boardDate(now.value))
+	const word = computed(() => wordForScene(scene.value.id, now.value))
+	const wordScale = computed(() => Math.min(1, 6.5 / word.value.word.length))
+	const weekDays = computed(() => WEEK_ORDER.map((id) => {
+		const s = sceneById(id)
+		return { id: s.id, short: s.short, active: s.id === scene.value.id, today: s.id === today.value.id }
+	}))
+
+	// ---- 每天的颜色(网页 AuthScenes.css) ----
+	type Ink = { ink: string; dim: string; accent: string; hand: string; round: boolean; cardInk: string; cardDim: string; cardAccent: string; ipa: string; bg: string; halo: string }
+	const INK = {
+		mon: { ink: '#f5f2e9', dim: 'rgba(245,242,233,0.84)', accent: '#ffe07a', hand: 'BoardHand', round: false, cardInk: '#f5f2e9', cardDim: 'rgba(245,242,233,0.84)', cardAccent: '#ffe07a', ipa: '#9ee8ff', bg: '#24402f', halo: '0 0 18px rgba(8,28,18,0.55)' },
+		tue: { ink: '#1f3d68', dim: '#3c5579', accent: '#e5603f', hand: 'BoardPen', round: false, cardInk: '#1f3d68', cardDim: '#4d5a2e', cardAccent: '#c2452a', ipa: '#1d6aa1', bg: '#f4e7cb', halo: '' },
+		wed: { ink: '#fff7e8', dim: 'rgba(255,244,224,0.86)', accent: '#ffd23f', hand: 'HQNum', round: true, cardInk: '#fff7e8', cardDim: 'rgba(255,244,224,0.86)', cardAccent: '#ffd23f', ipa: '#9ee8ff', bg: '#061a26', halo: '0 2px 10px rgba(0,10,20,0.6)' },
+		thu: { ink: '#0b3f4c', dim: '#12505f', accent: '#ff8a3d', hand: 'HQNum', round: true, cardInk: '#0b3f4c', cardDim: '#23596a', cardAccent: '#d4561c', ipa: '#0f6e8c', bg: '#2aa8ad', halo: '0 0 14px rgba(220,255,250,0.75)' },
+		fri: { ink: '#163a62', dim: '#2b4d75', accent: '#ff6b35', hand: 'BoardMarker', round: false, cardInk: '#163a62', cardDim: '#3a5678', cardAccent: '#d4561c', ipa: '#1b6fa8', bg: '#9fd0ea', halo: '0 0 16px rgba(255,255,255,0.65)' },
+		sat: { ink: '#2c4a1f', dim: '#41602f', accent: '#ff6b35', hand: 'BoardMarker', round: false, cardInk: '#fff8ea', cardDim: 'rgba(255,248,234,0.9)', cardAccent: '#ffe07a', ipa: '#ffe9b0', bg: '#b7cf7a', halo: '' },
+		sun: { ink: '#ffefcf', dim: 'rgba(255,236,200,0.86)', accent: '#ffb547', hand: 'BoardPen', round: false, cardInk: '#3a2a1b', cardDim: '#5d4632', cardAccent: '#b8541c', ipa: '#8a4a16', bg: '#1c2c3e', halo: '0 2px 8px rgba(0,8,20,0.55)' },
+	} as Record<string, Ink>
+	const ink = computed((): Ink => INK[scene.value.id] as Ink)
+	const shadeClass = computed(() => (scene.value.id === 'mon' ? 'ls-shade-mon' : scene.value.id === 'wed' ? 'ls-shade-wed' : ''))
+
+	// ---- 场景尺寸 ----
+	const W = computed(() => props.width)
+	const H = computed(() => props.height + props.inset)
+	const rootStyle = computed(() => ({ width: W.value + 'px', height: H.value + 'px', backgroundColor: ink.value.bg }))
+	const fillStyle = computed(() => ({ left: '0px', top: '0px', width: W.value + 'px', height: H.value + 'px' }))
+
+	/** 背景按 cover 铺满,底边对齐;比框宽时按 focus 挑一边(网页 useStageBox) */
+	const box = computed(() => {
+		const bg = scene.value.bg
+		const aspect = bg != null ? bg.aspect : 1672 / 941
+		const w = W.value
+		const h = H.value
+		const wide = w / h > aspect
+		const width = wide ? w : h * aspect
+		const height = wide ? w / aspect : h
+		const focus = bg == null ? 0.5 : (w / h < 1.25 ? bg.focusDesk : bg.focusBand)
+		return { left: (w - width) * focus, width, height }
+	})
+	const bgSrc = computed(() => `/board-art/week/${scene.value.id}-bg${W.value > 700 ? '' : '-960'}.webp`)
+	const stageStyle = computed(() => ({ left: box.value.left + 'px', bottom: '0px', width: box.value.width + 'px', height: box.value.height + 'px' }))
+
+	// 周一: 黑板面左上对齐(留住斜光)、粉笔槽贴底右对齐
+	const BOARD_ASPECT = 960 / 451
+	const LEDGE_ASPECT = 1672 / 197
+	const ledgeH = computed((): number => {
+		const b = bp.value
+		if (b === 'xl') return clamp(96, props.vh * 0.15, 152)
+		if (b === 'lg') return 84
+		if (b === 'sm' || b === 'md') return 72
+		return 64
+	})
+	const boardStyle = computed(() => {
+		const w = W.value
+		const h = H.value
+		const wide = w / h > BOARD_ASPECT
+		const width = wide ? w : h * BOARD_ASPECT
+		const height = wide ? w / BOARD_ASPECT : h
+		return { left: ((w - width) * 0.22) + 'px', top: '0px', width: width + 'px', height: height + 'px' }
+	})
+	const ledgeStyle = computed(() => {
+		const width = Math.max(W.value, ledgeH.value * LEDGE_ASPECT)
+		return { left: (W.value - width) + 'px', bottom: '0px', width: width + 'px', height: ledgeH.value + 'px' }
+	})
+	/** 网页用 mask 让粉笔槽顶上渐隐接黑板面;这里叠一层黑板色的渐变 */
+	const ledgeFadeStyle = computed(() => ({ left: '0px', bottom: (ledgeH.value * 0.78) + 'px', width: W.value + 'px', height: (ledgeH.value * 0.22) + 'px' }))
+
+	// ---- 小鹰 ----
+	const sceneH = computed(() => (bp.value === 'xl' ? props.vh : props.height))
+	const eagleH = computed((): number => {
+		const b = bp.value
+		if (b === 'xl') return lowXl.value ? props.vh * 0.37 : Math.min(props.vh * 0.4, 432)
+		if (b === 'lg') return sceneH.value * 0.5
+		if (b === 'sm' || b === 'md') return sceneH.value * 0.52
+		return sceneH.value * 0.58
+	})
+	const eagleBottom = computed((): number => {
+		const bg = scene.value.bg
+		if (bg != null) return box.value.height * bg.ground
+		return ledgeH.value * 0.3
+	})
+	const eagleSrc = computed(() => {
+		const base = isMon.value ? '/board-art/eagle' : `/board-art/week/${scene.value.id}-eagle`
+		return base + (eagleH.value > 230 ? '-880.webp' : '-480.webp')
+	})
+	const eagleW = computed(() => eagleH.value * scene.value.eagleAspect)
+	const eagleStyle = computed(() => ({
+		left: (W.value * 0.03) + 'px', bottom: eagleBottom.value + 'px', width: eagleW.value + 'px', height: eagleH.value + 'px',
+	}))
+
+	// ---- 问候 ----
+	const greetBoxStyle = computed(() => {
+		const b = bp.value
+		const top = props.inset + (b === 'xl' ? props.vh * 0.06 : b === 'lg' ? 25.6 : mid.value ? 19.2 : 14.4)
+		const left = b === 'xl' ? props.vw * 0.035 : b === 'lg' ? 32 : mid.value ? 24 : 17.6
+		// 网页: 640 以上右边给日期和一周留 15rem;电脑上不设右边(按字宽)
+		const right = b === 'xl' ? W.value * 0.3 : (b === 'md' || b === 'lg') ? 240 : 17.6
+		return { left: left + 'px', top: top + 'px', width: Math.max(120, W.value - left - right) + 'px' }
+	})
+	const enSize = computed((): number => {
+		const b = bp.value
+		if (b === 'xl') return clamp(54.4, props.vw * 0.046, 86.4)
+		if (b === 'lg') return 48
+		if (mid.value) return 38.4
+		if (b === 'xs') return 28
+		return 32
+	})
+	/** 手写体那一家: 周三、周四是圆体(Baloo 800,和首页数字同一份),其余是各自的手写字 */
+	const handFont = computed(() => (ink.value.round ? 'HQNum' : ink.value.hand))
+	const handWeight = computed(() => (ink.value.round ? '700' : '400'))
+	/** 没有光晕的那几天给一个看不见的阴影(写 none 有的端不认) */
+	const halo = computed(() => (ink.value.halo !== '' ? ink.value.halo : '0 0 0 rgba(0,0,0,0)'))
+	const enStyle = computed(() => ({
+		fontFamily: handFont.value, fontWeight: handWeight.value, textShadow: halo.value,
+		fontSize: enSize.value + 'px', lineHeight: (enSize.value * 1.12) + 'px', color: ink.value.ink,
+	}))
+	/** 网页 scene-sparkle: 20×20 里三条线 (4,17)→(8,11)、(10,9)→(11,2)、(13,11)→(19,8),框边长 0.62em */
+	const SPARK_LINES = [[4, 17, 8, 11], [10, 9, 11, 2], [13, 11, 19, 8]]
+	const sparkleBox = computed(() => {
+		const size = enSize.value * 0.62
+		return { width: size + 'px', height: size + 'px', marginLeft: (enSize.value * 0.12) + 'px', marginTop: (enSize.value * 0.02) + 'px' }
+	})
+	const sparkles = computed(() => {
+		const f = enSize.value * 0.62 / 20
+		return SPARK_LINES.map((l) => {
+			const dx = l[2] - l[0]
+			const dy = l[3] - l[1]
+			const len = Math.sqrt(dx * dx + dy * dy) * f
+			const cx = (l[0] + l[2]) / 2 * f
+			const cy = (l[1] + l[3]) / 2 * f
+			const deg = Math.atan2(dy, dx) * 180 / Math.PI
+			return { left: (cx - len / 2) + 'px', top: (cy - 1.2) + 'px', width: len + 'px', backgroundColor: ink.value.accent, transform: `rotate(${deg}deg)` }
+		})
+	})
+	const underlineStyle = computed(() => {
+		const b = bp.value
+		const w = b === 'xl' ? clamp(224, props.vw * 0.2, 384) : b === 'lg' ? 224 : mid.value ? 184 : 152
+		return { width: w + 'px', backgroundColor: ink.value.accent, marginTop: (b === 'lg' || b === 'xl' ? 6 : 4) + 'px', marginBottom: (b === 'lg' || b === 'xl' ? 10 : 8) + 'px' }
+	})
+	const zhStyle = computed(() => {
+		const b = bp.value
+		const size = b === 'xl' ? clamp(16.8, props.vw * 0.0125, 23.2) : b === 'lg' ? 17.6 : 15.2
+		return { fontFamily: 'BoardZh', fontSize: size + 'px', lineHeight: (size * 1.3) + 'px', color: ink.value.dim, textShadow: halo.value }
+	})
+
+	// ---- 右上角 ----
+	const showCorner = computed(() => bp.value === 'md' || bp.value === 'lg' || bp.value === 'xl')
+	const cornerStyle = computed(() => {
+		const b = bp.value
+		const top = props.inset + (b === 'xl' ? props.vh * 0.065 : b === 'lg' ? 25.6 : 18.4)
+		const right = b === 'xl' ? props.vw * 0.03 : b === 'lg' ? 32 : 22.4
+		return { top: top + 'px', right: right + 'px' }
+	})
+	const dateStyle = computed(() => {
+		const size = bp.value === 'xl' ? clamp(15.2, props.vw * 0.0105, 19.2) : 13.6
+		return { fontFamily: 'BoardZh', fontSize: size + 'px', color: isSat.value ? '#41602f' : ink.value.dim, textShadow: isSat.value ? '0 0 0 rgba(0,0,0,0)' : halo.value }
+	})
+	const daySize = computed(() => (bp.value === 'xl' ? 32 : 28))
+	const dayFont = computed(() => (bp.value === 'xl' ? 14.08 : 12.8))
+	const dayStyle = computed(() => ({ width: daySize.value + 'px', height: daySize.value + 'px' }))
+
+	// ---- 今日单词卡 ----
+	const cardStyle = computed(() => {
+		const b = bp.value
+		const leftPct = b === 'xl' ? 0.43 : b === 'lg' ? 0.44 : mid.value ? 0.46 : b === 'xs' ? 0.48 : 0.47
+		const right = b === 'xl' ? W.value * 0.05 : b === 'lg' ? 40 : mid.value ? 22.4 : 12.8
+		const fri = scene.value.id === 'fri'
+		let top = 65.6
+		if (b === 'xl') top = props.vh * (lowXl.value ? (fri ? 0.34 : 0.24) : (fri ? 0.4 : 0.27))
+		else if (b === 'lg') top = sceneH.value * 0.27
+		else if (mid.value) top = sceneH.value * 0.32
+		const pad = b === 'xl' ? [lowXl.value ? 19.2 : 25.6, 28, lowXl.value ? 17.6 : 24] : b === 'lg' ? [16, 20, 17.6] : mid.value ? [11.2, 12, 12] : [8.8, 9.6, 9.6]
+		const left = W.value * leftPct
+		return {
+			left: left + 'px', top: (props.inset + top) + 'px', width: (W.value - left - right) + 'px',
+			paddingTop: pad[0] + 'px', paddingLeft: pad[1] + 'px', paddingRight: pad[1] + 'px', paddingBottom: pad[2] + 'px',
+		}
+	})
+	const tagStyle = computed(() => {
+		const b = bp.value
+		const size = b === 'xl' ? clamp(16, props.vw * 0.0115, 20.8) : b === 'lg' ? 15.2 : 12.8
+		return { fontFamily: 'BoardZh', fontSize: size + 'px', color: ink.value.cardAccent }
+	})
+	const tagEnStyle = computed(() => {
+		const b = bp.value
+		const size = (b === 'xl' ? clamp(16, props.vw * 0.0115, 20.8) : 15.2) * 0.95
+		return { fontFamily: handFont.value, fontWeight: handWeight.value, fontSize: size + 'px', color: ink.value.cardDim, marginLeft: '6.4px' }
+	})
+	const wordStyle = computed(() => {
+		const b = bp.value
+		const base = b === 'xl' ? clamp(57.6, props.vw * 0.054, 102.4) : b === 'lg' ? 54.4 : mid.value ? 41.6 : 35.2
+		const size = base * wordScale.value
+		// 网页只给黑板和太空两天的卡上字加光晕(别的天卡是实底)
+		const glow = isMon.value || scene.value.id === 'wed'
+		return {
+			fontFamily: 'BoardWord', fontWeight: '700', fontSize: size + 'px', lineHeight: (size * 1.1) + 'px', color: ink.value.cardInk,
+			marginTop: (b === 'xl' ? 5.6 : 2.4) + 'px', textShadow: glow ? halo.value : '0 0 0 rgba(0,0,0,0)',
+		}
+	})
+	const speakSize = computed(() => (bp.value === 'xl' ? 45.6 : 40))
+	const speaking = ref(false)
+	const speakStyle = computed(() => ({
+		width: speakSize.value + 'px', height: speakSize.value + 'px', borderColor: speaking.value ? ink.value.cardAccent : ink.value.cardInk,
+		marginLeft: '3.2px', marginRight: '3.2px',
+	}))
+	const speakIcon = computed(() => ({ width: (bp.value === 'xl' ? 22 : 20) + 'px', height: (bp.value === 'xl' ? 22 : 20) + 'px' }))
+	const ipaStyle = computed(() => {
+		const b = bp.value
+		const size = b === 'xl' ? clamp(17.6, props.vw * 0.0135, 25.6) : b === 'lg' ? 16.8 : 14.4
+		return { fontFamily: 'BoardWord', fontWeight: '700', fontSize: size + 'px', color: ink.value.ipa, marginLeft: '3.2px', marginRight: '3.2px' }
+	})
+	const meaningSize = computed((): number => {
+		const b = bp.value
+		return b === 'xl' ? clamp(16.8, props.vw * 0.0125, 23.2) : b === 'lg' ? 16 : 13.6
+	})
+	const meaningStyle = computed(() => ({ fontFamily: 'BoardZh', fontSize: meaningSize.value + 'px', color: ink.value.cardDim, marginLeft: (meaningSize.value * 0.3) + 'px' }))
+	const posStyle = computed(() => ({ fontFamily: handFont.value, fontWeight: handWeight.value, fontSize: meaningSize.value + 'px', color: ink.value.cardDim }))
+	/** 云朵卡顶上两团(网页是一条 SVG 云边) */
+	const puffA = computed(() => { const d = Math.min(96, W.value * 0.12); return { width: d + 'px', height: d + 'px', left: '14%', top: (-d * 0.38) + 'px' } })
+	const puffB = computed(() => { const d = Math.min(120, W.value * 0.15); return { width: d + 'px', height: d + 'px', right: '16%', top: (-d * 0.42) + 'px' } })
+
+	// ---- 周五风筝(640 以上) ----
+	const kiteOn = computed(() => scene.value.id === 'fri' && showCorner.value)
+	const KITE_ASPECT = 520 / 462
+	const kite = computed(() => {
+		const xl = bp.value === 'xl'
+		const w = xl ? clamp(112, props.vw * 0.09, 176) : 104
+		const right = W.value * (xl ? 0.3 : 0.27)
+		const top = props.inset + (xl ? props.vh * 0.18 : H.value * 0.04)
+		return { left: W.value - right - w, top, w, h: w * KITE_ASPECT }
+	})
+	const kiteStyle = computed(() => ({ left: kite.value.left + 'px', top: kite.value.top + 'px', width: kite.value.w + 'px', height: kite.value.h + 'px' }))
+	/** 线: 小鹰图右上角(0.947, 0.012)→ 风筝下角(0.6, 0.62),和网页拴的位置一样 */
+	const stringStyle = computed(() => {
+		const eTop = H.value - eagleBottom.value - eagleH.value
+		const x1 = W.value * 0.03 + eagleW.value * 0.947
+		const y1 = eTop + eagleH.value * 0.012
+		const x2 = kite.value.left + kite.value.w * 0.6
+		const y2 = kite.value.top + kite.value.h * 0.62
+		const len = Math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1))
+		const deg = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI
+		return { left: x1 + 'px', top: y1 + 'px', width: len + 'px', transform: `rotate(${deg}deg)` }
+	})
+
+	// ---- 点喇叭读单词(和背单词同一个声音;取不到声音就安静,不换别的声音) ----
+	let player: InnerAudioContext | null = null
+	let speakTimer = 0
+	function speak() {
+		speaking.value = true
+		clearTimeout(speakTimer)
+		speakTimer = setTimeout(() => { speaking.value = false }, 1400)
+		if (player == null) player = uni.createInnerAudioContext()
+		const p = player!
+		p.stop()
+		p.src = `${apiBase()}/pronunciation/edge-tts?word=${encodeURIComponent(word.value.word)}&v=5`
+		p.play()
+	}
+	onUnmounted(() => { if (player != null) { player!.destroy(); player = null } })
+
+	/** 告诉页面今天(或正在预览的)是哪一天: 页面按它定状态栏字的颜色 */
+	const emit = defineEmits(['change'])
+	watch(() => scene.value.id, (id: string) => { emit('change', id) }, { immediate: true })
+</script>
+
+<style lang="scss">
+	.ls-root { position: relative; overflow: hidden; }
+	.ls-abs { position: absolute; }
+	.ls-mon-dim { background-color: rgba(14, 38, 26, 0.24); }
+	.ls-mon-fade { background-image: linear-gradient(to bottom, rgba(36, 60, 44, 0.9), rgba(36, 60, 44, 0)); }
+	.ls-shade-mon { background-image: linear-gradient(to bottom right, rgba(9, 30, 20, 0.45), rgba(9, 30, 20, 0) 55%); }
+	.ls-shade-wed { background-image: linear-gradient(to bottom right, rgba(2, 12, 20, 0.4), rgba(2, 12, 20, 0) 55%); }
+
+	.ls-greet-box { align-items: flex-start; overflow: visible; }
+	.ls-greet-plain { align-items: flex-start; overflow: visible; }
+	/* 周六: 问候写在一条米色彩带上(网页右边剪了个燕尾,这里是圆角) */
+	.ls-ribbon {
+		align-items: flex-start; overflow: visible;
+		padding: 8px 22.4px 8.8px 17.6px; background-color: #fff8e8; border-radius: 6px;
+		box-shadow: 0 10px 22px rgba(60, 50, 20, 0.28);
+	}
+	.ls-en-row { flex-direction: row; align-items: flex-start; overflow: visible; }
+	.ls-sparkle { position: relative; overflow: visible; }
+	.ls-spark { position: absolute; height: 2.4px; border-radius: 1.2px; }
+	.ls-underline { height: 3.5px; border-radius: 2px; margin-left: 3.2px; transform: rotate(-1deg); opacity: 0.92; }
+
+	.ls-corner { align-items: flex-end; overflow: visible; }
+	.ls-date-plain { padding: 4px 0; }
+	.ls-date-pill { padding: 4px 10.4px; border-radius: 999px; background-color: rgba(255, 248, 232, 0.92); }
+	.ls-week {
+		flex-direction: row; padding: 3.5px; border-radius: 999px; background-color: rgba(255, 253, 248, 0.92);
+		box-shadow: 0 6px 18px rgba(20, 30, 40, 0.16);
+	}
+	.ls-day { align-items: center; justify-content: center; border-radius: 999px; margin-left: 1.6px; margin-right: 1.6px; overflow: visible; }
+	.ls-day-on { background-color: #ff6b35; }
+	.ls-day-t { font-family: 'BoardZh'; color: #4a5563; }
+	.ls-day-t-on { color: #ffffff; }
+	.ls-day-dot { position: absolute; bottom: 2.2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 2px; background-color: #4a5563; opacity: 0.8; }
+	.ls-day-dot-on { background-color: #ffffff; }
+
+	.ls-card { align-items: center; overflow: visible; }
+	.ls-card-chalk { border-width: 2px; border-style: solid; border-color: rgba(245, 242, 233, 0.55); border-radius: 18px; }
+	.ls-card-note {
+		background-image: linear-gradient(to bottom, #fff6b8, #ffef8e);
+		border-top-left-radius: 4px; border-top-right-radius: 4px; border-bottom-left-radius: 4px; border-bottom-right-radius: 18px;
+		transform: rotate(-1.6deg); box-shadow: 0 12px 22px rgba(90, 70, 20, 0.26);
+	}
+	.ls-tape {
+		position: absolute; top: -11px; left: 50%; width: 104px; height: 24px; margin-left: -52px;
+		background-color: rgba(255, 255, 255, 0.55); border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.7);
+		transform: rotate(2.5deg);
+	}
+	/* 网页是中间深、往外淡的一团(radial),这里只能平涂,调淡一点 */
+	.ls-card-orbit { border-radius: 999px; background-color: rgba(3, 16, 28, 0.3); }
+	.ls-orbit {
+		position: absolute; left: -6.4px; right: -6.4px; top: -9.6px; bottom: -9.6px; border-radius: 999px;
+		border-width: 1.5px; border-style: dashed; border-color: rgba(255, 244, 224, 0.5); transform: rotate(-6deg);
+	}
+	.ls-moon {
+		position: absolute; right: 4%; top: -4px; width: 12px; height: 12px; border-radius: 6px;
+		background-image: linear-gradient(to bottom right, #fff4c2, #e8743b); box-shadow: 0 0 12px rgba(255, 190, 90, 0.8);
+	}
+	.ls-card-bubble {
+		border-radius: 999px; background-color: rgba(222, 250, 248, 0.86);
+		border-width: 2px; border-style: solid; border-color: rgba(255, 255, 255, 0.85); box-shadow: 0 16px 32px rgba(4, 60, 70, 0.3);
+	}
+	.ls-card-cloud { border-radius: 44px; background-color: #fffefb; box-shadow: 0 14px 18px rgba(40, 90, 140, 0.22); }
+	.ls-puff { position: absolute; border-radius: 999px; background-color: #fffefb; }
+	.ls-card-plank {
+		border-radius: 10px; background-image: linear-gradient(to bottom, #9a5d2c, #84491f);
+		border-width: 3px; border-style: solid; border-color: #6c3a17; box-shadow: 0 14px 24px rgba(50, 30, 10, 0.4);
+	}
+	.ls-nail { position: absolute; width: 5.5px; height: 5.5px; border-radius: 3px; background-color: #d9c7a8; }
+	.ls-card-page {
+		background-image: linear-gradient(to bottom, #fff6e2, #f7e7c4);
+		border-top-left-radius: 6px; border-bottom-left-radius: 6px; border-top-right-radius: 16px; border-bottom-right-radius: 16px;
+		box-shadow: 0 16px 30px rgba(0, 0, 0, 0.45);
+	}
+	.ls-spine {
+		position: absolute; left: 0; top: 0; bottom: 0; width: 9%;
+		border-top-left-radius: 6px; border-bottom-left-radius: 6px;
+		background-image: linear-gradient(to right, rgba(120, 80, 40, 0.16), rgba(120, 80, 40, 0));
+	}
+	.ls-bookmark { position: absolute; top: -4.8px; right: 22.4px; width: 14.4px; height: 41.6px; background-color: #ff6b35; overflow: visible; }
+	.ls-bookmark-cut {
+		position: absolute; left: 0; bottom: 0; width: 0; height: 0;
+		border-left-width: 7.2px; border-right-width: 7.2px; border-bottom-width: 9px; border-style: solid;
+		border-left-color: transparent; border-right-color: transparent; border-bottom-color: #f9ebcb; border-top-width: 0;
+	}
+
+	.ls-tag { flex-direction: row; align-items: flex-end; justify-content: center; }
+	.ls-word { lines: 1; text-overflow: ellipsis; text-align: center; }
+	.ls-meta { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: center; }
+	.ls-mean { flex-direction: row; align-items: center; margin-left: 3.2px; margin-right: 3.2px; }
+	.ls-speak {
+		align-items: center; justify-content: center; border-radius: 999px; border-width: 2px; border-style: solid; opacity: 0.88;
+	}
+	.ls-speak-down { opacity: 1; transform: scale(0.94); }
+
+	.ls-string { height: 1.4px; background-color: rgba(255, 255, 255, 0.9); transform-origin: 0 50%; }
+</style>

@@ -1,0 +1,72 @@
+/*
+ * 句子背诵 / 阅读理解(sr 开头的组件和 pages/sentences/*、pages/reading/*)共用的样式类。
+ * 网页真源 styles/pages/sentences.css + styles/pages/reading.css + styles/eh.css(学习舞台 / 结算 / 反馈那几段)。
+ * 用法: 每个文件 <style lang="scss"> 里写 @import '@/common/sr.scss';(它已经带了 pr.scss 和 eh.scss,不用再导)。
+ * 规矩同 eh.scss: 只用单个 class、文字样式写在 text 上、没有 gap(用 margin)。
+ */
+@import './pr.scss';
+
+/* 题卡里的小话 */
+.sr-lead { font-size: 13px; line-height: 19px; font-weight: 600; color: $ink2; }
+.sr-lead-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.sr-zh { font-size: 15px; line-height: 22px; color: $ink2; }
+.sr-zh-big { font-size: 22px; line-height: 31px; font-weight: 700; color: $ink; }
+.sr-zh-big-w { font-size: 26px; line-height: 36px; }
+.sr-c { text-align: center; }
+.sr-ctr { align-items: center; }
+.sr-mt4 { margin-top: 4px; }
+.sr-mt8 { margin-top: 8px; }
+.sr-mt12 { margin-top: 12px; }
+.sr-mt16 { margin-top: 16px; }
+.sr-mt20 { margin-top: 20px; }
+.sr-faint { font-size: 12px; color: $ink3; }
+
+/* 底部两个按钮并排(网页 .eh-grid-2) */
+.sr-dock2 { flex-direction: row; align-items: center; }
+.sr-dock2-a { flex: 1; margin-right: 4px; }
+.sr-dock2-b { flex: 1; margin-left: 4px; }
+.sr-dock-sp { margin-top: 8px; }
+
+/* 对错反馈(网页 .eh-fb) */
+.sr-fb { border-radius: 22px; padding: 14px 16px; border-width: 2px; border-style: solid; }
+.sr-fb-ok { background-color: $green-soft; border-color: #BFE8C6; }
+.sr-fb-no { background-color: $coral-soft; border-color: #F6C2C2; }
+.sr-fb-title { font-size: 17px; line-height: 24px; font-weight: 700; }
+.sr-fb-title-ok { color: $green-deep; }
+.sr-fb-title-no { color: $coral-deep; }
+.sr-fb-p { font-size: 15px; line-height: 22px; color: $ink; margin-top: 6px; }
+.sr-fb-ans { font-family: 'BoardWord'; font-weight: 700; font-size: 15px; line-height: 22px; color: $ink; }
+.sr-tick { width: 22px; height: 22px; border-radius: 11px; background-color: $green-btn; align-items: center; justify-content: center; margin-right: 8px; }
+.sr-tick-t { font-size: 14px; font-weight: 700; color: #FFFFFF; }
+
+/* 小标签(网页 .eh-chip.eh-navy / .eh-yellow / .eh-orange) */
+.sr-chip { flex-direction: row; align-items: center; height: 26px; padding: 0 10px; border-radius: 13px; background-color: $paper2; }
+.sr-chip-orange { background-color: $orange-soft; }
+.sr-chip-green { background-color: $green-soft; }
+.sr-chip-yellow { background-color: $yellow-soft; }
+.sr-chip-navy { background-color: $navy-soft; }
+.sr-chip-t { font-size: 12px; font-weight: 700; color: $ink2; }
+.sr-chip-t-orange { color: $orange-deep; }
+.sr-chip-t-green { color: $green-deep; }
+.sr-chip-t-yellow { color: $yellow-deep; }
+.sr-chip-t-navy { color: $navy-deep; }
+
+/* 词块(连词成句): 网页 .eh-sn-tile */
+.sr-tile { min-height: 46px; padding: 0 14px; border-radius: 14px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line;
+  box-shadow: 0 3px 0 $edge; flex-direction: row; align-items: center; justify-content: center; margin-right: 8px; margin-bottom: 8px; }
+.sr-tile-w { min-height: 54px; padding: 0 18px; }
+.sr-tile-down { transform: translateY(2px); box-shadow: 0 1px 0 $edge; }
+.sr-tile-on { background-color: $orange-soft; border-color: $orange-soft; box-shadow: 0 3px 0 #F6C9B2; }
+.sr-tile-bad { background-color: $coral; border-color: $coral; box-shadow: 0 3px 0 $coral-deep; }
+.sr-tile-used { opacity: 0; }
+.sr-tile-t { font-family: 'BoardWord'; font-weight: 700; font-size: 19px; line-height: 24px; color: $ink; }
+.sr-tile-t-w { font-size: 22px; line-height: 28px; }
+.sr-tile-t-bad { color: #FFFFFF; }
+
+/* 输入框(网页 .eh-field.eh-sn-input) */
+.sr-field { height: 58px; border-radius: 14px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper; padding: 0 16px; justify-content: center; }
+.sr-field-off { background-color: $paper2; }
+.sr-input { height: 54px; font-family: 'BoardWord'; font-weight: 700; font-size: 18px; color: $ink; }
+
+/* 大按钮 */
+.sr-btn-lg { height: 58px; }

@@ -1,0 +1,76 @@
+<template>
+	<!-- 拼写 / 选择题的学习舞台(网页 components/practice/PracticeLayout,原型 learn/spelling.html、quiz.html):
+	     顶栏 ✕ + 「单元 · 练法」+ 一行小字(正确率 · 用时)+ 第几题,下面每题一段的进度;
+	     中间一张题卡(默认 slot),底部主按钮(dock slot),大平板右边题号格 / 刚才错的词。
+	     从作业进来(from-homework)时顶栏下面多一条作业信息。loading 时是「正在准备题目…」那一屏。
+	     键盘快捷键 App 里没有,侧栏不放「键盘就能做」那张卡。 -->
+	<pr-status v-if="loading" kind="loading" :where="where" :loading-text="loadingText" />
+	<pr-stage v-else :where="where" :sub="sub" :count="countText" :exit-text="exitText" :asking="asking" :steps="steps" :task="taskText"
+		:dock="true" :side="true" @ask="emit('ask')" @stay="emit('stay')" @exit="emit('exit')" @touch="emit('touch')">
+		<template #right><slot name="right"></slot></template>
+		<slot></slot>
+		<template #dock><slot name="dock"></slot></template>
+		<template #side>
+			<pr-side :cells="cells" :map-title="'这一轮 ' + total + ' 题'" :map-small="'对 ' + rightCount + ' · 错 ' + wrongCount" :legend="legend" :note="sideNote"
+				:wrongs="wrongs" :wrongs-title="wrongsTitle" :tips-title="''" :tips="noTips" @speak="onSpeak" />
+		</template>
+	</pr-stage>
+</template>
+
+<script setup lang="ts">
+	import { stepsFromResults, cellsFromResults } from '@/common/prModel'
+	import type { PrLegend, PrSideWord } from '@/common/prModel'
+
+	const props = withDefaults(defineProps<{
+		/** 顶栏中间(「七上 Unit 3 · 拼写练习」) */
+		where: string
+		/** 顶栏小字(正确率 · 用时) */
+		sub?: string
+		total: number
+		/** 每题的结果: true 对 / false 错 / null 没做 */
+		results: any[]
+		currentIndex: number
+		/** 侧栏「刚才错的」 */
+		wrongs: PrSideWord[]
+		wrongsTitle?: string
+		/** 题号格下面一行小字(最多连对几题之类) */
+		sideNote?: string
+		/** 退出前问一句写的话 */
+		exitText?: string
+		asking?: boolean
+		loading?: boolean
+		loadingText?: string
+		/** 从作业进来: 顶栏下面多一条作业信息 */
+		fromHomework?: boolean
+		/** 按组布置的作业是第几组(从 1 数),0 = 整单元 */
+		group?: number
+	}>(), { sub: '', wrongsTitle: '刚才错的', sideNote: '', exitText: '', asking: false, loading: false, loadingText: '正在准备题目…', fromHomework: false, group: 0 })
+	// ask / stay / exit: 退出确认三件事(见 pr-stage);speak: 侧栏点了第几个错词的喇叭(第几个从 0 数);touch: 点了屏幕(发呆计时用)
+	const emit = defineEmits(['ask', 'stay', 'exit', 'touch', 'speak'])
+
+	const noTips: string[] = []
+	const legend: PrLegend[] = [
+		{ swatch: '#E4F8E4', text: '对' },
+		{ swatch: '#FFE6E6', text: '错' },
+		{ swatch: 'cur', text: '现在' },
+	]
+	const steps = computed((): string[] => stepsFromResults(props.total, props.results, props.currentIndex))
+	const cells = computed((): string[] => cellsFromResults(props.results, props.currentIndex, props.total))
+	const rightCount = computed((): number => {
+		let n = 0
+		for (const r of props.results) if (r === true) n++
+		return n
+	})
+	const wrongCount = computed((): number => {
+		let n = 0
+		for (const r of props.results) if (r === false) n++
+		return n
+	})
+	const countText = computed((): string => (props.total > 0 ? Math.min(props.currentIndex + 1, props.total) + '/' + props.total : ''))
+	const taskText = computed((): string => {
+		if (!props.fromHomework) return ''
+		return '老师布置的作业' + (props.group > 0 ? (' · 第 ' + props.group + ' 组') : '') + ' · 做完这 ' + props.total + ' 题就自动交卷'
+	})
+
+	function onSpeak(i: number) { emit('speak', i) }
+</script>

@@ -1,0 +1,115 @@
+<template>
+	<!-- 专注力提醒(网页 components/FocusReminder.tsx 同一套):
+	     30 秒没动 → 顶栏下面轻提醒;60 秒没动(和计时暂停同步)→ 全屏「小眼睛回来啦」并记一次发呆;
+	     切出 App 满 5 秒回来 → 全屏「刚才切出去了哦」3.5 秒并记一次切屏。
+	     家长同意了用摄像头的孩子,这里还挂着 eh-camera(看在不在座位前,网页 FocusReminder 里的 CameraPresence)。
+	     轻提醒网页上贴在屏幕底下、点得穿;App 里点不穿,贴底会挡住分类的三个按钮,所以挪到顶栏下面。 -->
+	<view class="fr-root">
+	<view v-if="blockShown" class="fr-mask" @click="emit('wake')">
+		<view class="fr-card" :style="{ width: cardW + 'px' }">
+			<text class="fr-em">⏰</text>
+			<text class="fr-h">小眼睛回来啦~</text>
+			<text class="fr-p">已暂停计时 · 走神的时间不算学习时长哦</text>
+			<text class="fr-warn">👀 发呆次数老师是能看到的哦</text>
+			<view class="fr-btn"><text class="fr-btn-t">点任意位置继续背单词 🚀</text></view>
+		</view>
+	</view>
+	<view v-else-if="backShown" class="fr-mask" @click="backShown = false">
+		<view class="fr-card fr-card-red" :style="{ width: cardW + 'px' }">
+			<text class="fr-em">🚨</text>
+			<text class="fr-h">刚才切出去了哦!</text>
+			<text class="fr-p">离开学习页面的时间不算学习时长</text>
+			<text class="fr-warn fr-warn-red">👀 切屏次数老师和爸妈都能看到</text>
+			<text class="fr-go">专心背完这组,马上就好 💪</text>
+		</view>
+	</view>
+	<view v-else-if="nudge" class="fr-nudge" :style="{ top: nudgeTop + 'px' }">
+		<text class="fr-nudge-t">🦅 还在吗?动一动继续学习哦~</text>
+	</view>
+	<eh-camera :hidden="hidden" :tip-top="nudgeTop" :page="page" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { post } from '@/common/http'
+	import { screen } from '@/common/screen'
+
+	const props = defineProps<{
+		/** 30 秒没动 */
+		nudge: boolean
+		/** 60 秒没动(人在 App 里) */
+		block: boolean
+		/** 切回来的时刻(每次回来变一次)和离开了多久 */
+		backAt: number
+		backMs: number
+		nudgeTop: number
+		/** 当前页面(记切屏时带上,老师那边看是在哪一页离开的) */
+		page: string
+		/** 切到后台 / 去了别的页面(摄像头这时不看) */
+		hidden?: boolean
+	}>()
+	const emit = defineEmits(['wake'])
+
+	const cardW = computed((): number => Math.min(320, screen.width - 48))
+	const blockShown = ref(false)
+	const backShown = ref(false)
+	let blockAt = 0
+	let hideTimer = 0
+	let backTimer = 0
+
+	function report(kind: string, awayMs: number) {
+		const body: any = { kind: kind }
+		if (awayMs > 0) {
+			body['away_ms'] = Math.round(awayMs)
+			body['page'] = props.page.substring(0, 80)
+		}
+		post<any>('/student/presence/focus-event', body).catch(() => {})
+	}
+
+	watch((): boolean => props.block, (on: boolean) => {
+		if (hideTimer != 0) { clearTimeout(hideTimer); hideTimer = 0 }
+		if (on) {
+			if (!blockShown.value) {
+				blockAt = Date.now()
+				blockShown.value = true
+				report('distracted', 0)
+			}
+		} else if (blockShown.value) {
+			// 至少露 1.5 秒,不然刚好在临界点动了一下看着像屏幕闪了一下
+			const remain = Math.max(0, 1500 - (Date.now() - blockAt))
+			hideTimer = setTimeout(() => { hideTimer = 0; blockShown.value = false }, remain)
+		}
+	})
+
+	watch((): number => props.backAt, () => {
+		if (props.backMs < 5000) return
+		report('switch', props.backMs)
+		backShown.value = true
+		if (backTimer != 0) clearTimeout(backTimer)
+		backTimer = setTimeout(() => { backTimer = 0; backShown.value = false }, 3500)
+	})
+
+	onUnmounted(() => {
+		if (hideTimer != 0) clearTimeout(hideTimer)
+		if (backTimer != 0) clearTimeout(backTimer)
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.fr-root { }
+
+		.fr-nudge { position: fixed; left: 50%; transform: translateX(-50%); padding: 10px 20px; border-radius: 22px; background-color: $orange; box-shadow: 0 6px 16px rgba(194, 65, 12, 0.3); }
+	.fr-nudge-t { font-size: 14px; font-weight: 700; color: #FFFFFF; }
+	.fr-mask { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(0, 0, 0, 0.45); align-items: center; justify-content: center; }
+	.fr-card { width: 320px; background-color: $paper; border-radius: 26px; padding: 30px 24px; align-items: center; }
+	.fr-card-red { border-width: 2px; border-style: solid; border-color: #FECACA; }
+	.fr-em { font-size: 56px; line-height: 66px; margin-bottom: 12px; }
+	.fr-h { font-size: 22px; line-height: 28px; font-weight: 700; color: $ink; margin-bottom: 8px; text-align: center; }
+	.fr-p { font-size: 14px; color: $ink3; margin-bottom: 8px; text-align: center; }
+	.fr-warn { font-size: 12px; font-weight: 700; color: $orange-deep; margin-bottom: 20px; text-align: center; }
+	.fr-warn-red { color: $coral-deep; margin-bottom: 14px; }
+	.fr-go { font-size: 14px; font-weight: 700; color: $orange-deep; text-align: center; }
+	.fr-btn { padding: 12px 28px; border-radius: 16px; background-color: $orange-btn; }
+	.fr-btn-t { font-size: 15px; font-weight: 700; color: #FFFFFF; }
+</style>

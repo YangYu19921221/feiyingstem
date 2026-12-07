@@ -1,0 +1,253 @@
+<template>
+	<!-- 统一结算页(网页 components/practice/PracticeResult + eh.css .eh-result* + practice.css .eh-pr-result):
+	     上面按结果换颜色的一块(满分绿 great / 过关橙 good / 没过蓝 retry,没过不用红)+ 小鹰老师 + 分数从 0 数上来;
+	     下面几个数 → 要多练的词(带喇叭)→ extra slot(宠物粮、学习建议)→ 底部按钮。大平板(≥ 1100)左右两栏。
+	     防误跳: 最后一题的「下一个」和这里的主按钮在同一片位置,结算页出来 350ms 内的点击不算。
+	     点 ✕ 发 close;点底部第几个按钮发 action(第几个从 0 数);点第几个词的喇叭发 speak(第几个从 0 数)。 -->
+	<view class="rs-root" :style="{ height: screen.height + 'px' }" @touchstart="emit('touch')">
+		<!-- 手机 / 小平板: 一整页往下滚 -->
+		<scroll-view v-if="!wide" class="rs-scroll" direction="vertical" :show-scrollbar="false">
+			<view :class="'rs-hero rs-' + tier" :style="{ paddingTop: (screen.topInset + 12) + 'px' }">
+				<view class="rs-dot" :style="{ left: Math.round(screen.width * 0.12) + 'px', top: (screen.topInset + 60) + 'px', width: '10px', height: '10px', backgroundColor: '#FFD23F' }" />
+				<view class="rs-dot" :style="{ right: Math.round(screen.width * 0.14) + 'px', top: (screen.topInset + 40) + 'px', width: '8px', height: '8px', backgroundColor: '#FFFFFF' }" />
+				<view class="rs-dot" :style="{ right: Math.round(screen.width * 0.08) + 'px', top: (screen.topInset + 190) + 'px', width: '10px', height: '10px', backgroundColor: '#FFFFFF' }" />
+				<view class="rs-dot" :style="{ left: Math.round(screen.width * 0.08) + 'px', top: (screen.topInset + 210) + 'px', width: '8px', height: '8px', backgroundColor: '#FFD23F' }" />
+				<view class="eh-row rs-topline">
+					<view class="rs-close" hover-class="eh-press" @click="onClose"><image class="rs-close-ico" src="/static/icons/close-white.png" mode="aspectFit" /></view>
+					<text class="rs-where eh-grow">{{ where }}</text>
+				</view>
+				<view class="rs-art"><image class="rs-art-img" :src="asset(artPath)" mode="aspectFit" /></view>
+				<view class="eh-row rs-scorerow"><text class="rs-score">{{ shown }}</text><text class="rs-score-s">{{ scoreSmall }}</text></view>
+				<text class="rs-h1">{{ title }}</text>
+				<text v-if="sub != ''" class="rs-sub">{{ sub }}</text>
+			</view>
+			<view class="rs-inner" :style="{ width: innerW + 'px' }">
+				<view class="rs-body">
+					<view class="eh-row rs-stats">
+						<view v-for="(f, i) in facts" :key="i" class="rs-stat" :style="{ marginLeft: i > 0 ? '8px' : '0px' }">
+							<view v-if="f.tone == 'stars'" class="eh-row rs-statv"><text v-for="n in stars3" :key="n" class="rs-star" :style="{ color: n <= Number(f.v) ? '#FFD23F' : '#F0E2D2' }">★</text></view>
+							<view v-else class="eh-row rs-statv"><text :class="'rs-v rs-v-' + f.tone" :style="{ fontSize: vSize(f.v) + 'px' }">{{ f.v }}</text><text v-if="f.small != ''" class="rs-vs">{{ f.small }}</text></view>
+							<text class="rs-k">{{ f.k }}</text>
+						</view>
+					</view>
+					<view v-if="words.length > 0" class="rs-card rs-mt12">
+						<view class="eh-row rs-cardh">
+							<text class="rs-h3 eh-grow">{{ wordsTitle != '' ? wordsTitle : ('要多练的 ' + words.length + ' 个') }}</text>
+							<text class="rs-small">点喇叭听一遍</text>
+						</view>
+						<view v-for="(w, i) in words" :key="w.key" :class="i > 0 ? 'eh-row rs-wl rs-wl-line' : 'eh-row rs-wl'">
+							<cl-speak v-if="w.canSpeak" :size="36" :disabled="false" :ring="false" @tap="emit('speak', i)" />
+							<view :class="w.canSpeak ? 'eh-grow rs-wmain' : 'eh-grow'">
+								<view v-if="w.sentence" class="eh-row eh-wrap">
+									<text class="rs-sent">{{ w.head }}</text><text class="rs-sent rs-sent-b">{{ w.mark }}</text><text class="rs-sent">{{ w.tail }}</text>
+								</view>
+								<text v-else class="rs-word">{{ w.head }}</text>
+								<view v-if="w.line != '' || w.strike != '' || w.suffix != ''" class="eh-row eh-wrap rs-yourline">
+									<text class="rs-yl">{{ w.line }}</text>
+									<text v-if="w.strike != ''" class="rs-yl rs-yl-strike">{{ w.strike }}</text>
+									<text v-if="w.suffix != ''" class="rs-yl rs-yl-suffix">{{ w.suffix }}</text>
+								</view>
+							</view>
+						</view>
+					</view>
+					<view class="rs-mt12"><slot name="extra"></slot></view>
+				</view>
+				<view class="rs-dock" :style="{ paddingBottom: (14 + screen.bottomInset) + 'px' }">
+					<view v-for="(a, i) in actions" :key="i" :class="btnClass(a.kind)" :style="{ marginTop: i > 0 ? '8px' : '0px' }" hover-class="eh-btn-down" @click="onAction(i)">
+						<text :class="a.kind == 'ghost' ? 'eh-btn-t-ink' : (a.kind == 'text' ? 'rs-textbtn-t' : 'eh-btn-t')">{{ a.label }}</text>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 大平板(≥ 1100): 左边结果卡,右边数字 + 词 + 按钮 -->
+		<view v-else class="eh-row rs-wide">
+			<view :class="'rs-hero rs-hero-w rs-' + tier" :style="{ width: heroWideW + 'px', height: (screen.height - 40) + 'px', marginLeft: '20px', marginTop: '20px' }">
+				<view class="eh-row rs-topline rs-topline-w">
+					<view class="rs-close" hover-class="eh-press" @click="onClose"><image class="rs-close-ico" src="/static/icons/close-white.png" mode="aspectFit" /></view>
+					<text class="rs-where eh-grow">{{ where }}</text>
+				</view>
+				<view class="rs-art rs-art-w"><image class="rs-art-img" :src="asset(artPath)" mode="aspectFit" /></view>
+				<view class="eh-row rs-scorerow"><text class="rs-score rs-score-w">{{ shown }}</text><text class="rs-score-s">{{ scoreSmall }}</text></view>
+				<text class="rs-h1">{{ title }}</text>
+				<text v-if="sub != ''" class="rs-sub">{{ sub }}</text>
+			</view>
+			<scroll-view class="eh-grow" direction="vertical" :show-scrollbar="false">
+				<view class="rs-right">
+					<view class="eh-row rs-stats">
+						<view v-for="(f, i) in facts" :key="i" class="rs-stat" :style="{ marginLeft: i > 0 ? '8px' : '0px' }">
+							<view v-if="f.tone == 'stars'" class="eh-row rs-statv"><text v-for="n in stars3" :key="n" class="rs-star" :style="{ color: n <= Number(f.v) ? '#FFD23F' : '#F0E2D2' }">★</text></view>
+							<view v-else class="eh-row rs-statv"><text :class="'rs-v rs-v-' + f.tone" :style="{ fontSize: vSize(f.v) + 'px' }">{{ f.v }}</text><text v-if="f.small != ''" class="rs-vs">{{ f.small }}</text></view>
+							<text class="rs-k">{{ f.k }}</text>
+						</view>
+					</view>
+					<view v-if="words.length > 0" class="rs-card rs-mt12">
+						<view class="eh-row rs-cardh">
+							<text class="rs-h3 eh-grow">{{ wordsTitle != '' ? wordsTitle : ('要多练的 ' + words.length + ' 个') }}</text>
+							<text class="rs-small">点喇叭听一遍</text>
+						</view>
+						<view v-for="(w, i) in words" :key="w.key" :class="i > 0 ? 'eh-row rs-wl rs-wl-line' : 'eh-row rs-wl'">
+							<cl-speak v-if="w.canSpeak" :size="36" :disabled="false" :ring="false" @tap="emit('speak', i)" />
+							<view :class="w.canSpeak ? 'eh-grow rs-wmain' : 'eh-grow'">
+								<view v-if="w.sentence" class="eh-row eh-wrap">
+									<text class="rs-sent">{{ w.head }}</text><text class="rs-sent rs-sent-b">{{ w.mark }}</text><text class="rs-sent">{{ w.tail }}</text>
+								</view>
+								<text v-else class="rs-word">{{ w.head }}</text>
+								<view v-if="w.line != '' || w.strike != '' || w.suffix != ''" class="eh-row eh-wrap rs-yourline">
+									<text class="rs-yl">{{ w.line }}</text>
+									<text v-if="w.strike != ''" class="rs-yl rs-yl-strike">{{ w.strike }}</text>
+									<text v-if="w.suffix != ''" class="rs-yl rs-yl-suffix">{{ w.suffix }}</text>
+								</view>
+							</view>
+						</view>
+					</view>
+					<view class="rs-mt12"><slot name="extra"></slot></view>
+					<view class="rs-dock rs-dock-w">
+						<view v-for="(a, i) in actions" :key="i" :class="btnClass(a.kind)" :style="{ marginTop: i > 0 ? '8px' : '0px' }" hover-class="eh-btn-down" @click="onAction(i)">
+							<text :class="a.kind == 'ghost' ? 'eh-btn-t-ink' : (a.kind == 'text' ? 'rs-textbtn-t' : 'eh-btn-t')">{{ a.label }}</text>
+						</view>
+					</view>
+				</view>
+			</scroll-view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { resultArt } from '@/common/ehArt'
+	import { createTapGuard } from '@/common/prGuard'
+	import type { PrFact, PrResultWord, PrAction } from '@/common/prModel'
+
+	const props = withDefaults(defineProps<{
+		/** 左上角一行(「七上 Unit 3 · 听写练习」) */
+		where: string
+		/** 0–100;按它挑颜色和小鹰(≥ 100 great、≥ 60 good、更低 retry) */
+		score: number
+		title: string
+		sub?: string
+		/** 上面那几个数: v 是大字,small 是后面的小字(「/10」),k 是下面的说明,tone = green / orange / sky / 空串;tone = stars 时 v 写亮几颗星("2"),画成三颗星 */
+		facts: PrFact[]
+		words: PrResultWord[]
+		/** 要多练的词那张卡的标题;空串用「要多练的 N 个」 */
+		wordsTitle?: string
+		actions: PrAction[]
+		/** 哪一套小鹰: spell / choice / phonetic / sentence / review / pk;空串用通用那 3 张 */
+		art?: string
+		/** 大字显示的数(默认就是 score);错题闯关写拼对几个,后面 score-small 写「/10」 */
+		scoreValue?: number
+		scoreSmall?: string
+		/** great / good / retry 强行指定颜色和小鹰(默认按 score: ≥ 100 / ≥ 60);错题闯关是 100 / 80 两条线 */
+		tone?: string
+	}>(), { sub: '', wordsTitle: '', art: '', scoreValue: -1, scoreSmall: '分', tone: '' })
+	const emit = defineEmits(['close', 'action', 'speak', 'touch'])
+
+	const stars3: number[] = [1, 2, 3]
+	const guard = createTapGuard(350)
+	guard.mark()
+	const shown = ref(0)
+	let timer = 0
+
+	const wide = computed((): boolean => screen.width >= 1100)
+	const tier = computed((): string => (props.tone != '' ? props.tone : (props.score >= 100 ? 'great' : (props.score >= 60 ? 'good' : 'retry'))))
+	const artPath = computed((): string => resultArt(tier.value as any, props.art == '' ? undefined : (props.art as any)))
+	const innerW = computed((): number => Math.min(screen.width, 760))
+	const heroWideW = computed((): number => Math.max(400, Math.round(screen.width * 0.42)) - 40)
+
+	/** 数字块的字号: 带汉字的(「3分12秒」)或太长的缩到 18(网页 .eh-cs-time) */
+	function vSize(v: string): number {
+		return (/[\u4e00-\u9fff]/.test(v) || v.length > 4) ? 18 : 24
+	}
+	function btnClass(kind: string): string {
+		if (kind == 'text') return 'rs-textbtn'
+		if (kind == 'ghost') return 'eh-btn eh-btn-ghost rs-lg'
+		if (kind == 'green') return 'eh-btn eh-btn-green rs-lg'
+		return 'eh-btn eh-btn-primary rs-lg'
+	}
+	function onClose() { emit('close') }
+	function onAction(i: number) {
+		if (guard.accidental()) return
+		emit('action', i)
+	}
+
+	// 分数从 0 数上来(约 0.9 秒)
+	function countUp() {
+		const target = props.scoreValue >= 0 ? props.scoreValue : props.score
+		if (target <= 0) { shown.value = 0; return }
+		const t0 = Date.now()
+		timer = setInterval(() => {
+			const p = Math.min(1, (Date.now() - t0) / 900)
+			shown.value = Math.round(target * (1 - Math.pow(1 - p, 3)))
+			if (p >= 1 && timer != 0) { clearInterval(timer); timer = 0 }
+		}, 30)
+	}
+	onMounted(() => { guard.mark(); countUp() })
+	onUnmounted(() => { if (timer != 0) clearInterval(timer) })
+	watch(() => props.score, () => { if (timer != 0) { clearInterval(timer); timer = 0 } countUp() })
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.rs-root { background-color: $ground; }
+	.rs-scroll { flex: 1; }
+	.rs-wide { flex: 1; align-items: stretch; }
+	.rs-hero { padding: 12px 18px 24px; align-items: center; overflow: hidden; }
+	.rs-hero-w { border-radius: 34px; padding: 34px 28px 40px; justify-content: center; }
+	.rs-great { background-color: #2FA84F; }
+	.rs-good { background-color: #FF6B35; }
+	.rs-retry { background-color: #1FA2E0; }
+	.rs-dot { position: absolute; border-radius: 6px; opacity: 0.55; }
+	.rs-topline { width: 100%; min-height: 44px; }
+	.rs-topline-w { position: absolute; left: 24px; right: 24px; top: 22px; width: auto; }
+	.rs-close { width: 44px; height: 44px; border-radius: 14px; background-color: rgba(0, 0, 0, 0.14); align-items: center; justify-content: center; margin-right: 8px; }
+	.rs-close-ico { width: 22px; height: 22px; }
+	.rs-where { font-size: 13px; font-weight: 700; color: #FFFFFF; lines: 1; text-overflow: ellipsis; }
+	.rs-art { width: 190px; height: 190px; margin-top: 4px; border-radius: 95px; background-color: #FFFFFF; overflow: hidden; box-shadow: 0 6px 0 rgba(0, 0, 0, 0.12); align-items: center; justify-content: center; }
+	.rs-art-w { width: 230px; height: 230px; border-radius: 115px; }
+	.rs-art-img { width: 100%; height: 100%; }
+	.rs-scorerow { margin-top: 14px; align-items: flex-end; justify-content: center; }
+	/* HQNum 字身偏高: 行高要给到字号的 1.2 倍,不然数字顶上被切掉 */
+	.rs-score { font-family: 'HQNum'; font-weight: 700; font-size: 64px; line-height: 77px; color: #FFFFFF; }
+	.rs-score-w { font-size: 88px; line-height: 106px; }
+	.rs-score-s { font-family: 'HQNum'; font-weight: 700; font-size: 24px; line-height: 29px; color: rgba(255, 255, 255, 0.85); margin-left: 2px; margin-bottom: 12px; }
+	.rs-h1 { font-size: 24px; line-height: 30px; font-weight: 700; color: #FFFFFF; margin-top: 10px; text-align: center; }
+	.rs-sub { font-size: 14px; font-weight: 700; color: rgba(255, 255, 255, 0.94); margin-top: 6px; text-align: center; }
+
+	.rs-inner { align-self: center; }
+	.rs-body { padding: 16px; }
+	.rs-right { padding: 40px 40px 40px 24px; max-width: 640px; }
+	.rs-stats { align-items: stretch; }
+	.rs-stat { flex: 1; background-color: $paper; border-radius: 16px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 10px 8px; align-items: center; }
+	.rs-statv { justify-content: center; align-items: flex-end; }
+	.rs-v { font-family: 'HQNum'; font-weight: 700; font-size: 24px; line-height: 28px; color: $ink; }
+	.rs-v-green { color: $green-deep; }
+	.rs-v-orange { color: $orange-deep; }
+	.rs-v-sky { color: $sky-deep; }
+	.rs-star { font-size: 24px; line-height: 28px; margin: 0 1px; }
+	.rs-vs { font-size: 14px; font-weight: 700; color: $ink3; margin-bottom: 2px; }
+	.rs-k { font-size: 12px; font-weight: 600; color: $ink2; text-align: center; }
+	.rs-mt12 { margin-top: 12px; }
+
+	.rs-card { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 16px; }
+	.rs-cardh { margin-bottom: 4px; }
+	.rs-h3 { font-size: 15px; line-height: 21px; font-weight: 700; color: $ink; }
+	.rs-small { font-size: 12px; font-weight: 700; color: $ink3; }
+	.rs-wl { padding-top: 10px; padding-bottom: 10px; }
+	.rs-wl-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.rs-wmain { margin-left: 12px; }
+	.rs-word { font-family: 'BoardWord'; font-weight: 700; font-size: 17px; color: $ink; }
+	.rs-sent { font-size: 14px; line-height: 21px; color: $ink; }
+	.rs-sent-b { font-weight: 700; color: $green-deep; }
+	.rs-yourline { margin-top: 1px; }
+	.rs-yl { font-size: 12px; color: $ink2; }
+	.rs-yl-strike { font-family: 'BoardWord'; font-weight: 700; text-decoration-line: line-through; margin-left: 4px; }
+	.rs-yl-suffix { font-weight: 700; color: $orange-deep; }
+
+	.rs-dock { padding: 18px 16px 14px; }
+	.rs-dock-w { padding: 8px 0 0; }
+	.rs-lg { height: 58px; }
+	.rs-textbtn { height: 48px; align-items: center; justify-content: center; margin-top: 6px; }
+	.rs-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+</style>

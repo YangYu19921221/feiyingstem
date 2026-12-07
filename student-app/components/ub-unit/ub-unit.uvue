@@ -1,0 +1,108 @@
+<template>
+	<!-- 一本书里的一个单元行(网页 UnitSelector.tsx 单元列表那段 + book.css .eh-bk-unit)。
+	     点一下交给页面去判:能学的弹选练法,锁着的弹「怎么开」,「只能从作业进」且有作业的直接走作业。 -->
+	<view :class="rowClass" :hover-class="'ubu-down'" @click="emit('open')">
+		<view :class="unoClass"><text :class="unoTextClass">{{ unoText }}</text></view>
+		<view class="eh-grow ubu-body">
+			<text :class="lock['isLocked'] == true ? 'eh-h3 ubu-name ubu-name-off' : 'eh-h3 ubu-name'">{{ title }}</text>
+			<view v-if="showBar" class="eh-row ubu-bar-row">
+				<view class="ubu-bar"><view class="ubu-bar-i" :style="{ width: barPct + '%' }" /></view>
+				<text class="ubu-bar-n">{{ fixed0(unit['progress_percentage']) }}%</text>
+			</view>
+			<text v-if="why != ''" class="ubu-why">{{ why }}</text>
+			<view v-if="showTags" class="eh-row eh-wrap ubu-tags">
+				<ub-chip v-if="current" text="现在学这个" tone="orange" size="bk" :gap="5" />
+				<ub-chip v-if="lock['hasTask'] == true" text="有作业" tone="yellow" size="bk" :gap="5" />
+				<ub-chip v-if="unit['is_perfect'] == true" text="满分" tone="green" size="bk" :gap="5" />
+				<ub-chip v-if="unit['is_perfect'] != true && unit['best_accuracy'] != null" :text="'最好 ' + fixed0(unit['best_accuracy']) + '%'" tone="" size="bk" :gap="5" />
+				<ub-chip v-if="rounds > 0" :text="roundText" :tone="rounds >= 5 ? 'yellow' : (rounds >= 2 ? 'orange' : '')" size="bk" :gap="5" />
+			</view>
+		</view>
+		<view class="eh-btn eh-btn-sm eh-btn-ghost ubu-pill"><text class="ubu-pill-t">{{ pill }}</text></view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { unitTitle, fixed0 } from '@/common/ubModel'
+
+	const props = withDefaults(defineProps<{ unit: any; index: number; current: boolean; lock: any; flash?: boolean }>(), { flash: false })
+	const emit = defineEmits(['open'])
+
+	const title = computed((): string => unitTitle(props.unit))
+	const barPct = computed((): number => Math.min(100, Number(props.unit['progress_percentage'] ?? 0)))
+	const inProgress = computed((): boolean => props.unit['is_completed'] != true && Number(props.unit['progress_percentage'] ?? 0) > 0)
+	const rounds = computed((): number => Number(props.unit['attempt_count'] ?? 0))
+	const roundText = computed((): string => '学了 ' + rounds.value + ' 轮' + (rounds.value >= 5 ? ' · 高手' : ''))
+
+	const rowClass = computed((): string => {
+		let c = 'eh-row ubu-row'
+		if (props.current) c += ' ubu-cur'
+		else if (props.flash) c += ' ubu-flash'
+		return c
+	})
+	const unoClass = computed((): string => {
+		if (props.unit['is_completed'] == true) return 'ubu-uno ubu-done'
+		if (props.lock['isLocked'] == true) return 'ubu-uno ubu-lock'
+		if (props.current) return 'ubu-uno ubu-now'
+		return 'ubu-uno'
+	})
+	const unoTextClass = computed((): string => {
+		if (props.unit['is_completed'] == true) return 'ubu-uno-t ubu-uno-t-done'
+		if (props.current) return 'ubu-uno-t ubu-uno-t-now'
+		return 'ubu-uno-t'
+	})
+	const unoText = computed((): string => {
+		if (props.unit['is_completed'] == true) return '✓'
+		if (props.lock['isLocked'] == true) return '🔒'
+		const n = props.unit['unit_number']
+		return (n != null && Number(n) > 0) ? String(n) : String(props.index + 1)
+	})
+
+	const showBar = computed((): boolean => (props.current || inProgress.value) && props.lock['isLocked'] != true)
+	const why = computed((): string => {
+		const l = props.lock
+		if (l['viaHomework'] == true) return '老师设成了从作业里进,有一份作业等你'
+		if (l['kind'] == 'homework') return '老师设成了只能从作业里进'
+		if (l['kind'] == 'assign') return '老师还没给你开这个单元'
+		if (l['kind'] == 'seq') return '先把上一个单元学一学就能开'
+		return ''
+	})
+	const pill = computed((): string => {
+		const l = props.lock
+		if (l['viaHomework'] == true) return '去作业'
+		if (l['isLocked'] == true) return '怎么开'
+		return '学这单元'
+	})
+	const showTags = computed((): boolean => {
+		const u = props.unit
+		return props.current || props.lock['hasTask'] == true || u['is_perfect'] == true || u['best_accuracy'] != null || rounds.value > 0
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	/* 网页 min-height 64(含上下 padding 12);App 上 min-height 不含 padding,写 40 */
+	.ubu-row { padding: 12px 14px; min-height: 40px; align-items: center; background-color: $paper; }
+	.ubu-cur { background-color: $orange-soft; }
+	/* 从「我的作业」定位过来闪一下: App 不做 1.8s 渐隐动画,直接停在淡黄底(= 网页 reduced-motion 的兜底) */
+	.ubu-flash { background-color: $yellow-soft; }
+	.ubu-down { background-color: #FFFBF6; }
+	.ubu-uno { width: 40px; height: 40px; border-radius: 14px; background-color: $paper2; align-items: center; justify-content: center; }
+	.ubu-done { background-color: $green-btn; }
+	.ubu-now { background-color: $orange-btn; box-shadow: 0 3px 0 $orange-edge; }
+	.ubu-lock { }
+	.ubu-uno-t { font-family: 'HQNum'; font-weight: 700; font-size: 17px; color: $ink2; }
+	.ubu-uno-t-done { color: #FFFFFF; font-size: 18px; }
+	.ubu-uno-t-now { color: #FFFFFF; }
+	.ubu-body { margin-left: 12px; min-width: 0; }
+	.ubu-name { }
+	.ubu-name-off { color: $ink2; }
+	.ubu-bar-row { margin-top: 7px; }
+	.ubu-bar { flex: 1; max-width: 220px; height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; }
+	.ubu-bar-i { height: 6px; border-radius: 3px; background-color: $orange; }
+	.ubu-bar-n { margin-left: 8px; font-size: 12px; font-family: 'HQNum'; font-weight: 700; color: $ink2; }
+	.ubu-why { font-size: 12px; line-height: 17px; color: $ink2; margin-top: 3px; }
+	.ubu-tags { margin-top: 7px; }
+	.ubu-pill { margin-left: 8px; padding: 0 12px; }
+	.ubu-pill-t { font-size: 14px; font-weight: 700; color: $ink; }
+</style>

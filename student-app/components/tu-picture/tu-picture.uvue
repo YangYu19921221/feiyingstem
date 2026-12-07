@@ -1,0 +1,106 @@
+<template>
+	<!-- 聊天里的单词记忆图(网页 components/tutor/PictureCard.tsx,后端 services/word_picture):
+	     一个词全平台只画一张,正在画时每 3 秒问一次(最多 3 分钟),画好显示图;点图放大(系统看图,能存);下面「听 xxx」。
+	     图是 4:5,上面是画,下面服务器印好了单词、音标、中文。没画出来写明「没扣次数」。 -->
+	<view v-if="st == 'ready' && fullUrl != ''" class="tpi-card">
+		<view class="tpi-imgbox" hover-class="eh-press" @click="zoom">
+			<image class="tpi-img" :src="fullUrl" mode="aspectFill" :style="{ width: w + 'px', height: Math.round(w * 1.25) + 'px' }" />
+			<view class="tpi-zoom"><text class="tpi-zoom-t">⤢</text></view>
+		</view>
+		<view class="eh-row eh-btn tpi-say" hover-class="eh-btn-down" @click="say">
+			<image class="tpi-say-ico" src="/static/icons/speaker-white.png" mode="aspectFit" />
+			<text class="eh-btn-t tpi-say-t">{{ '听 ' + word }}</text>
+		</view>
+		<text class="tpi-note">点图片能放大 · 这张图大家共用,再看不算次数</text>
+	</view>
+	<view v-else-if="st == 'pending'" class="tpi-card tpi-wait" :style="{ width: (w + 24) + 'px' }">
+		<image class="tpi-art" :src="asset('/eh/art/tu-drawing.webp')" mode="aspectFit" :style="{ transform: 'rotate(' + wob + 'deg)' }" />
+		<text class="tpi-wait-b">{{ '正在画 ' + word }}</text>
+		<text class="tpi-wait-s">{{ secs >= 40 ? '这张画得久一点,马上好' : '大约 30 秒,先往下看也行' }}</text>
+		<view class="tpi-bar"><view class="tpi-bar-i" :style="{ width: Math.min(95, Math.round(secs / 30 * 100)) + '%' }" /></view>
+	</view>
+	<view v-else class="eh-row tpi-card tpi-off">
+		<text class="tpi-off-ico">🖼️</text>
+		<text class="eh-grow tpi-off-t">{{ st == 'removed' ? '这张图被老师撤下了' : '这张图没画出来,没扣次数,过一会儿再让小鹰老师画一次' }}</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { get } from '@/common/http'
+	import { asset, apiOrigin } from '@/common/env'
+	import { play } from '@/common/audio'
+	import { str } from '@/common/mhText'
+
+	const POLL_MS = 3000
+	const MAX_POLL = 60
+
+	const props = withDefaults(defineProps<{ picId: number; word: string; wordId: number; status: string; url: string; width: number }>(), { wordId: 0, url: '', width: 240 })
+
+	const st = ref(props.status)
+	const u = ref(props.url)
+	const secs = ref(0)
+	const wob = ref(0)
+	let tick = 0
+	let poll = 0
+	let polls = 0
+
+	const w = computed((): number => Math.max(160, Math.min(260, props.width)))
+	const fullUrl = computed((): string => (u.value == '' ? '' : (u.value.startsWith('http') ? u.value : apiOrigin() + u.value)))
+
+	function stop() {
+		if (tick != 0) { clearInterval(tick); tick = 0 }
+		if (poll != 0) { clearInterval(poll); poll = 0 }
+	}
+	function start() {
+		stop()
+		if (st.value != 'pending') return
+		let t = 0
+		tick = setInterval(() => {
+			t++
+			if (t % 4 == 0) secs.value++
+			wob.value = Math.round(Math.sin(t / 2) * 5)
+		}, 250)
+		poll = setInterval(() => {
+			polls++
+			get<any>('/student/tutor/pictures/' + props.picId).then((p: any) => {
+				const s = str(p['status'])
+				if (s != '' && s != 'pending') {
+					st.value = s
+					u.value = str(p['url'])
+					stop()
+				}
+			}).catch((_: any) => { /* 网断了下次再问 */ })
+			if (polls >= MAX_POLL) { st.value = 'failed'; stop() }
+		}, POLL_MS)
+	}
+	function say() { play(props.word, props.wordId > 0 ? props.wordId : null) }
+	function zoom() {
+		if (fullUrl.value == '') return
+		uni.previewImage({ urls: [fullUrl.value], current: 0 })
+	}
+
+	onMounted(() => { start() })
+	onUnmounted(() => { stop() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.tpi-card { margin-top: 10px; border-radius: 16px; background-color: $paper2; padding: 12px; align-self: flex-start; }
+	.tpi-imgbox { border-radius: 12px; overflow: hidden; }
+	.tpi-img { border-radius: 12px; }
+	.tpi-zoom { position: absolute; right: 6px; top: 6px; width: 28px; height: 28px; border-radius: 14px; background-color: rgba(0, 0, 0, 0.45); align-items: center; justify-content: center; }
+	.tpi-zoom-t { font-size: 15px; color: #FFFFFF; }
+	.tpi-say { height: 42px; margin-top: 8px; background-color: $sky; box-shadow: 0 3px 0 $sky-edge; align-items: center; justify-content: center; }
+	.tpi-say-ico { width: 18px; height: 18px; margin-right: 6px; }
+	.tpi-say-t { font-size: 15px; font-family: 'BoardWord'; lines: 1; }
+	.tpi-note { font-size: 11px; color: $ink3; margin-top: 6px; }
+	.tpi-wait { align-items: center; }
+	.tpi-art { width: 96px; height: 96px; }
+	.tpi-wait-b { font-size: 15px; font-weight: 700; color: $ink; margin-top: 4px; font-family: 'BoardWord'; }
+	.tpi-wait-s { font-size: 12px; color: $ink3; margin-top: 2px; }
+	.tpi-bar { align-self: stretch; height: 6px; border-radius: 3px; background-color: $paper; overflow: hidden; margin-top: 8px; }
+	.tpi-bar-i { height: 6px; border-radius: 3px; background-color: $orange; }
+	.tpi-off { align-items: center; }
+	.tpi-off-ico { font-size: 18px; margin-right: 8px; }
+	.tpi-off-t { font-size: 13px; color: $ink2; }
+</style>

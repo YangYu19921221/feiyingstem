@@ -1,0 +1,634 @@
+<template>
+	<!-- 单词竞赛(网页 pages/CompetitionLearning.tsx + styles/pages/competition.css): 一题一题答,答完底部出得分明细,只有「下一题」能关。
+	     规矩和网页一样: 取题 / 交答案 / 段位 / 统计 / 实时排行(WebSocket)的接口一个没改;只有第一次作答算分;
+	     点选项后停 0.5 秒让孩子看到选中了哪个再交;反馈出来 350ms 内的点击不算(「下一题」和选项在同一片位置);
+	     「结束竞赛」先问一句。手机上点顶栏的名次或底下「看排行」打开排行,大平板(≥ 1100)排行一直在右边。
+	     名次变化(超过了谁 / 被超过 / 连击)在顶上弹一条小提示,3 秒自己消失。
+	     没有的: 键盘 1–4 / A–D 选(App 没键盘)。 -->
+	<view class="eh-screen cp-root" :style="{ height: screen.height + 'px' }">
+		<pr-stage where="单词竞赛" :sub="subText" :steps="NOSTEPS" :bar="rank != null ? tierPct : -1" :bar-text="tierText" :dock="showDock" side @exit="exitOpen = true">
+			<template #right>
+				<view class="eh-row cp-pill" hover-class="eh-press" @click="openBoard">
+					<text class="cp-pill-t">{{ todayRank > 0 ? ('🏅 第 ' + todayRank + ' · ' + todayScore) : '🏅 排行' }}</text>
+				</view>
+			</template>
+
+			<!-- 出题中 -->
+			<view v-if="loading" :class="wide ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<view class="eh-row cp-center">
+					<view class="pr-skel cp-sk1" />
+					<view class="pr-skel cp-sk2" />
+				</view>
+				<view class="pr-skel cp-sk3" />
+				<view v-for="i in SKEL4" :key="i" class="pr-skel cp-sk4" />
+				<text class="cp-hint">正在出题…</text>
+			</view>
+
+			<!-- 今天的题答完了 -->
+			<view v-else-if="completed" :class="wide ? 'pr-qcard pr-qcard-w cp-done' : 'pr-qcard cp-done'">
+				<image class="cp-done-art" :src="asset('/eh/art/pl-competition.webp')" mode="aspectFit" />
+				<text class="eh-h2 cp-done-h">这一轮完成了</text>
+				<text class="eh-t-sm eh-c-muted cp-done-s">今天能答的题都答完了,休息一下再继续挑战。</text>
+				<template v-if="today != null">
+					<view class="eh-row cp-stat3">
+						<view class="eh-grow cp-stat"><text class="cp-stat-v cp-stat-v-o">{{ String(todayScore) }}</text><text class="cp-stat-k">今日积分</text></view>
+						<view class="eh-grow cp-stat cp-stat-m"><text class="cp-stat-v">{{ String(num(today!['questions_answered'])) }}</text><text class="cp-stat-k">答了几题</text></view>
+						<view class="eh-grow cp-stat"><text class="cp-stat-v">{{ Math.round(num(today!['accuracy_rate'])) + '%' }}</text><text class="cp-stat-k">正确率</text></view>
+					</view>
+					<view class="eh-row eh-wrap cp-center pr-mt10">
+						<view v-if="todayRank > 0" class="eh-chip eh-bg-navy"><text class="eh-chip-t cp-t-navy">{{ '今日第 ' + todayRank + ' 名' }}</text></view>
+						<view class="eh-chip eh-chip-orange"><text class="eh-chip-t-orange">{{ '最高连击 ' + num(today!['max_combo']) }}</text></view>
+					</view>
+				</template>
+			</view>
+
+			<!-- 没取到题 -->
+			<view v-else-if="loadError != ''" class="pr-qcard">
+				<eh-state kind="error" title="题目暂时没加载出来" :desc="loadError" />
+				<view class="eh-btn eh-btn-primary pr-mt12" hover-class="eh-btn-down" @click="loadQuestion"><text class="eh-btn-t">重新加载</text></view>
+			</view>
+
+			<!-- 一道题 -->
+			<view v-else-if="q != null" :key="'q' + qid" :class="wide ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<view class="eh-row eh-wrap cp-center">
+					<view class="eh-chip eh-bg-sky"><text class="eh-chip-t cp-t-sky">{{ typeLabel }}</text></view>
+					<view :class="'eh-chip ' + diffBg"><text :class="'eh-chip-t ' + diffTone">{{ diffLabel }}</text></view>
+					<view v-if="str(q!['source']) != ''" class="eh-chip"><text class="eh-chip-t">{{ str(q!['source']) == 'ai' ? '智能题库' : '教师出题' }}</text></view>
+				</view>
+
+				<!-- 选择题 -->
+				<template v-if="qtype == 'choice'">
+					<view class="cp-prompt">
+						<text v-if="str(q!['title']) != ''" class="pr-word cp-title" :style="{ fontSize: (wide ? 34 : 28) + 'px' }">{{ str(q!['title']) }}</text>
+						<text class="cp-content">{{ str(q!['content']) }}</text>
+					</view>
+					<view class="eh-row eh-wrap cp-opts">
+						<view v-for="(o, i) in options" :key="num(o['id'])" :class="optClass(o)" :style="{ width: optW + 'px', marginRight: (twoCol && i % 2 == 0 ? 10 : 0) + 'px' }" @click="pick(o)">
+							<view :class="letterClass(o)"><text :class="letterTClass(o)">{{ letterOf(o) }}</text></view>
+							<text class="eh-grow cp-opt-t">{{ str(o['option_text']) }}</text>
+						</view>
+					</view>
+					<text class="cp-hint">🔥 连续答对会获得连击加成</text>
+				</template>
+
+				<!-- 填空题 -->
+				<template v-else-if="qtype == 'fill_blank'">
+					<text class="cp-sent"><text v-for="(p, i) in gapParts" :key="i" :class="p.gap ? 'cp-gap' : 'cp-plain'">{{ p.gap ? ' ＿＿＿＿ ' : p.text }}</text></text>
+					<input class="cp-input" type="text" :value="answer" :disabled="submitting" placeholder="把空里的词写在这里" confirm-type="send"
+						:adjust-position="true" @input="onInput" @confirm="submitText" />
+				</template>
+
+				<!-- 拼写题 -->
+				<template v-else-if="qtype == 'spelling'">
+					<view class="cp-prompt">
+						<text class="cp-content cp-spellq">{{ str(q!['content']) }}</text>
+						<text v-if="str(q!['passage']) != ''" class="cp-quote">{{ '“' + str(q!['passage']) + '”' }}</text>
+					</view>
+					<input class="cp-input cp-input-word" type="text" :value="answer" :disabled="submitting" placeholder="写出这个单词" confirm-type="send"
+						:adjust-position="true" @input="onInput" @confirm="submitText" />
+				</template>
+
+				<!-- 阅读题 -->
+				<template v-else-if="qtype == 'reading'">
+					<view v-if="str(q!['passage']) != ''" class="cp-passage">
+						<text class="cp-pt">阅读文章</text>
+						<text class="cp-ptext">{{ str(q!['passage']) }}</text>
+					</view>
+					<text class="cp-rq">{{ str(q!['content']) }}</text>
+					<view v-if="options.length > 0" class="cp-opts">
+						<view v-for="o in options" :key="num(o['id'])" :class="optClass(o)" @click="pick(o)">
+							<view :class="letterClass(o)"><text :class="letterTClass(o)">{{ letterOf(o) }}</text></view>
+							<text class="eh-grow cp-opt-t">{{ str(o['option_text']) }}</text>
+						</view>
+					</view>
+					<textarea v-else class="cp-textarea" :value="answer" :disabled="submitting" placeholder="输入答案" :adjust-position="true" @input="onArea" />
+				</template>
+			</view>
+
+			<template #dock>
+				<view v-show="completed">
+					<view class="eh-row">
+						<view class="eh-btn eh-btn-ghost" hover-class="eh-press" @click="goHome"><text class="eh-btn-t-ink">返回首页</text></view>
+						<view class="eh-grow eh-btn eh-btn-primary pr-lg cp-ml8" hover-class="eh-btn-down" @click="again"><text class="eh-btn-t">再来一轮</text></view>
+					</view>
+				</view>
+				<view v-show="!completed && fb != null">
+					<view :class="fbOk ? 'cp-panel cp-panel-ok' : 'cp-panel cp-panel-no'">
+						<view class="eh-row">
+							<text :class="fbOk ? 'eh-grow cp-panel-t cp-c-ok' : 'eh-grow cp-panel-t cp-c-no'">{{ fbOk ? '回答正确' : '这题再记一下' }}</text>
+							<text :class="fbOk ? 'cp-pts cp-c-ok' : 'cp-pts cp-c-no'">{{ fbOk ? signed(res('total_score')) : String(res('total_score')) }}</text>
+						</view>
+						<view class="eh-row eh-wrap cp-brk">
+							<text class="cp-brk-t">{{ '基础 ' + signed(res('base_score')) }}</text>
+							<text class="cp-brk-t">{{ '难度 ' + signed(res('difficulty_bonus')) }}</text>
+							<text class="cp-brk-t">{{ '速度 ' + signed(res('speed_bonus')) }}</text>
+							<text class="cp-brk-t">{{ '连击 ' + signed(res('combo_bonus')) }}</text>
+							<text v-if="res('multiplier') > 1" class="cp-brk-t">{{ '连击倍数 ×' + res('multiplier') }}</text>
+						</view>
+						<text v-if="!fbOk && correctText != ''" class="cp-ans">{{ '正确答案:' + correctText }}</text>
+						<text v-if="explain != ''" class="cp-exp">{{ explain }}</text>
+						<view v-if="res('rank_change') != 0 || tierBadge != ''" class="eh-row eh-wrap pr-mt8">
+							<view v-if="res('rank_change') != 0" class="eh-chip eh-bg-navy"><text class="eh-chip-t cp-t-navy">{{ '名次' + (res('rank_change') > 0 ? '上升' : '变化') + ' ' + Math.abs(res('rank_change')) + ' 名' }}</text></view>
+							<view v-if="tierBadge != ''" class="eh-chip"><text class="eh-chip-t">{{ tierBadge }}</text></view>
+							<view v-if="promoted" class="eh-chip eh-chip-orange"><text class="eh-chip-t-orange">段位晋升</text></view>
+						</view>
+					</view>
+					<view :class="fbOk ? 'eh-btn eh-btn-green pr-lg pr-mt8' : 'eh-btn eh-btn-primary pr-lg pr-mt8'" hover-class="eh-btn-down" @click="nextQuestion">
+						<text class="eh-btn-t">下一题</text>
+					</view>
+				</view>
+				<view v-show="!completed && fb == null">
+					<view class="eh-row">
+						<view :class="submitting ? 'eh-btn eh-btn-off' : 'eh-btn eh-btn-ghost'" hover-class="eh-press" @click="skip"><text :class="submitting ? 'eh-btn-t-off cp-skip-t' : 'eh-btn-t-ink'">换一道题</text></view>
+						<view v-if="textAnswer" :class="canSubmitText ? 'eh-grow eh-btn eh-btn-primary pr-lg cp-ml8' : 'eh-grow eh-btn eh-btn-off pr-lg cp-ml8'" hover-class="eh-btn-down" @click="submitText">
+							<text :class="canSubmitText ? 'eh-btn-t' : 'eh-btn-t-off'">{{ submitting ? '正在交…' : '提交' }}</text>
+						</view>
+						<text v-else class="eh-grow cp-dockhint">{{ submitting ? '正在交…' : '点一个选项就交了' }}</text>
+					</view>
+					<view class="eh-row cp-dockfoot">
+						<text class="eh-grow cp-dockfoot-t">只有第一次作答算分</text>
+						<view v-if="!wideSide" class="cp-boardlink" hover-class="eh-press" @click="openBoard"><text class="cp-boardlink-t">看排行 ›</text></view>
+					</view>
+				</view>
+			</template>
+
+			<template #side>
+				<cp-board :board="board" :tab="boardTab" :online="online" :updated-at="updatedAt" :now-ms="nowMs" @tab="switchTab" />
+				<view v-if="today != null || rank != null" class="cp-todaycard">
+					<view class="eh-row"><text class="eh-grow cp-tc-h">我今天</text><text v-if="todayRank > 0" class="cp-tc-s">{{ '今日第 ' + todayRank + ' 名' }}</text></view>
+					<view v-if="today != null" class="eh-row cp-tc3">
+						<view class="eh-grow"><text class="cp-tc-v">{{ String(todayScore) }}</text><text class="cp-tc-k">今日积分</text></view>
+						<view class="eh-grow"><text class="cp-tc-v">{{ Math.round(num(today!['accuracy_rate'])) + '%' }}</text><text class="cp-tc-k">正确率</text></view>
+						<view class="eh-grow"><text class="cp-tc-v">{{ String(num(today!['max_combo'])) }}</text><text class="cp-tc-k">最高连击</text></view>
+					</view>
+					<text v-if="rank != null" class="eh-t-sm eh-c-muted pr-mt10">{{ tierLine }}</text>
+				</view>
+			</template>
+		</pr-stage>
+
+		<!-- 名次变化的小提示(网页 RankNotification) -->
+		<view class="cp-toasts" :style="{ top: (screen.topInset + 66) + 'px' }">
+			<view v-for="t in toasts" :key="t.id" :class="'eh-row cp-toast cp-toast-' + t.kind">
+				<text class="cp-toast-ico">{{ t.kind == 'overtake' ? '🚀' : (t.kind == 'overtaken' ? '💪' : '🔥') }}</text>
+				<text class="eh-grow cp-toast-t">{{ t.text }}</text>
+			</view>
+		</view>
+
+		<!-- 手机上的排行 -->
+		<eh-sheet v-if="boardOpen && !wideSide" title="排行" @close="boardOpen = false">
+				<cp-board :board="board" :tab="boardTab" :online="online" :updated-at="updatedAt" :now-ms="nowMs" @tab="switchTab" />
+				<view v-if="today != null || rank != null" class="cp-todaycard">
+					<view class="eh-row"><text class="eh-grow cp-tc-h">我今天</text><text v-if="todayRank > 0" class="cp-tc-s">{{ '今日第 ' + todayRank + ' 名' }}</text></view>
+					<view v-if="today != null" class="eh-row cp-tc3">
+						<view class="eh-grow"><text class="cp-tc-v">{{ String(todayScore) }}</text><text class="cp-tc-k">今日积分</text></view>
+						<view class="eh-grow"><text class="cp-tc-v">{{ Math.round(num(today!['accuracy_rate'])) + '%' }}</text><text class="cp-tc-k">正确率</text></view>
+						<view class="eh-grow"><text class="cp-tc-v">{{ String(num(today!['max_combo'])) }}</text><text class="cp-tc-k">最高连击</text></view>
+					</view>
+					<text v-if="rank != null" class="eh-t-sm eh-c-muted pr-mt10">{{ tierLine }}</text>
+				</view>
+			<view class="eh-btn eh-btn-primary pr-mt12" hover-class="eh-btn-down" @click="boardOpen = false"><text class="eh-btn-t">回去答题</text></view>
+		</eh-sheet>
+
+		<!-- 结束这一轮吗 -->
+		<eh-sheet v-if="exitOpen" title="结束这一轮吗?" @close="exitOpen = false">
+			<view class="eh-row">
+				<image class="cp-exitart" :src="asset('/eh/art/result-retry.webp')" mode="aspectFit" />
+				<text class="eh-grow eh-t-sm eh-c-muted">{{ today != null ? ('今天的 ' + todayScore + ' 分已经记下了,名次照常算。') : '答过的题都已经记下了,名次照常算。' }}</text>
+			</view>
+			<view class="eh-btn eh-btn-primary pr-mt16" hover-class="eh-btn-down" @click="exitOpen = false"><text class="eh-btn-t">接着答题</text></view>
+			<view class="pr-textbtn" hover-class="eh-press" @click="leave"><text class="pr-textbtn-t">{{ submitting ? '正在交这一题…' : '结束竞赛' }}</text></view>
+		</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { get, post, errText, errStatus } from '@/common/http'
+	import { back, go } from '@/common/nav'
+	import { createTapGuard } from '@/common/prGuard'
+	import { BattleSocket } from '@/common/battleSocket'
+	import { num, str, arr } from '@/common/mhText'
+
+	type GapPart = { gap: boolean; text: string }
+	type RankToast = { id: number; kind: string; text: string }
+
+	const NOSTEPS: string[] = []
+	const SKEL4: number[] = [0, 1, 2, 3]
+	const TYPE_LABEL = new Map<string, string>([['choice', '选择题'], ['fill_blank', '填空题'], ['spelling', '拼写题'], ['reading', '阅读理解']])
+
+	const guard = createTapGuard(350)
+
+	const q = ref<any | null>(null)
+	const qid = ref(0)
+	const loading = ref(false)
+	const loadError = ref('')
+	const completed = ref(false)
+	const answer = ref('')
+	const selected = ref('')
+	const submitting = ref(false)
+	const fb = ref<any | null>(null)
+	const stats = ref<any | null>(null)
+	const rank = ref<any | null>(null)
+	const exitOpen = ref(false)
+	const boardOpen = ref(false)
+	const board = ref<any | null>(null)
+	const boardTab = ref('daily')
+	const online = ref(false)
+	const updatedAt = ref(0)
+	const nowMs = ref(Date.now())
+	const toasts = ref<RankToast[]>([])
+	let startAt = 0
+	let toastSeq = 0
+	let clock = 0
+	let alive = true
+	let sock: BattleSocket | null = null
+
+	const wide = computed((): boolean => screen.width >= 900)
+	const wideSide = computed((): boolean => screen.width >= 1100)
+	const today = computed((): any | null => {
+		const s = stats.value
+		if (s == null) return null
+		const t = s!['today']
+		return t == null ? null : t
+	})
+	const todayScore = computed((): number => (today.value != null ? num(today.value!['score']) : 0))
+	const todayRank = computed((): number => (today.value != null ? num(today.value!['rank']) : 0))
+	const subText = computed((): string => {
+		if (completed.value) return '今天的题答完了'
+		if (today.value != null) return '今日 ' + todayScore.value + ' 分 · 正确率 ' + Math.round(num(today.value!['accuracy_rate'])) + '%'
+		return '答题得分,和同学一起进步'
+	})
+	const nextTier = computed((): any | null => {
+		const r = rank.value
+		if (r == null) return null
+		const n = r!['next_tier']
+		return n == null ? null : n
+	})
+	const toNext = computed((): number => {
+		const r = rank.value
+		const n = nextTier.value
+		if (r == null || n == null) return 0
+		return Math.max(num(n!['min_points']) - num(r!['rank_points']), 0)
+	})
+	const tierPct = computed((): number => {
+		const r = rank.value
+		if (r == null) return 0
+		if (nextTier.value == null) return 100
+		return Math.min(num(r!['progress_to_next']) * 100, 100)
+	})
+	const tierText = computed((): string => {
+		const r = rank.value
+		if (r == null) return ''
+		const head = str(r!['tier_emoji']) + ' ' + str(r!['tier_label'])
+		return nextTier.value != null ? (head + ' · 离' + str(nextTier.value!['label']) + '还差 ' + toNext.value) : (head + ' · 已经是最高段位')
+	})
+	const tierLine = computed((): string => {
+		const r = rank.value
+		if (r == null) return ''
+		return str(r!['tier_emoji']) + ' ' + str(r!['tier_label']) + ' · 段位积分 ' + num(r!['rank_points']) + (nextTier.value != null ? (' · 离' + str(nextTier.value!['label']) + '还差 ' + toNext.value) : '')
+	})
+
+	const qtype = computed((): string => (q.value != null ? str(q.value!['question_type']) : ''))
+	const options = computed((): any[] => (q.value != null ? arr(q.value!['options']) : []))
+	const typeLabel = computed((): string => TYPE_LABEL.get(qtype.value) ?? '题目')
+	const diff = computed((): string => (q.value != null ? str(q.value!['difficulty']) : ''))
+	const diffLabel = computed((): string => (diff.value == 'easy' ? '简单' : (diff.value == 'hard' ? '挑战' : '中等')))
+	const diffBg = computed((): string => (diff.value == 'easy' ? 'eh-bg-green' : (diff.value == 'hard' ? 'eh-bg-orange' : 'eh-bg-yellow')))
+	const diffTone = computed((): string => (diff.value == 'easy' ? 'cp-t-green' : (diff.value == 'hard' ? 'cp-t-orange' : 'cp-t-yellow')))
+	const textAnswer = computed((): boolean => qtype.value == 'fill_blank' || qtype.value == 'spelling' || (qtype.value == 'reading' && options.value.length == 0))
+	const canSubmitText = computed((): boolean => answer.value.trim() != '' && !submitting.value)
+	const showDock = computed((): boolean => !loading.value && (completed.value || (q.value != null && loadError.value == '')))
+	const twoCol = computed((): boolean => screen.width >= 600)
+	const optW = computed((): number => {
+		const body = Math.min(760, screen.width) - 32 - (wide.value ? 64 : 36)
+		return twoCol.value ? Math.floor((body - 10) / 2) : body
+	})
+
+	/** 填空题干里两条以上的下划线画成一道橙色的空(只是显示,题目文字不动) */
+	const gapParts = computed((): GapPart[] => {
+		const s = q.value != null ? str(q.value!['content']) : ''
+		const out: GapPart[] = []
+		let buf = ''
+		let i = 0
+		while (i < s.length) {
+			if (s.charAt(i) == '_') {
+				let j = i
+				while (j < s.length && s.charAt(j) == '_') j++
+				if (j - i >= 2) {
+					if (buf != '') { out.push({ gap: false, text: buf } as GapPart); buf = '' }
+					out.push({ gap: true, text: '' } as GapPart)
+				} else {
+					buf += s.substring(i, j)
+				}
+				i = j
+			} else {
+				buf += s.charAt(i)
+				i++
+			}
+		}
+		if (buf != '') out.push({ gap: false, text: buf } as GapPart)
+		return out
+	})
+
+	const fbOk = computed((): boolean => {
+		const f = fb.value
+		if (f == null) return false
+		const r = f!['result']
+		return r != null && r!['is_correct'] === true
+	})
+	function res(k: string): number {
+		const f = fb.value
+		if (f == null) return 0
+		const r = f!['result']
+		return r == null ? 0 : num(r![k])
+	}
+	const correctKey = computed((): string => {
+		const f = fb.value
+		if (f == null) return ''
+		const c = f!['correct_answer']
+		if (c == null || typeof c == 'string') return ''
+		return str(c!['key'])
+	})
+	const correctText = computed((): string => {
+		const f = fb.value
+		if (f == null) return ''
+		const c = f!['correct_answer']
+		if (c == null) return ''
+		if (typeof c == 'string') return c as string
+		return str(c!['key']) + '. ' + str(c!['text'])
+	})
+	const explain = computed((): string => (fb.value != null ? str(fb.value!['answer_explanation']) : ''))
+	const tierBadge = computed((): string => {
+		const f = fb.value
+		if (f == null) return ''
+		const t = f!['rank_tier']
+		if (t == null) return ''
+		return str(t!['tier_emoji']) + ' ' + str(t!['tier_label']) + ' · 段位积分 ' + signed(num(t!['points_delta']))
+	})
+	const promoted = computed((): boolean => {
+		const f = fb.value
+		if (f == null) return false
+		const t = f!['rank_tier']
+		return t != null && t!['promoted'] === true
+	})
+
+	/** 加减分写成 +3 / -3 / +0 */
+	function signed(n: number): string { return n < 0 ? String(n) : ('+' + n) }
+	function letterOf(o: any): string {
+		const key = str(o['option_key'])
+		if (fb.value != null && correctKey.value == key) return '✓'
+		if (fb.value != null && selected.value == key && !fbOk.value) return '✕'
+		return key
+	}
+	function optState(o: any): string {
+		const key = str(o['option_key'])
+		const picked = selected.value == key
+		if (fb.value != null) {
+			if (correctKey.value == key) return 'right'
+			if (picked && !fbOk.value) return 'wrong'
+			return picked ? 'pick' : 'dim'
+		}
+		if (submitting.value) return picked ? 'pick' : 'dim'
+		return ''
+	}
+	function optClass(o: any): string { const s = optState(o); return s == '' ? 'eh-row cp-opt' : ('eh-row cp-opt cp-opt-' + s) }
+	function letterClass(o: any): string { const s = optState(o); return s == '' || s == 'dim' ? 'cp-letter' : ('cp-letter cp-letter-' + s) }
+	function letterTClass(o: any): string { const s = optState(o); return s == '' || s == 'dim' ? 'cp-letter-t' : 'cp-letter-t cp-letter-t-w' }
+
+	function fetchStats() {
+		get<any>('/competition/my-stats').then((d: any) => { stats.value = d }).catch((_: any) => { /* 顶栏照旧 */ })
+	}
+	function fetchRank() {
+		get<any>('/competition/my-rank?season_id=1').then((d: any) => { rank.value = d }).catch((_: any) => { /* 不画段位条 */ })
+	}
+
+	function loadQuestion() {
+		loading.value = true
+		loadError.value = ''
+		answer.value = ''
+		get<any>('/competition/random-question').then((d: any) => {
+			if (!alive) return
+			q.value = d
+			qid.value = num(d['id'])
+			startAt = Date.now()
+			loading.value = false
+			guard.mark()
+		}).catch((e: any) => {
+			if (!alive) return
+			loading.value = false
+			if (errStatus(e) == 404) { completed.value = true; q.value = null; return }
+			loadError.value = errText(e, '加载题目失败,请稍后重试')
+		})
+	}
+
+	function submit(ans: string) {
+		const cur = q.value
+		if (cur == null || submitting.value || fb.value != null) return
+		selected.value = ans
+		submitting.value = true
+		const spent = Date.now() - startAt
+		// 停 0.5 秒让孩子看到选中了哪个(和网页一样)
+		setTimeout(() => {
+			if (!alive) return
+			post<any>('/competition/submit-answer', { question_id: num(cur!['id']), user_answer: ans, time_spent_ms: spent, season_id: 1 }).then((d: any) => {
+				if (!alive) return
+				fb.value = d
+				guard.mark()
+				fetchStats()
+				fetchRank()
+			}).catch((e: any) => {
+				if (!alive) return
+				uni.showToast({ title: errText(e, '提交失败'), icon: 'none', duration: 2500 })
+				submitting.value = false
+				selected.value = ''
+			})
+		}, 500)
+	}
+	function pick(o: any) {
+		if (guard.accidental() || fb.value != null || submitting.value) return
+		submit(str(o['option_key']))
+	}
+	function onInput(e: UniInputEvent) { answer.value = e.detail.value }
+	function onArea(e: UniInputEvent) { answer.value = e.detail.value }
+	function submitText() {
+		if (!canSubmitText.value || guard.accidental()) return
+		submit(answer.value)
+	}
+	function nextQuestion() {
+		if (guard.accidental()) return
+		fb.value = null
+		selected.value = ''
+		submitting.value = false
+		loadQuestion()
+	}
+	function skip() {
+		if (submitting.value || guard.accidental()) return
+		loadQuestion()
+	}
+	function again() {
+		completed.value = false
+		loadQuestion()
+	}
+	function goHome() { go('/student/dashboard') }
+	function leave() {
+		if (submitting.value) return
+		exitOpen.value = false
+		back()
+	}
+	function openBoard() {
+		if (wideSide.value) return // 大平板上排行一直在右边
+		boardOpen.value = true
+	}
+	function switchTab(t: string) {
+		boardTab.value = t
+		if (sock != null) sock!.send({ type: 'get_leaderboard', board_type: t } as UTSJSONObject)
+	}
+
+	function pushToast(kind: string, d: any) {
+		const data = d['data']
+		if (data == null) return
+		const text = str(data!['message'])
+		if (text == '') return
+		toastSeq++
+		const id = toastSeq
+		const list = toasts.value.slice(Math.max(0, toasts.value.length - 2))
+		list.push({ id: id, kind: kind, text: text } as RankToast)
+		toasts.value = list
+		setTimeout(() => { toasts.value = toasts.value.filter((t: RankToast): boolean => t.id != id) }, 3000)
+	}
+
+	function setBoard(lb: any | null) {
+		if (lb == null) return
+		board.value = lb
+		updatedAt.value = Date.now()
+	}
+
+	function connectBoard() {
+		const s = new BattleSocket('/competition/ws/competition?season_id=1', true)
+		sock = s
+		s.on('connected', (d: any) => {
+			online.value = true
+			setBoard(d['leaderboard'])
+			if (boardTab.value != 'daily') s.send({ type: 'get_leaderboard', board_type: boardTab.value } as UTSJSONObject)
+		})
+		s.on('leaderboard_update', (d: any) => { setBoard(d['data']) })
+		s.on('ping', (_: any) => { s.send({ type: 'pong' } as UTSJSONObject) })
+		s.on('overtake', (d: any) => { pushToast('overtake', d) })
+		s.on('overtaken', (d: any) => { pushToast('overtaken', d) })
+		s.on('combo_milestone', (d: any) => { pushToast('combo', d) })
+		s.on('close', (_: any) => { online.value = false })
+		s.connect(() => { online.value = true }, () => { online.value = false })
+	}
+
+	onLoad((_: OnLoadOptions) => {
+		refreshScreen()
+		fetchStats()
+		fetchRank()
+		loadQuestion()
+		connectBoard()
+		clock = setInterval(() => { nowMs.value = Date.now() }, 1000)
+	})
+	onShow(() => { refreshScreen() })
+	onResize(() => { refreshScreen(); guard.shift() })
+	onUnload(() => {
+		alive = false
+		if (clock != 0) { clearInterval(clock); clock = 0 }
+		if (sock != null) { sock!.close(); sock = null }
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (boardOpen.value) { boardOpen.value = false; return true }
+		if (exitOpen.value) { exitOpen.value = false; return true }
+		if (options.from == 'navigateBack') return false
+		exitOpen.value = true
+		return true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.cp-root { flex-direction: column; }
+	.cp-center { justify-content: center; }
+	.cp-ml8 { margin-left: 8px; }
+	.cp-pill { height: 32px; padding: 0 10px; border-radius: 16px; background-color: $orange-soft; margin-right: 4px; }
+	.cp-pill-t { font-size: 13px; font-weight: 700; color: $orange-deep; }
+	.cp-sk1 { width: 64px; height: 26px; margin-right: 8px; }
+	.cp-sk2 { width: 48px; height: 26px; }
+	.cp-sk3 { height: 34px; margin-top: 14px; margin-left: 40px; margin-right: 40px; }
+	.cp-sk4 { height: 58px; margin-top: 10px; }
+	.cp-hint { font-size: 12px; color: $ink3; text-align: center; margin-top: 14px; }
+	.cp-t-sky { color: $sky-deep; }
+	.cp-t-green { color: $green-deep; }
+	.cp-t-yellow { color: $yellow-deep; }
+	.cp-t-orange { color: $orange-deep; }
+	.cp-t-navy { color: $navy-deep; }
+	.cp-prompt { align-items: center; margin-top: 12px; }
+	.cp-title { text-align: center; margin-bottom: 6px; }
+	.cp-content { font-size: 17px; line-height: 26px; color: $ink; text-align: center; }
+	.cp-spellq { font-size: 18px; font-weight: 700; }
+	.cp-quote { font-size: 15px; line-height: 23px; color: $ink2; margin-top: 8px; text-align: center; }
+	.cp-opts { margin-top: 16px; }
+	.cp-opt { min-height: 58px; padding: 8px 12px; border-radius: 16px; background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; box-shadow: 0 3px 0 $edge; margin-bottom: 10px; }
+	.cp-opt-pick { border-color: $orange; background-color: $orange-soft; }
+	.cp-opt-dim { opacity: 0.55; }
+	.cp-opt-right { border-color: $green-btn; background-color: $green-soft; box-shadow: 0 3px 0 $green-edge; }
+	.cp-opt-wrong { border-color: $coral; background-color: $coral-soft; box-shadow: 0 3px 0 $coral-deep; }
+	.cp-letter { width: 32px; height: 32px; border-radius: 10px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 10px; }
+	.cp-letter-pick { background-color: $orange; }
+	.cp-letter-right { background-color: $green-btn; }
+	.cp-letter-wrong { background-color: $coral; }
+	.cp-letter-t { font-size: 15px; font-weight: 700; color: $ink2; }
+	.cp-letter-t-w { color: #FFFFFF; }
+	.cp-opt-t { font-size: 16px; line-height: 22px; color: $ink; }
+	.cp-sent { font-size: 19px; line-height: 32px; color: $ink; margin-top: 14px; text-align: center; }
+	.cp-plain { color: $ink; }
+	.cp-gap { color: $orange; font-weight: 700; }
+	.cp-input { height: 54px; margin-top: 16px; padding: 0 14px; border-radius: 14px; background-color: $paper2; border-width: 1.5px; border-style: solid; border-color: $edge; font-size: 18px; color: $ink; }
+	.cp-input-word { font-family: 'BoardWord'; font-size: 22px; text-align: center; }
+	.cp-passage { margin-top: 12px; padding: 12px 14px; border-radius: 14px; background-color: $paper2; }
+	.cp-pt { font-size: 12px; font-weight: 700; color: $ink3; margin-bottom: 6px; }
+	.cp-ptext { font-size: 15px; line-height: 24px; color: $ink; }
+	.cp-rq { font-size: 16px; line-height: 24px; font-weight: 700; color: $ink; margin-top: 12px; }
+	.cp-textarea { height: 96px; margin-top: 12px; padding: 10px 12px; border-radius: 14px; background-color: $paper2; border-width: 1.5px; border-style: solid; border-color: $edge; font-size: 16px; color: $ink; width: 100%; }
+	.cp-done { align-items: center; }
+	.cp-done-art { width: 150px; height: 150px; }
+	.cp-done-h { margin-top: 6px; }
+	.cp-done-s { margin-top: 4px; text-align: center; }
+	.cp-stat3 { align-self: stretch; margin-top: 14px; }
+	.cp-stat { align-items: center; padding: 10px 4px; border-radius: 14px; background-color: $paper2; }
+	.cp-stat-m { margin-left: 8px; margin-right: 8px; }
+	.cp-stat-v { font-size: 22px; font-weight: 700; color: $ink; font-family: 'HQNum'; }
+	.cp-stat-v-o { color: $orange-deep; }
+	.cp-stat-k { font-size: 12px; color: $ink3; margin-top: 2px; }
+	.cp-panel { padding: 12px 14px; border-radius: 16px; border-width: 1.5px; border-style: solid; }
+	.cp-panel-ok { background-color: $green-soft; border-color: #BFE6C6; }
+	.cp-panel-no { background-color: $coral-soft; border-color: #F5C2C2; }
+	.cp-panel-t { font-size: 17px; font-weight: 700; }
+	.cp-c-ok { color: $green-deep; }
+	.cp-c-no { color: $coral-deep; }
+	.cp-pts { font-size: 24px; font-weight: 700; font-family: 'HQNum'; }
+	.cp-brk { margin-top: 6px; }
+	.cp-brk-t { font-size: 13px; color: $ink2; margin-right: 12px; margin-top: 2px; }
+	.cp-ans { font-size: 14px; color: $ink; font-weight: 700; margin-top: 8px; }
+	.cp-exp { font-size: 13px; line-height: 20px; color: $ink2; margin-top: 6px; }
+	.cp-skip-t { font-size: 15px; }
+	.cp-dockhint { font-size: 14px; color: $ink3; text-align: center; margin-left: 8px; }
+	.cp-dockfoot { margin-top: 8px; }
+	.cp-dockfoot-t { font-size: 12px; color: $ink3; }
+	.cp-boardlink { padding: 4px 6px; }
+	.cp-boardlink-t { font-size: 13px; font-weight: 700; color: $sky-deep; }
+	.cp-todaycard { margin-top: 12px; padding: 14px; border-radius: 18px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; }
+	.cp-tc-h { font-size: 15px; font-weight: 700; color: $ink; }
+	.cp-tc-s { font-size: 12px; color: $ink3; }
+	.cp-tc3 { margin-top: 10px; }
+	.cp-tc-v { font-size: 20px; font-weight: 700; color: $ink; font-family: 'HQNum'; }
+	.cp-tc-k { font-size: 11px; color: $ink3; margin-top: 1px; }
+	.cp-toasts { position: absolute; left: 16px; right: 16px; align-items: center; }
+	.cp-toast { max-width: 420px; padding: 10px 14px; border-radius: 14px; margin-bottom: 6px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 3px 0 $edge; }
+	.cp-toast-overtake { background-color: $green-soft; border-color: #BFE6C6; }
+	.cp-toast-overtaken { background-color: $amber-soft; border-color: #F4D9A6; }
+	.cp-toast-combo { background-color: $orange-soft; border-color: #FBCDB6; }
+	.cp-toast-ico { font-size: 18px; margin-right: 8px; }
+	.cp-toast-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.cp-exitart { width: 64px; height: 64px; margin-right: 12px; }
+</style>

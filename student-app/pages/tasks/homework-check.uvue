@@ -1,0 +1,588 @@
+<template>
+	<!-- 作业批改(网页 pages/StudentHomeworkCheck.tsx,规则真源 backend services/homework_check.py 文件头):
+	     拍一页做完的英语作业 → 小鹰老师逐题批改(后台跑,3 秒问一次;关了页面再进来接着等 status.pending)→ 错题自己改。
+	     先做后批,不做拍照搜题: 错题先给提示,改 reveal_after 次还不对才给答案;没写的题永远不给答案。批一页扣 cost 次「问小鹰老师」次数。
+	     照片在 App 里先压到长边 2000 左右再传,服务器再压一次、批完就丢。
+	     次数用完时拍照按钮的位置换成「请老师加次数」;看照片 / 在批 / 看结果时返回键先回作业批改首页。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top title="作业批改" :lined="true" :custom-back="true" @back="onBack">
+			<template #right>
+				<view v-if="enabled" :class="noTimes ? 'hc-quota hc-quota-none' : 'hc-quota'"><text :class="noTimes ? 'hc-quota-t hc-quota-t-none' : 'hc-quota-t'"><text :class="noTimes ? 'hc-quota-t hc-quota-t-none' : 'hc-quota-t'">还能批 </text><text :class="noTimes ? 'hc-quota-n hc-quota-t-none' : 'hc-quota-n'">{{ String(pages) }}</text><text :class="noTimes ? 'hc-quota-t hc-quota-t-none' : 'hc-quota-t'"> 页</text></text></view>
+			</template>
+		</eh-top>
+		<scroll-view direction="vertical" class="eh-grow" :scroll-top="scrollTop">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: '14px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+
+				<!-- 加载 -->
+				<view v-if="status == null">
+					<view class="pr-skel hc-skel-big" />
+					<view class="pr-skel hc-skel pr-mt12" />
+				</view>
+
+				<!-- 用不了 -->
+				<view v-else-if="!enabled && current == null" :style="{ width: narrowW + 'px', alignSelf: 'center' }">
+					<view v-if="netDown" class="eh-card hc-pad-lg hc-center">
+						<image class="hc-art" :src="asset('/eh/art/error.webp')" mode="aspectFit" />
+						<text class="eh-h1 hc-c">作业批改这会儿打不开</text>
+						<text class="eh-t-sm eh-c-muted hc-c pr-mt4">多半是网络没连上,连上了再点一次。</text>
+						<view class="eh-btn eh-btn-primary pr-lg hc-full pr-mt12" hover-class="eh-btn-down" @click="loadStatus"><text class="eh-btn-t">再试一次</text></view>
+						<view class="hc-textbtn" hover-class="eh-press" @click="back()"><text class="hc-textbtn-t">先回去</text></view>
+					</view>
+					<view v-else-if="closed" class="eh-card hc-pad-lg hc-center">
+						<image class="hc-art" :src="asset('/eh/art/st-tutor-out.webp')" mode="aspectFit" />
+						<text class="eh-h1 hc-c">你们学校还没开放作业批改</text>
+						<text class="eh-t-sm eh-c-muted hc-c pr-mt4">{{ '作业批改是小鹰老师帮你批的。' + trimEnd(reasonText) + '。不是你哪里没做好。' }}</text>
+						<view class="eh-inset hc-full pr-mt12"><text class="eh-t-sm">做完的作业照常交给你的老师批。开放以后,「学习」里会有「作业批改」这张卡。</text></view>
+						<view class="eh-btn eh-btn-primary pr-lg hc-full pr-mt12" hover-class="eh-btn-down" @click="go('/student/learn')"><text class="eh-btn-t">回学习</text></view>
+					</view>
+					<view v-else class="eh-card hc-pad-lg hc-center">
+						<image class="hc-art" :src="asset('/eh/art/error.webp')" mode="aspectFit" />
+						<text class="eh-h1 hc-c">作业批改暂时用不了</text>
+						<text class="eh-t-sm eh-c-muted hc-c pr-mt4">{{ trimEnd(reasonText != '' ? reasonText : '作业批改现在用不了') + '。' + (reasonText.indexOf('老师') >= 0 ? '不是你弄错了什么。' : '不是你弄错了什么,跟你的老师说一声。') }}</text>
+						<view class="eh-inset hc-full pr-mt12"><text class="eh-t-sm">次数一次都没扣;以前批过的作业还能看。</text></view>
+						<view class="eh-btn eh-btn-primary pr-lg hc-full pr-mt12" hover-class="eh-btn-down" @click="loadStatus"><text class="eh-btn-t">再试一次</text></view>
+						<view class="hc-textbtn" hover-class="eh-press" @click="back()"><text class="hc-textbtn-t">先回去</text></view>
+					</view>
+					<view v-if="showHistory" class="eh-section">
+						<view class="eh-section-head"><text class="eh-h2">批过的作业</text></view>
+						<view class="eh-card hc-hist">
+							<view v-for="(h, hi) in history" :key="num(h['id'])" :class="hi > 0 ? 'eh-row hc-hrow hc-line' : 'eh-row hc-hrow'" hover-class="eh-press" @click="pickFromHistory(num(h['id']))">
+								<view :class="'hc-hico hc-hico-' + str(h['status'])"><text class="hc-hico-t">{{ histIcon(h) }}</text></view>
+								<view class="eh-grow pr-ml10"><text class="eh-h3">{{ histTitle(h) }}</text><text class="eh-t-sm eh-c-muted">{{ histSub(h) }}</text></view>
+								<text class="hc-go">看 →</text>
+							</view>
+						</view>
+					</view>
+				</view>
+
+				<!-- 首页: 规矩 + 拍照 -->
+				<view v-else-if="enabled && current == null && photo == ''" :class="twoCol ? 'eh-row hc-split' : ''">
+					<view :class="twoCol ? 'eh-card hc-pad-lg hc-main' : 'eh-card hc-pad-lg'">
+						<view class="eh-row hc-intro">
+							<image class="hc-intro-art" :src="asset('/eh/art/tu-check.webp')" mode="aspectFit" />
+							<view class="eh-grow pr-ml12">
+								<text class="eh-h1">英语作业做完了?拍一页给小鹰老师批</text>
+								<text class="eh-t-sm eh-c-muted pr-mt4">一次拍一页,整页放进画面,摆正、光线亮一点。只批英语作业。</text>
+							</view>
+						</view>
+						<view class="pr-mt12"><eh-phototips :width="cardInnerW" /></view>
+						<view class="hc-rules">
+							<view v-for="(r, ri) in rules" :key="ri" class="eh-row hc-rule">
+								<view class="hc-n"><text class="hc-n-t">{{ String(ri + 1) }}</text></view>
+								<text class="eh-grow hc-rule-t"><text class="hc-rule-t hc-b">{{ r[0] }}</text><text class="hc-rule-t">{{ r[1] }}</text></text>
+							</view>
+						</view>
+						<view class="eh-row eh-inset hc-lockrow">
+							<image class="hc-lock" :src="asset('/eh/ico/lock.webp')" mode="aspectFit" />
+							<text class="eh-grow eh-t-sm pr-ml8">{{ '照片批完就删,不保存。批一页用 ' + cost + ' 次「问小鹰老师」的次数,照片看不清会退回。' }}</text>
+						</view>
+						<view v-if="noTimes" class="pr-mt12">
+							<view class="hc-warn"><text class="hc-warn-t">{{ '「问小鹰老师」的次数用完了,批一页要用 ' + cost + ' 次。请老师加了次数,就能接着拍。' }}</text></view>
+							<view :class="asked || asking ? 'eh-btn eh-btn-off pr-lg pr-mt8' : 'eh-btn eh-btn-primary pr-lg pr-mt8'" :hover-class="asked || asking ? 'none' : 'eh-btn-down'" @click="askMore">
+								<text :class="asked || asking ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">{{ asked ? '已经告诉老师了,加好就能拍' : (asking ? '正在告诉老师…' : '请老师加次数') }}</text>
+							</view>
+							<text class="eh-t-xs eh-c-muted hc-c pr-mt8">和「问小鹰老师」用的是同一份次数,在哪边请都一样。</text>
+							<view class="hc-textbtn" hover-class="eh-press" @click="go('/student/tutor')"><text class="hc-textbtn-t">去问小鹰老师 →</text></view>
+						</view>
+						<view v-else class="pr-mt12">
+							<view :class="working ? 'eh-row eh-btn eh-btn-off pr-lg' : 'eh-row eh-btn eh-btn-primary pr-lg'" :hover-class="working ? 'none' : 'eh-btn-down'" @click="pick('camera')">
+								<image class="hc-btn-ico" src="/static/icons/camera-white.png" mode="aspectFit" />
+								<text :class="working ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">{{ working ? '正在处理照片…' : '拍照' }}</text>
+							</view>
+							<view :class="working ? 'eh-btn eh-btn-off hc-sec pr-mt8' : 'eh-btn eh-btn-ghost hc-sec pr-mt8'" :hover-class="working ? 'none' : 'eh-btn-down'" @click="pick('album')">
+								<text :class="working ? 'eh-btn-t eh-btn-t-off hc-sec-t' : 'eh-btn-t eh-btn-t-ink hc-sec-t'">选一张照片</text>
+							</view>
+						</view>
+					</view>
+					<view :class="twoCol ? 'hc-side' : 'eh-section'">
+						<view class="eh-section-head"><text class="eh-h2">批过的作业</text></view>
+						<view v-if="history.length == 0" class="eh-inset"><text class="eh-t-sm eh-c-muted">还没批过作业。批过的会列在这里,随时回来接着改。</text></view>
+						<view v-else class="eh-card hc-hist">
+							<view v-for="(h, hi) in history" :key="num(h['id'])" :class="hi > 0 ? 'eh-row hc-hrow hc-line' : 'eh-row hc-hrow'" hover-class="eh-press" @click="pickFromHistory(num(h['id']))">
+								<view :class="'hc-hico hc-hico-' + str(h['status'])"><text class="hc-hico-t">{{ histIcon(h) }}</text></view>
+								<view class="eh-grow pr-ml10"><text class="eh-h3">{{ histTitle(h) }}</text><text class="eh-t-sm eh-c-muted">{{ histSub(h) }}</text></view>
+								<text class="hc-go">看 →</text>
+							</view>
+						</view>
+					</view>
+				</view>
+
+				<!-- 看一眼照片 -->
+				<view v-else-if="photo != '' && current == null" :style="{ width: narrowW + 'px', alignSelf: 'center' }">
+					<text class="eh-h2 hc-c">看一眼:字都看得清吗?</text>
+					<image class="hc-photo pr-mt12" :src="photo" mode="widthFix" :style="{ width: (narrowW) + 'px' }" />
+					<view class="eh-row pr-mt12">
+						<view class="eh-btn eh-btn-ghost eh-grow hc-half" hover-class="eh-btn-down" @click="retake"><text class="eh-btn-t eh-btn-t-ink">重拍</text></view>
+						<view :class="sending ? 'eh-btn eh-btn-off eh-grow hc-half pr-ml8' : 'eh-btn eh-btn-primary eh-grow hc-half pr-ml8'" :hover-class="sending ? 'none' : 'eh-btn-down'" @click="send">
+							<text :class="sending ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">{{ sending ? '在上传…' : '交给小鹰老师批' }}</text>
+						</view>
+					</view>
+					<text class="eh-t-xs eh-c-muted hc-c pr-mt8">{{ '交了用 ' + cost + ' 次,还剩 ' + Math.max(0, left - cost) + ' 次' }}</text>
+				</view>
+
+				<!-- 在批 -->
+				<view v-else-if="curStatus == 'pending'" class="eh-card hc-pad-lg hc-center" :style="{ width: narrowW + 'px', alignSelf: 'center' }">
+					<image class="hc-av" :src="asset('/tutor-avatar.jpg')" mode="aspectFill" :style="{ transform: 'translateY(' + bob + 'px)' }" />
+					<text class="eh-h1 hc-c pr-mt12">小鹰老师在一题一题看…</text>
+					<text class="eh-t-sm eh-c-muted pr-mt4"><text class="eh-t-sm eh-c-muted">一般 15–30 秒 · 已经 </text><text class="hc-num">{{ String(waitSec) }}</text><text class="eh-t-sm eh-c-muted"> 秒</text></text>
+					<view class="hc-bar pr-mt12"><view class="hc-bar-i" :style="{ width: Math.min(95, Math.round(waitSec / 30 * 100)) + '%' }" /></view>
+					<text v-if="waitSec >= 40" class="eh-t-sm eh-c-muted pr-mt8">这页题有点多,再等一会儿</text>
+					<text class="eh-t-xs eh-c-muted pr-mt8">关掉页面也会接着批完,回来接着看</text>
+				</view>
+
+				<!-- 没批出来 -->
+				<view v-else-if="curStatus == 'failed'" :style="{ width: narrowW + 'px', alignSelf: 'center' }">
+					<view class="eh-card hc-pad-lg hc-center">
+						<image class="hc-art" :src="asset('/eh/art/error.webp')" mode="aspectFit" />
+						<text class="eh-h1 hc-c">这页没批出来</text>
+						<text class="eh-t-sm eh-c-muted hc-c pr-mt4">{{ failReason }}</text>
+						<view class="eh-inset hc-full pr-mt12"><text class="eh-t-sm">{{ (failReason.indexOf('退回') >= 0 ? '' : '次数已经退回。') + (enabled ? ('现在还能批 ' + pages + ' 页。') : '') + '开灯、摆正、离近一点再拍一次。' }}</text></view>
+						<view class="eh-btn eh-btn-primary pr-lg hc-full pr-mt12" hover-class="eh-btn-down" @click="reset"><text class="eh-btn-t">再拍一页</text></view>
+					</view>
+					<view v-if="showHistory" class="eh-section">
+						<view class="eh-section-head"><text class="eh-h2">批过的作业</text></view>
+						<view class="eh-card hc-hist">
+							<view v-for="(h, hi) in history" :key="num(h['id'])" :class="hi > 0 ? 'eh-row hc-hrow hc-line' : 'eh-row hc-hrow'" hover-class="eh-press" @click="pickFromHistory(num(h['id']))">
+								<view :class="'hc-hico hc-hico-' + str(h['status'])"><text class="hc-hico-t">{{ histIcon(h) }}</text></view>
+								<view class="eh-grow pr-ml10"><text class="eh-h3">{{ histTitle(h) }}</text><text class="eh-t-sm eh-c-muted">{{ histSub(h) }}</text></view>
+								<text class="hc-go">看 →</text>
+							</view>
+						</view>
+					</view>
+				</view>
+
+				<!-- 批完了 -->
+				<view v-else-if="curStatus == 'done'" :class="twoCol ? 'eh-row hc-split' : ''">
+					<view :class="twoCol ? 'hc-main' : ''">
+						<view class="eh-card hc-pad-lg">
+							<view class="eh-row hc-between">
+								<text class="eh-h1">这页批完了</text>
+								<text class="eh-t-sm eh-c-muted"><text class="eh-t-sm eh-c-muted">一共 </text><text class="hc-num">{{ String(num(current!['total'])) }}</text><text class="eh-t-sm eh-c-muted"> 题</text></text>
+							</view>
+							<!-- 全对时只有「对了」一格,和「一共 N 题」重复,不摆 -->
+							<view v-if="!allRight" class="eh-row hc-sum pr-mt12">
+								<view v-for="(s, si) in stats" :key="s.k" :class="si > 0 ? 'eh-grow hc-stat pr-ml8' : 'eh-grow hc-stat'">
+									<text :class="'hc-stat-v hc-stat-v-' + s.c">{{ String(s.v) }}</text>
+									<text class="hc-stat-k">{{ s.k }}</text>
+								</view>
+							</view>
+							<view v-if="allRight" class="eh-row eh-inset hc-great pr-mt12">
+								<image class="hc-great-img" :src="asset('/eh/art/result-great.webp')" mode="aspectFit" />
+								<text class="eh-h3 pr-ml10">全对,真棒!</text>
+							</view>
+							<view v-else class="eh-inset pr-mt12"><text class="eh-t-sm">{{ todo > 0 ? ('还有 ' + todo + ' 题等你改,看提示自己想一想') : '能改的都改完了,记得在本子上也改过来' }}</text></view>
+							<text v-if="str(current!['reason']) != ''" class="eh-t-xs eh-c-muted pr-mt8">{{ str(current!['reason']) }}</text>
+						</view>
+
+						<view v-if="items.length > 0" class="eh-card hc-items eh-section">
+							<hc-item v-for="(it, ii) in todoItems" :key="num(it['idx'])" :check-id="num(current!['id'])" :item="it" :reveal-after="revealAfter" :first="ii == 0" @change="onItem" @ask="askTutor" />
+							<view v-if="rightItems.length > 0 && !showRight" :class="todoItems.length > 0 ? 'eh-row hc-rest hc-line' : 'eh-row hc-rest'">
+								<text class="eh-grow eh-t-sm eh-c-muted">{{ restText }}</text>
+								<view class="hc-textbtn hc-textbtn-in" hover-class="eh-press" @click="showRight = true"><text class="hc-textbtn-t">展开</text></view>
+							</view>
+							<template v-if="showRight">
+								<hc-item v-for="(it, ii) in rightItems" :key="num(it['idx'])" :check-id="num(current!['id'])" :item="it" :reveal-after="revealAfter" :first="todoItems.length == 0 && ii == 0" @change="onItem" @ask="askTutor" />
+							</template>
+						</view>
+						<text class="eh-t-xs eh-c-muted pr-mt12">小鹰老师也可能看错,觉得哪题批错了点那题的「批错了?」,老师会再看。</text>
+					</view>
+					<view :class="twoCol ? 'hc-side' : 'eh-section'">
+						<view class="eh-row eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="reset">
+							<image class="hc-btn-ico" src="/static/icons/camera-white.png" mode="aspectFit" />
+							<text class="eh-btn-t">再批一页</text>
+						</view>
+						<view class="eh-btn eh-btn-ghost hc-sec pr-mt8" hover-class="eh-btn-down" @click="askTutorGeneral"><text class="eh-btn-t eh-btn-t-ink hc-sec-t">还有不会的,问小鹰老师</text></view>
+						<view v-if="showHistory" class="eh-section">
+							<view class="eh-section-head"><text class="eh-h2">批过的作业</text></view>
+							<view class="eh-card hc-hist">
+								<view v-for="(h, hi) in history" :key="num(h['id'])" :class="(hi > 0 ? 'eh-row hc-hrow hc-line' : 'eh-row hc-hrow') + (num(h['id']) == num(current!['id']) ? ' hc-hrow-on' : '')" hover-class="eh-press" @click="pickFromHistory(num(h['id']))">
+									<view :class="'hc-hico hc-hico-' + str(h['status'])"><text class="hc-hico-t">{{ histIcon(h) }}</text></view>
+									<view class="eh-grow pr-ml10"><text class="eh-h3">{{ histTitle(h) }}</text><text class="eh-t-sm eh-c-muted">{{ histSub(h) }}</text></view>
+									<text class="hc-go">看 →</text>
+								</view>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { get, post, errText } from '@/common/http'
+	import { asset, apiBase } from '@/common/env'
+	import { go, back } from '@/common/nav'
+	import { getToken } from '@/common/auth'
+	import { num, str, arr } from '@/common/mhText'
+
+	type Stat = { k: string; v: number; c: string }
+
+	const POLL_MS = 3000
+	/** 状态接口没连上时的那句(页面据此显示「网络没连上」那一屏) */
+	const NET_REASON = '现在打不开,稍后再试'
+
+	const status = ref<any | null>(null)
+	const history = ref<any[]>([])
+	const photo = ref('')
+	const working = ref(false)
+	const sending = ref(false)
+	const current = ref<any | null>(null)
+	const waitSec = ref(0)
+	const bob = ref(0)
+	const asked = ref(false)
+	const asking = ref(false)
+	const showRight = ref(false)
+	/** 这一页的题(改了一题就换掉那一行,不去动 current 里的原数据) */
+	const itemList = ref<any[]>([])
+	/** 改对了以后服务器给的「改对了几题」(-1 = 用 current 里的) */
+	const fixedNow = ref(-1)
+	const scrollTop = ref(0)
+	let pollTimer = 0
+	let secTimer = 0
+	let openSeq = 0
+	let alive = true
+
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const twoCol = computed((): boolean => screen.width >= 900)
+	const narrowW = computed((): number => Math.min(560, innerW.value - pad.value * 2))
+	/** 首页卡片里能放四条小提示的宽度(两栏时左栏约占六成) */
+	const cardInnerW = computed((): number => {
+		const w = innerW.value - pad.value * 2
+		return Math.floor((twoCol.value ? (w - 20) * 0.58 : w) - 40)
+	})
+
+	const enabled = computed((): boolean => status.value != null && status.value!['enabled'] === true)
+	const reasonText = computed((): string => (status.value != null ? str(status.value!['reason']) : ''))
+	const left = computed((): number => (status.value != null ? num(status.value!['left']) : 0))
+	const cost = computed((): number => (status.value != null && num(status.value!['cost']) > 0 ? num(status.value!['cost']) : 1))
+	const revealAfter = computed((): number => (status.value != null && num(status.value!['reveal_after']) > 0 ? num(status.value!['reveal_after']) : 2))
+	const noTimes = computed((): boolean => enabled.value && left.value < cost.value)
+	const pages = computed((): number => Math.floor(left.value / cost.value))
+	const netDown = computed((): boolean => status.value != null && !enabled.value && reasonText.value == NET_REASON)
+	const closed = computed((): boolean => status.value != null && !enabled.value && !netDown.value && reasonText.value.indexOf('没开放') >= 0)
+	const rules = computed((): string[][] => [
+		['做完再拍', '。这里不是搜答案的地方。'],
+		['错题先给提示', ',你自己改。'],
+		['改 ' + revealAfter.value + ' 次还不对', ',小鹰老师才告诉你答案和为什么。'],
+		['没写的题不给答案', ',先自己做一个。'],
+	])
+
+	const curStatus = computed((): string => (current.value != null ? str(current.value!['status']) : ''))
+	const showHistory = computed((): boolean => history.value.length > 0 && photo.value == '' && curStatus.value != 'pending')
+	const items = computed((): any[] => itemList.value)
+	const todoItems = computed((): any[] => items.value.filter((x: any): boolean => str(x['result']) != 'right'))
+	const rightItems = computed((): any[] => items.value.filter((x: any): boolean => str(x['result']) == 'right'))
+	const todo = computed((): number => items.value.filter((x: any): boolean => x['can_fix'] === true).length)
+	const allRight = computed((): boolean => curStatus.value == 'done' && num(current.value!['total']) > 0 && num(current.value!['right']) == num(current.value!['total']))
+	const stats = computed((): Stat[] => {
+		const out: Stat[] = []
+		const c = current.value
+		if (c == null || curStatus.value != 'done') return out
+		out.push({ k: '对了', v: num(c!['right']), c: 'green' } as Stat)
+		if (num(c!['wrong']) > 0) out.push({ k: '错了', v: num(c!['wrong']), c: 'coral' } as Stat)
+		if (num(c!['blank']) > 0) out.push({ k: '没写', v: num(c!['blank']), c: 'ink' } as Stat)
+		const fx = fixedNow.value >= 0 ? fixedNow.value : num(c!['fixed'])
+		if (fx > 0) out.push({ k: '改对了', v: fx, c: 'sky' } as Stat)
+		return out
+	})
+	const restText = computed((): string => {
+		const r = rightItems.value
+		const nos = r.slice(0, 6).map((x: any): string => str(x['no'])).join('、') + (r.length > 6 ? ' …' : '')
+		return (todoItems.value.length > 0 ? ('还有 ' + r.length + ' 题全对') : (r.length + ' 题全对')) + ': ' + nos
+	})
+	const failReason = computed((): string => (current.value != null && str(current.value!['reason']) != '' ? str(current.value!['reason']) : '这页没批出来,次数已经退回'))
+
+	function trimEnd(s: string): string { return s.replace(/[。.!!]+$/, '') }
+	function pad2(n: number): string { return n < 10 ? ('0' + n) : String(n) }
+	/** 后端时间是 UTC、不带后缀 → 本地「11/30 14:05」 */
+	function fmtTime(iso: string): string {
+		if (iso == '') return ''
+		const s = /[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : (iso.replace(' ', 'T') + 'Z')
+		const d = new Date(s)
+		if (isNaN(d.getTime())) return ''
+		return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
+	}
+	function histIcon(h: any): string {
+		const s = str(h['status'])
+		return s == 'done' ? '✅' : (s == 'pending' ? '⏳' : '📷')
+	}
+	function histTitle(h: any): string {
+		return fmtTime(str(h['created_at'])) + (str(h['status']) == 'done' ? (' · ' + num(h['total']) + ' 题') : '')
+	}
+	function histSub(h: any): string {
+		const s = str(h['status'])
+		if (s == 'done') return '对 ' + num(h['right']) + (num(h['fixed']) > 0 ? (' · 改对 ' + num(h['fixed'])) : '')
+		return s == 'failed' ? '没批出来(次数已退回)' : '在批…'
+	}
+
+	// ---------------------------------------------------------------- 取数
+	function loadHistory() {
+		get<any>('/student/homework-check').then((r: any) => { history.value = arr(r['items']) }).catch((_: any) => {})
+	}
+	function stopPoll() {
+		if (pollTimer != 0) { clearTimeout(pollTimer); pollTimer = 0 }
+	}
+	function syncSec() {
+		if (curStatus.value == 'pending') {
+			if (secTimer == 0) {
+				waitSec.value = 0
+				let t = 0
+				secTimer = setInterval(() => {
+					t++
+					if (t % 4 == 0) waitSec.value++
+					bob.value = Math.round(Math.sin(t / 4 * Math.PI / 2) * 4)
+				}, 250)
+			}
+		} else if (secTimer != 0) {
+			clearInterval(secTimer)
+			secTimer = 0
+			bob.value = 0
+		}
+	}
+	function open(id: number) {
+		stopPoll()
+		openSeq++
+		const my = openSeq
+		get<any>('/student/homework-check/' + id).then((c: any) => {
+			if (my != openSeq || !alive) return
+			const changed = current.value == null || num(current.value!['id']) != num(c['id'])
+			current.value = c
+			itemList.value = arr(c['items'])
+			fixedNow.value = -1
+			if (changed) showRight.value = false
+			syncSec()
+			if (str(c['status']) == 'pending') {
+				pollTimer = setTimeout(() => { open(id) }, POLL_MS)
+			} else {
+				loadHistory()
+				get<any>('/student/homework-check/status').then((s: any) => { status.value = s }).catch((_: any) => {})
+			}
+		}).catch((e: any) => {
+			if (my != openSeq || !alive) return
+			uni.showToast({ title: errText(e, '打不开这一页'), icon: 'none' })
+		})
+	}
+	function loadStatus() {
+		get<any>('/student/homework-check/status').then((s: any) => {
+			status.value = s
+			const p = num(s['pending'])
+			if (p > 0) open(p)
+		}).catch((_: any) => {
+			status.value = { enabled: false, reason: NET_REASON, left: 0, cost: 1, reveal_after: 2, pending: null } as UTSJSONObject
+		})
+	}
+
+	function toTop() { scrollTop.value = scrollTop.value == 0 ? 0.1 : 0 }
+	function reset() {
+		stopPoll()
+		openSeq++
+		current.value = null
+		itemList.value = []
+		photo.value = ''
+		syncSec()
+		toTop()
+	}
+	function retake() { photo.value = '' }
+	function onBack() {
+		if (photo.value != '' || current.value != null) reset()
+		else back()
+	}
+	function pickFromHistory(id: number) {
+		photo.value = ''
+		open(id)
+		toTop()
+	}
+
+	// ---------------------------------------------------------------- 拍照、交
+	function shrink(src: string, done: (p: string) => void) {
+		uni.getImageInfo({
+			src: src,
+			success: (info: GetImageInfoSuccess) => {
+				const long = Math.max(info.width, info.height)
+				const opts: CompressImageOptions = { src: src, quality: 88, success: (r: CompressImageSuccess) => { done(r.tempFilePath) }, fail: (_: CompressImageFail) => { done(src) } } as CompressImageOptions
+				if (long > 2000) {
+					if (info.width >= info.height) opts.compressedWidth = 2000
+					else opts.compressedHeight = 2000
+				}
+				uni.compressImage(opts)
+			},
+			fail: (_: GetImageInfoFail) => { done(src) },
+		})
+	}
+	function pick(source: string) {
+		if (working.value) return
+		uni.chooseImage({
+			count: 1,
+			sizeType: ['compressed'],
+			sourceType: [source],
+			success: (r: ChooseImageSuccess) => {
+				if (!alive || r.tempFilePaths.length == 0) return
+				working.value = true
+				shrink(r.tempFilePaths[0], (p: string) => {
+					working.value = false
+					if (!alive) return
+					photo.value = p
+					current.value = null
+					itemList.value = []
+					toTop()
+				})
+			},
+			fail: (e: ChooseImageFail) => {
+				const msg = e.errMsg
+				if (msg.indexOf('cancel') >= 0) return
+				uni.showToast({ title: (msg.indexOf('auth') >= 0 || msg.indexOf('permission') >= 0) ? '没有相机 / 相册权限,到手机「设置」里允许这个 App 用相机' : '这张照片打不开,换一张试试', icon: 'none', duration: 3000 })
+			},
+		})
+	}
+	function send() {
+		if (photo.value == '' || sending.value) return
+		sending.value = true
+		uni.uploadFile({
+			url: apiBase() + '/student/homework-check',
+			filePath: photo.value,
+			name: 'image',
+			header: { Authorization: 'Bearer ' + getToken() },
+			timeout: 60000,
+			success: (res: UploadFileSuccess) => {
+				sending.value = false
+				if (!alive) return
+				let body: any | null = null
+				try { body = JSON.parse(res.data as string) } catch (e) { body = null }
+				if (res.statusCode >= 200 && res.statusCode < 300 && body != null && num(body!['id']) > 0) {
+					const id = num(body!['id'])
+					photo.value = ''
+					// 次数服务器已经扣了: 重新取一次(不在本地改)
+					get<any>('/student/homework-check/status').then((st: any) => { status.value = st }).catch((_: any) => {})
+					open(id)
+					return
+				}
+				let msg = '没交上去,再试一次'
+				if (body != null) {
+					const d = body!['detail']
+					if (typeof d == 'string' && (d as string) != '') msg = d as string
+					else if (d != null && typeof d == 'object' && typeof (d as any)['message'] == 'string') msg = (d as any)['message'] as string
+				}
+				if (res.statusCode == 429 && msg == '没交上去,再试一次') msg = '交得太快了,稍等一下再试'
+				uni.showToast({ title: msg, icon: 'none', duration: 3000 })
+			},
+			fail: (_: UploadFileFail) => {
+				sending.value = false
+				uni.showToast({ title: '网络连不上,照片还在,网好了再点「交给小鹰老师批」', icon: 'none', duration: 3000 })
+			},
+		})
+	}
+
+	// ---------------------------------------------------------------- 结果
+	function onItem(it: any, fixed: number) {
+		if (it == null) return
+		itemList.value = itemList.value.map((x: any): any => (num(x['idx']) == num(it['idx']) ? it : x))
+		if (fixed >= 0) fixedNow.value = fixed
+	}
+	function askMore() {
+		if (asking.value || asked.value) return
+		asking.value = true
+		post<any>('/student/tutor/request-more', {}).then((_: any) => {
+			asking.value = false
+			asked.value = true
+			uni.showToast({ title: '已经告诉老师了', icon: 'none' })
+		}).catch((e: any) => {
+			asking.value = false
+			uni.showToast({ title: errText(e, '没发出去,再点一次'), icon: 'none' })
+		})
+	}
+	/** 没写的题试满了: 只把题目填进小鹰老师的输入框,孩子自己发 */
+	function askTutor(question: string) {
+		const q = ('作业里这一题我试了好几次还不会,能给我讲讲思路吗?\n' + question).substring(0, 500)
+		go('/student/tutor?q=' + encodeURIComponent(q))
+	}
+	function askTutorGeneral() {
+		go('/student/tutor?q=' + encodeURIComponent('我作业里有一题还是不会,能讲讲吗?'))
+	}
+
+	onLoad((_: OnLoadOptions) => {
+		loadStatus()
+		loadHistory()
+	})
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+	onUnload(() => {
+		alive = false
+		stopPoll()
+		if (secTimer != 0) { clearInterval(secTimer); secTimer = 0 }
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (photo.value != '' || current.value != null) {
+			reset()
+			return true
+		}
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.hc-pad-lg { padding: 20px; }
+	.hc-center { align-items: center; }
+	.hc-c { text-align: center; }
+	.hc-full { align-self: stretch; }
+	.hc-art { width: 110px; height: 110px; margin-bottom: 6px; }
+	.hc-skel-big { height: 180px; border-radius: 22px; }
+	.hc-skel { height: 56px; border-radius: 16px; }
+	.hc-textbtn { padding: 10px 12px; align-self: center; margin-top: 6px; border-radius: 10px; }
+	.hc-textbtn-in { margin-top: 0; padding: 6px 10px; }
+	.hc-textbtn-t { font-size: 14px; font-weight: 700; color: $orange-deep; }
+	.hc-quota { padding: 4px 10px; border-radius: 12px; background-color: $paper2; }
+	.hc-quota-none { background-color: $coral-soft; }
+	.hc-quota-t { font-size: 12px; color: $ink2; }
+	.hc-quota-n { font-family: 'HQNum'; font-size: 14px; font-weight: 700; color: $ink; }
+	.hc-quota-t-none { color: $coral-deep; }
+	.hc-split { align-items: flex-start; }
+	.hc-main { flex-grow: 1.4; flex-basis: 0px; margin-right: 20px; }
+	.hc-side { flex-grow: 1; flex-basis: 0px; }
+	.hc-intro { align-items: flex-start; }
+	.hc-intro-art { width: 84px; height: 84px; }
+	.hc-rules { margin-top: 12px; }
+	.hc-rule { align-items: flex-start; margin-top: 8px; }
+	.hc-n { width: 24px; height: 24px; border-radius: 12px; background-color: $orange-soft; align-items: center; justify-content: center; margin-right: 8px; }
+	.hc-n-t { font-family: 'HQNum'; font-size: 13px; font-weight: 700; color: $orange-deep; }
+	.hc-rule-t { font-size: 14px; line-height: 22px; color: $ink; }
+	.hc-b { font-weight: 700; }
+	.hc-lockrow { align-items: center; margin-top: 12px; }
+	.hc-lock { width: 28px; height: 28px; }
+	.hc-warn { padding: 10px 12px; border-radius: 12px; background-color: $coral-soft; }
+	.hc-warn-t { font-size: 14px; line-height: 20px; color: $coral-deep; }
+	.hc-btn-ico { width: 20px; height: 20px; margin-right: 8px; }
+	.hc-sec { height: 48px; }
+	.hc-sec-t { font-size: 16px; }
+	.hc-hist { padding: 0; overflow: hidden; }
+	.hc-hrow { align-items: center; padding: 12px 14px; }
+	.hc-hrow-on { background-color: $paper2; }
+	.hc-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.hc-hico { width: 40px; height: 40px; border-radius: 12px; align-items: center; justify-content: center; background-color: $paper2; }
+	.hc-hico-done { background-color: $green-soft; }
+	.hc-hico-pending { background-color: $sky-soft; }
+	.hc-hico-t { font-size: 18px; }
+	.hc-go { font-size: 13px; font-weight: 700; color: $orange-deep; margin-left: 8px; }
+	.hc-photo { border-radius: 16px; }
+	.hc-half { height: 52px; }
+	.hc-av { width: 72px; height: 72px; border-radius: 36px; }
+	.hc-num { font-family: 'HQNum'; font-size: 14px; font-weight: 700; color: $ink; }
+	.hc-bar { align-self: stretch; height: 8px; border-radius: 4px; background-color: $paper2; overflow: hidden; }
+	.hc-bar-i { height: 8px; border-radius: 4px; background-color: $sky; }
+	.hc-between { align-items: center; justify-content: space-between; }
+	.hc-sum { align-items: stretch; }
+	.hc-stat { padding: 10px 6px; border-radius: 14px; background-color: $paper2; align-items: center; }
+	.hc-stat-v { font-family: 'HQNum'; font-size: 26px; font-weight: 700; color: $ink; }
+	.hc-stat-v-green { color: $green-deep; }
+	.hc-stat-v-coral { color: $coral-deep; }
+	.hc-stat-v-sky { color: $sky-deep; }
+	.hc-stat-k { font-size: 12px; color: $ink2; margin-top: 2px; }
+	.hc-great { align-items: center; }
+	.hc-great-img { width: 56px; height: 56px; }
+	.hc-items { padding: 0; overflow: hidden; }
+	.hc-rest { align-items: center; padding: 12px 14px; }
+</style>

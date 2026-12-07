@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>NSCameraUsageDescription</key>
+    <string>拍作业、拍学校的卷子、拍纸上的听写时要用相机,拍的照片只用来批改;家长同意后,学习时用前置摄像头看你在不在座位前,画面只在这台设备上、不上传不保存</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>跟读单词、读音标、开口背句子、问小鹰老师时要用麦克风录下你说的话</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>从相册里选作业、卷子的照片给小鹰老师批改</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>把学习报告图片保存到相册,方便发给家长</string>
+  </dict>
+</plist>

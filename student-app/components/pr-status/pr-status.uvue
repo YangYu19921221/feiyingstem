@@ -1,0 +1,112 @@
+<template>
+	<!-- 练习页的加载 / 出错 / 空 / 没签到(网页 components/practice/PracticeStatus + 原型 learn/states.html):
+	     外面照样是学习舞台(顶栏 ✕ + 在哪),版面不跳;出错写原因 + 再试一次,不准出错时显示成「还没有内容」;
+	     没签到给「签到并开始」(签到仍是孩子点的那一下),签上了发 retry 让页面接着加载。
+	     kind: loading / error / empty / checkin。点 ✕ 和「返回」按钮直接回上一页(没有上一页回首页)。 -->
+	<pr-stage :where="where" :steps="noSteps" :dock="kind == 'loading'" @exit="goBack">
+		<view v-if="kind == 'loading'" class="pr-qcard st-center">
+			<view class="pr-skel" style="width: 150px; height: 28px; border-radius: 14px;" />
+			<view class="pr-skel pr-mt14" style="width: 76px; height: 76px; border-radius: 38px;" />
+			<view class="pr-skel pr-mt14" style="width: 62%; height: 30px;" />
+			<view class="eh-row pr-mt14">
+				<view v-for="(c, i) in cells5" :key="i" class="pr-skel" :style="{ width: '40px', height: '50px', borderRadius: '12px', marginLeft: i > 0 ? '6px' : '0px' }" />
+			</view>
+			<text class="eh-t-sm pr-mt14">{{ loadingText }}</text>
+		</view>
+		<view v-else class="pr-qcard">
+			<view class="st-state">
+				<image class="st-art" :src="asset(art)" mode="aspectFit" />
+				<text class="eh-h2 eh-text-center st-title">{{ titleText }}</text>
+				<text v-if="descText != ''" class="st-p">{{ descText }}</text>
+				<view class="eh-row eh-wrap st-act">
+					<view v-if="kind == 'checkin'" :class="signing ? 'eh-btn eh-btn-off' : 'eh-btn eh-btn-primary'" hover-class="eh-btn-down" @click="checkin">
+						<text :class="signing ? 'eh-btn-t-off' : 'eh-btn-t'">{{ signing ? '正在签到…' : '签到并开始' }}</text>
+					</view>
+					<view v-if="kind == 'empty'" class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="goBack">
+						<text class="eh-btn-t">{{ backText }}</text>
+					</view>
+					<view v-if="kind == 'error' && canRetry" class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="emit('retry')">
+						<text class="eh-btn-t">再试一次</text>
+					</view>
+					<view v-if="kind == 'checkin' || kind == 'error'" class="eh-btn eh-btn-ghost pr-ml8" hover-class="eh-btn-down" @click="goBack">
+						<text class="eh-btn-t-ink">{{ backText }}</text>
+					</view>
+				</view>
+			</view>
+		</view>
+		<template #dock>
+			<view class="pr-skel" style="height: 58px;" />
+		</template>
+	</pr-stage>
+</template>
+
+<script setup lang="ts">
+	import { asset } from '@/common/env'
+	import { back } from '@/common/nav'
+	import { errorArtFor } from '@/common/ehArt'
+	import { doCheckin } from '@/common/learnApi'
+	import { errText } from '@/common/http'
+
+	const props = withDefaults(defineProps<{
+		kind: string
+		where: string
+		title?: string
+		message?: string
+		loadingText?: string
+		/** 出错时有没有「再试一次」 */
+		canRetry?: boolean
+		backText?: string
+	}>(), { title: '', message: '', loadingText: '正在准备题目…', canRetry: true, backText: '返回单元' })
+	const emit = defineEmits(['retry'])
+
+	const noSteps: string[] = []
+	const cells5: number[] = [1, 2, 3, 4, 5]
+	const signing = ref(false)
+	let leaving = false
+
+	const art = computed((): string => {
+		if (props.kind == 'checkin') return '/eh/art/checkin.webp'
+		if (props.kind == 'error') return errorArtFor(props.message)
+		return '/eh/art/empty.webp'
+	})
+	const titleText = computed((): string => {
+		if (props.kind == 'checkin') return props.title != '' ? props.title : '今天还没签到'
+		if (props.kind == 'error') return props.title != '' ? props.title : '题目暂时没准备好'
+		return props.title
+	})
+	const descText = computed((): string => {
+		if (props.kind == 'checkin') return props.message != '' ? props.message : '签到以后才能开始学习。点一下就签上,马上接着做。'
+		if (props.kind == 'error') return (props.message != '' ? props.message : '网络好像不太顺。') + ' 你的学习记录不会丢。'
+		return props.message
+	})
+
+	function goBack() {
+		if (leaving) return
+		leaving = true
+		back()
+	}
+
+	async function checkin() {
+		if (signing.value) return
+		signing.value = true
+		try {
+			await doCheckin()
+			uni.showToast({ title: '签到成功,开始吧', icon: 'none' })
+			emit('retry')
+		} catch (e) {
+			uni.showToast({ title: errText(e, '签到没成功,再点一次试试'), icon: 'none' })
+		}
+		signing.value = false
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.st-center { align-items: center; }
+	.st-state { align-items: center; padding: 16px 4px 8px; }
+	.st-art { width: 140px; height: 140px; margin-bottom: 8px; }
+	.st-title { margin-top: 4px; margin-bottom: 8px; }
+	.st-p { font-size: 14px; line-height: 21px; color: $ink2; text-align: center; max-width: 420px; }
+	.st-act { justify-content: center; margin-top: 16px; }
+</style>

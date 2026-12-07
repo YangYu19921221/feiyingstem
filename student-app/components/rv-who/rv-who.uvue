@@ -1,0 +1,48 @@
+<template>
+	<!-- 学生身份(网页 components/review/ReviewBits StudentWho): 姓名首字 + 姓名 + 账号 + 今天几月几日(北京时间)。
+	     家长拍照时一眼知道是谁。复习页、错题本、错题闯关、错题练习共用。 -->
+	<view class="rw-row">
+		<view :class="size == 'sm' ? 'rw-av rw-av-sm' : 'rw-av'"><text :class="size == 'sm' ? 'rw-av-t rw-av-t-sm' : 'rw-av-t'">{{ initial }}</text></view>
+		<view class="rw-mid">
+			<text :class="size == 'sm' ? 'rw-name rw-name-sm' : 'rw-name'">{{ name }}</text>
+			<text class="rw-sub">{{ subLine }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { getUser } from '@/common/auth'
+
+	const props = withDefaults(defineProps<{ size?: string; showDate?: boolean }>(), { size: 'md', showDate: true })
+
+	const me = getUser()
+	const fullName = me != null && me.full_name != null ? String(me.full_name) : ''
+	const account = me != null && me.username != null ? String(me.username) : ''
+	const name = fullName != '' ? fullName : (account != '' ? account : '同学')
+	const initial = name.substring(0, 1)
+
+	/** 今天几月几日(北京时间,和后端的「今天」同口径) */
+	function todayLabel(): string {
+		const d = new Date(Date.now() + 8 * 3600 * 1000)
+		return (d.getUTCMonth() + 1) + ' 月 ' + d.getUTCDate() + ' 日'
+	}
+	const subLine = computed((): string => {
+		let s = account != '' ? '账号 @' + account : ''
+		if (account != '' && props.showDate) s += ' · '
+		if (props.showDate) s += todayLabel()
+		return s
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.rw-row { flex-direction: row; align-items: center; }
+	.rw-av { width: 36px; height: 36px; border-radius: 18px; background-color: $orange-soft; align-items: center; justify-content: center; }
+	.rw-av-sm { width: 30px; height: 30px; border-radius: 15px; }
+	.rw-av-t { font-size: 15px; font-weight: 700; color: $orange-deep; }
+	.rw-av-t-sm { font-size: 13px; }
+	.rw-mid { flex: 1; margin-left: 10px; }
+	.rw-name { font-size: 15px; line-height: 20px; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.rw-name-sm { font-size: 14px; line-height: 18px; }
+	.rw-sub { font-size: 12px; line-height: 16px; color: $ink2; lines: 1; text-overflow: ellipsis; }
+</style>

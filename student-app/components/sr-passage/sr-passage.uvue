@@ -1,0 +1,91 @@
+<template>
+	<!-- 阅读列表里的一张文章卡(网页 pages/StudentReadingList.tsx 的 renderCard + styles/pages/reading.css .eh-rd-art):
+	     手机上左边封面右边文字,电脑 / 大平板(≥ 900)封面在上文字在下。封面按文章 id 固定一张;
+	     状态小标签(做完了 / 进行中 / 已布置)、截止日、主题 / 难度 / 年级、词数题数、做过几次最高几分、一个「开始阅读 / 继续答题 / 看成绩」的按钮。整张卡都能点。 -->
+	<view :class="wide ? 'eh-card rp-card rp-col' : 'eh-card rp-card'" :style="{ width: width + 'px', padding: (wide ? 12 : 10) + 'px' }" hover-class="eh-press" @click="emit('open')">
+		<view class="rp-cv" :style="cvStyle">
+			<image class="rp-cv-img" :src="asset(cover.art)" mode="aspectFit" :style="imgStyle" />
+			<view v-if="statusText != ''" :class="'sr-chip rp-st ' + statusChip"><text :class="'sr-chip-t ' + statusChipText">{{ statusText }}</text></view>
+		</view>
+		<view :class="wide ? 'rp-body rp-body-w' : 'rp-body'">
+			<view>
+				<text class="rp-ttl">{{ item.title }}</text>
+				<text v-if="due != ''" class="rp-due">{{ due }}</text>
+				<view class="rp-tags">
+					<view v-if="item.topic != null && item.topic != ''" class="rp-tag"><text class="rp-tag-t">{{ item.topic }}</text></view>
+					<view v-if="item.difficulty > 0" class="rp-tag">
+						<text class="rp-tag-t">{{ diff }}</text>
+						<view class="rp-dots"><view v-for="k in dotsN" :key="k" :class="k <= dotsOn ? 'rp-dot rp-dot-on' : 'rp-dot'" /></view>
+					</view>
+					<view v-if="item.grade_level != null && item.grade_level != ''" class="rp-tag"><text class="rp-tag-t">{{ item.grade_level }}</text></view>
+				</view>
+				<text class="rp-meta">{{ item.word_count + ' 词 · ' + item.question_count + ' 题' }}</text>
+			</view>
+			<view class="rp-foot">
+				<text v-if="played" class="rp-meta rp-foot-m"><text class="rp-meta">做过 </text><text class="rp-meta rp-b">{{ item.attempts_count }}</text><text class="rp-meta"> 次</text><text v-if="hasBest" class="rp-meta"> · 最高 </text><text v-if="hasBest" class="rp-meta rp-b rp-green">{{ item.best_score }}</text><text v-if="hasBest" class="rp-meta"> 分</text></text>
+				<text v-else class="rp-meta rp-foot-m">还没做过</text>
+				<view :class="item.is_completed ? 'eh-btn eh-btn-sm eh-btn-green rp-btn' : 'eh-btn eh-btn-sm eh-btn-primary rp-btn'"><text class="eh-btn-t-sm">{{ action }}</text></view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { asset } from '@/common/env'
+	import { coverOf, deadlineText, diffLabel } from '@/common/srReading'
+	import type { CoverItem } from '@/common/srReading'
+
+	const props = defineProps<{ item: any; width: number; wide: boolean }>()
+	const emit = defineEmits(['open'])
+
+	const dotsN: number[] = [1, 2, 3, 4, 5]
+	const cover = computed((): CoverItem => coverOf(Number(props.item['id'])))
+	const cvStyle = computed((): any => {
+		const c = cover.value
+		return props.wide ? { backgroundColor: c.bg, height: '132px' } : { backgroundColor: c.bg, width: '104px', minHeight: '118px' }
+	})
+	const imgStyle = computed((): any => (props.wide ? { width: '113px', height: '113px' } : { width: '83px', height: '83px' }))
+	const diff = computed((): string => diffLabel(Number(props.item['difficulty'])))
+	const dotsOn = computed((): number => Math.max(0, Math.min(5, Number(props.item['difficulty']))))
+	const due = computed((): string => {
+		const d = props.item['deadline']
+		return typeof d === 'string' && d != '' ? deadlineText(d) : ''
+	})
+	const hasBest = computed((): boolean => props.item['best_score'] != null)
+	const played = computed((): boolean => props.item['is_started'] == true || Number(props.item['attempts_count']) > 0)
+	const action = computed((): string => (props.item['is_completed'] == true ? '看成绩' : (props.item['is_started'] == true ? '继续答题' : '开始阅读')))
+	const statusText = computed((): string => {
+		if (props.item['is_completed'] == true) return '做完了'
+		if (props.item['is_started'] == true) return '进行中'
+		if (props.item['is_assigned'] == true) return '已布置'
+		return ''
+	})
+	const statusChip = computed((): string => (props.item['is_completed'] == true ? 'sr-chip-green' : (props.item['is_started'] == true ? 'sr-chip-orange' : 'sr-chip-yellow')))
+	const statusChipText = computed((): string => (props.item['is_completed'] == true ? 'sr-chip-t-green' : (props.item['is_started'] == true ? 'sr-chip-t-orange' : 'sr-chip-t-yellow')))
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.rp-card { flex-direction: row; align-items: stretch; }
+	.rp-col { flex-direction: column; }
+	.rp-cv { border-radius: 14px; align-items: center; justify-content: center; overflow: hidden; }
+	.rp-cv-img { }
+	.rp-st { position: absolute; left: 6px; top: 6px; height: 24px; padding: 0 8px; }
+	.rp-body { flex: 1; margin-left: 12px; justify-content: space-between; }
+	.rp-body-w { margin-left: 0px; margin-top: 10px; }
+	.rp-ttl { font-family: 'BoardWord'; font-weight: 700; font-size: 16px; line-height: 21px; color: $ink; lines: 2; text-overflow: ellipsis; }
+	.rp-due { font-size: 12px; line-height: 17px; font-weight: 700; color: $coral-deep; margin-top: 4px; }
+	.rp-tags { flex-direction: row; flex-wrap: wrap; margin-top: 4px; }
+	.rp-tag { flex-direction: row; align-items: center; background-color: $paper2; border-radius: 6px; padding: 1px 6px; margin-right: 4px; margin-bottom: 2px; }
+	.rp-tag-t { font-size: 11px; line-height: 16px; font-weight: 700; color: $ink2; }
+	.rp-dots { flex-direction: row; align-items: center; margin-left: 4px; }
+	.rp-dot { width: 6px; height: 6px; border-radius: 3px; background-color: $edge; margin-right: 2px; }
+	.rp-dot-on { background-color: $yellow-deep; }
+	.rp-meta { font-size: 12px; line-height: 17px; color: $ink2; margin-top: 2px; }
+	.rp-b { font-family: 'HQNum'; font-weight: 700; color: $ink; }
+	.rp-green { color: $green-deep; }
+	.rp-foot { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; padding-top: 4px; }
+	.rp-foot-m { margin-right: 8px; }
+	.rp-btn { margin-top: 4px; }
+</style>

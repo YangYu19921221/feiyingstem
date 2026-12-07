@@ -1,0 +1,145 @@
+<template>
+	<!-- 小鹰老师出的单词练习卡(网页 components/tutor/PracticeCard.tsx,后端 services/tutor_quiz):
+	     听发音拼写 / 看中文拼写。答案只在服务器: 卡上只有 word_id(放发音)、中文和字母数,交了服务器判分,判完给正确拼写,
+	     第一次交的接着请小鹰老师点评(submitted → 页面接着问一句,不扣次数)。不计分、不进学习记录。
+	     10-27 之前出的旧卡没有 quiz_id、带着 word: 照旧当场判。 -->
+	<view class="tp-card">
+		<text class="tp-t"><text class="tp-t">{{ mode == 'listen' ? '听发音,写单词' : '看中文,写单词' }}</text><text class="tp-t-s">{{ ' · 共 ' + items.length + ' 个' }}</text></text>
+		<view v-for="(it, i) in items" :key="i" class="eh-row tp-row">
+			<text class="tp-n">{{ String(i + 1) }}</text>
+			<view v-if="mode == 'listen'" class="tp-q">
+				<view class="tp-speak" hover-class="tp-speak-down" @click="say(it)"><image class="tp-speak-ico" src="/static/icons/speaker-white.png" mode="aspectFit" /></view>
+				<text v-if="num(it['letters']) > 0" class="tp-len">{{ num(it['letters']) + ' 个字母' }}</text>
+			</view>
+			<view v-else class="tp-mean">
+				<text class="tp-mean-t">{{ str(it['meaning']) }}</text>
+				<text v-if="num(it['letters']) > 0" class="tp-len">{{ num(it['letters']) + ' 个字母' }}</text>
+			</view>
+			<view class="eh-grow tp-a">
+				<view class="eh-row tp-in-row">
+					<input :class="inCls(i)" :value="answers[i]" :disabled="checked || busy" :maxlength="40" confirm-type="done"
+						:adjust-position="true" @input="(e: UniInputEvent) => setAns(i, e.detail.value)" />
+					<text v-if="graded != null && gOk(i)" class="tp-mark tp-mark-ok">✓</text>
+					<text v-else-if="graded != null" class="tp-mark tp-mark-no">✗</text>
+				</view>
+				<view v-if="graded != null" class="eh-row tp-right">
+					<text v-if="!gOk(i)" class="tp-right-t"><text class="tp-right-t">正确: </text><text class="tp-right-b">{{ gAns(i) }}</text></text>
+					<view v-if="num(it['word_id']) > 0" class="eh-row tp-listen" hover-class="eh-press" @click="playAns(i, it)">
+						<image class="tp-listen-ico" src="/static/icons/speaker-sky.png" mode="aspectFit" />
+						<text class="tp-listen-t">{{ gOk(i) ? gAns(i) : '听' }}</text>
+					</view>
+				</view>
+			</view>
+		</view>
+		<view class="eh-row tp-foot">
+			<view v-if="!checked" :class="busy || !anyFilled ? 'eh-btn eh-btn-off eh-grow tp-btn' : 'eh-btn eh-btn-primary eh-grow tp-btn'" :hover-class="busy || !anyFilled ? 'none' : 'eh-btn-down'" @click="check">
+				<text :class="busy || !anyFilled ? 'eh-btn-t eh-btn-t-off tp-btn-t' : 'eh-btn-t tp-btn-t'">{{ busy ? '在交…' : (quizId > 0 ? '交给小鹰老师看' : '看看对不对') }}</text>
+			</view>
+			<template v-else>
+				<text class="eh-grow tp-score"><text class="tp-score">对了 </text><text class="tp-score-b">{{ String(right) }}</text><text class="tp-score">{{ ' / ' + items.length }}</text></text>
+				<view class="eh-btn eh-btn-ghost tp-btn tp-btn-sm" hover-class="eh-btn-down" @click="again"><text class="eh-btn-t eh-btn-t-ink tp-btn-t">再写一遍</text></view>
+			</template>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { post, errText } from '@/common/http'
+	import { num, str, arr } from '@/common/mhText'
+	import { play, playByIdCounted } from '@/common/audio'
+
+	const props = withDefaults(defineProps<{ mode: string; items: any[]; quizId: number; result: any | null }>(), { mode: 'listen', quizId: 0, result: null })
+	const emit = defineEmits(['submitted'])
+
+	function initAnswers(): string[] {
+		const prev = props.result != null ? arr(props.result!['answers']) : []
+		return props.items.map((_: any, i: number): string => (i < prev.length && prev[i] != null ? str(prev[i]) : ''))
+	}
+	const answers = ref<string[]>(initAnswers())
+	const graded = ref<any[] | null>(props.result != null && arr(props.result!['results']).length > 0 ? arr(props.result!['results']) : null)
+	const busy = ref(false)
+
+	const checked = computed((): boolean => graded.value != null)
+	const anyFilled = computed((): boolean => answers.value.some((a: string): boolean => a.trim() != ''))
+	const right = computed((): number => (graded.value != null ? graded.value!.filter((g: any): boolean => g['ok'] === true).length : 0))
+
+	function norm(s: string): string { return s.trim().toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ') }
+	function g(i: number): any | null {
+		const gs = graded.value
+		return gs != null && i < gs.length ? gs[i] : null
+	}
+	function gOk(i: number): boolean { const x = g(i); return x != null && x['ok'] === true }
+	function gAns(i: number): string { const x = g(i); return x != null ? str(x['answer']) : '' }
+	function inCls(i: number): string {
+		if (graded.value == null) return 'eh-field tp-in'
+		return gOk(i) ? 'eh-field tp-in tp-in-ok' : 'eh-field tp-in tp-in-no'
+	}
+	function setAns(i: number, v: string) {
+		answers.value = answers.value.map((x: string, j: number): string => (j == i ? v : x))
+	}
+	function say(it: any) {
+		const w = str(it['word'])
+		if (w != '') { play(w, null); return }
+		const id = num(it['word_id'])
+		if (id > 0) playByIdCounted(id, () => {}, () => {})
+	}
+	function playAns(i: number, it: any) { play(gAns(i), num(it['word_id'])) }
+
+	function check() {
+		if (busy.value || !anyFilled.value) return
+		if (props.quizId <= 0) {
+			// 旧卡: 当场判
+			graded.value = props.items.map((it: any, i: number): any => ({ ok: norm(answers.value[i]) == norm(str(it['word'])), your: answers.value[i], answer: str(it['word']) } as UTSJSONObject))
+			return
+		}
+		busy.value = true
+		post<any>('/student/tutor/quizzes/' + props.quizId + '/submit', { answers: answers.value } as UTSJSONObject).then((r: any) => {
+			busy.value = false
+			graded.value = arr(r['results'])
+			if (r['first'] === true) emit('submitted', { quizId: props.quizId, score: num(r['score']), total: num(r['total']), feedback: r['feedback'] === true, free: r['free'] === true } as UTSJSONObject)
+		}).catch((e: any) => {
+			busy.value = false
+			uni.showToast({ title: errText(e, '没交上去,再点一次'), icon: 'none' })
+		})
+	}
+	function again() {
+		answers.value = props.items.map((_: any): string => '')
+		graded.value = null
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.tp-card { margin-top: 10px; border-radius: 16px; background-color: $paper2; padding: 12px; }
+	.tp-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.tp-t-s { font-size: 13px; color: $ink3; }
+	.tp-row { align-items: flex-start; margin-top: 10px; }
+	.tp-n { width: 18px; padding-top: 12px; text-align: right; font-size: 13px; color: $ink3; font-family: 'HQNum'; }
+	.tp-q { align-items: center; margin-left: 8px; }
+	.tp-speak { width: 44px; height: 44px; border-radius: 22px; background-color: $sky; align-items: center; justify-content: center; }
+	.tp-speak-down { background-color: $sky-deep; }
+	.tp-speak-ico { width: 20px; height: 20px; }
+	.tp-len { font-size: 11px; font-weight: 700; color: $ink3; margin-top: 2px; }
+	.tp-mean { width: 104px; padding-top: 8px; margin-left: 8px; }
+	.tp-mean-t { font-size: 14px; line-height: 19px; color: $ink; }
+	.tp-a { margin-left: 8px; }
+	.tp-in-row { align-items: center; }
+	.tp-in { flex: 1; height: 46px; font-family: 'BoardWord'; font-weight: 700; font-size: 18px; padding: 0 12px; }
+	.tp-in-ok { border-color: $green-btn; background-color: $green-soft; color: $green-deep; }
+	.tp-in-no { border-color: $coral; background-color: $coral-soft; }
+	.tp-mark { font-size: 18px; font-weight: 700; margin-left: 6px; }
+	.tp-mark-ok { color: $green-deep; }
+	.tp-mark-no { color: $coral-deep; }
+	.tp-right { align-items: center; flex-wrap: wrap; margin-top: 4px; }
+	.tp-right-t { font-size: 13px; color: $coral-deep; margin-right: 8px; }
+	.tp-right-b { font-size: 14px; font-weight: 700; color: $coral-deep; font-family: 'BoardWord'; }
+	.tp-listen { align-items: center; padding: 4px 8px; border-radius: 10px; background-color: $sky-soft; }
+	.tp-listen-ico { width: 14px; height: 14px; margin-right: 4px; }
+	.tp-listen-t { font-size: 13px; font-weight: 700; color: $sky-deep; }
+	.tp-foot { align-items: center; margin-top: 12px; }
+	.tp-btn { height: 42px; padding: 0 14px; }
+	.tp-btn-sm { margin-left: 8px; }
+	.tp-btn-t { font-size: 15px; }
+	.tp-score { font-size: 14px; color: $ink2; }
+	.tp-score-b { font-size: 16px; font-weight: 700; color: $ink; font-family: 'HQNum'; }
+</style>

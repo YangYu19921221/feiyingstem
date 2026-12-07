@@ -1,0 +1,392 @@
+<template>
+	<!-- 加入班级(网页 pages/StudentJoinClass.tsx + styles/pages/join.css)。
+	     6 位数字邀请码 → POST /student/class/join-by-code(已在别的班会自动从原班转过来)→ 清空码、重取「我的班级」。
+	     6 个格子上面盖一个看不见的输入框(数字键盘,能粘贴),点格子就弹键盘;出错写在格子下面、码不清空、格子晃一下。
+	     加入成功停在一张「加入了哪个班、从哪个班转过来」的卡上。「我的班级」取失败写「没加载出来」+ 重试,不写成没有班级。
+	     手机: 码 → 我现在的班 → 底部按钮(钉在屏幕底);宽 ≥ 900: 左边码 + 按钮,右边 360 宽放「我现在的班级」「加入后会怎样」。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
+		<eh-top title="加入班级" :lined="true" />
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: pageTop() + 'px', paddingBottom: (wide || joined != null ? 28 + screen.bottomInset : 20) + 'px' }">
+				<!-- ===== 加好了 ===== -->
+				<view v-if="joined != null" :style="{ width: doneW + 'px', alignSelf: 'center' }">
+					<view class="eh-card jc-won" :style="{ paddingLeft: (wide ? 28 : 18) + 'px', paddingRight: (wide ? 28 : 18) + 'px', paddingTop: (wide ? 34 : 26) + 'px', paddingBottom: (wide ? 34 : 26) + 'px' }">
+						<image class="jc-won-art" :src="asset('/eh/art/pg-join.webp')" mode="aspectFit" />
+						<text class="eh-h1 eh-text-center">{{ '加入「' + joined['class_name'] + '」了' }}</text>
+						<text class="eh-t-sm eh-text-center jc-won-p">{{ '班主任是' + teacherOf(joined) + '。以后老师布置的作业会出现在「今天」里,你以前学过的词和记录都还在。' }}</text>
+						<view v-if="str(joined['transferred_from']) != ''" class="eh-row jc-move">
+							<view class="eh-inset eh-grow jc-move-box">
+								<text class="eh-t-xs eh-text-center">原来</text>
+								<text class="jc-move-n">{{ joined['transferred_from'] }}</text>
+							</view>
+							<text class="jc-arrow">→</text>
+							<view class="eh-inset eh-grow jc-move-box jc-now">
+								<text class="jc-now-k">现在</text>
+								<text class="jc-move-n">{{ joined['class_name'] }}</text>
+							</view>
+						</view>
+						<view class="eh-btn eh-btn-primary jc-mt24" hover-class="eh-btn-down" @click="goToday"><text class="eh-btn-t">回到今天</text></view>
+						<view class="jc-textbtn" hover-class="eh-press" @click="again"><text class="jc-textbtn-t">再输一个邀请码</text></view>
+					</view>
+					<view class="eh-section">
+						<view class="eh-section-head">
+							<text class="eh-h2 eh-grow">我现在的班级</text>
+							<text v-if="!loading && !myError && my.length > 1" class="eh-t-sm">{{ my.length + ' 个' }}</text>
+						</view>
+						<view v-if="loading" class="eh-card eh-row jc-klass">
+							<view class="jc-skel jc-skel-ico" />
+							<view class="eh-grow"><view class="jc-skel jc-skel-line" /><view class="jc-skel jc-skel-line jc-skel-short" /></view>
+						</view>
+						<view v-else-if="myError" class="eh-card eh-row jc-klass">
+							<image class="jc-err-art" :src="asset('/eh/art/error.webp')" mode="aspectFit" />
+							<view class="eh-grow jc-klass-mid">
+								<text class="eh-h3">没加载出来</text>
+								<text class="eh-t-sm">不是你没有班级,是网络没连上。</text>
+							</view>
+							<view class="eh-btn eh-btn-sm eh-btn-ghost" hover-class="eh-press" @click="loadMy"><text class="jc-ghost-t">再试一次</text></view>
+						</view>
+						<view v-else-if="my.length == 0" class="eh-card eh-row jc-klass">
+							<view class="eh-tile-ico jc-ico-empty"><image class="eh-tile-img" :src="asset('/eh/ico/school.webp')" mode="aspectFit" /></view>
+							<view class="eh-grow jc-klass-mid">
+								<text class="eh-h3">还没有加入任何班级</text>
+								<text class="eh-t-sm">找老师要一个 6 位邀请码,输进上面的格子就能加入。</text>
+							</view>
+						</view>
+						<view v-else>
+							<view class="eh-card">
+								<view v-for="(c, i) in my" :key="c['class_id']" :class="i > 0 ? 'eh-li eh-li-line jc-li' : 'eh-li jc-li'">
+									<view :class="i % 2 == 1 ? 'eh-tile-ico eh-bg-green' : 'eh-tile-ico eh-bg-sky'"><text class="jc-school">🏫</text></view>
+									<view class="eh-grow jc-klass-mid">
+										<text class="eh-h3 jc-trunc">{{ c['class_name'] }}</text>
+										<text class="jc-meta">{{ '班主任 ' + teacherOf(c) }}</text>
+									</view>
+									<view v-if="joined != null && c['class_id'] == joined['class_id']" class="eh-chip eh-chip-green jc-chip"><text class="eh-chip-t-green">刚加入</text></view>
+								</view>
+							</view>
+							<text v-if="my.length > 1" class="eh-t-xs jc-note">几个班的老师布置的作业,都会出现在「今天」里。</text>
+						</view>
+					</view>
+				</view>
+
+				<!-- ===== 输码 ===== -->
+				<view v-else :class="wide ? 'eh-row-top' : ''" :style="{ width: gridW + 'px', alignSelf: 'center' }">
+					<view :style="{ width: mainW + 'px' }">
+						<view class="eh-card" :style="{ paddingLeft: codePad + 'px', paddingRight: codePad + 'px', paddingTop: (wide ? 28 : 20) + 'px', paddingBottom: (wide ? 24 : 20) + 'px' }">
+							<text class="eh-h2">输入老师给你的邀请码</text>
+							<text class="eh-t-sm jc-sub">6 位数字,24 小时内有效。</text>
+							<!-- 格子 + 盖在上面看不见的输入框 -->
+							<view id="jc-digits" class="jc-digits" :style="{ transform: 'translateX(' + shakeX + 'px)' }" @click="focusInput">
+								<view class="eh-row">
+									<view v-for="i in CELLS" :key="i" :class="cellClass(i - 1)"
+										:style="{ width: cellW + 'px', height: cellH + 'px', marginLeft: (i > 1 ? cellGap : 0) + 'px' }">
+										<view v-if="focused && i - 1 == code.length && !bad" class="jc-caret" :style="{ height: (wide ? 32 : 26) + 'px' }" />
+										<text v-else :class="bad ? 'jc-cell-t jc-cell-t-bad' : 'jc-cell-t'" :style="{ fontSize: (wide ? 34 : 28) + 'px', lineHeight: (wide ? 41 : 34) + 'px' }">{{ i - 1 < code.length ? code.substring(i - 1, i) : '' }}</text>
+									</view>
+								</view>
+								<input class="jc-in" type="number" :value="code" :maxlength="6" :focus="focusOn" :disabled="submitting"
+									confirm-type="done" @input="onCodeInput" @focus="onFocus" @blur="onBlur" @confirm="onConfirm" />
+							</view>
+							<view v-if="joinError != ''" class="jc-fb">
+								<text class="jc-fb-title">{{ errorTitle(joinError) }}</text>
+								<text class="jc-fb-t">{{ joinError + (errorTip(joinError) != '' ? '。' + errorTip(joinError) : '') }}</text>
+							</view>
+							<text v-else class="eh-t-xs jc-hint"><text v-for="(s, si) in rich(hint)" :key="si" :class="s.b ? 'jc-hint-s jc-b' : 'jc-hint-s'">{{ s.t }}</text></text>
+						</view>
+						<!-- 电脑: 按钮跟在码下面 -->
+						<view v-if="wide" class="jc-dock-d">
+							<view :class="canJoin ? 'eh-btn eh-btn-primary jc-go' : 'eh-btn eh-btn-off jc-go'" :hover-class="canJoin ? 'eh-btn-down' : 'none'" @click="handleJoin">
+								<text :class="canJoin ? 'eh-btn-t' : 'eh-btn-t-off'">{{ submitting ? '加入中…' : '加入班级' }}</text>
+							</view>
+							<text class="eh-t-xs eh-text-center jc-left">{{ leftLine }}</text>
+						</view>
+					</view>
+
+					<view :style="{ width: asideW + 'px', marginLeft: (wide ? 24 : 0) + 'px' }">
+						<view :class="wide ? '' : 'eh-section'">
+							<view class="eh-section-head">
+								<text class="eh-h2 eh-grow">我现在的班级</text>
+								<text v-if="!loading && !myError && my.length > 1" class="eh-t-sm">{{ my.length + ' 个' }}</text>
+							</view>
+							<view v-if="loading" class="eh-card eh-row jc-klass">
+								<view class="jc-skel jc-skel-ico" />
+								<view class="eh-grow"><view class="jc-skel jc-skel-line" /><view class="jc-skel jc-skel-line jc-skel-short" /></view>
+							</view>
+							<view v-else-if="myError" class="eh-card eh-row jc-klass">
+								<image class="jc-err-art" :src="asset('/eh/art/error.webp')" mode="aspectFit" />
+								<view class="eh-grow jc-klass-mid">
+									<text class="eh-h3">没加载出来</text>
+									<text class="eh-t-sm">不是你没有班级,是网络没连上。</text>
+								</view>
+								<view class="eh-btn eh-btn-sm eh-btn-ghost" hover-class="eh-press" @click="loadMy"><text class="jc-ghost-t">再试一次</text></view>
+							</view>
+							<view v-else-if="my.length == 0" class="eh-card eh-row jc-klass">
+								<view class="eh-tile-ico jc-ico-empty"><image class="eh-tile-img" :src="asset('/eh/ico/school.webp')" mode="aspectFit" /></view>
+								<view class="eh-grow jc-klass-mid">
+									<text class="eh-h3">还没有加入任何班级</text>
+									<text class="eh-t-sm">找老师要一个 6 位邀请码,输进上面的格子就能加入。</text>
+								</view>
+							</view>
+							<view v-else>
+								<view class="eh-card">
+									<view v-for="(c, i) in my" :key="c['class_id']" :class="i > 0 ? 'eh-li eh-li-line jc-li' : 'eh-li jc-li'">
+										<view :class="i % 2 == 1 ? 'eh-tile-ico eh-bg-green' : 'eh-tile-ico eh-bg-sky'"><text class="jc-school">🏫</text></view>
+										<view class="eh-grow jc-klass-mid">
+											<text class="eh-h3 jc-trunc">{{ c['class_name'] }}</text>
+											<text class="jc-meta">{{ '班主任 ' + teacherOf(c) }}</text>
+										</view>
+									</view>
+								</view>
+								<text v-if="my.length > 1" class="eh-t-xs jc-note">几个班的老师布置的作业,都会出现在「今天」里。</text>
+							</view>
+						</view>
+						<!-- 加入后会怎样(网页只在电脑上有) -->
+						<view v-if="wide" class="eh-section">
+							<view class="eh-section-head"><text class="eh-h2">加入后会怎样</text></view>
+							<view class="eh-card eh-pad">
+								<view class="eh-row-top jc-why">
+									<text class="jc-why-ico">🔑</text>
+									<view class="eh-grow"><text class="jc-why-b">码从哪来</text><text class="eh-t-sm">新班的老师在「班级管理」里生成,当面或私信给你。</text></view>
+								</view>
+								<view v-if="loading || myError || my.length > 0" class="eh-row-top jc-why jc-why-line">
+									<text class="jc-why-ico">🔄</text>
+									<view class="eh-grow"><text class="jc-why-b">从原来的班转出</text><text class="eh-t-sm">加入新班,会从现在的班转出去,原来班的老师之后就看不到你了。</text></view>
+								</view>
+								<view class="eh-row-top jc-why jc-why-line">
+									<text class="jc-why-ico">📚</text>
+									<view class="eh-grow"><text class="jc-why-b">学过的都还在</text><text class="eh-t-sm">学过的词、错题、学习数据都跟着你。作业换成新班老师布置的。</text></view>
+								</view>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 手机: 按钮钉在底部(拇指区) -->
+		<view v-if="!wide && joined == null" class="jc-dock" :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingBottom: (14 + screen.bottomInset) + 'px' }">
+			<view :class="canJoin ? 'eh-btn eh-btn-primary jc-go' : 'eh-btn eh-btn-off jc-go'" :hover-class="canJoin ? 'eh-btn-down' : 'none'" @click="handleJoin">
+				<text :class="canJoin ? 'eh-btn-t' : 'eh-btn-t-off'">{{ submitting ? '加入中…' : '加入班级' }}</text>
+			</view>
+			<text class="eh-t-xs eh-text-center jc-left">{{ leftLine }}</text>
+		</view>
+		<!-- 悬浮宠物(网页 FloatingPetWidget): 宽 ≥ 900 才有,手机上网页这页有底部导航、不放 -->
+		<eh-petfloat :bottom="screen.bottomInset" :poke="petPoke" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad, pageTop, contentWidth } from '@/common/screen'
+	import { get, post, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { rich, str, arr } from '@/common/mhText'
+
+	const petPoke = ref(0)
+	const CELLS = 6
+
+	const code = ref('')
+	const submitting = ref(false)
+	const my = ref<any[]>([])
+	const loading = ref(true)
+	const myError = ref(false)
+	const joinError = ref('')
+	const joined = ref<any | null>(null)
+	const focused = ref(false)
+	const focusOn = ref(false)
+	const shakeX = ref(0)
+	let shakeTimer = 0
+
+	// ---- 布局 ----
+	const wide = computed((): boolean => screen.width >= 900)
+	const side = computed((): number => pagePad() + Math.max(0, (contentWidth() - 1180) / 2))
+	const avail = computed((): number => screen.width - side.value * 2)
+	// 网页 .eh-jc-wrap: 手机最宽 520,电脑 960;加好了那张卡最宽 560
+	const gridW = computed((): number => Math.min(wide.value ? 960 : 520, avail.value))
+	const doneW = computed((): number => Math.min(wide.value ? 560 : 520, avail.value))
+	const asideW = computed((): number => wide.value ? 360 : gridW.value)
+	const mainW = computed((): number => wide.value ? gridW.value - 360 - 24 : gridW.value)
+	const codePad = computed((): number => wide.value ? 28 : 16)
+	const cellGap = computed((): number => wide.value ? 12 : 8)
+	// 卡片内宽减去边框 2px
+	const cellW = computed((): number => Math.floor((mainW.value - codePad.value * 2 - 2 - cellGap.value * (CELLS - 1)) / CELLS))
+	const cellH = computed((): number => wide.value ? 76 : 60)
+
+	const left = computed((): number => CELLS - code.value.length)
+	const bad = computed((): boolean => joinError.value != '' && code.value.length == CELLS)
+	const canJoin = computed((): boolean => !submitting.value && code.value.length >= CELLS)
+	const leftLine = computed((): string => {
+		if (submitting.value) return '正在加入…'
+		if (joinError.value != '') return '改一位就能再试'
+		return left.value > 0 ? '还差 ' + left.value + ' 位' : '码写好了'
+	})
+	// 格子下面那句: 按「我现在的班级」说清加入后会怎样
+	const hint = computed((): string => {
+		if (loading.value || myError.value) return '邀请码 24 小时有效;加入后如果你已在其它班级,会自动从原班转过来,学过的记录都跟着你。'
+		if (my.value.length == 0) return '进了班,老师才能给你布置作业、看到你学得怎么样。'
+		if (my.value.length == 1) return '加入新班后,会从「' + str(my.value[0]['class_name']) + '」转过去,学过的记录都跟着你。'
+		return '加入新班后,会从现在这 **' + my.value.length + '** 个班**都**转出去,学过的记录都跟着你。'
+	})
+
+	function cellClass(i: number): string {
+		if (bad.value) return 'jc-cell jc-cell-bad'
+		if (focused.value && i == code.value.length) return 'jc-cell jc-cell-cur'
+		return 'jc-cell'
+	}
+	function teacherOf(c: any): string {
+		const t = str(c['teacher_name'])
+		return t != '' ? t : '老师'
+	}
+
+	/** 后端报错 → 一句标题(原话照样显示在下面) */
+	function errorTitle(msg: string): string {
+		if (/过期/.test(msg)) return '这个邀请码过期了'
+		if (/其他机构|别的学校/.test(msg)) return '这个码是别的学校的'
+		if (/不存在/.test(msg)) return '这个班已经没有了'
+		if (/无效/.test(msg)) return '这个邀请码用不了'
+		return '没加入成功'
+	}
+	function errorTip(msg: string): string {
+		if (/无效/.test(msg)) return '可能输错了一位,核对一下,或者找老师要一个新的。'
+		if (/不存在/.test(msg)) return '找老师要一个新的邀请码。'
+		return ''
+	}
+
+	function loadMy() {
+		loading.value = true
+		myError.value = false
+		get<any>('/student/class/my').then((d) => {
+			my.value = arr(d != null ? d['classes'] : null)
+		}).catch(() => {
+			// 取不到不是「没有班级」,要分开说
+			myError.value = true
+		}).finally(() => { loading.value = false })
+	}
+
+	function focusInput() {
+		if (submitting.value) return
+		focusOn.value = false
+		setTimeout(() => { focusOn.value = true }, 30)
+	}
+	function onFocus() { focused.value = true; focusOn.value = true }
+	function onBlur() { focused.value = false; focusOn.value = false }
+	function onCodeInput(e: UniInputEvent) {
+		const v = e.detail.value.replace(/\D/g, '').substring(0, CELLS)
+		code.value = v
+		if (joinError.value != '') joinError.value = ''
+	}
+	function onConfirm() { if (!submitting.value) handleJoin() }
+
+	// 输错了格子晃两下(网页 0.36 秒的抖动;这里没有 keyframes,左右挪三下)
+	function shake() {
+		if (shakeTimer != 0) clearTimeout(shakeTimer)
+		const steps = [8, -7, 5, -3, 0]
+		let k = 0
+		const tick = () => {
+			shakeX.value = steps[k]
+			k++
+			if (k < steps.length) shakeTimer = setTimeout(tick, 60)
+			else shakeTimer = 0
+		}
+		tick()
+	}
+
+	function handleJoin() {
+		if (submitting.value) return
+		const c = code.value.trim()
+		if (c.length < CELLS) {
+			uni.showToast({ title: '请输入老师给的 6 位邀请码', icon: 'none' })
+			return
+		}
+		submitting.value = true
+		joinError.value = ''
+		post<any>('/student/class/join-by-code', { code: c }).then((d) => {
+			joined.value = {
+				class_id: d['class_id'],
+				class_name: str(d['class_name']),
+				teacher_name: d['teacher_name'] != null ? d['teacher_name'] : null,
+				transferred_from: d['transferred_from'] != null ? d['transferred_from'] : null,
+			}
+			code.value = ''
+			uni.hideKeyboard()
+			loadMy()
+		}).catch((e) => {
+			joinError.value = errText(e, '加入失败')
+			shake()
+		}).finally(() => { submitting.value = false })
+	}
+
+	function again() {
+		joined.value = null
+		joinError.value = ''
+		code.value = ''
+		setTimeout(() => { focusInput() }, 100)
+	}
+	function goToday() { go('/student/dashboard') }
+
+	onLoad(() => { loadMy() })
+	onUnload(() => { if (shakeTimer != 0) clearTimeout(shakeTimer) })
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.jc-sub { margin-top: 4px; }
+	.jc-digits { margin-top: 16px; transition-property: transform; transition-duration: 60ms; }
+	.jc-cell { border-radius: 14px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper;
+		align-items: center; justify-content: center; }
+	.jc-cell-cur { border-color: $orange; box-shadow: 0 0 0 4px rgba(255, 107, 53, 0.16); }
+	.jc-cell-bad { border-color: $coral; background-color: $coral-soft; }
+	.jc-cell-t { font-family: 'HQNum'; color: $ink; }
+	.jc-cell-t-bad { color: $coral-deep; }
+	.jc-caret { width: 2px; border-radius: 2px; background-color: $orange; }
+	.jc-in { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; }
+	.jc-hint { margin-top: 12px; }
+	.jc-hint-s { font-size: 12px; line-height: 19px; color: $ink2; }
+	.jc-b { font-weight: 700; }
+	.jc-fb { margin-top: 12px; background-color: $coral-soft; border-width: 2px; border-style: solid; border-color: #F6C2C2;
+		border-radius: 22px; padding: 14px 16px; }
+	.jc-fb-title { font-size: 17px; line-height: 22px; font-weight: 700; color: $coral-deep; margin-bottom: 6px; }
+	.jc-fb-t { font-size: 13px; line-height: 19px; color: $ink; }
+
+	.jc-dock { background-color: $ground; padding-top: 14px; }
+	.jc-dock-d { padding-top: 16px; }
+	.jc-go { height: 56px; }
+	.jc-left { margin-top: 8px; }
+
+	.jc-klass { padding: 14px; }
+	.jc-klass-mid { margin-left: 12px; margin-right: 8px; }
+	.jc-ico-empty { background-color: $paper2; }
+	.jc-err-art { width: 64px; height: 64px; }
+	.jc-ghost-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.jc-skel { background-color: #F3E7DA; border-radius: 8px; }
+	.jc-skel-ico { width: 44px; height: 44px; border-radius: 14px; margin-right: 12px; }
+	.jc-skel-line { height: 14px; width: 70%; }
+	.jc-skel-short { width: 45%; margin-top: 8px; }
+	.jc-li { min-height: 40px; }
+	.jc-school { font-size: 22px; }
+	.jc-trunc { lines: 1; text-overflow: ellipsis; }
+	.jc-meta { font-size: 12px; color: $ink2; lines: 1; text-overflow: ellipsis; }
+	.jc-chip { margin-right: 0; margin-bottom: 0; }
+	.jc-note { margin-top: 8px; margin-left: 2px; }
+
+	.jc-why { padding: 10px 0; }
+	.jc-why-line { border-top-width: 1px; border-top-style: dashed; border-top-color: $line; }
+	.jc-why-ico { width: 26px; font-size: 18px; line-height: 24px; text-align: center; margin-right: 10px; }
+	.jc-why-b { font-size: 13px; line-height: 19px; font-weight: 700; color: $ink; }
+
+	.jc-won { align-items: center; }
+	.jc-won-art { width: 150px; height: 150px; margin-bottom: 6px; }
+	.jc-won-p { margin-top: 6px; }
+	.jc-move { margin-top: 14px; align-self: stretch; }
+	.jc-move-box { align-items: center; padding: 10px 8px; }
+	.jc-now { background-color: $green-soft; }
+	.jc-now-k { font-size: 12px; font-weight: 700; color: $green-deep; }
+	.jc-move-n { font-size: 13px; font-weight: 700; color: $ink; text-align: center; margin-top: 2px; }
+	.jc-arrow { font-family: 'HQNum'; font-size: 22px; line-height: 27px; color: $orange-deep; margin-left: 8px; margin-right: 8px; }
+	.jc-mt24 { margin-top: 24px; align-self: stretch; }
+	.jc-textbtn { height: 44px; padding: 0 10px; align-items: center; justify-content: center; align-self: stretch; }
+	.jc-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+</style>

@@ -1,0 +1,688 @@
+<template>
+	<!-- 纸笔听写(网页 pages/HandwritingDictation.tsx): App 报词 → 孩子在纸上手写 → 拍照 → 小鹰老师批改 → 看过点「确认保存」才记成绩。
+	     判分是服务端「盲转写 + 代码比对」,这里只展示结果;保存走可靠提交的 /student/records(mode=handwriting),
+	     掌握度 / 日历 / 成就和别的练法同源。顶上一直是「报词 → 拍照 → 批改 → 保存」四步。
+	     必须分组(和分类记忆同一套: 小学 10 个一组、其余 20 个): 一次听写整单元没有孩子做得完,后端单次批改也有上限。
+	     题号用整单元的序号(第 2 组从 21 起),和打印的默写纸对得上。开始前能选组;报词时能回上一题;换题 350ms 内的点击不算。
+	     照片在 App 里先压到长边 2000 左右再传,服务器只在内存里给模型看,不保存。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<pr-status v-if="loading" kind="loading" :where="where" loading-text="正在准备这一单元的词…" />
+		<pr-status v-else-if="error == EMPTY_UNIT" kind="empty" :where="where" title="这个单元还没有词" :message="error" />
+		<pr-load-error v-else-if="error != '' || groups.length == 0" :where="where" :message="error != '' ? error : '加载失败'" @retry="load" />
+
+		<pr-stage v-else :where="where" :sub="subText" :count="countText" :steps="NO_STEPS" :dock="true" :side="true"
+			:exit-text="exitText" :asking="asking" @ask="asking = true" @stay="asking = false" @exit="leave" @touch="net.touch()">
+			<!-- 四步: 报词 → 拍照 → 批改 → 保存 -->
+			<view class="eh-row hd-steps">
+				<view v-for="(s, i) in STEP_NAMES" :key="s" :class="i > 0 ? 'hd-step hd-step-ml' : 'hd-step'">
+					<view class="hd-step-track">
+						<view :class="i < stepNo ? 'hd-step-fill hd-step-done' : 'hd-step-fill'" :style="{ width: stepFill(i) + '%' }" />
+					</view>
+					<text :class="i == stepNo ? 'hd-step-t hd-step-t-on' : (i < stepNo ? 'hd-step-t hd-step-t-done' : 'hd-step-t')">{{ s }}</text>
+				</view>
+			</view>
+
+			<!-- ===== 开始前 ===== -->
+			<view v-if="phase == 'intro'" :class="wide ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<template v-if="groups.length > 1">
+					<view class="eh-row hd-between">
+						<text class="eh-h2">选一组来听写</text>
+						<text class="eh-t-sm eh-c-muted">{{ allCount + ' 词 · ' + groups.length + ' 组' }}</text>
+					</view>
+					<view class="eh-row eh-wrap hd-groups">
+						<view v-for="(g, gi) in groups" :key="gi" :class="gi == groupIndex ? 'hd-grp hd-grp-on' : 'hd-grp'" :style="{ width: grpW + 'px', marginRight: ((gi + 1) % grpCols == 0 ? 0 : 8) + 'px' }"
+							hover-class="eh-press" @click="chooseGroup(gi)">
+							<text :class="gi == groupIndex ? 'hd-grp-n hd-grp-n-on' : 'hd-grp-n'">{{ '第 ' + (gi + 1) + ' 组' }}</text>
+							<text :class="gi == groupIndex ? 'hd-grp-r hd-grp-r-on' : 'hd-grp-r'">{{ groupRange(gi) }}</text>
+						</view>
+					</view>
+					<view class="hd-divider" />
+				</template>
+				<text v-else class="eh-h2">准备好纸和笔</text>
+				<view class="hd-howto">
+					<view class="eh-row hd-how"><view class="hd-no"><text class="hd-no-t">1</text></view><text class="eh-grow hd-how-t">{{ '在纸上写好题号 ' + firstNo + (words.length > 1 ? ('–' + lastNo) : '') + ',每听到一个词写在对应题号后面' }}</text></view>
+					<view class="eh-row hd-how"><view class="hd-no"><text class="hd-no-t">2</text></view><text class="eh-grow hd-how-t">{{ '写完' + (words.length > 1 ? (' ' + words.length + ' 个') : '') + ',把整页拍一张照片' }}</text></view>
+					<view class="eh-row hd-how"><view class="hd-no"><text class="hd-no-t">3</text></view><text class="eh-grow hd-how-t">AI 照着纸上的字批改,你看过、点确认才记成绩</text></view>
+				</view>
+				<view class="eh-btn eh-btn-ghost hd-print" hover-class="eh-btn-down" @click="openSheet"><text class="eh-btn-t eh-btn-t-ink hd-sm-t">打印默写纸</text></view>
+			</view>
+
+			<!-- ===== 报词 ===== -->
+			<view v-else-if="phase == 'dictate' && current != null" :class="wide ? 'pr-qcard pr-qcard-w hd-dictate' : 'pr-qcard hd-dictate'">
+				<!-- 题号用整单元的序号,和打印纸一致(第 2 组从 21 起,不是又从 1 起) -->
+				<text class="hd-qno"><text class="hd-qno">第 </text><text class="hd-qno hd-qno-b">{{ String(groupStartNo + index + 1) }}</text><text class="hd-qno"> 题</text></text>
+				<text class="hd-qno-s">{{ '本组第 ' + (index + 1) + ' 题 · 共 ' + words.length + ' 题' }}</text>
+				<view class="hd-speak" hover-class="hd-speak-down" @click="playCurrent(1)">
+					<image class="hd-speak-ico" src="/static/icons/speaker-white.png" mode="aspectFit" />
+				</view>
+				<text class="hd-say">{{ '点喇叭再听一遍,写在纸上第 ' + (groupStartNo + index + 1) + ' 题的位置' }}</text>
+				<view class="eh-btn eh-btn-ghost hd-slow" hover-class="eh-btn-down" @click="playCurrent(0.75)"><text class="eh-btn-t eh-btn-t-ink hd-sm-t">🐢 慢速读一遍</text></view>
+			</view>
+
+			<!-- ===== 拍照 / 批改中 ===== -->
+			<view v-else-if="phase == 'photo' || phase == 'grading'" :class="wide ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<view :class="wide ? 'eh-row hd-split' : 'hd-split-m'">
+					<view v-if="photoPath != ''" class="hd-shot" :style="{ width: shotW + 'px', height: Math.round(shotW * 1.3) + 'px' }">
+						<image class="hd-shot-img" :src="photoPath" mode="aspectFit" :style="{ width: shotW + 'px', height: Math.round(shotW * 1.3) + 'px' }" />
+						<view v-if="phase == 'grading'" class="hd-scan" :style="{ top: scanY + '%' }" />
+					</view>
+					<view v-else class="hd-pick" :style="{ width: shotW + 'px' }" hover-class="eh-press" @click="pickPhoto('camera')">
+						<image class="hd-pick-img" :src="asset('/eh/art/camera.webp')" mode="aspectFit" />
+						<text class="hd-pick-b">点这里拍照</text>
+						<text class="hd-pick-s">{{ '把 ' + rangeText + ' 整页拍进去' }}</text>
+					</view>
+					<view :class="wide ? 'eh-grow hd-photo-side' : 'hd-photo-side-m'">
+						<template v-if="phase == 'grading'">
+							<text class="eh-h2">小鹰老师正在批改,大约 10 秒</text>
+							<text class="eh-t-sm eh-c-muted pr-mt4">先认出纸上写了什么,再一个个对答案</text>
+						</template>
+						<template v-else>
+							<text class="eh-h2">{{ photoPath != '' ? '照片清楚吗?' : '拍下你的答题纸' }}</text>
+							<view v-if="photoPath == ''" class="hd-tips"><eh-phototips :width="shotW" /></view>
+							<text class="eh-t-sm eh-c-muted pr-mt8">看不清的字会被当成没写。照片只用来批改,不会保存。</text>
+							<view v-if="photoPath == ''" class="hd-textbtn" hover-class="eh-press" @click="pickPhoto('album')"><text class="hd-textbtn-t">从相册里选一张</text></view>
+						</template>
+					</view>
+				</view>
+			</view>
+
+			<!-- ===== 批改结果 ===== -->
+			<view v-else-if="phase == 'result' && grade != null" :class="wide ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<view class="eh-row hd-rsum">
+					<text class="hd-big"><text class="hd-big">{{ String(num(grade!['correct_count'])) }}</text><text class="hd-big-s">{{ '/' + num(grade!['total']) }}</text></text>
+					<view class="eh-grow pr-ml12">
+						<text class="eh-h3">{{ '写对 ' + num(grade!['correct_count']) + ' 个,正确率 ' + accuracy + '%' }}</text>
+						<text class="eh-t-sm eh-c-muted">点「确认保存」后才记成绩</text>
+					</view>
+				</view>
+				<view class="hd-rlist">
+					<view v-for="(row, ri) in shownRows" :key="row.wordId" :class="ri > 0 ? 'eh-row hd-rli hd-rli-line' : 'eh-row hd-rli'">
+						<text class="hd-qn">{{ String(row.no) }}</text>
+						<view :class="row.ok ? 'hd-mk' : 'hd-mk hd-mk-no'"><text :class="row.ok ? 'hd-mk-t' : 'hd-mk-t hd-mk-t-no'">{{ row.ok ? '✓' : '✗' }}</text></view>
+						<view class="eh-grow pr-ml10">
+							<text class="pr-word hd-rword">{{ row.word }}</text>
+							<text v-if="!row.ok" class="hd-wr">{{ row.written != '' ? ('你写的 ' + row.written) : '没写,或者没认出来' }}</text>
+						</view>
+					</view>
+				</view>
+				<view v-if="rightRows.length > RIGHT_PREVIEW" class="hd-textbtn" hover-class="eh-press" @click="showAllRight = !showAllRight">
+					<text class="hd-textbtn-t">{{ showAllRight ? '收起写对的' : ('还有 ' + (rightRows.length - RIGHT_PREVIEW) + ' 个写对的 · 全部展开') }}</text>
+				</view>
+				<text class="hd-warn">AI 没认对?重拍一张再批改。确认之前都不算成绩。</text>
+			</view>
+
+			<!-- ===== 记下了 ===== -->
+			<view v-else-if="phase == 'saved' && grade != null">
+				<view :class="'eh-row hd-saved hd-saved-' + tone">
+					<image class="hd-saved-img" :src="asset('/eh/art/result-spell-' + tone + '.webp')" mode="aspectFit" />
+					<view class="eh-grow pr-ml12">
+						<text class="hd-saved-t">成绩记下了</text>
+						<text class="hd-saved-s"><text class="hd-saved-s">{{ String(accuracy) }}</text><text class="hd-saved-u">分</text></text>
+						<text class="hd-saved-m">{{ (groups.length > 1 ? ('第 ' + (groupIndex + 1) + ' 组 · ') : '') + '写对 ' + num(grade!['correct_count']) + '/' + num(grade!['total']) + ' 个 · 纸上手写、拍照批改' }}</text>
+					</view>
+				</view>
+				<view v-if="wrongRows.length > 0" class="eh-card hd-wcard">
+					<text class="eh-t-sm">{{ '写错的 ' + wrongRows.length + ' 个放进了错题本,明天的复习会再考:' }}</text>
+					<view class="eh-row eh-wrap hd-chips">
+						<view v-for="r in wrongRows" :key="r.wordId" class="eh-row hd-chip">
+							<text class="pr-word hd-chip-w">{{ r.word }}</text>
+							<text v-if="r.written != ''" class="hd-chip-s">{{ '你写的 ' + r.written }}</text>
+						</view>
+					</view>
+				</view>
+				<text v-else class="hd-allok">这一组一个都没写错。</text>
+				<text v-if="savedOffline" class="hd-warn">网络不太稳,成绩先存在这台设备上了,联网后自动上传,不用再写一遍。</text>
+			</view>
+
+			<!-- 底部: 固定一块,按阶段换字(拆掉带按下效果的按钮,安卓上同一位置的新按钮第一下会点不动) -->
+			<template v-slot:dock>
+				<view v-show="phase == 'intro'" class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="startDictate">
+					<text class="eh-btn-t">{{ groups.length > 1 ? ('开始听写第 ' + (groupIndex + 1) + ' 组') : '开始听写' }}</text>
+				</view>
+				<view v-show="phase == 'dictate'" class="eh-row">
+					<view :class="index == 0 ? 'eh-btn eh-btn-ghost hd-prev hd-off' : 'eh-btn eh-btn-ghost hd-prev'" :hover-class="index == 0 ? 'none' : 'eh-btn-down'" @click="prevWord"><text class="eh-btn-t eh-btn-t-ink hd-sm-t">上一题</text></view>
+					<view class="eh-btn eh-btn-primary pr-lg eh-grow pr-ml8" hover-class="eh-btn-down" @click="nextWord"><text class="eh-btn-t">{{ index >= words.length - 1 ? '写完了,去拍照' : '写好了,下一题' }}</text></view>
+				</view>
+				<view v-show="phase == 'photo'" class="eh-row">
+					<view class="eh-row eh-btn eh-btn-ghost hd-prev" hover-class="eh-btn-down" @click="photoPath != '' ? pickPhoto('camera') : restart()">
+						<image v-if="photoPath != ''" class="hd-btn-ico" src="/static/icons/camera-ink.png" mode="aspectFit" />
+						<text class="eh-btn-t eh-btn-t-ink hd-sm-t">{{ photoPath != '' ? '重拍' : '重听本组' }}</text>
+					</view>
+					<view class="eh-row eh-btn eh-btn-primary pr-lg eh-grow pr-ml8" hover-class="eh-btn-down" @click="photoPath != '' ? doGrade() : pickPhoto('camera')">
+						<image v-if="photoPath == ''" class="hd-btn-ico" src="/static/icons/camera-white.png" mode="aspectFit" />
+						<text class="eh-btn-t">{{ photoPath != '' ? '开始批改' : '拍照' }}</text>
+					</view>
+				</view>
+				<view v-show="phase == 'grading'" class="eh-btn eh-btn-off pr-lg" hover-class="none"><text class="eh-btn-t eh-btn-t-off">正在批改…</text></view>
+				<view v-show="phase == 'result'" class="eh-row">
+					<view class="eh-row eh-btn eh-btn-ghost hd-prev" hover-class="eh-btn-down" @click="regrade">
+						<image class="hd-btn-ico" src="/static/icons/camera-ink.png" mode="aspectFit" />
+						<text class="eh-btn-t eh-btn-t-ink hd-sm-t">重拍重批</text>
+					</view>
+					<view :class="saving ? 'eh-btn eh-btn-off pr-lg eh-grow pr-ml8' : 'eh-btn hd-green pr-lg eh-grow pr-ml8'" :hover-class="saving ? 'none' : 'eh-btn-down'" @click="save">
+						<text :class="saving ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">{{ saving ? '正在保存…' : '确认保存' }}</text>
+					</view>
+				</view>
+				<view v-show="phase == 'saved'">
+					<view :class="hasNextGroup ? 'eh-btn eh-btn-primary pr-lg' : 'eh-btn hd-green pr-lg'" hover-class="eh-btn-down" @click="hasNextGroup ? nextGroup() : leave()">
+						<text class="eh-btn-t">{{ hasNextGroup ? ('继续第 ' + (groupIndex + 2) + ' 组(共 ' + groups.length + ' 组)') : '写完了,返回' }}</text>
+					</view>
+					<view class="eh-row pr-mt8">
+						<view class="eh-btn eh-btn-ghost eh-grow hd-half" hover-class="eh-btn-down" @click="restart"><text class="eh-btn-t eh-btn-t-ink hd-sm-t">重听本组</text></view>
+						<view class="eh-btn eh-btn-ghost eh-grow hd-half pr-ml8" hover-class="eh-btn-down" @click="hasNextGroup ? leave() : openSheet()"><text class="eh-btn-t eh-btn-t-ink hd-sm-t">{{ hasNextGroup ? '先到这' : '打印默写纸' }}</text></view>
+					</view>
+				</view>
+			</template>
+
+			<template v-slot:side>
+				<pr-side :cells="mapCells" :map-title="(groups.length > 1 ? ('第 ' + (groupIndex + 1) + ' 组 · ') : '') + rangeText" :map-small="mapSmall" :legend="NO_LEGEND" note="格子里是纸上的题号,屏幕上不出现单词" />
+			</template>
+		</pr-stage>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { errText } from '@/common/http'
+	import { asset, apiBase } from '@/common/env'
+	import { go, back } from '@/common/nav'
+	import { getToken } from '@/common/auth'
+	import { num, str, arr } from '@/common/mhText'
+	import { play, stop } from '@/common/audio'
+	import { startLearning, createRecords, updateProgress } from '@/common/learnApi'
+	import type { RecordItem } from '@/common/learnApi'
+	import { toWords, splitIntoGroups } from '@/common/classify'
+	import type { Word } from '@/common/classify'
+	import { intArg } from '@/common/prModel'
+	import type { PrLegend } from '@/common/prModel'
+	import { createTapGuard } from '@/common/prGuard'
+	import { createNetTimer } from '@/common/netTime'
+
+	type Row = { wordId: number; no: number; word: string; written: string; ok: boolean }
+
+	const EMPTY_UNIT = '该单元暂时没有单词'
+	/** 单题作答计时封顶(和后端 time_spent 脏值封顶同口径) */
+	const PER_WORD_MS_CAP = 120000
+	const RIGHT_PREVIEW = 3
+	const STEP_NAMES: string[] = ['报词', '拍照', '批改', '保存']
+	const NO_STEPS: string[] = []
+	const NO_LEGEND: PrLegend[] = []
+
+	const guard = createTapGuard(350)
+	const net = createNetTimer()
+	const unitId = ref(0)
+	const unitName = ref('')
+	const allWords = ref<Word[]>([])
+	const gradeLevel = ref<string | null>(null)
+	const groupSize = ref(0)
+	const loading = ref(true)
+	const error = ref('')
+	/** intro / dictate / photo / grading / result / saved */
+	const phase = ref('intro')
+	const groupIndex = ref(0)
+	const index = ref(0)
+	const photoPath = ref('')
+	const grade = ref<any | null>(null)
+	const saving = ref(false)
+	const savedOffline = ref(false)
+	const showAllRight = ref(false)
+	const asking = ref(false)
+	const scanY = ref(0)
+	/** 逐题作答毫秒数(word_id → ms),报下一题时结算 */
+	const times = new Map<number, number>()
+	let wordStart = 0
+	let scanTimer = 0
+	let alive = true
+	let leaving = false
+	let loadSeq = 0
+
+	const wide = computed((): boolean => screen.width >= 900)
+	const where = computed((): string => (unitName.value != '' ? unitName.value + ' · 手写听写' : '手写听写'))
+	const groups = computed((): Word[][] => (allWords.value.length > 0 ? splitIntoGroups(allWords.value, gradeLevel.value, groupSize.value) : []))
+	const words = computed((): Word[] => (groupIndex.value < groups.value.length ? groups.value[groupIndex.value] : []))
+	const current = computed((): Word | null => (index.value < words.value.length ? words.value[index.value] : null))
+	const allCount = computed((): number => allWords.value.length)
+	/** 本组第一题在整单元里的序号(打印纸与报词页共用同一套题号) */
+	const groupStartNo = computed((): number => {
+		let n = 0
+		for (let i = 0; i < groupIndex.value && i < groups.value.length; i++) n += groups.value[i].length
+		return n
+	})
+	const firstNo = computed((): number => groupStartNo.value + 1)
+	const lastNo = computed((): number => groupStartNo.value + words.value.length)
+	const rangeText = computed((): string => (words.value.length > 1 ? ('第 ' + firstNo.value + '–' + lastNo.value + ' 题') : ('第 ' + firstNo.value + ' 题')))
+	const subText = computed((): string => (groups.value.length > 1 ? ('第 ' + (groupIndex.value + 1) + ' 组 · ' + rangeText.value) : rangeText.value))
+	const hasNextGroup = computed((): boolean => groupIndex.value < groups.value.length - 1)
+	const grpCols = computed((): number => (screen.width >= 640 ? 4 : 3))
+	const grpW = computed((): number => {
+		const inner = Math.min(760, screen.width) - 32 - (wide.value ? 66 : 38)
+		return Math.floor((inner - 8 * (grpCols.value - 1)) / grpCols.value)
+	})
+	const shotW = computed((): number => (wide.value ? 300 : Math.min(300, screen.width - 32 - 38)))
+
+	const accuracy = computed((): number => {
+		const g = grade.value
+		if (g == null || num(g!['total']) <= 0) return 0
+		return Math.round(num(g!['correct_count']) / num(g!['total']) * 100)
+	})
+	const tone = computed((): string => (accuracy.value >= 100 ? 'great' : (accuracy.value >= 60 ? 'good' : 'retry')))
+	const rows = computed((): Row[] => {
+		const g = grade.value
+		if (g == null) return []
+		return arr(g!['results']).map((r: any, i: number): Row => ({
+			wordId: num(r['word_id']), no: groupStartNo.value + i + 1, word: str(r['word']), written: str(r['written']), ok: r['is_correct'] === true,
+		} as Row))
+	})
+	const wrongRows = computed((): Row[] => rows.value.filter((r: Row): boolean => !r.ok))
+	const rightRows = computed((): Row[] => rows.value.filter((r: Row): boolean => r.ok))
+	/** 错的排前面;写对的多时先收起来 */
+	const shownRows = computed((): Row[] => wrongRows.value.concat(showAllRight.value ? rightRows.value : rightRows.value.slice(0, RIGHT_PREVIEW)))
+
+	const stepNo = computed((): number => {
+		const p = phase.value
+		if (p == 'intro' || p == 'dictate') return 0
+		if (p == 'photo') return 1
+		if (p == 'grading') return 2
+		if (p == 'result') return 3
+		return 4
+	})
+	function stepFill(i: number): number {
+		if (i < stepNo.value) return 100
+		if (i > stepNo.value || phase.value == 'intro') return 0
+		if (phase.value == 'dictate') return Math.round((index.value + 1) / Math.max(1, words.value.length) * 100)
+		if (phase.value == 'photo') return photoPath.value != '' ? 60 : 20
+		return 50
+	}
+	const countText = computed((): string => {
+		const p = phase.value
+		if (p == 'intro') return words.value.length + ' 词'
+		if (p == 'dictate') return (index.value + 1) + '/' + words.value.length
+		const g = grade.value
+		if (g != null) return num(g!['correct_count']) + '/' + num(g!['total'])
+		return words.value.length + '/' + words.value.length
+	})
+	const exitText = computed((): string => {
+		const p = phase.value
+		if (p == 'dictate' || p == 'photo' || p == 'grading') return '纸上写的还在。这组还没拍照批改,不算成绩,下次从第 ' + firstNo.value + ' 题重新报。'
+		if (p == 'result') return '批改结果还没保存,现在退出这一组不算成绩。'
+		return ''
+	})
+	const mapCells = computed((): string[] => {
+		const res = new Map<number, boolean>()
+		for (const r of rows.value) res.set(r.wordId, r.ok)
+		return words.value.map((w: Word, i: number): string => {
+			const r = res.get(w.id)
+			if (r === true) return 'ok'
+			if (r === false) return 'no'
+			if (phase.value == 'dictate') return i < index.value ? 'a' : (i == index.value ? 'cur' : '')
+			if (phase.value == 'photo' || phase.value == 'grading') return 'a'
+			return ''
+		})
+	})
+	const mapSmall = computed((): string => {
+		if (phase.value == 'intro') return '还没开始'
+		if (phase.value == 'dictate') return '报到第 ' + (groupStartNo.value + index.value + 1) + ' 题'
+		const g = grade.value
+		return g != null ? ('写对 ' + num(g!['correct_count']) + ' 个') : '报完了'
+	})
+
+	function groupRange(gi: number): string {
+		let start = 1
+		for (let i = 0; i < gi; i++) start += groups.value[i].length
+		const end = start + groups.value[gi].length - 1
+		return groups.value[gi].length > 1 ? (start + '–' + end + ' 题') : ('第 ' + start + ' 题')
+	}
+
+	// ---------------------------------------------------------------- 取词
+	function load() {
+		const my = ++loadSeq
+		loading.value = true
+		error.value = ''
+		startLearning(unitId.value, 'handwriting', 0, 0).then((data: any) => {
+			if (my != loadSeq) return
+			const info = data['unit_info']
+			unitName.value = info != null ? str(info['name']) : ''
+			gradeLevel.value = info != null && info['grade_level'] != null ? str(info['grade_level']) : null
+			groupSize.value = info != null ? num(info['group_size']) : 0
+			const ws = toWords(data['words'])
+			if (ws.length == 0) error.value = str(data['message']) != '' ? str(data['message']) : EMPTY_UNIT
+			else allWords.value = ws
+		}).catch((e: any) => {
+			if (my == loadSeq) error.value = errText(e, '加载失败')
+		}).finally(() => { if (my == loadSeq) loading.value = false })
+	}
+
+	// ---------------------------------------------------------------- 报词
+	function playCurrent(rate: number) {
+		const c = current.value
+		if (c != null) play(c!.word, c!.id, rate)
+	}
+	/** 进入新题: 自动报一遍 + 起计时 */
+	function enterWord() {
+		guard.mark()
+		wordStart = Date.now()
+		const c = current.value
+		if (c != null) setTimeout(() => { if (alive && phase.value == 'dictate' && current.value === c) play(c!.word, c!.id, 1) }, 250)
+	}
+	function settleTime() {
+		const c = current.value
+		if (c == null) return
+		times.set(c!.id, Math.min(Date.now() - wordStart, PER_WORD_MS_CAP))
+	}
+	function startDictate() {
+		if (guard.accidental()) return
+		index.value = 0
+		phase.value = 'dictate'
+		enterWord()
+	}
+	function nextWord() {
+		// 刚换题 350ms 内的点击不算: 孩子连点两下会跳过一题,而那一题的词屏幕上看不到,跳过就听不到了
+		if (phase.value != 'dictate' || guard.accidental()) return
+		settleTime()
+		if (index.value < words.value.length - 1) {
+			index.value = index.value + 1
+			enterWord()
+		} else {
+			stop()
+			phase.value = 'photo'
+			guard.mark()
+		}
+	}
+	/** 上一题: 刚才那题没听清、写漏了,回去再听一遍 */
+	function prevWord() {
+		if (phase.value != 'dictate' || index.value == 0 || guard.accidental()) return
+		settleTime()
+		index.value = index.value - 1
+		enterWord()
+	}
+	/** 开始前换一组(第 2 组没写完、想先写第 3 组也行) */
+	function chooseGroup(g: number) {
+		if (g == groupIndex.value) return
+		groupIndex.value = g
+		index.value = 0
+		grade.value = null
+		photoPath.value = ''
+	}
+
+	// ---------------------------------------------------------------- 拍照 / 批改
+	/** 压到长边 2000 左右(服务器还会再压一次);压不了就用原图 */
+	function shrink(src: string, done: (p: string) => void) {
+		uni.getImageInfo({
+			src: src,
+			success: (info: GetImageInfoSuccess) => {
+				const w = info.width
+				const h = info.height
+				const long = Math.max(w, h)
+				const opts: CompressImageOptions = { src: src, quality: 80, success: (r: CompressImageSuccess) => { done(r.tempFilePath) }, fail: (_: CompressImageFail) => { done(src) } } as CompressImageOptions
+				if (long > 2000) {
+					if (w >= h) opts.compressedWidth = 2000
+					else opts.compressedHeight = 2000
+				}
+				uni.compressImage(opts)
+			},
+			fail: (_: GetImageInfoFail) => { done(src) },
+		})
+	}
+	function pickPhoto(source: string) {
+		if (phase.value != 'photo' || guard.accidental()) return
+		uni.chooseImage({
+			count: 1,
+			sizeType: ['compressed'],
+			sourceType: [source],
+			success: (r: ChooseImageSuccess) => {
+				if (!alive || r.tempFilePaths.length == 0) return
+				shrink(r.tempFilePaths[0], (p: string) => {
+					if (!alive) return
+					photoPath.value = p
+					guard.mark()
+				})
+			},
+			fail: (e: ChooseImageFail) => {
+				const msg = e.errMsg
+				if (msg.indexOf('cancel') >= 0) return
+				uni.showToast({ title: (msg.indexOf('auth') >= 0 || msg.indexOf('permission') >= 0) ? '没有相机 / 相册权限,到手机「设置」里允许这个 App 用相机' : '没拍上,再试一次', icon: 'none', duration: 3000 })
+			},
+		})
+	}
+	function startScan() {
+		scanY.value = 0
+		if (scanTimer != 0) clearInterval(scanTimer)
+		scanTimer = setInterval(() => { scanY.value = scanY.value >= 96 ? 0 : scanY.value + 4 }, 80)
+	}
+	function stopScan() {
+		if (scanTimer != 0) { clearInterval(scanTimer); scanTimer = 0 }
+	}
+	function doGrade() {
+		if (photoPath.value == '' || phase.value != 'photo' || guard.accidental()) return
+		phase.value = 'grading'
+		startScan()
+		const ids = words.value.map((w: Word): number => w.id)
+		const fail = (msg: string) => {
+			if (!alive) return
+			stopScan()
+			phase.value = 'photo'
+			guard.mark()
+			uni.showToast({ title: msg, icon: 'none', duration: 3000 })
+		}
+		uni.uploadFile({
+			url: apiBase() + '/student/handwriting/grade',
+			filePath: photoPath.value,
+			name: 'image',
+			formData: { word_ids: JSON.stringify(ids) },
+			header: { Authorization: 'Bearer ' + getToken() },
+			timeout: 90000,
+			success: (res: UploadFileSuccess) => {
+				if (!alive) return
+				let body: any | null = null
+				try { body = JSON.parse(res.data as string) } catch (e) { body = null }
+				if (res.statusCode >= 200 && res.statusCode < 300 && body != null) {
+					stopScan()
+					grade.value = body
+					showAllRight.value = false
+					phase.value = 'result'
+					guard.mark()
+					return
+				}
+				let msg = 'AI 批改失败,请重试'
+				if (body != null) {
+					const d = body!['detail']
+					if (typeof d == 'string' && (d as string) != '') msg = d as string
+					else if (d != null && typeof d == 'object' && typeof (d as any)['message'] == 'string') msg = (d as any)['message'] as string
+				}
+				if (res.statusCode == 429) msg = '批改得太快了,稍等一下再试'
+				fail(msg)
+			},
+			fail: (_: UploadFileFail) => { fail('网络连不上,照片没传上去,网好了再点「开始批改」') },
+		})
+	}
+	function regrade() {
+		if (guard.accidental()) return
+		grade.value = null
+		phase.value = 'photo'
+		guard.mark()
+	}
+
+	// ---------------------------------------------------------------- 保存
+	/** 确认成绩后才落库(重拍重批不会产生重复记录) */
+	function save() {
+		const g = grade.value
+		if (g == null || saving.value || guard.accidental()) return
+		saving.value = true
+		savedOffline.value = false
+		const records: RecordItem[] = arr(g!['results']).map((r: any): RecordItem => {
+			const ok = r['is_correct'] === true
+			const written = str(r['written'])
+			const t = times.get(num(r['word_id']))
+			return {
+				word_id: num(r['word_id']), is_correct: ok, time_spent: t != null ? t : 5000, learning_mode: 'handwriting',
+				user_answer: ok || written == '' ? null : written.substring(0, 80), stuck: false,
+			} as RecordItem
+		})
+		// 只算本组耗时: times 跨组累积,直接求和会把前几组的时间重复记进日历
+		let ms = 0
+		for (const w of words.value) { const t = times.get(w.id); if (t != null) ms += t }
+		const isLast = groupIndex.value >= groups.value.length - 1
+		createRecords(unitId.value, 'handwriting', records, Math.round(ms / 1000)).then((_: any) => {
+			if (!alive) return
+			// 游标是整单元的全局下标(不是组内下标),否则断点续学永远回到第一组;最后一组才算学完
+			updateProgress(unitId.value, 'handwriting', groupStartNo.value + words.value.length - 1, isLast).catch((): any => null)
+			phase.value = 'saved'
+			guard.mark()
+		}).catch((e: any) => {
+			if (!alive) return
+			// 没联网 / 401 / 408 / 429 / 5xx 已经留在本机队列里,联网后自动补交;别的 4xx 是服务器不收,成绩没记下,不能说「记下了」
+			const st = num(e != null ? e['status'] : 0)
+			const queued = st == 0 || st == 401 || st == 408 || st == 429 || st >= 500
+			if (queued) {
+				savedOffline.value = true
+				phase.value = 'saved'
+				guard.mark()
+			} else {
+				uni.showToast({ title: '成绩没保存上: ' + errText(e, '服务器没收下这次成绩') + '。可以再点一次保存,还不行就告诉老师', icon: 'none', duration: 3500 })
+			}
+		}).finally(() => { saving.value = false })
+	}
+
+	/** 重听本组 */
+	function restart() {
+		if (guard.accidental()) return
+		savedOffline.value = false
+		showAllRight.value = false
+		grade.value = null
+		photoPath.value = ''
+		index.value = 0
+		phase.value = 'dictate'
+		enterWord()
+	}
+	/** 进入下一组(交完卷才可用) */
+	function nextGroup() {
+		if (guard.accidental()) return
+		savedOffline.value = false
+		showAllRight.value = false
+		groupIndex.value = Math.min(groupIndex.value + 1, groups.value.length - 1)
+		index.value = 0
+		grade.value = null
+		photoPath.value = ''
+		phase.value = 'intro'
+		guard.mark()
+	}
+
+	function openSheet() { go('/student/units/' + unitId.value + '/handwriting-sheet?g=' + (groupIndex.value + 1)) }
+	function leave() {
+		if (leaving) return
+		leaving = true
+		asking.value = false
+		stop()
+		back()
+	}
+
+	onLoad((q: OnLoadOptions) => {
+		unitId.value = intArg(q['unitId'])
+		load()
+	})
+	onShow(() => { refreshScreen(); net.show() })
+	onHide(() => { net.hide() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen(); guard.shift() })
+	onUnload(() => {
+		alive = false
+		stopScan()
+		stop()
+		net.stop()
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving || loading.value || error.value != '' || exitText.value == '') return false
+		if (asking.value) { asking.value = false; return true }
+		asking.value = true
+		return true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.hd-steps { margin-bottom: 12px; }
+	.hd-step { flex: 1; }
+	.hd-step-ml { margin-left: 6px; }
+	.hd-step-track { height: 6px; border-radius: 3px; background-color: $paper2; overflow: hidden; }
+	.hd-step-fill { height: 6px; border-radius: 3px; background-color: $orange; }
+	.hd-step-done { background-color: $green-btn; }
+	.hd-step-t { font-size: 12px; font-weight: 700; color: $ink3; margin-top: 4px; text-align: center; }
+	.hd-step-t-on { color: $orange-deep; }
+	.hd-step-t-done { color: $green-deep; }
+	.hd-between { align-items: center; justify-content: space-between; }
+	.hd-groups { margin-top: 12px; }
+	.hd-grp { padding: 10px 8px; border-radius: 14px; border-width: 1.5px; border-style: solid; border-color: $edge; background-color: $paper; align-items: center; margin-bottom: 8px; }
+	.hd-grp-on { border-color: $orange; background-color: $orange-soft; }
+	.hd-grp-n { font-size: 14px; font-weight: 700; color: $ink; }
+	.hd-grp-n-on { color: $orange-deep; }
+	.hd-grp-r { font-size: 12px; color: $ink3; margin-top: 2px; font-family: 'HQNum'; }
+	.hd-grp-r-on { color: $orange-deep; }
+	.hd-divider { height: 1px; background-color: $line; margin: 8px 0 12px; }
+	.hd-howto { margin-top: 10px; }
+	.hd-how { align-items: flex-start; margin-top: 10px; }
+	.hd-no { width: 24px; height: 24px; border-radius: 12px; background-color: $orange-soft; align-items: center; justify-content: center; margin-right: 10px; }
+	.hd-no-t { font-size: 13px; font-weight: 700; color: $orange-deep; }
+	.hd-how-t { font-size: 15px; line-height: 22px; color: $ink; }
+	.hd-print { height: 44px; align-self: flex-start; padding: 0 16px; margin-top: 16px; }
+	.hd-sm-t { font-size: 15px; }
+	.hd-dictate { align-items: center; padding-top: 26px; padding-bottom: 26px; }
+	.hd-qno { font-size: 20px; font-weight: 700; color: $ink; }
+	.hd-qno-b { font-family: 'HQNum'; font-size: 40px; color: $orange-deep; }
+	.hd-qno-s { font-size: 13px; color: $ink3; margin-top: 4px; }
+	.hd-speak { width: 96px; height: 96px; border-radius: 48px; background-color: $sky; align-items: center; justify-content: center; margin-top: 20px; box-shadow: 0 5px 0 $sky-edge; }
+	.hd-speak-down { transform: translateY(3px); }
+	.hd-speak-ico { width: 44px; height: 44px; }
+	.hd-say { font-size: 14px; line-height: 20px; color: $ink2; margin-top: 16px; text-align: center; }
+	.hd-slow { height: 42px; padding: 0 16px; margin-top: 14px; }
+	.hd-split { align-items: flex-start; }
+	.hd-split-m { align-items: center; }
+	.hd-shot { border-radius: 14px; overflow: hidden; background-color: $paper2; }
+	.hd-shot-img { position: absolute; left: 0; top: 0; }
+	.hd-scan { position: absolute; left: 0; right: 0; height: 3px; background-color: rgba(31, 162, 224, 0.85); }
+	.hd-pick { height: 220px; border-radius: 16px; border-width: 2px; border-style: dashed; border-color: $edge; background-color: $paper2; align-items: center; justify-content: center; padding: 14px; }
+	.hd-pick-img { width: 90px; height: 90px; }
+	.hd-pick-b { font-size: 16px; font-weight: 700; color: $ink; margin-top: 8px; }
+	.hd-pick-s { font-size: 13px; color: $ink3; margin-top: 4px; text-align: center; }
+	.hd-photo-side { margin-left: 20px; }
+	.hd-photo-side-m { width: 100%; margin-top: 14px; }
+	.hd-tips { margin-top: 8px; }
+	.hd-tip { align-items: flex-start; margin-top: 4px; }
+	.hd-tip-dot { font-size: 15px; font-weight: 700; color: $orange-deep; margin-right: 6px; }
+	.hd-tip-t { font-size: 14px; line-height: 20px; color: $ink; }
+	.hd-textbtn { height: 42px; align-items: center; justify-content: center; margin-top: 6px; }
+	.hd-textbtn-t { font-size: 14px; font-weight: 700; color: $sky-deep; }
+	.hd-rsum { align-items: center; }
+	.hd-big { font-family: 'HQNum'; font-size: 44px; font-weight: 700; color: $ink; }
+	.hd-big-s { font-family: 'HQNum'; font-size: 20px; color: $ink3; }
+	.hd-rlist { margin-top: 12px; border-radius: 14px; border-width: 1px; border-style: solid; border-color: $line; overflow: hidden; }
+	.hd-rli { align-items: center; padding: 10px 12px; }
+	.hd-rli-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.hd-qn { width: 28px; font-family: 'HQNum'; font-size: 14px; font-weight: 700; color: $ink3; }
+	.hd-mk { width: 24px; height: 24px; border-radius: 12px; background-color: $green-soft; align-items: center; justify-content: center; }
+	.hd-mk-no { background-color: $coral-soft; }
+	.hd-mk-t { font-size: 13px; font-weight: 700; color: $green-deep; }
+	.hd-mk-t-no { color: $coral-deep; }
+	.hd-rword { font-size: 18px; }
+	.hd-wr { font-size: 13px; color: $coral-deep; margin-top: 2px; }
+	.hd-warn { font-size: 13px; line-height: 19px; color: $ink2; margin-top: 12px; padding: 10px 12px; border-radius: 12px; background-color: $amber-soft; }
+	.hd-saved { align-items: center; padding: 18px; border-radius: 22px; }
+	.hd-saved-great { background-color: $green-soft; }
+	.hd-saved-good { background-color: $orange-soft; }
+	.hd-saved-retry { background-color: $sky-soft; }
+	.hd-saved-img { width: 96px; height: 96px; }
+	.hd-saved-t { font-size: 15px; font-weight: 700; color: $ink2; }
+	.hd-saved-s { font-family: 'HQNum'; font-size: 48px; font-weight: 700; color: $ink; }
+	.hd-saved-u { font-size: 18px; color: $ink2; }
+	.hd-saved-m { font-size: 13px; line-height: 19px; color: $ink2; }
+	.hd-wcard { margin-top: 14px; padding: 14px 16px; }
+	.hd-chips { margin-top: 10px; }
+	.hd-chip { align-items: center; padding: 6px 10px; border-radius: 12px; background-color: $coral-soft; margin-right: 6px; margin-bottom: 6px; }
+	.hd-chip-w { font-size: 15px; color: $coral-deep; }
+	.hd-chip-s { font-size: 12px; color: $ink2; margin-left: 6px; }
+	.hd-allok { font-size: 15px; color: $ink3; text-align: center; margin-top: 16px; }
+	.hd-prev { height: 58px; padding: 0 16px; align-items: center; }
+	.hd-off { opacity: 0.45; }
+	.hd-btn-ico { width: 18px; height: 18px; margin-right: 6px; }
+	.hd-green { background-color: $green-btn; box-shadow: 0 3px 0 $green-edge; }
+	.hd-half { height: 46px; }
+</style>

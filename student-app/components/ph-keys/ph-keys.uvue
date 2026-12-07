@@ -1,0 +1,125 @@
+<template>
+	<!-- 音标软键盘(网页 components/phonetics/IpaKeyboard.tsx skin="eh" + .eh-pp-kb*)。
+	     为什么要软键盘: æ ɪ ʊ ə ŋ ʒ ɑː 这些符号系统键盘上打不出来。点键读出这个音本身(/b/,不是 bag),声音是网页 public/phonemes/*.mp3。
+	     辅音白键、元音橙键;「本课的音」橙边 + 小圆点;重音符不放键(题目里已经印好)。
+	     手机每行 7 个键,平板竖放(600–899)每行 14 个(省高度);最后一行动作区(action slot)放主按钮。
+	     「怎么打?」只发 help 事件,演示弹层由页面放(fixed 弹层放在这里会被 dock 裁掉)。 -->
+	<view class="phks-root">
+		<view class="eh-row phks-leg">
+			<view class="eh-row phks-lg"><view class="phks-sw" /><text class="phks-lg-t">辅音</text></view>
+			<view class="eh-row phks-lg"><view class="phks-sw phks-sw-v" /><text class="phks-lg-t">元音</text></view>
+			<view v-if="highlight.length > 0" class="eh-row phks-lg"><view class="phks-mine" /><text class="phks-lg-t phks-lg-mine">本课的音</text></view>
+			<view class="eh-grow" />
+			<view :class="soundOn ? 'phks-tool' : 'phks-tool phks-tool-off'" hover-class="eh-press" @click="toggleSound">
+				<image class="phks-tool-ico" src="/static/icons/speaker-sky.png" mode="aspectFit" :style="{ opacity: soundOn ? 1 : 0.5 }" />
+				<text class="phks-tool-t">{{ soundOn ? '发音' : '静音' }}</text>
+			</view>
+			<view class="phks-tool phks-tool-help" hover-class="eh-press" @click="emit('help')"><text class="phks-tool-t phks-tool-t-help">怎么打?</text></view>
+		</view>
+
+		<view v-for="(row, ri) in rows" :key="'r' + ri" class="phks-row" :style="{ marginTop: (ri == 0 ? 0 : (ri == consRows ? 6 : 4)) + 'px' }">
+			<ph-key v-for="k in row" :key="k" :k="k" :mine="isMine(k)" :disabled="disabled || full" :tall="tall" @tap="press(k)" />
+			<view v-for="n in fillerCount(row)" :key="'f' + n" class="phks-filler" />
+		</view>
+
+		<view class="phks-foot" :style="{ flexDirection: tall ? 'column' : 'row' }">
+			<view class="eh-row phks-fns" :style="{ justifyContent: tall ? 'flex-end' : 'flex-start' }">
+				<view :class="disabled ? 'phks-kfn phks-kfn-off' : 'phks-kfn'" :style="{ minHeight: (tall ? 42 : 50) + 'px' }" hover-class="eh-press" @click="onBackspace">
+					<text class="phks-kfn-t">⌫ 退格</text>
+				</view>
+				<view v-if="!dense" :class="disabled ? 'phks-kfn phks-kfn-off' : 'phks-kfn'" :style="{ minHeight: (tall ? 42 : 50) + 'px' }" hover-class="eh-press" @click="onClear">
+					<text class="phks-kfn-t">{{ clearLabel }}</text>
+				</view>
+			</view>
+			<view class="phks-act" :style="tall ? { marginTop: '6px' } : { flex: 1, marginLeft: '6px' }">
+				<slot name="action"></slot>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { ALL_KEYS, CONSONANT_KEYS, VOWEL_KEYS, readPref, savePref, phonemeAudioUrl } from '@/common/phIpa'
+	import { playPhonemeSound, preloadPhonemes } from '@/common/phSound'
+
+	const props = withDefaults(defineProps<{
+		/** 这一节在教的音(橙边 + 小圆点);没有就传空数组 */
+		highlight: string[]
+		/** 已填满: 音素键禁用(退格 / 清空仍可用) */
+		full?: boolean
+		disabled?: boolean
+		/** 卡片版 / 听力: 一个词最多 8 格,退格就够了,不放清空键 */
+		dense?: boolean
+		clearLabel?: string
+	}>(), { full: false, disabled: false, dense: false, clearLabel: '清空本行' })
+	const emit = defineEmits(['key', 'backspace', 'clear', 'help'])
+
+	/** 电脑 / 大平板(≥ 900)键高 44、动作区竖排,和网页一样 */
+	const tall = computed((): boolean => screen.width >= 900)
+	const perRow = computed((): number => (screen.width >= 600 && screen.width < 900 ? 14 : 7))
+	const soundOn = ref(readPref('ipa_key_sound') != '0')
+
+	function chunk(list: string[], n: number): string[][] {
+		const out: string[][] = []
+		for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n))
+		return out
+	}
+	const consRows = computed((): number => chunk(CONSONANT_KEYS.map((x: any): string => x.k), perRow.value).length)
+	const rows = computed((): string[][] => {
+		const c = chunk(CONSONANT_KEYS.map((x: any): string => x.k), perRow.value)
+		const v = chunk(VOWEL_KEYS.map((x: any): string => x.k), perRow.value)
+		return c.concat(v)
+	})
+	/** 最后一行不满时补空位,键宽和别的行一样 */
+	function fillerCount(row: string[]): number {
+		const n = perRow.value - row.length
+		return n > 0 ? n : 0
+	}
+	function isMine(k: string): boolean { return props.highlight.indexOf(k) >= 0 }
+
+	function press(k: string) {
+		emit('key', k)
+		if (soundOn.value) playPhonemeSound(k)
+	}
+	function toggleSound() {
+		soundOn.value = !soundOn.value
+		savePref('ipa_key_sound', soundOn.value ? '1' : '0')
+	}
+	function onBackspace() { if (!props.disabled) emit('backspace') }
+	function onClear() { if (!props.disabled) emit('clear') }
+
+	// 键盘一打开就把 48 个音都取回来,点键时马上有声音
+	onMounted(() => {
+		const keys: string[] = []
+		for (const x of ALL_KEYS) { if (phonemeAudioUrl(x.k) != null) keys.push(x.k) }
+		preloadPhonemes(keys)
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.phks-root { width: 100%; }
+	.phks-leg { margin-bottom: 7px; flex-wrap: wrap; }
+	.phks-lg { margin-right: 10px; }
+	.phks-sw { width: 12px; height: 12px; border-radius: 4px; border-width: 1px; border-style: solid; border-color: $edge; background-color: $paper; margin-right: 4px; }
+	.phks-sw-v { background-color: $orange-soft; border-color: #F3C2A8; }
+	.phks-mine { width: 7px; height: 7px; border-radius: 4px; background-color: $orange; margin-right: 4px; }
+	.phks-lg-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.phks-lg-mine { color: $orange-deep; }
+	.phks-tool { flex-direction: row; align-items: center; height: 34px; padding: 0 11px; border-radius: 11px; background-color: $paper2; margin-left: 6px; }
+	.phks-tool-help { background-color: $orange-soft; }
+	.phks-tool-ico { width: 16px; height: 16px; margin-right: 4px; }
+	.phks-tool-t { font-size: 13px; font-weight: 800; color: $ink2; }
+	.phks-tool-t-help { color: $orange-deep; }
+	.phks-row { flex-direction: row; margin-left: -4px; }
+	.phks-filler { flex: 1; height: 1px; margin-left: 4px; }
+	.phks-foot { margin-top: 8px; }
+	.phks-fns { }
+	.phks-kfn { flex-direction: row; align-items: center; justify-content: center; padding: 0 12px; border-radius: 14px; background-color: $paper2; border-width: 1px; border-style: solid; border-color: $edge;
+		box-shadow: 0 2px 0 $edge; margin-right: 6px; }
+	.phks-kfn-off { opacity: 0.45; }
+	.phks-kfn-t { font-size: 14px; font-weight: 800; color: $ink2; }
+	.phks-act { }
+</style>

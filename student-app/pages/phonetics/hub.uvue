@@ -1,0 +1,784 @@
+<template>
+	<!-- 音标学习 · 学生端(网页 pages/PhoneticsHub.tsx + styles/pages/phonetics.css eh-pn-*)。
+	     音标是英语的基础(拼读、听写、背单词全建立在它上面),所以定位是「先把音标看明白」: 顶部一句话说清为什么重要,下面按 入门 → 元音 → 辅音 分组列视频;
+	     选老师(一台平板几个孩子轮着用,按账号记住)/ 搜索 / 我的学习汇总 / 教材练习入口 / 到电教室看 / 要兑换码 都和网页一样。
+	     点一节进播放器: 视频 + 老师的讲义同屏看 + 倍速 + 选集 + 听不懂就问老师(ph-stage / ph-asker)。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: (screen.topInset + 8) + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<!-- 页头场景图: 戴耳机的小鹰,左边白纸签写标题 -->
+				<view class="ph-scene" :style="{ height: (wide ? 190 : 150) + 'px' }">
+					<image class="ph-scene-img" :src="asset('/eh/art/hub-phonetics.jpg')" mode="aspectFill" :style="{ width: contentW + 'px', height: (wide ? 190 : 150) + 'px' }" />
+					<view class="ph-back" hover-class="eh-press" @click="toLearn"><image class="ph-back-ico" src="/static/icons/back-ink.png" mode="aspectFit" /></view>
+					<view class="ph-tag">
+						<text class="eh-h1">音标学习</text>
+						<text class="ph-tag-p">看懂音标,就能自己拼读。建议先从「入门」开始。</text>
+					</view>
+				</view>
+
+				<view class="ph-grid" :style="{ flexDirection: wide ? 'row-reverse' : 'column' }">
+					<!-- 右栏(手机上排在最前): 我的学习 + 教材练习入口 + 电教室说明 -->
+					<view :style="{ width: sideW + 'px', marginTop: '14px' }">
+						<!-- 我的学习汇总。只给自己的数,没有全站播放量(几十人的分母让播放量变成噪音,孩子看到「3 人看过」会以为这课没人看、不重要);一节都没看过时整块不显示 -->
+						<view v-if="summary != null && summary.total_videos > 0 && summary.videos_started > 0" class="eh-card eh-pad ph-mine">
+							<text class="eh-h2">我的音标学习</text>
+							<view class="eh-row eh-wrap ph-nums">
+								<view class="ph-num">
+									<view class="eh-row ph-num-v"><text class="ph-big">{{ summary.videos_completed }}</text><text class="ph-big-s">{{ ' / ' + summary.total_videos }}</text></view>
+									<text class="ph-k">看完的课</text>
+								</view>
+								<view class="ph-num">
+									<text class="ph-big">{{ summary.videos_started }}</text>
+									<text class="ph-k">看过的课</text>
+								</view>
+								<view class="ph-num">
+									<view class="eh-row ph-num-v"><text class="ph-big">{{ Math.round(summary.total_watch_seconds / 60) }}</text><text class="ph-big-s">{{ ' 分钟' }}</text></view>
+									<text class="ph-k">累计观看</text>
+								</view>
+							</view>
+							<view class="ph-bar"><view class="ph-bar-fill" :style="{ width: Math.min(100, summary.videos_completed / summary.total_videos * 100) + '%' }" /></view>
+							<!-- 老师回了我的问题。0 时整块不出现 -->
+							<view v-if="answered > 0" class="eh-row ph-answered">
+								<text class="ph-answered-t">{{ '💬 老师回了你 ' + answered + ' 个问题 · 点开对应的课就能看到' }}</text>
+							</view>
+						</view>
+
+						<!-- 教材练习入口: 练习比看视频更该被看见 -->
+						<view class="eh-card eh-row ph-entry" hover-class="eh-press" @click="toTextbook">
+							<view class="eh-tile-ico eh-bg-yellow ph-entry-ico"><image class="ph-entry-img" :src="asset('/eh/ico/book.webp')" mode="aspectFit" /></view>
+							<view class="eh-grow ph-entry-mid">
+								<text class="ph-entry-t">音标练习 · 专用教材第1册</text>
+								<text class="eh-t-sm">48 节 · 读音标 · 写音标 · 听力</text>
+							</view>
+							<view class="eh-btn eh-btn-sm eh-btn-primary"><text class="eh-btn-t-sm">去练</text></view>
+						</view>
+
+						<!-- 不在电教室: 先说一句,别让孩子一张张点过去才发现全都看不了 -->
+						<view v-if="allPlaceLocked" class="eh-row ph-banner">
+							<image class="ph-banner-img" :src="asset('/eh/art/classroom.webp')" mode="aspectFit" />
+							<view class="eh-grow">
+								<text class="eh-h3">音标视频要到电教室看</text>
+								<text class="eh-t-sm">你现在连的不是电教室的网络。到电教室连上那里的 Wi-Fi 就能看。上面的「音标练习」在哪都能做。</text>
+							</view>
+						</view>
+					</view>
+
+					<!-- 左栏: 选老师 + 搜索 + 视频 -->
+					<view :style="{ width: mainW + 'px', marginRight: (wide ? 24 : 0) + 'px', marginTop: '14px' }">
+						<!-- 老师筛选条: 只有一位讲师时整条不显示 —— 没得选的筛选器只是噪音。lecturerGone 时只要还剩 1 位就得显示(那句提示会让学生「在上面重新挑一位」) -->
+						<view v-if="showLecturerBar">
+							<view class="eh-row eh-between ph-lechead">
+								<text class="eh-h3">选老师</text>
+								<text v-if="lecturer != ''" class="ph-remember">{{ '已记住,下次进来还是' + lecturerLabel(lecturer) }}</text>
+							</view>
+							<view class="eh-row eh-wrap ph-lec">
+								<view :class="lecturer == '' ? 'ph-lecbtn ph-lecbtn-on' : 'ph-lecbtn'" @click="pickLecturer('')">
+									<text :class="lecturer == '' ? 'ph-lecbtn-t ph-lecbtn-t-on' : 'ph-lecbtn-t'">全部</text><text :class="lecturer == '' ? 'ph-lecbtn-n ph-lecbtn-t-on' : 'ph-lecbtn-n'">{{ videos.length }}</text>
+								</view>
+								<!-- 点已选中的那个不清空: 老师是「我跟谁上课」的身份选择,不是可有可无的筛选标签;要看全部有专门的「全部」 -->
+								<view v-for="o in lecturerOptions" :key="o.value" :class="lecturer == o.value ? 'ph-lecbtn ph-lecbtn-on' : 'ph-lecbtn'" @click="pickLecturer(o.value)">
+									<text :class="lecturer == o.value ? 'ph-lecbtn-t ph-lecbtn-t-on' : 'ph-lecbtn-t'">{{ o.label }}</text><text :class="lecturer == o.value ? 'ph-lecbtn-n ph-lecbtn-t-on' : 'ph-lecbtn-n'">{{ o.count }}</text>
+								</view>
+							</view>
+						</view>
+
+						<!-- 存的老师不在了 → 已自动落回全部。故意放在筛选条外面: 老师被删光时筛选条整条不渲染,而恰恰那时候最需要这句解释 -->
+						<view v-if="lecturerGone" class="ph-tip"><text class="ph-tip-t">{{ '你之前选的老师现在没有视频了,已经先给你显示全部。' + (lecturerOptions.length > 0 ? '可以在上面重新挑一位。' : '') }}</text></view>
+
+						<view v-if="videos.length > 0" class="eh-row ph-search">
+							<text class="ph-search-ico">🔍</text>
+							<input class="ph-search-in eh-grow" type="text" :value="keyword" placeholder="搜音标或标题,比如 /æ/、元音" placeholder-style="font-size: 15px; color: #7A6655;" confirm-type="search" :hold-keyboard="true" @input="onKeyword" />
+						</view>
+
+						<!-- 加载中 -->
+						<view v-if="loading">
+							<view class="ph-skel ph-skel-t" />
+							<view v-for="n in 4" :key="n" class="ph-skel ph-skel-v" />
+							<text class="eh-t-sm ph-loadt">正在取音标视频…</text>
+						</view>
+
+						<view v-if="!loading && error != ''" class="eh-card ph-state">
+							<eh-state kind="error" title="音标视频暂时没打开" :desc="error">
+								<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t">再试一次</text></view>
+							</eh-state>
+						</view>
+
+						<view v-if="!loading && error == '' && videos.length == 0" class="eh-card ph-state">
+							<eh-state kind="empty" title="老师还没上传音标视频" desc="新视频发布后会出现在这里。音标练习不用等视频,现在就能做。">
+								<view class="eh-btn eh-btn-primary ph-sbtn" hover-class="eh-btn-down" @click="toTextbook"><text class="eh-btn-t">去做音标练习</text></view>
+								<view class="eh-btn eh-btn-ghost ph-sbtn" hover-class="eh-btn-down" @click="toLearn"><text class="eh-btn-t-ink">回到学习</text></view>
+							</eh-state>
+						</view>
+
+						<!-- 空结果: 必须说清是哪个条件筛空的,并给出对应的那一个出口 -->
+						<view v-if="!loading && error == '' && videos.length > 0 && filtered.length == 0" class="eh-card ph-state">
+							<eh-state v-if="keyword != '' && lecturer != ''" kind="empty" :title="(lecturer == NO_LECTURER ? '「全校通用」' : lecturer + '的课里') + '没有「' + keyword + '」相关的视频'" desc="可能是别的老师讲的,搜全部老师的课试试。">
+								<view class="eh-btn eh-btn-ghost ph-sbtn" hover-class="eh-btn-down" @click="keyword = ''"><text class="eh-btn-t-ink">清空搜索</text></view>
+								<view class="eh-btn eh-btn-primary ph-sbtn" hover-class="eh-btn-down" @click="pickLecturer('')"><text class="eh-btn-t">搜全部老师的课</text></view>
+							</eh-state>
+							<eh-state v-else-if="keyword != ''" kind="empty" :title="'没有找到「' + keyword + '」相关的视频'" desc="换个词试试,比如 /æ/ 或「元音」。">
+								<view class="eh-btn eh-btn-ghost" hover-class="eh-btn-down" @click="keyword = ''"><text class="eh-btn-t-ink">清空搜索</text></view>
+							</eh-state>
+							<eh-state v-else kind="empty" :title="lecturer == NO_LECTURER ? '「全校通用」还没有视频' : lecturer + '还没有上传视频'">
+								<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="pickLecturer('')"><text class="eh-btn-t">先看看全部</text></view>
+							</eh-state>
+						</view>
+
+						<view v-for="g in groups" :key="g.category">
+							<view class="eh-row ph-grp">
+								<view :class="'eh-tile-ico ph-grp-ico ' + groupTone(g.category)"><text class="ph-grp-emo">{{ GROUP_ICON[g.category] }}</text></view>
+								<text class="eh-h2 ph-grp-h">{{ CATEGORY_LABELS[g.category] }}</text>
+								<text class="eh-t-xs">{{ g.items.length + ' 个视频' }}</text>
+							</view>
+							<view class="eh-row eh-wrap ph-vlist">
+								<view v-for="(v, vi) in g.items" :key="v.id" :class="wide ? 'eh-card ph-vcard ph-vcard-w' : 'eh-card ph-vcard'" :style="{ width: vcardW + 'px', marginRight: (wide && vi % 2 == 0 ? 14 : 0) + 'px' }" hover-class="eh-press" @click="openVideo(v)">
+									<!-- 没有自定义封面时按分类取图(元音 / 辅音 / 入门 / 其他 各一张),不用同一张图 —— 一屏十几张一样的图等于没有信息 -->
+									<view class="ph-cover" :style="{ width: coverW + 'px', height: coverH + 'px' }">
+										<image class="ph-cover-img" :src="coverOf(v)" mode="aspectFill" :style="{ width: coverW + 'px', height: coverH + 'px' }" />
+										<view v-if="blocked(v)" class="ph-dim" />
+										<!-- 元音橙色、辅音蓝色 —— 与彩色音标和答题格同一套口径 -->
+										<view v-if="v.phonetic_symbol != null && v.phonetic_symbol != ''" class="eh-row ph-badge">
+											<text v-for="(sg, si) in segsOf(v.phonetic_symbol)" :key="si" :class="'ph-badge-t ph-badge-' + sg.kind">{{ sg.text }}</text>
+										</view>
+										<view v-if="!blocked(v)" class="ph-playi"><image class="ph-playi-ico" src="/static/icons/play-white.png" mode="aspectFit" /></view>
+										<view v-if="formatDuration(v.duration_seconds) != ''" class="ph-dur"><text class="ph-dur-t">{{ formatDuration(v.duration_seconds) }}</text></view>
+									</view>
+									<view class="ph-vbody">
+										<text class="ph-vt">{{ v.title }}</text>
+										<!-- 讲师: 只在没筛老师时显示 —— 选定了王老师之后,每张卡都写「王老师」是纯重复 -->
+										<text v-if="lecturer == '' && v.lecturer != null && v.lecturer != ''" class="ph-vlec">{{ v.lecturer }}</text>
+										<text v-if="v.description != null && v.description != ''" class="ph-desc">{{ v.description }}</text>
+										<!-- 「我看到哪了」。没开通时只说怎么开(进度无意义);看完与没看完只显示一个;没看过的不显示任何标记 -->
+										<view v-if="blocked(v) || v.my_completed || frac(v) > 0" class="eh-row ph-vtags">
+											<view v-if="v.locked" class="eh-chip ph-tag-chip"><text class="eh-chip-t">🔒 需兑换码</text></view>
+											<view v-else-if="v.place_locked" class="eh-chip ph-tag-chip ph-chip-sky"><text class="eh-chip-t ph-chip-sky-t">🏫 到电教室看</text></view>
+											<view v-else-if="v.my_completed" class="eh-chip eh-chip-green ph-tag-chip"><text class="eh-chip-t-green">✓ 已看完</text></view>
+											<view v-else class="eh-chip eh-chip-orange ph-tag-chip"><text class="eh-chip-t-orange">{{ '看到 ' + Math.round(frac(v) * 100) + '%' }}</text></view>
+										</view>
+									</view>
+								</view>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- ===================== 播放器 =====================
+		     铺满整屏、盖过底部导航;点黑底不关(写了一半的问题会丢),只有「关闭」和返回键关;返回键一层层退: 选集 → 讲义 → 全屏 → 播放器。
+		     讲义打开时视频不暂停、不被盖住 —— 两样是一起看的。 -->
+		<view v-if="playing != null" class="ph-player" :style="{ width: screen.width + 'px', height: screen.height + 'px' }">
+			<view v-if="!panelFs" class="eh-row ph-ptop" :style="{ paddingTop: (screen.topInset + 6) + 'px' }">
+				<view class="eh-grow ph-ttl">
+					<text class="ph-ttl-b">{{ playing.title }}</text>
+					<text class="ph-ttl-s">{{ playingSub }}</text>
+				</view>
+				<!-- 选集: 上一节 / 第几节共几节(点开列表)/ 下一节。只有一节时不显示 -->
+				<view v-if="playIndex >= 0 && playlist.length > 1" class="eh-row ph-epi">
+					<view :class="prevVideo != null ? 'ph-ibtn' : 'ph-ibtn ph-ibtn-off'" hover-class="ph-ibtn-down" @click="switchTo(prevVideo)"><image class="ph-ibtn-ico" src="/static/icons/back-white.png" mode="aspectFit" /></view>
+					<view class="eh-row ph-epi-mid" hover-class="ph-ibtn-down" @click="episodesOpen = true">
+						<text v-if="screen.width >= 520" class="ph-epi-t">选集</text>
+						<text class="ph-epi-n">{{ (playIndex + 1) + '/' + playlist.length }}</text>
+					</view>
+					<view :class="nextVideo != null ? 'ph-ibtn' : 'ph-ibtn ph-ibtn-off'" hover-class="ph-ibtn-down" @click="switchTo(nextVideo)"><image class="ph-ibtn-ico" src="/static/icons/chevron-white.png" mode="aspectFit" /></view>
+				</view>
+				<view class="eh-row ph-close" hover-class="ph-ibtn-down" @click="closePlayer">
+					<image class="ph-close-ico" src="/static/icons/close-white.png" mode="aspectFit" />
+					<text v-if="screen.width >= 520" class="ph-close-t">关闭</text>
+				</view>
+			</view>
+
+			<!-- ⚠️ 舞台(视频)永远是这块里的同一个节点: 讲义 / 全屏只改它外面的宽高和下面那几块有没有,换布局不能让视频重挂(重挂就是从头放) -->
+			<scroll-view :direction="full ? 'none' : 'vertical'" class="eh-grow ph-pscroll">
+				<view :class="sideOn ? 'eh-row-top' : ''" :style="{ width: panelW + 'px', alignSelf: 'center', paddingLeft: panelPad + 'px', paddingRight: panelPad + 'px', paddingTop: (wide && !full ? 14 : 0) + 'px', paddingBottom: (full ? 0 : 24 + screen.bottomInset) + 'px' }">
+					<view :style="{ width: mainColW + 'px' }">
+						<view :class="wide && !full ? 'ph-round' : ''">
+							<ph-stage :video="playing" :materials="materials" :viewing="viewing" :next-video="nextVideo" :width="mainColW" :height="full ? stageFullH : 0" :fs="panelFs" :hide-tick="hideTick"
+								@toggle-fs="toggleFs" @viewing="setViewing" @completed="markCompleted" @progress="markProgress" @getter="takeGetter" @next="playNext" />
+						</view>
+						<!-- 全屏 / 讲义打开时简介和讲义列表不渲染(讲义入口在舞台里)。没有讲义时整块不出现 -->
+						<view v-if="!full && ((playing.description != null && playing.description != '') || materials.length > 0)" class="ph-below" :style="{ paddingLeft: (wide ? 0 : 16) + 'px', paddingRight: (wide ? 0 : 16) + 'px' }">
+							<text v-if="playing.description != null && playing.description != ''" class="ph-pdesc">{{ playing.description }}</text>
+							<view v-if="materials.length > 0" class="ph-mats">
+								<text class="ph-mats-h">老师的讲义 · 点开后讲义铺满、视频缩到角上,一起看</text>
+								<view v-for="m in materials" :key="m.id" class="eh-row ph-mat" hover-class="ph-ibtn-down" @click="setViewing(m)">
+									<view class="ph-mat-ico"><text class="ph-mat-emo">📄</text></view>
+									<view class="eh-grow ph-mat-mid">
+										<text class="ph-mat-t">{{ m.title }}</text>
+										<text class="ph-mat-d">{{ m.page_count + ' 页' }}</text>
+									</view>
+									<view class="ph-mat-btn"><text class="ph-mat-btn-t">打开讲义</text></view>
+								</view>
+							</view>
+						</view>
+					</view>
+					<!-- 听不懂就问。只在讲义没打开、没全屏时出现(讲义铺满舞台时面板是定高的) -->
+					<view v-if="!full" :style="{ width: sideOn ? '380px' : mainColW + 'px', marginLeft: sideOn ? '20px' : '0px', marginTop: sideOn ? '0px' : '16px', paddingLeft: (!sideOn && !wide ? 16 : 0) + 'px', paddingRight: (!sideOn && !wide ? 16 : 0) + 'px' }">
+						<ph-asker :video-id="playing.id" :get-position="getPos" />
+					</view>
+				</view>
+			</scroll-view>
+		</view>
+
+		<!-- 选集: 手机从底下弹出;只列同一位老师的课,顺序和老师排的一样 -->
+		<eh-sheet v-if="episodesOpen" :title="(playlistLecturer == NO_LECTURER ? '全校通用' : playlistLecturer) + '的课 · 共 ' + playlist.length + ' 节'" @close="episodesOpen = false">
+			<view v-for="c in CATEGORY_ORDER" :key="c">
+				<template v-if="playlistOf(c).length > 0">
+					<text class="ph-ep-g">{{ CATEGORY_LABELS[c] }}</text>
+					<view v-for="v in playlistOf(c)" :key="v.id" :class="isCurrent(v) ? 'eh-row ph-ep ph-ep-now' : 'eh-row ph-ep'" @click="pickEpisode(v)">
+						<text :class="isCurrent(v) ? 'ph-ep-no ph-ep-now-t' : 'ph-ep-no'">{{ playlist.indexOf(v) + 1 }}</text>
+						<text :class="isCurrent(v) ? 'eh-grow ph-ep-t ph-ep-t-now' : 'eh-grow ph-ep-t'">{{ v.title }}</text>
+						<text :class="isCurrent(v) ? 'ph-ep-s ph-ep-now-t' : 'ph-ep-s'">{{ epStatus(v) }}</text>
+					</view>
+				</template>
+			</view>
+			<text class="ph-ep-foot">只列这位老师的课,顺序和老师排的一样。</text>
+		</eh-sheet>
+
+		<!-- 第一次进来问一次「你是跟哪位老师上课?」,选完记住不再问。不给关闭 X、点背景不关 —— 但给「先都看看」这个明确出口(它也算选过,存空串) -->
+		<eh-sheet v-if="askLecturer" title="你是跟哪位老师上课?" :dismissible="false">
+			<text class="eh-t-sm">选一位,以后进来就直接看他的课。随时可以在上面换。</text>
+			<view class="ph-pick">
+				<view v-for="o in namedLecturers" :key="o.value" class="eh-row ph-pick-row" hover-class="eh-press" @click="pickLecturer(o.value)">
+					<view class="ph-avatar"><text class="ph-avatar-t">{{ o.label.substring(0, 1) }}</text></view>
+					<view class="eh-grow">
+						<text class="eh-h3 ph-pick-n">{{ o.label }}</text>
+						<text class="eh-t-xs">{{ o.count + ' 个视频' }}</text>
+					</view>
+					<image class="ph-pick-ch" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+				</view>
+			</view>
+			<view class="eh-btn eh-btn-ghost ph-sheetbtn" hover-class="eh-btn-down" @click="pickLecturer('')"><text class="eh-btn-t-ink">先都看看</text></view>
+		</eh-sheet>
+
+		<!-- 不在电教室 → 点任意一节弹这个。只说清原因和怎么办,没有按钮能绕过去 -->
+		<eh-sheet v-if="placeNudge" title="" @close="placeNudge = false">
+			<view class="ph-dlg">
+				<image class="ph-dlg-art" :src="asset('/eh/art/classroom.webp')" mode="aspectFit" />
+				<text class="eh-h2 eh-text-center">音标视频要到电教室看</text>
+				<text class="eh-t-sm ph-dlg-p">你现在连的不是电教室的网络。到电教室连上那里的 Wi-Fi(用手机流量也不行),回到这一页就能看了。在家需要看的话,请老师帮你开「允许在家看」。</text>
+				<view class="eh-btn eh-btn-primary ph-sheetbtn" hover-class="eh-btn-down" @click="retryPlace"><text class="eh-btn-t ph-wrapbtn">我连好电教室的网络了,再试一次</text></view>
+				<view class="ph-textbtn" hover-class="eh-press" @click="placeNudge = false"><text class="ph-textbtn-t">知道了</text></view>
+			</view>
+		</eh-sheet>
+
+		<!-- 这一节没开通 → 引导去领码 / 用码(整库码或这一节的单节码都能开)。随手关掉没有副作用。iOS 上不放兑换入口(苹果要求数字内容走内购),只说找老师 -->
+		<eh-sheet v-if="lockNudge != null" title="" @close="lockNudge = null">
+			<view class="ph-dlg">
+				<image class="ph-dlg-art" :src="asset('/eh/art/locked.webp')" mode="aspectFit" />
+				<text class="eh-h2 eh-text-center">这一节需要开通</text>
+				<text v-if="lockNudge.title != ''" class="eh-t-sm eh-b ph-dlg-p">{{ '「' + lockNudge.title + '」' }}</text>
+				<text class="eh-t-sm ph-dlg-p">{{ ios ? '这一节音标视频还没开通。请找老师帮你开通,开通后回到这一页就能看。' : '这一节音标视频要用兑换码开通。找老师领一张兑换码,手里已经有码的话,点下面的按钮输入就能开通。' }}</text>
+				<view v-if="!ios" class="eh-btn eh-btn-primary ph-sheetbtn" hover-class="eh-btn-down" @click="toRedeem"><text class="eh-btn-t">去输入兑换码</text></view>
+				<view class="ph-textbtn" hover-class="eh-press" @click="lockNudge = null"><text class="ph-textbtn-t">先不看</text></view>
+			</view>
+		</eh-sheet>
+		<!-- 悬浮宠物(网页 FloatingPetWidget): 宽 ≥ 900 才有,手机上网页这页有底部导航、不放 -->
+		<eh-petfloat :bottom="screen.bottomInset" :poke="petPoke" :show="playing == null" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { asset, apiOrigin, isIosApp } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { errText } from '@/common/http'
+	import {
+		listVideos, videoDetail, myWatchSummary, myAnsweredCount, listVideoMaterials,
+		NO_LECTURER, CATEGORY_ORDER, CATEGORY_LABELS, type PhVideo, type PhMaterial, type PhWatchSummary,
+	} from '@/common/phApi'
+	import { readPref, savePref, formatDuration, watchedFrac } from '@/common/phIpa'
+	import { segmentIpa } from '@/common/ipaPhonemes'
+	import { stopSound } from '@/common/phSound'
+
+	const petPoke = ref(0)
+	const GROUP_ICON: Record<string, string> = { basic: '🌱', vowel: '🅰️', consonant: '🔤', other: '📦' }
+	/** 分组小图标的底色: 入门绿、元音橙、辅音蓝、其他黄 —— 元音橙辅音蓝与全站音标配色同一口径 */
+	const GROUP_TONE: Record<string, string> = { basic: 'eh-bg-green', vowel: 'eh-bg-orange', consonant: 'eh-bg-sky', other: 'eh-bg-yellow' }
+	/**
+	 * 分类默认封面(老师没单独设封面时用)。四张主体 / 形状 / 色温都不同: 元音 = 暖橙圆形太阳、辅音 = 冷蓝尖角鼓。
+	 * ?v= 版本号是必须的: 这些图文件名固定,而 nginx 给静态图发的是一个月 immutable 缓存 —— 换了图要把 v 加 1(和网页同值)。
+	 */
+	const COVER_V = 2
+	const CATEGORY_COVER: Record<string, string> = {
+		basic: '/phonics-basic.jpeg?v=' + COVER_V,
+		vowel: '/phonics-vowel.jpeg?v=' + COVER_V,
+		consonant: '/phonics-consonant.jpeg?v=' + COVER_V,
+		other: '/phonics-other.jpeg?v=' + COVER_V,
+	}
+	const LEC_KEY = 'lecturer'
+
+	const videos = ref<PhVideo[]>([])
+	const loading = ref(true)
+	const error = ref('')
+	const keyword = ref('')
+	const playing = ref<PhVideo | null>(null)
+	const episodesOpen = ref(false)
+	const lecturer = ref(readSaved())
+	const askLecturer = ref(false)
+	const lecturerGone = ref(false)
+	const materials = ref<PhMaterial[]>([])
+	const viewing = ref<PhMaterial | null>(null)
+	const lockNudge = ref<PhVideo | null>(null)
+	const placeNudge = ref(false)
+	const panelFs = ref(false)
+	const summary = ref<PhWatchSummary | null>(null)
+	const answered = ref(0)
+	const hideTick = ref(0)
+	const ios = isIosApp()
+	/** 打开视频的序号: 连点切换时只认最后一次,详情慢回来的旧请求不能把播放器切回去 */
+	let openSeq = 0
+	let posGetter: (() => number) | null = null
+	let openVideoId = 0
+
+	function readSaved(): string {
+		const v = readPref(LEC_KEY)
+		return v != null ? v : ''
+	}
+
+	// ---------------- 布局 ----------------
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	/** 网页 .eh-pn-grid: ≥ 900 两列 1.45fr : 1fr,列间距 24;手机单列 */
+	const mainW = computed((): number => (wide.value ? Math.round((contentW.value - 24) * 1.45 / 2.45) : contentW.value))
+	const sideW = computed((): number => (wide.value ? contentW.value - 24 - mainW.value : contentW.value))
+	const vcardW = computed((): number => (wide.value ? Math.floor((mainW.value - 14) / 2) : mainW.value))
+	/** 视频卡: 手机封面在左 132 宽,电脑封面在上占满卡片 */
+	const coverW = computed((): number => (wide.value ? vcardW.value - 22 : 132))
+	const coverH = computed((): number => Math.round(coverW.value * 9 / 16))
+
+	// ---------------- 取数 ----------------
+	function load() {
+		loading.value = true
+		error.value = ''
+		listVideos().then((d: PhVideo[]) => {
+			videos.value = d
+			loading.value = false
+			maybeAskLecturer()
+			checkGone()
+			if (openVideoId > 0) {
+				const id = openVideoId
+				openVideoId = 0
+				for (const v of d) { if (v.id == id) { openVideo(v); break } }
+			}
+		}).catch((e: any) => {
+			error.value = errText(e, '视频加载失败,请下拉刷新重试')
+			loading.value = false
+		})
+		// 我的学习汇总 + 「老师回了我几个问题」。两个都失败即静默: 它们是锦上添花的数字,取不到不该在页面上摆红条,更不该挡着孩子看视频
+		myWatchSummary().then((s: PhWatchSummary) => { summary.value = s }).catch((_: any) => {})
+		myAnsweredCount().then((r: any) => { answered.value = typeof r['answered'] === 'number' ? (r['answered'] as number) : 0 }).catch((_: any) => {})
+	}
+
+	// ---------------- 讲师 ----------------
+	type LecOpt = { value: string; label: string; count: number }
+	/** 讲师选项: 从全量视频聚合,不受搜索影响 —— 边打字边让顶部的老师条重排或消失,手指会点错。「全校通用」(讲师为空)单独一个 chip 排在最后 */
+	const lecturerOptions = computed((): LecOpt[] => {
+		const counts = new Map<string, number>()
+		let shared = 0
+		for (const v of videos.value) {
+			const name = (v.lecturer != null ? v.lecturer : '').trim()
+			if (name == '') { shared++; continue }
+			counts.set(name, (counts.get(name) ?? 0) + 1)
+		}
+		const named: LecOpt[] = []
+		counts.forEach((count: number, name: string) => { named.push({ value: name, label: name, count: count }) })
+		// 视频多的排前面(常讲课的那位),同数按姓名稳定排序
+		named.sort((a: LecOpt, b: LecOpt): number => (b.count - a.count) || (a.label < b.label ? -1 : (a.label > b.label ? 1 : 0)))
+		if (shared > 0) named.push({ value: NO_LECTURER, label: '全校通用', count: shared })
+		return named
+	})
+	const namedLecturers = computed((): LecOpt[] => lecturerOptions.value.filter((o: LecOpt): boolean => o.value != NO_LECTURER))
+	const showLecturerBar = computed((): boolean => lecturerOptions.value.length >= 2 || (lecturerGone.value && lecturerOptions.value.length >= 1))
+	function lecturerLabel(v: string): string { return v == NO_LECTURER ? '全校通用' : v }
+	/** 存下来的老师可能已经不在了: 必须自动落回「全部」并说明原因 —— 空白是最没法自我解释的状态 */
+	function checkGone() {
+		if (videos.value.length == 0 || lecturer.value == '') return
+		for (const o of lecturerOptions.value) { if (o.value == lecturer.value) return }
+		lecturer.value = ''
+		savePref(LEC_KEY, '')
+		lecturerGone.value = true
+	}
+	/** 第一次进来问一次「你是跟哪位老师上课?」,之后记住不再问。只有两位以上讲师才问 —— 没得选还要点一下是纯粹的打扰 */
+	function maybeAskLecturer() {
+		if (videos.value.length == 0) return
+		// 注意用 != null: 选过「全部」存的是空串,那也是选过了,不能再问
+		if (readPref(LEC_KEY) != null) return
+		if (namedLecturers.value.length < 2) return
+		askLecturer.value = true
+	}
+	function pickLecturer(v: string) {
+		lecturer.value = v
+		savePref(LEC_KEY, v)
+		lecturerGone.value = false
+		askLecturer.value = false
+	}
+
+	// ---------------- 列表 ----------------
+	/** 搜索在前端做: 音标视频量级是几十个,一次取回后本地过滤最快。讲师筛选与搜索叠加 */
+	const filtered = computed((): PhVideo[] => {
+		const kw = keyword.value.trim().toLowerCase()
+		return videos.value.filter((v: PhVideo): boolean => {
+			if (lecturer.value != '') {
+				const name = (v.lecturer != null ? v.lecturer : '').trim()
+				const hit = lecturer.value == NO_LECTURER ? name == '' : name == lecturer.value
+				if (!hit) return false
+			}
+			if (kw == '') return true
+			return v.title.toLowerCase().indexOf(kw) >= 0
+				|| (v.phonetic_symbol != null ? v.phonetic_symbol : '').toLowerCase().indexOf(kw) >= 0
+				// 讲师也要能搜: 卡片上就印着「王老师」,搜它却搜不到会让孩子以为视频没了
+				|| (v.lecturer != null ? v.lecturer : '').toLowerCase().indexOf(kw) >= 0
+				|| (v.description != null ? v.description : '').toLowerCase().indexOf(kw) >= 0
+		})
+	})
+	type Group = { category: string; items: PhVideo[] }
+	const groups = computed((): Group[] => {
+		const out: Group[] = []
+		for (const c of CATEGORY_ORDER) {
+			const items = filtered.value.filter((v: PhVideo): boolean => v.category == c)
+			if (items.length > 0) out.push({ category: c, items: items })
+		}
+		return out
+	})
+	const allPlaceLocked = computed((): boolean => videos.value.length > 0 && videos.value.every((v: PhVideo): boolean => v.place_locked == true))
+	function groupTone(c: string): string { return GROUP_TONE[c] ?? 'eh-bg-yellow' }
+	function segsOf(s: string): any[] { return segmentIpa(s) }
+	function blocked(v: PhVideo): boolean { return v.locked == true || v.place_locked == true }
+	function frac(v: PhVideo): number { return watchedFrac(v.duration_seconds, v.my_max_position_seconds) }
+	function coverOf(v: PhVideo): string {
+		const c = v.cover_image
+		if (c != null && c != '') {
+			if (c.startsWith('http')) return c
+			if (c.startsWith('/api')) return apiOrigin() + c
+			return asset(c)
+		}
+		return asset(CATEGORY_COVER[v.category] ?? CATEGORY_COVER['other'])
+	}
+
+	// ---------------- 选集 ----------------
+	/** 播放器里的上一节 / 下一节 / 选集。只列同一位老师的课(学生选了老师就按选的;没选就按正在看的这一节的老师),顺序 = 分类顺序 → 老师排好的顺序。不跟着搜索走 */
+	const playlistLecturer = computed((): string => {
+		if (lecturer.value != '') return lecturer.value
+		const n = playing.value != null && playing.value!.lecturer != null ? playing.value!.lecturer!.trim() : ''
+		return n != '' ? n : NO_LECTURER
+	})
+	const playlist = computed((): PhVideo[] => {
+		const list: { v: PhVideo; i: number }[] = []
+		videos.value.forEach((v: PhVideo, i: number) => {
+			const name = (v.lecturer != null ? v.lecturer : '').trim()
+			const hit = playlistLecturer.value == NO_LECTURER ? name == '' : name == playlistLecturer.value
+			if (hit) list.push({ v: v, i: i })
+		})
+		const order = (c: string): number => { const k = CATEGORY_ORDER.indexOf(c); return k >= 0 ? k : 99 }
+		list.sort((a: { v: PhVideo; i: number }, b: { v: PhVideo; i: number }): number => (order(a.v.category) - order(b.v.category)) || (a.i - b.i))
+		return list.map((x: { v: PhVideo; i: number }): PhVideo => x.v)
+	})
+	const playIndex = computed((): number => {
+		if (playing.value == null) return -1
+		for (let k = 0; k < playlist.value.length; k++) { if (playlist.value[k].id == playing.value!.id) return k }
+		return -1
+	})
+	const prevVideo = computed((): PhVideo | null => (playIndex.value > 0 ? playlist.value[playIndex.value - 1] : null))
+	const nextVideo = computed((): PhVideo | null => (playIndex.value >= 0 && playIndex.value < playlist.value.length - 1 ? playlist.value[playIndex.value + 1] : null))
+	const playingSub = computed((): string => {
+		if (playing.value == null) return ''
+		const n = playing.value!.lecturer != null ? playing.value!.lecturer!.trim() : ''
+		return (n != '' ? n : '全校通用') + ' · ' + (CATEGORY_LABELS[playing.value!.category] ?? '')
+	})
+	function playlistOf(c: string): PhVideo[] { return playlist.value.filter((v: PhVideo): boolean => v.category == c) }
+	function isCurrent(v: PhVideo): boolean { return playing.value != null && v.id == playing.value!.id }
+	function epStatus(v: PhVideo): string {
+		if (isCurrent(v)) return '▶ 正在看'
+		if (v.locked) return '🔒 需兑换码'
+		if (v.place_locked) return '🏫 到电教室看'
+		if (v.my_completed) return '✓ 看完'
+		const f = frac(v)
+		return f > 0 ? '看到 ' + Math.round(f * 100) + '%' : ''
+	}
+	function pickEpisode(v: PhVideo) { if (!isCurrent(v)) switchTo(v) }
+
+	// ---------------- 打开 / 切换视频 ----------------
+	async function openVideo(v: PhVideo) {
+		// 这一节没开通就不进播放器,弹一句引导去领码 / 用码。后端 ticket / stream 都会再判一次,这里只是省一次 403 往返、给个友好提示
+		if (v.locked) { lockNudge.value = v; return }
+		if (v.place_locked) { placeNudge.value = true; return }
+		// 选集里连点几下「下一节」时,只认最后一次
+		const my = ++openSeq
+		playing.value = v
+		materials.value = []     // 先清空: 否则会短暂显示上一个视频的讲义
+		viewing.value = null
+		panelFs.value = false
+		// 记一次观看,并拿回我自己的进度(续播位置)。拿详情返回的那份去播 —— 列表里那份是进页面时取的,可能已经旧了;失败就用列表那份
+		try {
+			const fresh = await videoDetail(v.id)
+			if (my !== openSeq) return
+			if (fresh.locked) {
+				// 列表是进页面时取的,可能已经旧了。只标这一节: 锁按节判,别的节可能有单节码开着,不能连坐
+				videos.value = videos.value.map((x: PhVideo): PhVideo => (x.id == v.id ? mergeVideo(x, { locked: true }) : x))
+				playing.value = null
+				lockNudge.value = v
+				return
+			}
+			if (fresh.place_locked) {
+				// 列表取的时候还在电教室,现在出来了(手机从学校 Wi-Fi 切到流量)。地点按请求判,整个列表一起标
+				videos.value = videos.value.map((x: PhVideo): PhVideo => mergeVideo(x, { place_locked: true }))
+				playing.value = null
+				placeNudge.value = true
+				return
+			}
+			playing.value = fresh
+			videos.value = videos.value.map((x: PhVideo): PhVideo => (x.id == fresh.id ? mergeVideo(x, fresh) : x))
+		} catch (e: any) { /* 计数 / 进度取失败都不该挡着看视频 */ }
+		// 配套讲义: 取不到就当没有,不能因此打断看视频
+		try {
+			const ms = await listVideoMaterials(v.id)
+			if (my === openSeq) materials.value = ms
+		} catch (e: any) {
+			if (my === openSeq) materials.value = []
+		}
+	}
+	function mergeVideo(a: PhVideo, patch: any): PhVideo {
+		const o: any = {}
+		for (const k of Object.keys(a)) o[k] = (a as any)[k]
+		for (const k of Object.keys(patch)) o[k] = patch[k]
+		return o as PhVideo
+	}
+	/** 播放器里切到另一节(上一节 / 下一节 / 选集 / 看完自动下一节)。锁着的那节不关播放器,只弹开通引导(孩子关掉引导还在原来那节) */
+	function switchTo(v: PhVideo | null) {
+		if (v == null) return
+		episodesOpen.value = false
+		if (v.locked) { lockNudge.value = v; return }
+		if (v.place_locked) { placeNudge.value = true; return }
+		openVideo(v)
+	}
+	function playNext() { switchTo(nextVideo.value) }
+	function closePlayer() {
+		// 关掉播放器: 还没回来的详情请求作废,别把刚关掉的播放器又打开
+		openSeq++
+		episodesOpen.value = false
+		viewing.value = null
+		panelFs.value = false
+		playing.value = null
+		// 回来列表里的「看到 N%」、看完标记都在 markProgress / markCompleted 里就地更新过了,不重拉整页
+	}
+	/** 看完了: 就地把卡片标成「已看完」,不重拉整页(重拉会让列表闪一下) */
+	function markCompleted(videoId: number) {
+		videos.value = videos.value.map((x: PhVideo): PhVideo => (x.id == videoId ? mergeVideo(x, { my_completed: true }) : x))
+	}
+	/** 每次上报进度时就地更新这张卡的位置: 关掉再点开同一节时,续播用的就是刚才停的位置;卡片「看到 N%」也跟着走(看到过的最远处,往回拖不让它变小) */
+	function markProgress(videoId: number, position: number) {
+		videos.value = videos.value.map((x: PhVideo): PhVideo => (x.id == videoId
+			? mergeVideo(x, { my_position_seconds: position, my_max_position_seconds: Math.max(x.my_max_position_seconds || 0, position) })
+			: x))
+	}
+	function takeGetter(g: () => number) { posGetter = g }
+	function getPos(): number { return posGetter != null ? posGetter() : 0 }
+	function setViewing(m: PhMaterial | null) {
+		viewing.value = m
+		if (m != null) panelFs.value = false
+	}
+	function toggleFs() { panelFs.value = !panelFs.value }
+	function retryPlace() { placeNudge.value = false; load() }
+
+	// ---------------- 播放器布局 ----------------
+	/** 讲义打开 / 全屏: 舞台定高铺满,不滑动 */
+	const full = computed((): boolean => viewing.value != null || panelFs.value)
+	const sideOn = computed((): boolean => screen.width >= 1100 && !full.value)
+	const panelW = computed((): number => {
+		if (panelFs.value) return screen.width
+		if (viewing.value != null) return Math.min(screen.width, 1600)
+		if (screen.width >= 1100) return Math.min(screen.width - 32, 1320)
+		if (screen.width >= 900) return Math.min(screen.width - 32, 980)
+		return screen.width
+	})
+	const panelPad = computed((): number => (screen.width >= 900 && !full.value ? 18 : 0))
+	const mainColW = computed((): number => {
+		if (sideOn.value) return panelW.value - panelPad.value * 2 - 380 - 20
+		return panelW.value - panelPad.value * 2
+	})
+	/** 讲义打开 / 全屏时舞台的高(顶栏 58 + 状态栏;全屏时没有顶栏) */
+	const stageFullH = computed((): number => {
+		if (panelFs.value) return screen.height
+		return screen.height - screen.topInset - 58 - screen.bottomInset
+	})
+
+	// ---------------- 页面事件 ----------------
+	function onKeyword(e: UniInputEvent) { keyword.value = e.detail.value }
+	function toLearn() { go('/student/learn') }
+	function toTextbook() { go('/student/phonetics/textbook') }
+	function toRedeem() { lockNudge.value = null; go('/subscription/redeem?for=phonetic') }
+
+	onLoad((q: any) => {
+		const n = parseInt(String(q['openVideoId'] ?? '0'))
+		openVideoId = isNaN(n) ? 0 : n
+		load()
+	})
+	onShow(() => { refreshScreen() })
+	onHide(() => { hideTick.value = hideTick.value + 1 })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+	onUnload(() => { stopSound() })
+	// 系统返回键 / iOS 侧滑: 一层层退 —— 选集 → 讲义 → 全屏 → 播放器
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (askLecturer.value) { pickLecturer(''); return true }
+		if (placeNudge.value) { placeNudge.value = false; return true }
+		if (lockNudge.value != null) { lockNudge.value = null; return true }
+		if (episodesOpen.value) { episodesOpen.value = false; return true }
+		if (playing.value != null) {
+			if (viewing.value != null) viewing.value = null
+			else if (panelFs.value) panelFs.value = false
+			else closePlayer()
+			return true
+		}
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	/* 页头场景图 */
+	.ph-scene { border-radius: 22px; overflow: hidden; background-color: $paper2; justify-content: flex-end; }
+	.ph-scene-img { position: absolute; left: 0; top: 0; }
+	.ph-back { position: absolute; left: 10px; top: 10px; width: 44px; height: 44px; border-radius: 22px; background-color: rgba(255, 255, 255, 0.94); align-items: center; justify-content: center; }
+	.ph-back-ico { width: 22px; height: 22px; }
+	.ph-tag { align-self: flex-start; margin: 0 0 12px 12px; padding: 10px 14px; max-width: 78%; border-radius: 16px; background-color: rgba(255, 255, 255, 0.94); }
+	.ph-tag-p { font-size: 13px; line-height: 19px; color: $ink2; margin-top: 2px; }
+	.ph-grid { align-items: flex-start; }
+
+	/* 我的学习 */
+	.ph-mine { margin-bottom: 14px; }
+	.ph-nums { margin-top: 12px; }
+	.ph-num { margin-right: 22px; margin-bottom: 8px; }
+	.ph-num-v { align-items: flex-end; }
+	.ph-big { font-size: 30px; line-height: 36px; font-weight: 800; color: $ink; font-family: 'HQNum'; }
+	.ph-big-s { font-size: 14px; font-weight: 600; color: $ink2; margin-bottom: 4px; }
+	.ph-k { font-size: 12px; font-weight: 600; color: $ink2; margin-top: 2px; }
+	.ph-bar { height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; margin-top: 4px; }
+	.ph-bar-fill { height: 6px; border-radius: 3px; background-color: $green-btn; }
+	.ph-answered { margin-top: 12px; padding: 10px 12px; border-radius: 14px; background-color: $green-soft; }
+	.ph-answered-t { font-size: 13px; line-height: 19px; font-weight: 700; color: $green-deep; }
+
+	/* 教材练习入口 */
+	.ph-entry { padding: 14px; margin-bottom: 14px; }
+	.ph-entry-ico { width: 52px; height: 52px; margin-right: 12px; }
+	.ph-entry-img { width: 34px; height: 34px; }
+	.ph-entry-mid { min-width: 0; margin-right: 8px; }
+	.ph-entry-t { font-size: 16px; line-height: 22px; font-weight: 700; color: $ink; }
+	.ph-banner { padding: 12px 14px; background-color: $sky-soft; border-radius: 18px; margin-bottom: 14px; }
+	.ph-banner-img { width: 64px; height: 64px; margin-right: 12px; }
+
+	/* 选老师 */
+	.ph-lechead { margin-bottom: 8px; }
+	.ph-remember { font-size: 12px; font-weight: 600; color: $ink2; }
+	.ph-lec { }
+	.ph-lecbtn { flex-direction: row; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 22px; background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; margin-right: 8px; margin-bottom: 8px; }
+	.ph-lecbtn-on { background-color: $orange-soft; border-color: $orange; }
+	.ph-lecbtn-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.ph-lecbtn-n { font-size: 12px; font-weight: 700; color: $ink3; margin-left: 6px; font-family: 'HQNum'; }
+	.ph-lecbtn-t-on { color: $orange-deep; }
+	.ph-tip { margin-top: 2px; padding: 10px 12px; border-radius: 12px; background-color: $yellow-soft; }
+	.ph-tip-t { font-size: 13px; line-height: 20px; font-weight: 600; color: $yellow-deep; }
+	.ph-search { margin-top: 4px; height: 46px; padding: 0 14px; border-radius: 14px; border-width: 1.5px; border-style: solid; border-color: $edge; background-color: $paper; }
+	.ph-search-ico { font-size: 15px; opacity: 0.55; margin-right: 8px; }
+	.ph-search-in { height: 44px; font-size: 16px; color: $ink; }
+
+	/* 加载 / 状态 */
+	.ph-skel { background-color: #F3E9DE; border-radius: 14px; }
+	.ph-skel-t { width: 120px; height: 26px; margin-top: 22px; }
+	.ph-skel-v { height: 94px; margin-top: 10px; }
+	.ph-loadt { text-align: center; margin-top: 12px; }
+	.ph-state { margin-top: 16px; }
+	.ph-sbtn { margin: 0 4px; }
+
+	/* 分组 + 视频卡 */
+	.ph-grp { margin: 22px 2px 10px; }
+	.ph-grp-ico { width: 32px; height: 32px; border-radius: 10px; margin-right: 8px; }
+	.ph-grp-emo { font-size: 16px; }
+	.ph-grp-h { font-size: 17px; margin-right: 8px; }
+	.ph-vlist { align-items: flex-start; }
+	.ph-vcard { flex-direction: row; padding: 10px; margin-bottom: 10px; }
+	.ph-vcard-w { flex-direction: column; margin-bottom: 14px; }
+	.ph-cover { border-radius: 14px; overflow: hidden; background-color: $paper2; flex-shrink: 0; }
+	.ph-cover-img { position: absolute; left: 0; top: 0; }
+	.ph-dim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(43, 33, 24, 0.45); }
+	.ph-badge { position: absolute; left: 6px; top: 6px; height: 26px; padding: 0 8px; border-radius: 9px; background-color: rgba(255, 255, 255, 0.95); max-width: 90%; overflow: hidden; }
+	.ph-badge-t { font-size: 15px; line-height: 26px; font-weight: 700; color: $ink3; }
+	.ph-badge-vowel { color: $orange-deep; }
+	.ph-badge-consonant { color: $sky-deep; }
+	.ph-badge-other { color: $ink3; }
+	.ph-playi { position: absolute; left: 6px; bottom: 6px; width: 28px; height: 28px; border-radius: 14px; background-color: rgba(43, 33, 24, 0.62); align-items: center; justify-content: center; }
+	.ph-playi-ico { width: 13px; height: 13px; }
+	.ph-dur { position: absolute; right: 6px; bottom: 6px; height: 20px; padding: 0 6px; border-radius: 6px; background-color: rgba(43, 33, 24, 0.74); align-items: center; justify-content: center; }
+	.ph-dur-t { font-size: 11px; color: #FFFFFF; font-family: 'HQNum'; line-height: 13px; }
+	.ph-vbody { flex: 1; min-width: 0; margin-left: 12px; }
+	.ph-vt { font-size: 15px; line-height: 20px; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.ph-vlec { font-size: 12px; line-height: 17px; font-weight: 700; color: $orange-deep; margin-top: 3px; lines: 1; text-overflow: ellipsis; }
+	.ph-desc { font-size: 12px; line-height: 17px; color: $ink2; margin-top: 3px; lines: 2; text-overflow: ellipsis; }
+	.ph-vtags { margin-top: 4px; }
+	.ph-tag-chip { height: 24px; padding: 0 8px; margin-bottom: 0px; }
+	.ph-chip-sky { background-color: $sky-soft; }
+	.ph-chip-sky-t { color: $sky-deep; }
+
+	/* 播放器 */
+	.ph-player { position: fixed; left: 0; top: 0; background-color: #1E1711; z-index: 60; }
+	.ph-ptop { align-items: center; min-height: 46px; padding: 6px 8px; background-color: $ink; border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: rgba(255, 255, 255, 0.08); }
+	.ph-ttl { min-width: 0; padding: 0 6px; }
+	.ph-ttl-b { font-size: 16px; line-height: 22px; font-weight: 800; color: #FFFFFF; lines: 1; text-overflow: ellipsis; }
+	.ph-ttl-s { font-size: 12px; line-height: 16px; color: rgba(255, 255, 255, 0.66); lines: 1; text-overflow: ellipsis; }
+	.ph-epi { background-color: rgba(255, 255, 255, 0.08); border-radius: 14px; margin-left: 4px; flex-shrink: 0; }
+	.ph-ibtn { width: 44px; height: 44px; border-radius: 12px; align-items: center; justify-content: center; }
+	.ph-ibtn-off { opacity: 0.3; }
+	.ph-ibtn-down { background-color: rgba(255, 255, 255, 0.14); }
+	.ph-ibtn-ico { width: 20px; height: 20px; }
+	.ph-epi-mid { height: 44px; padding: 0 8px; border-radius: 12px; }
+	.ph-epi-t { font-size: 14px; font-weight: 800; color: #FFFFFF; margin-right: 5px; }
+	.ph-epi-n { font-size: 15px; font-weight: 800; color: #FFFFFF; font-family: 'HQNum'; line-height: 18px; }
+	.ph-close { height: 44px; min-width: 44px; padding: 0 10px; border-radius: 14px; background-color: rgba(255, 255, 255, 0.12); justify-content: center; margin-left: 4px; flex-shrink: 0; }
+	.ph-close-ico { width: 20px; height: 20px; }
+	.ph-close-t { font-size: 14px; font-weight: 800; color: #FFFFFF; margin-left: 4px; }
+	.ph-full { flex: 1; align-items: center; background-color: #000000; }
+	.ph-pscroll { background-color: #1E1711; }
+	.ph-round { border-radius: 16px; overflow: hidden; }
+	.ph-below { padding-top: 14px; }
+	.ph-pdesc { font-size: 14px; line-height: 23px; color: rgba(255, 255, 255, 0.8); }
+	.ph-mats { margin-top: 12px; }
+	.ph-mats-h { font-size: 12px; color: rgba(255, 255, 255, 0.62); margin-bottom: 8px; }
+	.ph-mat { padding: 10px 12px; border-radius: 16px; background-color: rgba(255, 255, 255, 0.08); margin-bottom: 8px; }
+	.ph-mat-ico { width: 44px; height: 44px; border-radius: 14px; background-color: rgba(255, 255, 255, 0.12); align-items: center; justify-content: center; margin-right: 12px; }
+	.ph-mat-emo { font-size: 22px; }
+	.ph-mat-mid { min-width: 0; margin-right: 8px; }
+	.ph-mat-t { font-size: 15px; line-height: 21px; font-weight: 700; color: #FFFFFF; lines: 1; text-overflow: ellipsis; }
+	.ph-mat-d { font-size: 12px; color: rgba(255, 255, 255, 0.66); }
+	.ph-mat-btn { height: 36px; padding: 0 12px; border-radius: 12px; background-color: #FFFFFF; align-items: center; justify-content: center; }
+	.ph-mat-btn-t { font-size: 13px; font-weight: 800; color: $ink; }
+
+	/* 选集 */
+	.ph-ep-g { margin: 14px 4px 6px; font-size: 12px; font-weight: 800; color: $ink2; }
+	.ph-ep { min-height: 52px; padding: 6px 10px; border-radius: 14px; }
+	.ph-ep-now { background-color: $orange-soft; }
+	.ph-ep-no { width: 26px; text-align: center; font-weight: 800; color: $ink3; font-size: 14px; font-family: 'HQNum'; margin-right: 10px; }
+	.ph-ep-t { font-size: 15px; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.ph-ep-t-now { font-weight: 700; }
+	.ph-ep-s { font-size: 12px; font-weight: 700; color: $ink2; margin-left: 8px; }
+	.ph-ep-now-t { color: $orange-deep; }
+	.ph-ep-foot { margin: 10px 4px 0; font-size: 12px; color: $ink2; }
+
+	/* 选老师弹层 + 说明弹层 */
+	.ph-pick { margin-top: 12px; margin-bottom: 10px; }
+	.ph-pick-row { min-height: 64px; padding: 10px 12px; border-radius: 16px; border-width: 1.5px; border-style: solid; border-color: $edge; background-color: $paper; margin-bottom: 8px; }
+	.ph-avatar { width: 44px; height: 44px; border-radius: 22px; background-color: $orange-soft; align-items: center; justify-content: center; margin-right: 12px; }
+	.ph-avatar-t { font-size: 17px; font-weight: 800; color: $orange-deep; }
+	.ph-pick-n { lines: 1; text-overflow: ellipsis; }
+	.ph-pick-ch { width: 18px; height: 18px; }
+	.ph-sheetbtn { margin-top: 16px; }
+	.ph-dlg { align-items: center; }
+	.ph-dlg-art { width: 132px; height: 132px; }
+	.ph-dlg-p { margin-top: 6px; text-align: center; line-height: 22px; }
+	.ph-wrapbtn { text-align: center; font-size: 15px; line-height: 20px; }
+	.ph-textbtn { height: 48px; align-items: center; justify-content: center; margin-top: 6px; }
+	.ph-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+</style>

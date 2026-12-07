@@ -1,0 +1,217 @@
+<template>
+	<!-- 一张任务卡(网页 StudentHomework.tsx 的 taskCard():单词作业 / 句子 · 音标 · 复习 · 跟读作业两种)。
+	     图标 + 标题 + 说明 + 标签 + 老师的话;单词作业多一排四个数(目标 / 最好 / 尝试 / 累计用时)和尝试记录。
+	     规矩照旧: 还没开放的按钮不置灰(点了提示哪天开放);没签到按钮写「签到并开始」。 -->
+	<view :class="locked ? 'eh-card ut-card ut-locked' : 'eh-card ut-card'" :style="{ width: width + 'px' }">
+		<view class="eh-row-top ut-top">
+			<view class="eh-tile-ico" :style="{ backgroundColor: locked ? '#FFF3E6' : tileBg(item['tone']) }"><text class="ut-ico">{{ item['icon'] }}</text></view>
+			<view class="eh-grow ut-mid">
+				<text :class="locked ? 'eh-h3 ut-title ut-title-lock' : 'eh-h3 ut-title'">{{ item['title'] }}</text>
+				<text class="ut-meta">{{ metaText }}</text>
+				<view v-if="chips.length > 0" class="eh-row eh-wrap ut-tags">
+					<ub-chip v-for="(c, i) in chips" :key="i" :text="c['text']" :tone="chipTone(c)" size="wrap" :gap="6" :max-w="chipMaxW" />
+				</view>
+				<text v-if="item['note'] != null" class="ut-note"><text class="ut-note ut-note-who">{{ item['note']['who'] }}说:</text><text class="ut-note">{{ item['note']['text'] }}</text></text>
+			</view>
+		</view>
+
+		<!-- 单词作业: 四个数 -->
+		<view v-if="isWord && showFacts" class="eh-row ut-facts">
+			<view class="ut-fact">
+				<text class="ut-fact-v">{{ hw['target_score'] }}</text>
+				<text class="ut-fact-k">{{ item['tutor'] == true ? '过关线' : '目标分' }}</text>
+			</view>
+			<view class="ut-fact ut-fact-line">
+				<text :class="bestGreen ? 'ut-fact-v ut-v-green' : 'ut-fact-v'">{{ bestText }}</text>
+				<text class="ut-fact-k">最好</text>
+			</view>
+			<view class="ut-fact ut-fact-line">
+				<text class="ut-fact-v"><text class="ut-fact-v">{{ hw['attempts_count'] }}</text><text class="ut-fact-v ut-fact-sm">/{{ hw['max_attempts'] }}</text></text>
+				<text class="ut-fact-k">尝试</text>
+			</view>
+			<view class="ut-fact ut-fact-line">
+				<text class="ut-fact-v"><text v-for="(p, i) in totalTimeParts" :key="i" class="ut-fact-v"><text class="ut-fact-v">{{ p[0] }}</text><text class="ut-fact-v ut-fact-sm">{{ p[1] }}</text></text></text>
+				<text class="ut-fact-k">累计用时</text>
+			</view>
+		</view>
+
+		<!-- 底部: 尝试记录开关 / 说明 + 动作按钮 -->
+		<view class="eh-row ut-foot">
+			<template v-if="isWord && hasAttempts">
+				<view class="eh-row ut-histbtn" hover-class="eh-press" @click="emit('toggle', hw['id'])">
+					<text class="ut-histbtn-t">{{ expanded ? '收起尝试记录' : ('尝试记录 ' + hw['attempts_count'] + ' 次') }}</text>
+					<image :class="expanded ? 'ut-chev ut-chev-up' : 'ut-chev'" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+				</view>
+			</template>
+			<template v-else-if="isReview">
+				<view class="eh-grow ut-mini">
+					<view class="ut-mini-bar"><view class="ut-mini-bar-i" :style="{ width: reviewPct + '%' }" /></view>
+					<text class="ut-mini-t">{{ reviewText }}</text>
+				</view>
+			</template>
+			<text v-else class="eh-grow ut-foottext">{{ footText }}</text>
+			<!-- 动作按钮 -->
+			<view v-if="actionKind == 'locked'" class="eh-btn eh-btn-sm ut-btn-locked" @click="emit('locked', openDay)"><text class="ut-btn-t-lock">{{ openDay }}才能做</text></view>
+			<view v-else-if="actionKind == 'go'" :class="primary ? 'eh-btn eh-btn-sm eh-btn-primary' : 'eh-btn eh-btn-sm eh-btn-ghost'" :hover-class="busy ? 'none' : (primary ? 'eh-btn-down' : 'eh-press')" @click="onAction">
+				<text :class="primary ? 'ut-btn-t-white' : 'ut-btn-t-ink'">{{ actionLabel }}</text>
+			</view>
+		</view>
+		<text v-if="isWord && hasAttempts && footText != ''" class="ut-footnote">{{ footText }}</text>
+
+		<ub-hist v-if="isWord && expanded" :hw="hw" :tutor="item['tutor'] == true" :box="box" @retry="emit('retry', hw['id'])" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { tileBg, timeParts, CONTENT_KIND } from '@/common/ubModel'
+
+	const props = withDefaults(defineProps<{
+		item: any
+		primary?: boolean
+		needCheckin?: boolean
+		starting?: number
+		expanded?: boolean
+		box?: any
+		review?: any
+		width: number
+	}>(), { primary: false, needCheckin: false, starting: -1, expanded: false, box: null, review: null })
+	const emit = defineEmits(['start', 'content', 'locked', 'toggle', 'retry'])
+
+	const isWord = computed((): boolean => props.item['type'] == 'word')
+	const hw = computed((): any => props.item['hw'])
+	const ct = computed((): any => props.item['ct'])
+	const bucket = computed((): string => String(props.item['bucket'] ?? ''))
+	const locked = computed((): boolean => bucket.value == 'locked')
+	const chips = computed((): any[] => (props.item['chips'] as any[]) ?? [])
+	const chipMaxW = computed((): number => Math.max(80, props.width - 28 - 44 - 12))
+	const busy = computed((): boolean => props.starting != -1)
+
+	function chipTone(c: any): string {
+		const t = String(c['tone'] ?? '')
+		return t == 'gray' ? '' : t
+	}
+
+	/** 说明行: 单词作业就是 meta;内容作业待办时后面补一句「看完自动算完成」 */
+	const metaText = computed((): string => {
+		if (isWord.value) return String(props.item['meta'] ?? '')
+		const k = CONTENT_KIND[String(ct.value['kind'] ?? '')]
+		const auto = bucket.value == 'todo' && k != null ? (' · ' + k.auto) : ''
+		return String(props.item['meta'] ?? '') + auto
+	})
+
+	// 模板里不写 ??(蒸汽模式模板表达式不一定认),都在这里算好
+	const hasAttempts = computed((): boolean => isWord.value && Number(hw.value['attempts_count'] ?? 0) > 0)
+	const bestText = computed((): string => hasAttempts.value ? String(hw.value['best_score'] ?? 0) : '—')
+	const totalTimeParts = computed((): string[][] => isWord.value ? timeParts(Number(hw.value['total_time_spent'] ?? 0)) : [])
+	const showFacts = computed((): boolean => Number(hw.value['attempts_count'] ?? 0) > 0 || bucket.value == 'missed')
+	const bestGreen = computed((): boolean => Number(hw.value['attempts_count'] ?? 0) > 0 && Number(hw.value['best_score'] ?? 0) >= Number(hw.value['target_score'] ?? 0))
+
+	const isReview = computed((): boolean => {
+		if (isWord.value || bucket.value != 'todo') return false
+		return String(ct.value['kind'] ?? '') == 'daily_review' && props.review != null && Number(props.review['total'] ?? 0) > 0
+	})
+	const reviewPct = computed((): number => {
+		if (props.review == null) return 0
+		return Math.round((Number(props.review['done'] ?? 0) / Number(props.review['total'] ?? 1)) * 100)
+	})
+	const reviewText = computed((): string => {
+		const r = props.review
+		if (r == null) return ''
+		return Number(r['done'] ?? 0) > 0 ? ('做了 ' + r['done'] + ' 个,还剩 ' + r['remaining']) : ('今天这一份 ' + r['total'] + ' 个词')
+	})
+
+	const footText = computed((): string => {
+		if (isWord.value) {
+			const h = hw.value
+			const status = String(h['status'] ?? '')
+			const ac = Number(h['attempts_count'] ?? 0)
+			const ma = Number(h['max_attempts'] ?? 0)
+			if (bucket.value == 'locked') return '先看一眼,到时候再来'
+			if (status == 'overdue') return '过了截止时间就不能再做了。想补做,跟老师说一声。'
+			if (status == 'failed') return '次数用完了,没到' + (props.item['tutor'] == true ? '过关线' : '目标分') + '。想再做,找老师再开一次。'
+			if (status == 'completed' && ac >= ma) return '已经用完了所有次数'
+			if (h['location_type'] == 'home') return ac == 0 ? '还没开始 · 成绩照常记给老师' : '在家做的成绩照常记给老师'
+			if (ac == 0) return '还没开始 · 能做 ' + ma + ' 次'
+			return ''
+		}
+		if (bucket.value == 'locked') return '先看一眼,到时候再来'
+		if (bucket.value == 'missed') return '过了截止时间就不能再做了。想补做,跟老师说一声。'
+		return '还没开始'
+	})
+
+	const openDay = computed((): string => String(props.item['openDay'] ?? ''))
+
+	/** 动作按钮: locked(写哪天开) / go(去做) / 无(已完成、过期、次数用完) */
+	const actionKind = computed((): string => {
+		if (isWord.value) {
+			const h = hw.value
+			const status = String(h['status'] ?? '')
+			if (status == 'completed' || status == 'overdue' || Number(h['attempts_count'] ?? 0) >= Number(h['max_attempts'] ?? 0)) return 'none'
+			return h['is_locked'] == true ? 'locked' : 'go'
+		}
+		const status = String(ct.value['status'] ?? '')
+		if (status == 'completed' || status == 'overdue') return 'none'
+		return status == 'locked' ? 'locked' : 'go'
+	})
+	const actionLabel = computed((): string => {
+		if (isWord.value) {
+			const h = hw.value
+			if (props.starting == Number(h['id'])) return '打开中…'
+			if (props.needCheckin) return '签到并开始'
+			return String(h['status'] ?? '') == 'pending' ? '开始做' : '继续做'
+		}
+		if (props.needCheckin) return '签到并开始'
+		const k = CONTENT_KIND[String(ct.value['kind'] ?? '')]
+		return k != null ? k.verb : '去完成'
+	})
+
+	function onAction() {
+		if (isWord.value) {
+			if (busy.value) return
+			emit('start', Number(hw.value['id']))
+		} else {
+			emit('content', ct.value)
+		}
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.ut-card { padding: 14px; }
+	.ut-locked { }
+	.ut-top { }
+	.ut-ico { font-size: 22px; }
+	.ut-mid { margin-left: 12px; }
+	.ut-title { }
+	.ut-title-lock { color: $ink2; }
+	.ut-meta { font-size: 12px; line-height: 17px; color: $ink2; margin-top: 2px; }
+	.ut-tags { margin-top: 8px; }
+	.ut-note { font-size: 13px; line-height: 21px; color: $ink; margin-top: 8px; white-space: pre-line; }
+	.ut-note-who { color: $ink2; font-weight: 700; }
+
+	.ut-facts { margin-top: 12px; border-radius: 16px; background-color: $paper2; align-items: stretch; }
+	.ut-fact { flex: 1; padding: 8px 4px; align-items: center; }
+	.ut-fact-line { border-left-width: 1px; border-left-style: solid; border-left-color: $line; }
+	.ut-fact-v { font-size: 17px; line-height: 20px; font-family: 'HQNum'; font-weight: 700; color: $ink; text-align: center; }
+	.ut-fact-sm { font-size: 12px; color: $ink2; }
+	.ut-v-green { color: $green-deep; }
+	.ut-fact-k { font-size: 11px; line-height: 15px; color: $ink2; font-weight: 700; margin-top: 2px; text-align: center; }
+
+	.ut-foot { justify-content: space-between; margin-top: 10px; }
+	.ut-histbtn { flex: 1; }
+	.ut-histbtn-t { font-size: 13px; color: $ink2; }
+	.ut-chev { width: 16px; height: 16px; margin-left: 4px; transform: rotate(90deg); }
+	.ut-chev-up { transform: rotate(-90deg); }
+	.ut-foottext { font-size: 12px; line-height: 17px; color: $ink2; margin-right: 8px; }
+	.ut-footnote { margin: 6px 2px 0 2px; font-size: 12px; line-height: 17px; color: $ink2; }
+
+	.ut-mini { max-width: 180px; margin-right: 8px; }
+	.ut-mini-bar { height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; }
+	.ut-mini-bar-i { height: 6px; border-radius: 3px; background-color: $green-btn; }
+	.ut-mini-t { font-size: 12px; line-height: 16px; color: $ink2; margin-top: 4px; }
+
+	.ut-btn-locked { background-color: #EFE6DC; box-shadow: 0 3px 0 #E0D3C5; }
+	.ut-btn-t-lock { font-size: 14px; font-weight: 700; color: #7A6655; }
+	.ut-btn-t-white { font-size: 14px; font-weight: 700; color: #FFFFFF; }
+	.ut-btn-t-ink { font-size: 14px; font-weight: 700; color: $ink; }
+</style>

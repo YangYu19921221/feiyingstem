@@ -1,0 +1,102 @@
+<template>
+	<!-- 正确率圆环(网页 ClassifySummary 的 RateRing: 灰圈 + 彩色进度 + 中间大数字)。
+	     App 没有 SVG: 左右两个半边裁剪框,每个里面放一个转动的「半圈」(纯色整圈裁掉一半),转多少度露多少。
+	     12-06 改: 原来用「两条边上色、两条边透明」的圆,上色的边和透明的边交界处会画出一道斜缝,
+	     满分时圆环上看得见四道白缝;现在每段都是同一种颜色的整圈裁出来的,拼接只在正上 / 正下那条竖线上(两边的裁剪框正好在圆心对齐,不留缝也不叠)。
+	     tone: great 绿 / good 橙 / retry 蓝(低分不用红) -->
+	<view class="rg-box" :style="{ width: size + 'px', height: size + 'px' }">
+		<view class="rg-track" :style="circleAt(off)" />
+		<!-- 右半边: 0 → 180 度 -->
+		<view class="rg-clip" :style="{ left: (size / 2) + 'px', width: (size / 2) + 'px', height: size + 'px' }">
+			<view class="rg-rotor" :style="rotorStyle(-(size / 2), rightDeg, rightOn)">
+				<view class="rg-mask" :style="{ left: '0px', width: (size / 2) + 'px', height: size + 'px' }">
+					<view class="rg-arc" :style="arcStyle(off)" />
+				</view>
+			</view>
+		</view>
+		<!-- 左半边: 180 → 360 度 -->
+		<view class="rg-clip" :style="{ left: '0px', width: (size / 2) + 'px', height: size + 'px' }">
+			<view class="rg-rotor" :style="rotorStyle(0, leftDeg, leftOn)">
+				<view class="rg-mask" :style="{ left: (size / 2) + 'px', width: (size / 2) + 'px', height: size + 'px' }">
+					<view class="rg-arc" :style="arcStyle(off - size / 2)" />
+				</view>
+			</view>
+		</view>
+		<!-- 走满了: 盖一个整圈,连正上 / 正下那两条拼缝也没有 -->
+		<view v-if="prog >= 0.999" class="rg-arc" :style="arcStyle(off)" />
+		<view class="rg-num" :style="{ width: size + 'px', height: size + 'px' }">
+			<view class="eh-row rg-numrow">
+				<text :class="'rg-v rg-c-' + tone" :style="{ fontSize: numSize + 'px', lineHeight: Math.round(numSize * 1.25) + 'px', marginBottom: (-Math.round(numSize * 0.12)) + 'px' }">{{ shown }}</text>
+				<text :class="'rg-u rg-c-' + tone">%</text>
+			</view>
+			<text class="rg-cap">{{ caption }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	const props = defineProps<{ rate: number; tone: string; caption: string; size: number }>()
+
+	const prog = ref(0)
+	const shown = ref(0)
+	let timer = 0
+
+	const color = computed((): string => (props.tone == 'great' ? '#2FA84F' : (props.tone == 'good' ? '#FF6B35' : '#1FA2E0')))
+	const numSize = computed((): number => (props.size >= 184 ? 56 : 50))
+	const D = computed((): number => props.size * 0.91)
+	const B = computed((): number => props.size * 0.07)
+	const off = computed((): number => (props.size - D.value) / 2)
+	function circleAt(left: number): any {
+		return {
+			left: left + 'px', top: off.value + 'px', width: D.value + 'px', height: D.value + 'px',
+			borderRadius: (D.value / 2) + 'px', borderWidth: B.value + 'px',
+		}
+	}
+	function arcStyle(left: number): any {
+		const st = circleAt(left)
+		st['borderColor'] = color.value
+		return st
+	}
+	// 转动的那层和整个圆环一样大,绕圆心转
+	function rotorStyle(left: number, deg: number, on: boolean): any {
+		return {
+			left: left + 'px', top: '0px', width: props.size + 'px', height: props.size + 'px',
+			transform: 'rotate(' + deg + 'deg)', opacity: on ? 1 : 0,
+		}
+	}
+	const rightDeg = computed((): number => 180 * Math.max(0, Math.min(1, prog.value * 2)))
+	const leftDeg = computed((): number => 180 * Math.max(0, Math.min(1, prog.value * 2 - 1)))
+	const rightOn = computed((): boolean => prog.value > 0)
+	const leftOn = computed((): boolean => prog.value > 0.5)
+
+	onMounted(() => {
+		const target = Math.max(0, Math.min(100, props.rate)) / 100
+		const start = Date.now() + 250
+		timer = setInterval(() => {
+			const p = Math.max(0, Math.min(1, (Date.now() - start) / 1000))
+			const e = 1 - Math.pow(1 - p, 3)
+			prog.value = target * e
+			shown.value = Math.round(props.rate * e)
+			if (p >= 1) { clearInterval(timer); timer = 0 }
+		}, 30)
+	})
+	onUnmounted(() => { if (timer != 0) clearInterval(timer) })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.rg-box { }
+	.rg-track { position: absolute; border-style: solid; border-color: $line; }
+	.rg-clip { position: absolute; top: 0; overflow: hidden; }
+	.rg-rotor { position: absolute; transform-origin: center; }
+	.rg-mask { position: absolute; top: 0; overflow: hidden; }
+	.rg-arc { position: absolute; border-style: solid; }
+	.rg-num { position: absolute; left: 0; top: 0; align-items: center; justify-content: center; }
+	.rg-numrow { align-items: flex-end; }
+	.rg-v { font-family: 'HQNum'; font-weight: 700; }
+	.rg-u { font-family: 'HQNum'; font-size: 20px; line-height: 26px; font-weight: 700; margin-left: 1px; }
+	.rg-c-great { color: $green-deep; }
+	.rg-c-good { color: $orange-deep; }
+	.rg-c-retry { color: $sky-deep; }
+	.rg-cap { font-size: 12px; font-weight: 700; color: $ink2; margin-top: 4px; }
+</style>

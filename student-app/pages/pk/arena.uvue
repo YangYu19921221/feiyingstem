@@ -1,0 +1,842 @@
+<template>
+	<!-- PK 房间(学生 / 观众,网页 pages/PkArena.tsx 里不是老师控制台的那几屏 + styles/pages/pk.css)。
+	     一条实时连接(common/pkSocket.ts)驱动全部: room_state 房间快照 / question_pushed 我的下一题 / question_settled 这题加了几分 /
+	     live_ranking 实时排名 / player_finished 我做完了 / game_finished 出成绩 / room_closed 老师关了房间 / error。
+	     五屏: 连不上 / 房间不存在 / 等开局(选组、玩家、观战名单、邀请码)/ 比赛中(分类 → 听写 → 过关检测,实时排名)/ 比完了(pk-result)。
+	     规矩和网页一样: 答案在服务器判、提交一次就锁住等下一题;连接断了不让交(恢复后重交这一题);
+	     房间被关停在说明页,孩子自己点「回 PK 大厅」;观众第一条连接没连稳就断了,用邀请码补登观战(最多 3 次)。
+	     比赛中玩家没有退出按钮(网页也没有);按系统返回键先问一句,90 秒内回来能接着答。 -->
+	<view class="pa-root">
+	<pk-result v-if="ranking != null" :ranking="ranking!" :me-id="meId" :team-ranking="teamFinal" @exit="exitArena" @again="toLobby" />
+
+	<view v-else-if="roomClosed != ''" class="eh-screen pa-center" :style="{ height: screen.height + 'px' }">
+		<view class="eh-card eh-pad-lg pa-endcard">
+			<image class="pa-endart" :src="asset('/eh/art/empty.webp')" mode="aspectFit" />
+			<text class="eh-h1 pa-endh">{{ closedTitle }}</text>
+			<text class="eh-t-sm eh-c-muted pa-endp">{{ closedDesc }}</text>
+			<view class="eh-btn eh-btn-primary pr-lg pa-endbtn" hover-class="eh-btn-down" @click="toLobby"><text class="eh-btn-t">回 PK 大厅</text></view>
+		</view>
+	</view>
+
+	<view v-else-if="snap == null" class="eh-screen pa-center" :style="{ height: screen.height + 'px' }">
+		<view v-if="roomMissing" class="eh-card eh-pad-lg pa-endcard">
+			<image class="pa-endart" :src="asset('/eh/art/empty.webp')" mode="aspectFit" />
+			<text class="eh-h1 pa-endh">比赛房间不存在</text>
+			<text class="eh-t-sm eh-c-muted pa-endp">这个房间可能已经结束，或者邀请码已经失效。</text>
+			<view class="eh-btn eh-btn-primary pr-lg pa-endbtn" hover-class="eh-btn-down" @click="toLobby"><text class="eh-btn-t">返回 PK 大厅</text></view>
+		</view>
+		<view v-else-if="failed" class="eh-card eh-pad-lg pa-endcard">
+			<image class="pa-endart" :src="asset('/eh/art/error.webp')" mode="aspectFit" />
+			<text class="eh-h1 pa-endh">连不上比赛房间</text>
+			<text class="eh-t-sm eh-c-muted pa-endp">网络挡住了实时连接。换一个网络(比如 Wi-Fi 换成手机流量)再点重试。</text>
+			<view class="eh-btn eh-btn-primary pr-lg pa-endbtn" hover-class="eh-btn-down" @click="retry"><text class="eh-btn-t">重试连接</text></view>
+			<view class="eh-btn eh-btn-ghost pa-mt8" hover-class="eh-press" @click="toLobby"><text class="eh-btn-t-ink">返回大厅</text></view>
+		</view>
+		<view v-else class="pa-loading">
+			<view class="pr-skel pa-sk1" />
+			<view class="pr-skel pa-sk2" />
+			<text class="eh-t-sm eh-c-muted pa-endp">{{ connected ? '加载中…' : '连接中…' }}</text>
+		</view>
+	</view>
+
+	<!-- ===================== 等开局 ===================== -->
+	<view v-else-if="status == 'waiting'" class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top :title="waitTitle" :sub="modeLine" :lined="true" :custom-back="true" @back="leaveRoom" />
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: '14px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<view v-if="banner != ''" class="eh-row pa-warn">
+					<text class="eh-grow pa-warn-t">{{ banner }}</text>
+					<view v-if="failed" class="pa-warn-btn" hover-class="eh-press" @click="retry"><text class="pa-warn-btn-t">重新连接</text></view>
+				</view>
+				<view :class="twoCol ? 'eh-row-top' : ''">
+					<view :class="twoCol ? 'eh-grow pa-main' : ''">
+						<view class="eh-card eh-pad-lg">
+							<view class="eh-row">
+								<view class="eh-grow">
+									<text class="eh-t-sm eh-c-muted">邀请码 · 发给同学一起 PK</text>
+									<text class="pa-code">{{ str(snap!['invite_code']) }}</text>
+								</view>
+								<view class="eh-btn eh-btn-ghost eh-btn-sm" hover-class="eh-press" @click="copyCode"><text class="eh-btn-t-ink pa-sm-t">{{ copied ? '已复制' : '复制邀请码' }}</text></view>
+							</view>
+							<view v-if="str(snap!['scope_desc']) != ''" class="eh-inset pa-mt12"><text class="eh-t-sm">{{ '考试范围:' + str(snap!['scope_desc']) + '(只考范围里你背过的词)' }}</text></view>
+						</view>
+
+						<!-- 分组赛先选组 -->
+						<view v-if="isTeamMode && !isSpectator && allTeams.length > 0" :class="needTeam ? 'eh-card eh-pad pa-mt12 pa-need' : 'eh-card eh-pad pa-mt12'">
+							<view class="eh-row">
+								<text class="eh-grow eh-h3">选你的组</text>
+								<view :class="myTeam > 0 ? 'eh-chip eh-chip-green' : 'eh-chip eh-chip-orange'"><text :class="myTeam > 0 ? 'eh-chip-t-green' : 'eh-chip-t-orange'">{{ myTeam > 0 ? '已加入' : '请先选组' }}</text></view>
+							</view>
+							<text class="eh-t-sm eh-c-muted pa-mt4">{{ myTeam > 0 ? '想换组直接点别的组名' : '开局前必须选一个组,不然老师开不了赛' }}</text>
+							<view class="eh-row eh-wrap pa-mt12">
+								<view v-for="t in allTeams" :key="t.team" :class="teamBtnClass(t.team)" :style="{ width: teamW + 'px' }" hover-class="eh-press" @click="pickTeam(t.team)">
+									<text class="eh-h3 pa-team-name">{{ t.name }}</text>
+									<text class="pa-team-sub">{{ teamSize(t.team) + ' 人' + (myTeam == t.team ? ' · 我在这组' : '') }}</text>
+								</view>
+							</view>
+						</view>
+
+						<view class="eh-card eh-pad pa-mt12">
+							<view class="eh-row">
+								<text class="eh-grow eh-h3">{{ '玩家 ' + players.length + ' 人' }}</text>
+								<text class="eh-t-sm eh-c-muted">{{ onlineCount + '/' + players.length + ' 人在线' + (specCount > 0 ? (' · 观战 ' + specCount + ' 人') : '') }}</text>
+							</view>
+							<view v-if="players.length > 0" class="eh-row eh-wrap pa-mt12">
+								<view v-for="p in shownPlayers" :key="num(p['user_id'])" :class="plClass(p)" :style="{ width: plW + 'px' }">
+									<view class="pa-av">
+										<image v-if="num(p['user_id']) == meId" class="pa-av-img" :src="asset('/eh/art/me.webp')" mode="aspectFill" />
+										<text v-else class="pa-av-t">{{ firstChar(str(p['nickname'])) }}</text>
+									</view>
+									<text class="pa-pl-name">{{ str(p['nickname']) + (num(p['user_id']) == meId ? ' · 我' : '') }}</text>
+									<view class="eh-row">
+										<view v-if="isTeamMode && num(p['team']) > 0" :class="'pa-dot pa-dot-' + toneOf(num(p['team']))" />
+										<text class="pa-pl-sub">{{ plSub(p) }}</text>
+									</view>
+								</view>
+							</view>
+							<text v-else class="eh-t-sm eh-c-muted pa-mt8">还没有同学进来</text>
+							<view v-if="orderedPlayers.length > PREVIEW" class="pa-textbtn" hover-class="eh-press" @click="showAll = !showAll">
+								<text class="pa-textbtn-t">{{ showAll ? '收起' : ('看全部 ' + orderedPlayers.length + ' 人') }}</text>
+							</view>
+							<text v-if="emptySlots > 0" class="pa-slots">{{ '还可加入 ' + emptySlots + ' 人' }}</text>
+							<view v-if="specCount > 0" class="pa-specs">
+								<view class="eh-row">
+									<text class="eh-grow eh-t-sm eh-b">观战</text>
+									<text class="eh-t-xs eh-c-faint">{{ specCount + ' 人 · 没进场比赛' }}</text>
+								</view>
+								<view class="eh-row eh-wrap pa-mt8">
+									<view v-for="sp in spectators" :key="num(sp['user_id'])" :class="num(sp['user_id']) == meId ? 'eh-chip eh-chip-orange' : 'eh-chip'">
+										<text :class="num(sp['user_id']) == meId ? 'eh-chip-t-orange' : 'eh-chip-t'">{{ str(sp['nickname']) + (num(sp['user_id']) == meId ? ' · 我' : '') }}</text>
+									</view>
+								</view>
+							</view>
+						</view>
+					</view>
+
+					<view :class="twoCol ? 'pa-side' : 'pa-mt12'">
+						<view class="eh-card eh-pad pa-waitcard">
+							<image class="pa-waitart" :src="asset('/eh/art/pl-pk.webp')" mode="aspectFit" />
+							<template v-if="canStart">
+								<text class="eh-h2">你来开局</text>
+								<text class="eh-t-sm eh-c-muted pa-center-t">两个人都在线就能开始,大家一起出第一题</text>
+								<view :class="onlineCount >= 2 && connected ? 'eh-btn eh-btn-primary pr-lg pa-mt8 pa-stretch' : 'eh-btn eh-btn-off pr-lg pa-mt8 pa-stretch'" hover-class="eh-btn-down" @click="startGame">
+									<text :class="onlineCount >= 2 && connected ? 'eh-btn-t' : 'eh-btn-t-off'">{{ !connected ? '等待连接恢复' : (onlineCount < 2 ? '至少需要 2 名在线玩家' : ('开始 PK（' + onlineCount + ' 人在线）')) }}</text>
+								</view>
+							</template>
+							<template v-else>
+								<text class="eh-h2">等老师开局</text>
+								<text class="eh-t-sm eh-c-muted pa-center-t">{{ isSpectator ? '开局后在这里看大家的实时排名' : (needTeam ? '先选好你的组,老师才能开局' : '老师点了开始,大家一起出第一题') }}</text>
+								<view class="eh-row pa-dots">
+									<view v-for="i in DOTS3" :key="i" class="pa-wdot" :style="{ opacity: dotOn == i ? 1 : 0.3 }" />
+								</view>
+							</template>
+						</view>
+						<view class="eh-inset pa-mt12"><text class="eh-t-sm">{{ ruleTitle + ruleBody }}</text></view>
+						<view :class="connected ? 'eh-btn eh-btn-ghost pa-mt12' : 'eh-btn eh-btn-off pa-mt12'" hover-class="eh-press" @click="leaveRoom">
+							<text :class="connected ? 'eh-btn-t-ink' : 'eh-btn-t-off pa-sm-t'">{{ isSpectator ? '退出观战' : '退出房间' }}</text>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+	</view>
+
+	<!-- ===================== 比赛中 ===================== -->
+	<view v-else class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<view :style="{ height: screen.topInset + 'px' }" />
+		<view class="pa-top" :style="{ paddingLeft: topPad + 'px', paddingRight: topPad + 'px' }">
+			<view class="eh-row pa-line1" :style="{ width: topW + 'px' }">
+				<view v-if="isSpectator" class="pa-ibtn" hover-class="eh-press" @click="leaveRoom"><image class="pa-ibtn-ico" src="/static/icons/back-ink.png" mode="aspectFit" /></view>
+				<view v-else class="pa-spacer" />
+				<view class="eh-grow pa-where">
+					<text class="pa-where-t">{{ whereLine }}</text>
+					<text class="pa-where-s">{{ whereSub }}</text>
+				</view>
+				<view v-if="deadline > 0" class="pa-clock">
+					<text class="pa-clock-k">{{ clockLeft > 0 || nowMs == 0 ? '全场' : '' }}</text>
+					<text :class="clockLeft <= 30 ? 'pa-clock-v pa-clock-urgent' : 'pa-clock-v'">{{ clockText }}</text>
+				</view>
+				<view v-else class="pa-spacer" />
+			</view>
+			<view v-if="!isSpectator" class="eh-row pa-steps" :style="{ width: topW + 'px' }">
+				<view v-for="(s, i) in STAGES" :key="s.key" :class="i > 0 ? 'eh-grow pa-step pa-step-ml' : 'eh-grow pa-step'">
+					<view :class="i < stageIndex ? 'pa-step-bar pa-step-done' : (i == stageIndex ? 'pa-step-bar pa-step-now' : 'pa-step-bar')" />
+					<text :class="i == stageIndex ? 'pa-step-t pa-step-t-now' : 'pa-step-t'">{{ s.label }}</text>
+				</view>
+			</view>
+		</view>
+
+		<view class="eh-grow eh-row-top pa-area">
+			<scroll-view direction="vertical" class="pa-scroll" :style="{ width: mainW + 'px' }" :show-scrollbar="false">
+				<view :style="{ paddingLeft: bodyPad + 'px', paddingRight: bodyPad + 'px', paddingTop: '8px', paddingBottom: (24 + screen.bottomInset) + 'px' }">
+					<view v-if="isPlayer && liveMe != null" class="eh-card eh-row pa-mine3">
+						<view class="eh-grow pa-m3"><text class="pa-m3-v pa-m3-o">{{ '#' + num(liveMe!['rank']) }}</text><text class="pa-m3-k">我的名次</text></view>
+						<view class="eh-grow pa-m3"><text class="pa-m3-v">{{ thousands(num(liveMe!['points'])) }}</text><text class="pa-m3-k">总分</text></view>
+						<view class="eh-grow pa-m3"><text :class="isFinished ? 'pa-m3-v pa-m3-g' : 'pa-m3-v'">{{ pct + '%' }}</text><text class="pa-m3-k">进度</text></view>
+					</view>
+
+					<view v-if="banner != '' || !connected" class="eh-row pa-warn">
+						<text class="eh-grow pa-warn-t">{{ banner != '' ? banner : '实时连接中断，正在自动重连…' }}</text>
+						<view v-if="failed" class="pa-warn-btn" hover-class="eh-press" @click="retry"><text class="pa-warn-btn-t">重新连接</text></view>
+					</view>
+
+					<!-- 观众 -->
+					<template v-if="isSpectator">
+						<view class="eh-card eh-pad eh-row pa-watchhead">
+							<view class="pa-watchico"><text class="pa-watchico-t">👀</text></view>
+							<view class="eh-grow pa-ml10">
+								<text class="eh-h3">观战中</text>
+								<text class="eh-t-sm eh-c-muted">{{ '各人各答各的词,排名按实时总分更新' + (specCount > 0 ? (' · ' + specCount + ' 人观战') : '') }}</text>
+							</view>
+						</view>
+						<view v-if="isTeamMode && teamRanking.length > 0" class="pa-mt12"><pk-teams :items="teamRanking" :members="liveList" :me-id="meId" :final="false" /></view>
+						<view class="pa-mt12">
+							<pk-live v-if="liveRanking != null" :items="liveRanking!" :me-id="meId" :total-players="totalPlayers" :gains="gains" :settle-seq="settleSeq" />
+							<view v-else class="pr-skel pa-sk2" />
+						</view>
+					</template>
+
+					<!-- 分类 -->
+					<view v-if="isPlayer && cur != null && !isFinished && curStage == 'classify'" :key="'c' + num(cur!['q_seq'])" class="pa-qcard">
+						<view class="eh-row pa-wordrow">
+							<text class="pa-bigword" :style="{ fontSize: wordSize + 'px' }">{{ curWord }}</text>
+							<view class="pa-speak" hover-class="eh-press" @click="sayCur"><image class="pa-speak-ico" src="/static/icons/speaker-white.png" mode="aspectFit" /></view>
+						</view>
+						<text class="pa-mean">{{ curMean }}</text>
+						<view class="eh-row pa-sort3">
+							<view :class="lockQ ? 'eh-grow pa-k pa-k1 pa-k-off' : 'eh-grow pa-k pa-k1'" hover-class="eh-press" @click="classify('familiar')"><text class="pa-k-em">😎</text><text class="pa-k-t">熟悉</text></view>
+							<view :class="lockQ ? 'eh-grow pa-k pa-k2 pa-k-off' : 'eh-grow pa-k pa-k2'" hover-class="eh-press" @click="classify('semi')"><text class="pa-k-em">🤔</text><text class="pa-k-t">学过</text></view>
+							<view :class="lockQ ? 'eh-grow pa-k pa-k3 pa-k-off' : 'eh-grow pa-k pa-k3'" hover-class="eh-press" @click="classify('unknown')"><text class="pa-k-em">😵</text><text class="pa-k-t">陌生</text></view>
+						</view>
+					</view>
+					<!-- 听写 -->
+					<view v-if="isPlayer && cur != null && !isFinished && curStage == 'dictation'">
+						<pk-dict :key="'d' + num(cur!['q_seq'])" :word="curWord" :translation="curMean" :disabled="lockQ" :timeout-ms="60000" :copies-left="num(cur!['copies_left'])" @answer="onDict" />
+					</view>
+					<!-- 过关检测 -->
+					<view v-if="isPlayer && cur != null && !isFinished && curStage == 'exam'">
+						<pk-exam :key="'x' + num(cur!['q_seq'])" :word-id="curWordId" :word="curWord" :translation="curMean" :exam-type="examType" :options="curOptions"
+							:disabled="submitting" :offline="!connected" :timeout-ms="30000" @select="onExamSelect" @text="onExamText" />
+					</view>
+					<!-- 做完了 -->
+					<view v-if="isPlayer && isFinished" class="pa-qcard pa-done">
+						<image class="pa-doneart" :src="asset('/eh/art/result-good.webp')" mode="aspectFit" />
+						<text class="eh-h1 pa-endh">你的题都做完了</text>
+						<text class="eh-t-sm eh-c-muted pa-endp">正在等其他同学做完或倒计时结束,成绩会自动公布,不用退出。</text>
+					</view>
+					<view v-if="isPlayer && cur == null && !isFinished" class="pa-qcard pa-done">
+						<view class="eh-row pa-dots">
+							<view v-for="i in DOTS3" :key="i" class="pa-wdot" :style="{ opacity: dotOn == i ? 1 : 0.3 }" />
+						</view>
+						<text class="eh-t-sm eh-c-muted pa-endp">正在准备第一题…</text>
+					</view>
+
+					<!-- 手机 / 小平板: 排名排在题目下面 -->
+					<view v-if="isPlayer && !wideSide" class="pa-mt16">
+						<text v-if="specCount > 0" class="eh-t-xs eh-c-faint pa-mb6">{{ '👀 ' + specCount + ' 人观战' }}</text>
+						<view v-if="isTeamMode && teamRanking.length > 0" class="pa-mb12"><pk-teams :items="teamRanking" :members="liveList" :me-id="meId" :final="false" /></view>
+						<pk-live v-if="liveRanking != null" :items="liveRanking!" :me-id="meId" :total-players="totalPlayers" :gains="gains" :settle-seq="settleSeq" />
+						<view class="eh-inset pa-mt12"><text class="eh-t-sm">{{ ruleTitle + '答案在服务器判,答错不扣分;满分 = 词数 × 100,做完了才有速度分。' }}</text></view>
+					</view>
+				</view>
+			</scroll-view>
+			<scroll-view v-if="isPlayer && wideSide" direction="vertical" class="pa-side2" :show-scrollbar="false">
+				<view class="pa-sidein">
+					<text v-if="specCount > 0" class="eh-t-xs eh-c-faint pa-mb6">{{ '👀 ' + specCount + ' 人观战' }}</text>
+					<view v-if="isTeamMode && teamRanking.length > 0" class="pa-mb12"><pk-teams :items="teamRanking" :members="liveList" :me-id="meId" :final="false" /></view>
+					<pk-live v-if="liveRanking != null" :items="liveRanking!" :me-id="meId" :total-players="totalPlayers" :gains="gains" :settle-seq="settleSeq" />
+					<view class="eh-inset pa-mt12"><text class="eh-t-sm">{{ ruleTitle + '答案在服务器判,答错不扣分;满分 = 词数 × 100,做完了才有速度分。' }}</text></view>
+				</view>
+			</scroll-view>
+		</view>
+	</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { post } from '@/common/http'
+	import { getUser } from '@/common/auth'
+	import { go } from '@/common/nav'
+	import { play, stop } from '@/common/audio'
+	import { PkSocket } from '@/common/pkSocket'
+	import { createTapGuard } from '@/common/prGuard'
+	import { num, str, arr, thousands } from '@/common/mhText'
+
+	type Team = { team: number; name: string }
+	type StageDef = { key: string; label: string }
+
+	const TONES: string[] = ['sky', 'rose', 'green', 'amber', 'navy', 'orange']
+	const STAGES: StageDef[] = [{ key: 'classify', label: '分类' } as StageDef, { key: 'dictation', label: '听写' } as StageDef, { key: 'exam', label: '过关检测' } as StageDef]
+	const STAGE_NAME = new Map<string, string>([['classify', '分类'], ['dictation', '听写'], ['exam', '过关检测'], ['done', '做完了']])
+	const PREVIEW = 12
+	const DOTS3: number[] = [0, 1, 2]
+
+	const meUser = getUser()
+	const meId = meUser != null ? meUser!.id : 0
+	const guard = createTapGuard(350)
+
+	const roomId = ref(0)
+	const snap = ref<any | null>(null)
+	const cur = ref<any | null>(null)
+	const submitting = ref(false)
+	const liveRanking = ref<any[] | null>(null)
+	const totalPlayers = ref(0)
+	const teamRanking = ref<any[]>([])
+	const gains = ref<any | null>(null)
+	const settleSeq = ref(0)
+	const ranking = ref<any[] | null>(null)
+	const teamFinal = ref<any[]>([])
+	const playerFinished = ref(false)
+	const banner = ref('')
+	const roomMissing = ref(false)
+	const roomClosed = ref('')
+	const copied = ref(false)
+	const showAll = ref(false)
+	const connected = ref(false)
+	const failed = ref(false)
+	const nowMs = ref(0)
+	const dotOn = ref(0)
+	let spectateCode = ''
+	let spectateRetry = 0
+	let gotRoom = false
+	let questionAt = 0
+	let sock: PkSocket | null = null
+	let ticker = 0
+	let alive = true
+
+	// ---------- 房间 ----------
+	const status = computed((): string => (snap.value != null ? str(snap.value!['status']) : ''))
+	const players = computed((): any[] => (snap.value != null ? arr(snap.value!['players']) : []))
+	const spectators = computed((): any[] => (snap.value != null ? arr(snap.value!['spectators']) : []))
+	const specCount = computed((): number => spectators.value.length)
+	const isTeamMode = computed((): boolean => snap.value != null && str(snap.value!['mode']) == 'team')
+	const meRow = computed((): any | null => {
+		for (const p of players.value) { if (num(p['user_id']) == meId) return p }
+		return null
+	})
+	const isSpectator = computed((): boolean => meRow.value == null)
+	const isPlayer = computed((): boolean => meRow.value != null)
+	const myTeam = computed((): number => (meRow.value != null ? num(meRow.value!['team']) : 0))
+	const allTeams = computed((): Team[] => {
+		const out: Team[] = []
+		const s = snap.value
+		if (s == null) return out
+		const names = s!['team_names']
+		if (names == null) return out
+		// UTSJSONObject.keys 在 iOS 上不支持,用 toMap()
+		const nm = (names as UTSJSONObject).toMap()
+		nm.forEach((v: any, k: string) => {
+			out.push({ team: parseInt(k), name: str(v) } as Team)
+		})
+		out.sort((a: Team, b: Team): number => a.team - b.team)
+		return out
+	})
+	const needTeam = computed((): boolean => isTeamMode.value && !isSpectator.value && allTeams.value.length > 0 && myTeam.value <= 0)
+	const onlineCount = computed((): number => {
+		let n = 0
+		for (const p of players.value) { if (p['online'] !== false) n++ }
+		return n
+	})
+	const emptySlots = computed((): number => (snap.value != null ? Math.max(0, num(snap.value!['max_players']) - players.value.length) : 0))
+	const orderedPlayers = computed((): any[] => {
+		const m = meRow.value
+		if (m == null) return players.value
+		const out: any[] = [m]
+		for (const p of players.value) { if (num(p['user_id']) != meId) out.push(p) }
+		return out
+	})
+	const shownPlayers = computed((): any[] => (showAll.value ? orderedPlayers.value : orderedPlayers.value.slice(0, PREVIEW)))
+	const canStart = computed((): boolean => snap.value != null && num(snap.value!['host_id']) == meId && snap.value!['host_is_player'] === true)
+	const waitTitle = computed((): string => (isSpectator.value ? '观战 · 等老师开局' : (canStart.value ? '人到齐了就开局' : '等老师开局')))
+	const modeLine = computed((): string => (isTeamMode.value ? ('分组赛 · ' + allTeams.value.length + ' 组') : '个人赛') + ' · 最多 ' + (snap.value != null ? num(snap.value!['word_count']) : 0) + ' 词')
+	const sameWords = computed((): number => {
+		const s = snap.value
+		if (s == null) return -1
+		const v = s!['same_words']
+		if (v === true) return 1
+		if (v === false) return 0
+		return -1
+	})
+	const ruleTitle = computed((): string => (sameWords.value == 0 ? '这个房间:各考各的。' : (sameWords.value == 1 ? '这个房间:同一套词。' : '')))
+	const ruleBody = computed((): string => {
+		if (sameWords.value == 0) return '每人考自己背过的词(题量全场统一),走分类 → 听写 → 过关三关,掌握得越多、做完得越快分越高。'
+		if (sameWords.value == 1) return '大家做的是同一张卷子,满分 = 词数 × 100;走分类 → 听写 → 过关三关,记住得越多、做完得越快分越高。'
+		return '每人各考自己背过的词(题量全场统一),走分类→听写→过关全流程,掌握得越多越快分越高'
+	})
+	const closedTitle = computed((): string => {
+		if (roomClosed.value.indexOf('判定') >= 0) return '老师已经判定了这场的结果'
+		return roomClosed.value.indexOf('解散') >= 0 ? '房间解散了' : '老师把房间关了'
+	})
+	const closedDesc = computed((): string => {
+		if (roomClosed.value.indexOf('判定') >= 0) return '结果以老师判定的为准,回大厅看下一场对局。'
+		if (status.value == 'playing') return '这一场没比完,不出名次。等老师发新的邀请码再来。'
+		return '这一场没开始就结束了,不算成绩。等老师发新的邀请码再来。'
+	})
+
+	// ---------- 比赛中 ----------
+	const liveList = computed((): any[] => (liveRanking.value != null ? liveRanking.value! : []))
+	const liveMe = computed((): any | null => {
+		for (const it of liveList.value) { if (num(it['user_id']) == meId) return it }
+		return null
+	})
+	const curStage = computed((): string => (cur.value != null ? str(cur.value!['stage']) : ''))
+	const isFinished = computed((): boolean => {
+		if (playerFinished.value || curStage.value == 'done') return true
+		if (liveMe.value != null && liveMe.value!['finished'] === true) return true
+		return meRow.value != null && meRow.value!['finished'] === true
+	})
+	function pick3(k: string, d: number): number {
+		if (cur.value != null && cur.value![k] != null) return num(cur.value![k])
+		if (liveMe.value != null && liveMe.value![k] != null) return num(liveMe.value![k])
+		if (meRow.value != null && meRow.value![k] != null) return num(meRow.value![k])
+		return d
+	}
+	const stage = computed((): string => {
+		if (isFinished.value) return 'done'
+		if (curStage.value != '') return curStage.value
+		if (liveMe.value != null && str(liveMe.value!['stage']) != '') return str(liveMe.value!['stage'])
+		if (meRow.value != null && str(meRow.value!['stage']) != '') return str(meRow.value!['stage'])
+		return 'classify'
+	})
+	const stageIndex = computed((): number => {
+		if (stage.value == 'done') return 3
+		for (let i = 0; i < STAGES.length; i++) { if (STAGES[i].key == stage.value) return i }
+		return 0
+	})
+	const groupIdx = computed((): number => pick3('group_idx', 0))
+	const groupTotal = computed((): number => Math.max(1, pick3('group_total', 1)))
+	const progress = computed((): number => {
+		if (isFinished.value) return 1
+		if (liveMe.value != null) return num(liveMe.value!['progress'])
+		return meRow.value != null ? num(meRow.value!['progress']) : 0
+	})
+	const pct = computed((): number => Math.round(progress.value * 100))
+	const playerCount = computed((): number => Math.max(totalPlayers.value, players.value.length))
+	const whereLine = computed((): string => {
+		if (isSpectator.value) return '观战 · ' + playerCount.value + ' 人在比'
+		if (isFinished.value) return '你的题都做完了'
+		return '第 ' + Math.min(groupTotal.value, groupIdx.value + 1) + '/' + groupTotal.value + ' 组 · ' + (STAGE_NAME.get(stage.value) ?? '分类')
+	})
+	const whereSub = computed((): string => (isSpectator.value ? '只看排名,不答题' : (isFinished.value ? '等大家做完,名次会自己出来' : ('本局掌握 ' + pct.value + '%'))))
+	const deadline = computed((): number => {
+		const s = snap.value
+		if (s == null) return 0
+		const d = str(s!['deadline_at'])
+		if (d == '') return 0
+		return parseIso(d)
+	})
+	const clockLeft = computed((): number => (nowMs.value == 0 ? 0 : Math.max(0, Math.floor((deadline.value - nowMs.value) / 1000))))
+	const clockText = computed((): string => {
+		if (nowMs.value == 0) return '--:--'
+		const l = clockLeft.value
+		if (l <= 0) return '结算中…'
+		const mm = Math.floor(l / 60)
+		const ss = l % 60
+		return (mm < 10 ? '0' : '') + mm + ':' + (ss < 10 ? '0' : '') + ss
+	})
+	const curWord = computed((): string => {
+		const c = cur.value
+		if (c == null) return ''
+		const w = c!['word']
+		return w == null ? '' : str(w!['word'])
+	})
+	const curMean = computed((): string => {
+		const c = cur.value
+		if (c == null) return ''
+		const w = c!['word']
+		return w == null ? '' : str(w!['translation'])
+	})
+	const curWordId = computed((): number => {
+		const c = cur.value
+		if (c == null) return 0
+		const w = c!['word']
+		return w == null ? 0 : num(w!['id'])
+	})
+	const examType = computed((): string => {
+		const t = cur.value != null ? str(cur.value!['exam_type']) : ''
+		return t == '' ? 'spelling' : t
+	})
+	const curOptions = computed((): string[] => {
+		const out: string[] = []
+		if (cur.value == null) return out
+		for (const o of arr(cur.value!['options'])) out.push(str(o))
+		return out
+	})
+	const lockQ = computed((): boolean => submitting.value || !connected.value)
+	const wordSize = computed((): number => {
+		const n = curWord.value.length
+		return n <= 8 ? 44 : (n <= 12 ? 36 : (n <= 18 ? 28 : 22))
+	})
+
+	// ---------- 布局 ----------
+	const twoCol = computed((): boolean => screen.width >= 900)
+	const wideSide = computed((): boolean => screen.width >= 1100)
+	const pad = computed((): number => (screen.width >= 900 ? 24 : 16))
+	const innerW = computed((): number => Math.min(screen.width, twoCol.value ? 1080 : 640))
+	const topPad = computed((): number => (screen.width >= 900 ? 24 : 10))
+	const topW = computed((): number => Math.min(wideSide.value ? 1064 : (screen.width >= 900 ? 760 : 100000), screen.width - topPad.value * 2))
+	const mainW = computed((): number => (wideSide.value ? 720 : Math.min(760, screen.width)))
+	const bodyPad = computed((): number => (wideSide.value ? 0 : 16))
+	const cardW = computed((): number => (twoCol.value ? (innerW.value - pad.value * 2 - 380) : (innerW.value - pad.value * 2)) - 34)
+	const plW = computed((): number => {
+		const cols = cardW.value >= 520 ? 4 : 3
+		return Math.floor((cardW.value - (cols - 1) * 8) / cols)
+	})
+	const teamW = computed((): number => Math.floor((cardW.value - 8) / 2))
+
+	/** 2026-12-07T08:30:00(+00:00 / Z)→ 毫秒;服务端给的是 UTC,不带时区的按 UTC 算 */
+	function parseIso(s: string): number {
+		let t = s
+		if (t.indexOf('Z') < 0 && t.indexOf('+') < 0 && t.length > 10 && t.substring(10).indexOf('-') < 0) t = t + 'Z'
+		const ms = new Date(t).getTime()
+		return isNaN(ms) ? 0 : ms
+	}
+	function toneOf(team: number): string { return TONES[Math.max(0, team - 1) % TONES.length] }
+	function teamSize(team: number): number {
+		let n = 0
+		for (const p of players.value) { if (num(p['team']) == team) n++ }
+		return n
+	}
+	function teamBtnClass(team: number): string { return 'pa-team pa-team-' + toneOf(team) + (myTeam.value == team ? ' pa-team-on' : '') }
+	function teamName(team: number): string {
+		for (const t of allTeams.value) { if (t.team == team) return t.name }
+		return '第 ' + team + ' 队'
+	}
+	function plClass(p: any): string {
+		let c = 'pa-pl'
+		if (num(p['user_id']) == meId) c += ' pa-pl-me'
+		if (p['online'] === false) c += ' pa-pl-off'
+		return c
+	}
+	function plSub(p: any): string {
+		if (p['online'] === false) return '掉线了'
+		if (isTeamMode.value) return num(p['team']) > 0 ? teamName(num(p['team'])) : '未选组'
+		return '在房间里'
+	}
+	function firstChar(s: string): string { return s == '' ? '?' : s.substring(0, 1) }
+
+	/** 开局 / 重连时 live_ranking 还没来: 从房间快照先排一份(做完的在前、进度高的在前) */
+	function rankingFromSnapshot(room: any): any[] {
+		const list: any[] = arr(room['players']).slice(0)
+		list.sort((a: any, b: any): number => {
+			const fa = a['finished'] === true ? 1 : 0
+			const fb = b['finished'] === true ? 1 : 0
+			if (fa != fb) return fb - fa
+			const pa = num(a['progress'])
+			const pb = num(b['progress'])
+			if (pa != pb) return pb - pa
+			return num(a['total_time_ms']) - num(b['total_time_ms'])
+		})
+		const out: any[] = []
+		for (let i = 0; i < list.length; i++) {
+			const p = list[i]
+			out.push({
+				user_id: num(p['user_id']), nickname: str(p['nickname']), points: num(p['points']), streak: num(p['streak']),
+				online: p['online'] !== false, stage: str(p['stage']) == '' ? 'classify' : str(p['stage']), group_idx: num(p['group_idx']),
+				group_total: num(p['group_total']), progress: num(p['progress']), finished: p['finished'] === true, team: num(p['team']), rank: i + 1,
+			} as UTSJSONObject)
+		}
+		return out
+	}
+
+	// ---------- 实时连接 ----------
+	function onEvent(ev: any) {
+		if (!alive) return
+		const type = str(ev['type'])
+		const target = ev['target_user_id']
+		const forMe = target == null || num(target) == meId
+		if (type == 'room_state') {
+			const room = ev['room']
+			if (room == null) return
+			gotRoom = true
+			roomMissing.value = false
+			snap.value = room
+			if (liveRanking.value == null) liveRanking.value = rankingFromSnapshot(room!)
+			totalPlayers.value = arr(room!['players']).length
+			for (const p of arr(room!['players'])) {
+				if (num(p['user_id']) == meId && p['finished'] === true) playerFinished.value = true
+			}
+			banner.value = ''
+		} else if (type == 'question_pushed') {
+			// 并行竞速: 服务端只推「我自己的下一题」
+			if (!forMe) return
+			cur.value = ev
+			questionAt = Date.now()
+			playerFinished.value = false
+			submitting.value = false
+			banner.value = ''
+			guard.mark()
+			if (str(ev['stage']) == 'classify') {
+				const w = ev['word']
+				if (w != null) play(str(w!['word']), num(w!['id']))
+			}
+		} else if (type == 'question_settled') {
+			if (!forMe) return
+			const r = ev['results']
+			const g = {} as UTSJSONObject
+			if (r != null) {
+				const rm = (r as UTSJSONObject).toMap()
+				rm.forEach((one: any, k: string) => {
+					g[k] = one == null ? 0 : num((one as UTSJSONObject)['points_gained'])
+				})
+			}
+			gains.value = g
+			settleSeq.value = settleSeq.value + 1
+		} else if (type == 'live_ranking') {
+			const list = arr(ev['ranking'])
+			liveRanking.value = list
+			const tp = num(ev['total_players'])
+			totalPlayers.value = tp > 0 ? tp : list.length
+			for (const it of list) { if (num(it['user_id']) == meId && it['finished'] === true) playerFinished.value = true }
+			if (ev['team_ranking'] != null) teamRanking.value = arr(ev['team_ranking'])
+			banner.value = ''
+		} else if (type == 'player_finished') {
+			if (forMe) {
+				playerFinished.value = true
+				submitting.value = false
+			}
+		} else if (type == 'game_finished') {
+			if (ev['team_ranking'] != null) teamFinal.value = arr(ev['team_ranking'])
+			ranking.value = arr(ev['ranking'])
+			stop()
+		} else if (type == 'room_closed') {
+			const m = str(ev['message'])
+			roomClosed.value = m != '' ? m : '房间已解散'
+			stop()
+		} else if (type == 'error') {
+			const code = str(ev['code'])
+			if (code == 'ROOM_NOT_FOUND' && !gotRoom && spectateCode != '' && spectateRetry < 3) {
+				spectateRetry++
+				post<any>('/pk/rooms/by-code/' + spectateCode + '/spectate', {}).catch((_: any) => {
+					spectateCode = ''
+					roomMissing.value = true
+					banner.value = '比赛房间不存在或已结束'
+				})
+				return
+			}
+			const m = str(ev['message'])
+			banner.value = m != '' ? m : (code != '' ? code : '出错了')
+			if (code == 'ROOM_NOT_FOUND') {
+				roomMissing.value = true
+				banner.value = '比赛房间不存在或已结束'
+				// 观众断线后服务端会立即移除: 自动重新登记观战,配合自动重连无感恢复
+				const s = snap.value
+				if (s != null && isSpectator.value && str(s!['invite_code']) != '') {
+					post<any>('/pk/rooms/by-code/' + str(s!['invite_code']) + '/spectate', {}).catch((_: any) => { /* 下一次重连再说 */ })
+				}
+			}
+		}
+	}
+	function onState(c: boolean, f: boolean) {
+		if (!alive) return
+		connected.value = c
+		failed.value = f
+	}
+	function onDrop() {
+		if (!alive) return
+		banner.value = '连接已断开,正在重连…'
+	}
+	function retry() {
+		failed.value = false
+		if (sock != null) sock!.retry()
+	}
+	function send(d: UTSJSONObject) { if (sock != null) sock!.send(d) }
+
+	function submitAnswer(payload: UTSJSONObject, ms: number) {
+		const c = cur.value
+		if (c == null || submitting.value) return
+		if (!connected.value) { banner.value = '实时连接暂时中断，恢复后请重新提交本题。'; return }
+		submitting.value = true
+		send({ type: 'submit_answer', word_idx: num(c!['q_seq']), phase: str(c!['stage']), payload: payload, time_spent_ms: ms } as UTSJSONObject)
+	}
+	function classify(cat: string) {
+		if (lockQ.value || guard.accidental()) return
+		submitAnswer({ category: cat } as UTSJSONObject, Date.now() - questionAt)
+	}
+	function onDict(t: string, ms: number) { submitAnswer({ text: t } as UTSJSONObject, ms) }
+	function onExamSelect(o: string, ms: number) { submitAnswer({ selected: o } as UTSJSONObject, ms) }
+	function onExamText(t: string, ms: number) { submitAnswer({ text: t } as UTSJSONObject, ms) }
+	function sayCur() { if (curWord.value != '') play(curWord.value, curWordId.value) }
+
+	function pickTeam(team: number) {
+		if (!connected.value) return
+		send({ type: 'pick_team', team: team } as UTSJSONObject)
+	}
+	function startGame() {
+		if (!connected.value || onlineCount.value < 2) return
+		send({ type: 'start_game' } as UTSJSONObject)
+	}
+	function copyCode() {
+		const c = snap.value != null ? str(snap.value!['invite_code']) : ''
+		if (c == '') return
+		uni.setClipboardData({ data: c, success: (_: any) => {
+			copied.value = true
+			setTimeout(() => { copied.value = false }, 2000)
+		} })
+	}
+
+	function toLobby() {
+		const pages = getCurrentPages()
+		if (pages.length > 1 && ('/' + String(pages[pages.length - 2].route)) == '/pages/pk/lobby') { uni.navigateBack({}); return }
+		uni.redirectTo({ url: '/pages/pk/lobby' })
+	}
+	function exitArena() { go('/student/dashboard') }
+	function leaveRoom() {
+		if (!connected.value) { toLobby(); return }
+		send({ type: 'leave_room' } as UTSJSONObject)
+		setTimeout(() => { toLobby() }, 80)
+	}
+
+	onLoad((q: OnLoadOptions) => {
+		refreshScreen()
+		roomId.value = parseInt(q['id'] ?? '0')
+		spectateCode = q['spectate'] ?? ''
+		if (roomId.value <= 0) { roomMissing.value = true; return }
+		const s = new PkSocket(roomId.value, onEvent, onState, onDrop)
+		sock = s
+		s.connect()
+		ticker = setInterval(() => {
+			nowMs.value = Date.now()
+			dotOn.value = (dotOn.value + 1) % 3
+		}, 1000)
+	})
+	onShow(() => { refreshScreen() })
+	onResize(() => { refreshScreen(); guard.shift() })
+	onUnload(() => {
+		alive = false
+		stop()
+		if (ticker != 0) { clearInterval(ticker); ticker = 0 }
+		if (sock != null) { sock!.close(); sock = null }
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (options.from == 'navigateBack') return false
+		if (ranking.value != null || roomClosed.value != '' || snap.value == null) return false
+		if (status.value == 'waiting' || isSpectator.value) { leaveRoom(); return true }
+		// 比赛中的玩家: 先问一句(网页上没有退出按钮;退出后 90 秒内回来能接着答)
+		uni.showModal({
+			title: '比赛还在进行',
+			content: '现在退出,90 秒内回到这个房间还能接着答;时间照走,断开越久越吃亏。要退出吗?',
+			confirmText: '退出',
+			cancelText: '接着比',
+			success: (r) => { if (r.confirm) toLobby() },
+		})
+		return true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.pa-root { flex: 1; }
+	.pa-center { align-items: center; justify-content: center; padding: 20px; }
+	.pa-endcard { width: 360px; align-items: center; }
+	.pa-endart { width: 140px; height: 140px; }
+	.pa-endh { margin-top: 8px; text-align: center; }
+	.pa-endp { margin-top: 6px; text-align: center; }
+	.pa-endbtn { align-self: stretch; margin-top: 16px; }
+	.pa-mt4 { margin-top: 4px; }
+	.pa-mt8 { margin-top: 8px; }
+	.pa-mt12 { margin-top: 12px; }
+	.pa-mt16 { margin-top: 16px; }
+	.pa-mb6 { margin-bottom: 6px; }
+	.pa-mb12 { margin-bottom: 12px; }
+	.pa-ml10 { margin-left: 10px; }
+	.pa-loading { width: 360px; }
+	.pa-sk1 { height: 96px; }
+	.pa-sk2 { height: 160px; margin-top: 12px; }
+	.pa-main { margin-right: 20px; }
+	.pa-side { width: 360px; }
+	.pa-warn { padding: 10px 12px; border-radius: 14px; background-color: $amber-soft; margin-bottom: 12px; }
+	.pa-warn-t { font-size: 13px; color: $yellow-deep; }
+	.pa-warn-btn { height: 34px; padding: 0 12px; border-radius: 10px; background-color: $paper; justify-content: center; margin-left: 8px; }
+	.pa-warn-btn-t { font-size: 13px; font-weight: 700; color: $ink; }
+	.pa-code { font-size: 34px; font-weight: 700; color: $ink; letter-spacing: 4px; margin-top: 4px; }
+	.pa-sm-t { font-size: 14px; }
+	.pa-need { border-color: $orange; border-width: 2px; }
+	.pa-team { padding: 12px; border-radius: 16px; margin-right: 8px; margin-bottom: 8px; border-width: 2px; border-style: solid; border-color: transparent; }
+	.pa-team-sky { background-color: $sky-soft; }
+	.pa-team-rose { background-color: $rose-soft; }
+	.pa-team-green { background-color: $green-soft; }
+	.pa-team-amber { background-color: $amber-soft; }
+	.pa-team-navy { background-color: $navy-soft; }
+	.pa-team-orange { background-color: $orange-soft; }
+	.pa-team-on { border-color: $ink; }
+	.pa-team-name { lines: 1; text-overflow: ellipsis; }
+	.pa-team-sub { font-size: 12px; color: $ink2; margin-top: 2px; }
+	.pa-pl { padding: 10px 6px; border-radius: 14px; background-color: $paper2; align-items: center; margin-right: 8px; margin-bottom: 8px; }
+	.pa-pl-me { background-color: $orange-soft; }
+	.pa-pl-off { opacity: 0.5; }
+	.pa-av { width: 40px; height: 40px; border-radius: 20px; background-color: $sky-soft; align-items: center; justify-content: center; overflow: hidden; }
+	.pa-av-img { width: 40px; height: 40px; }
+	.pa-av-t { font-size: 16px; font-weight: 700; color: $sky-deep; }
+	.pa-pl-name { font-size: 13px; font-weight: 700; color: $ink; margin-top: 4px; lines: 1; text-overflow: ellipsis; }
+	.pa-pl-sub { font-size: 11px; color: $ink3; lines: 1; text-overflow: ellipsis; }
+	.pa-dot { width: 8px; height: 8px; border-radius: 4px; margin-right: 4px; }
+	.pa-dot-sky { background-color: $sky; }
+	.pa-dot-rose { background-color: $rose; }
+	.pa-dot-green { background-color: $green-btn; }
+	.pa-dot-amber { background-color: #E0A21B; }
+	.pa-dot-navy { background-color: $navy; }
+	.pa-dot-orange { background-color: $orange; }
+	.pa-textbtn { height: 40px; align-items: center; justify-content: center; }
+	.pa-textbtn-t { font-size: 14px; font-weight: 700; color: $sky-deep; }
+	.pa-slots { font-size: 12px; color: $ink3; text-align: center; margin-top: 4px; }
+	.pa-specs { margin-top: 12px; padding-top: 12px; border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.pa-waitcard { align-items: center; }
+	.pa-waitart { width: 120px; height: 120px; }
+	.pa-center-t { text-align: center; margin-top: 4px; }
+	.pa-stretch { align-self: stretch; }
+	.pa-dots { justify-content: center; margin-top: 12px; }
+	.pa-wdot { width: 10px; height: 10px; border-radius: 5px; background-color: $orange; margin-left: 4px; margin-right: 4px; }
+
+	.pa-top { align-items: center; background-color: $ground; padding-top: 6px; padding-bottom: 8px; }
+	.pa-line1 { height: 48px; }
+	.pa-ibtn { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; }
+	.pa-ibtn-ico { width: 22px; height: 22px; }
+	.pa-spacer { width: 44px; }
+	.pa-where { align-items: center; justify-content: center; margin-left: 4px; margin-right: 4px; }
+	.pa-where-t { font-size: 14px; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.pa-where-s { font-size: 11px; font-weight: 600; color: $ink3; lines: 1; text-overflow: ellipsis; }
+	.pa-clock { align-items: flex-end; min-width: 64px; }
+	.pa-clock-k { font-size: 10px; color: $ink3; }
+	.pa-clock-v { font-size: 16px; font-weight: 700; color: $ink; }
+	.pa-clock-urgent { color: $coral-deep; }
+	.pa-steps { margin-top: 4px; }
+	.pa-step { align-items: center; }
+	.pa-step-ml { margin-left: 6px; }
+	.pa-step-bar { align-self: stretch; height: 6px; border-radius: 3px; background-color: #F2E6D9; }
+	.pa-step-done { background-color: $green-btn; }
+	.pa-step-now { background-color: $orange; }
+	.pa-step-t { font-size: 11px; color: $ink3; margin-top: 3px; }
+	.pa-step-t-now { color: $orange-deep; font-weight: 700; }
+	.pa-area { justify-content: center; }
+	.pa-scroll { height: 100%; }
+	.pa-side2 { width: 316px; height: 100%; margin-left: 28px; }
+	.pa-sidein { padding-top: 18px; padding-bottom: 24px; }
+	.pa-mine3 { padding: 12px 8px; margin-bottom: 12px; }
+	.pa-m3 { align-items: center; }
+	.pa-m3-v { font-size: 20px; font-weight: 700; color: $ink; }
+	.pa-m3-o { color: $orange-deep; }
+	.pa-m3-g { color: $green-deep; }
+	.pa-m3-k { font-size: 11px; color: $ink3; margin-top: 2px; }
+	.pa-watchhead { align-items: center; }
+	.pa-watchico { width: 44px; height: 44px; border-radius: 14px; background-color: $sky-soft; align-items: center; justify-content: center; }
+	.pa-watchico-t { font-size: 22px; }
+	.pa-qcard { background-color: $paper; border-radius: 26px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 20px 18px; }
+	.pa-wordrow { justify-content: center; margin-top: 8px; }
+	.pa-bigword { font-family: 'BoardWord'; font-weight: 700; color: $ink; }
+	.pa-speak { width: 40px; height: 40px; border-radius: 20px; background-color: $sky; box-shadow: 0 3px 0 $sky-edge; align-items: center; justify-content: center; margin-left: 10px; }
+	.pa-speak-ico { width: 20px; height: 20px; }
+	.pa-mean { font-size: 18px; line-height: 26px; color: $ink2; text-align: center; margin-top: 10px; }
+	.pa-sort3 { margin-top: 22px; }
+	.pa-k { height: 84px; border-radius: 18px; align-items: center; justify-content: center; margin-left: 4px; margin-right: 4px; }
+	.pa-k1 { background-color: $green-soft; box-shadow: 0 3px 0 #BFE6C6; }
+	.pa-k2 { background-color: $yellow-soft; box-shadow: 0 3px 0 #F0DE9A; }
+	.pa-k3 { background-color: $coral-soft; box-shadow: 0 3px 0 #F5C2C2; }
+	.pa-k-off { opacity: 0.5; }
+	.pa-k-em { font-size: 26px; }
+	.pa-k-t { font-size: 15px; font-weight: 700; color: $ink; margin-top: 4px; }
+	.pa-done { align-items: center; }
+	.pa-doneart { width: 140px; height: 140px; }
+</style>

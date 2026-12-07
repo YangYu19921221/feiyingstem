@@ -1,0 +1,515 @@
+<template>
+	<!-- 拼写练习(网页 pages/SpellingPractice.tsx + styles/pages/practice.css,原型 learn/spelling.html): 听发音、看中文,写出单词;拼错了照着写 3 遍。
+	     规矩(和网页一样): 只有第一次作答算成绩、进学习记录;拼错时把第一次写的随记录上报(拼写错误诊断的数据源),照着写的 3 遍不计分;
+	     「给我一个字母」最多给到差一个字母;换题 / 判完 350ms 内的点击不算(防误跳);第 10 题做完自动交作业、去 /student/completion。
+	     没有的: 键盘快捷键(App 没键盘)、写错时格子左右抖一下(只震一下手机)。 -->
+	<view class="eh-screen sp-root" :style="{ height: screen.height + 'px' }" @touchstart="onTouch">
+		<pr-load-error v-if="error != ''" :where="where" title="拼写题暂时没准备好" :message="error" @retry="retry" />
+		<pr-layout v-else :where="where" :sub="subText" :total="questions.length" :results="results" :current-index="currentIndex" :wrongs="wrongs"
+			wrongs-title="刚才错的" side-note="" :exit-text="exitText" :asking="asking" :loading="loading || questions.length == 0" loading-text="正在出拼写题…"
+			:from-homework="fromHomework" :group="groupIndex" @ask="onAsk" @stay="asking = false" @exit="leave" @touch="onTouch" @speak="onSpeakWrong">
+			<view v-if="currentQuestion != null" :key="'q' + currentIndex" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<!-- 题面 -->
+				<view class="sp-prompt">
+					<view :class="copyMode && !isChecking ? 'pr-chip pr-chip-sky' : 'pr-chip pr-chip-sky'"><text class="pr-chip-t-sky">{{ copyMode && !isChecking ? '照着正确写法写一遍' : '听发音,看中文,写出单词' }}</text></view>
+					<view class="sp-speak"><cl-speak :size="76" :disabled="false" :ring="false" @tap="say" /></view>
+					<view class="eh-row eh-wrap sp-meanrow">
+						<text v-if="prompt.pos != ''" class="sp-pos">{{ prompt.pos }}</text>
+						<text class="sp-mean" :style="{ fontSize: (screen.width >= 900 ? 32 : 26) + 'px', lineHeight: (screen.width >= 900 ? 41 : 34) + 'px' }">{{ prompt.text }}</text>
+					</view>
+					<text v-if="prompt.ipa != '' && !copyMode && !isChecking" class="pr-ipa sp-ipa">{{ prompt.ipa }}</text>
+					<text v-if="!isChecking && !copyMode" class="sp-len">{{ letters }} 个字母{{ hasSpace ? ' · 是短语,词和词之间要打空格' : '' }} · 点格子或直接打字</text>
+				</view>
+
+				<!-- 拼错了: 亮答案,照着写 3 遍 -->
+				<view v-if="copyMode && !isChecking && !copyStarted" class="sp-fb sp-mt16">
+					<text class="sp-fb-title">拼错了,照着写 3 遍就记住了</text>
+					<view v-if="firstWrong != ''" class="eh-row eh-wrap sp-yours">
+						<text class="eh-t-sm">你写的 </text>
+						<text v-for="(c, i) in yoursChars" :key="i" :class="c.ok ? 'sp-yo' : 'sp-yx'">{{ c.ch }}</text>
+					</view>
+					<view class="sp-answer sp-mt8">
+						<text class="sp-ans-k">正确拼写</text>
+						<text class="sp-bigword" :style="{ fontSize: '40px', lineHeight: '44px' }">{{ answer }}</text>
+						<text v-if="prompt.ipa != ''" class="pr-ipa sp-ans-ipa">{{ prompt.ipa }}</text>
+					</view>
+				</view>
+				<view v-if="copyStarted" class="sp-answer sp-mt16">
+					<text class="sp-ans-k">照着它写</text>
+					<text class="sp-bigword" :style="{ fontSize: '36px', lineHeight: '40px' }">{{ answer }}</text>
+					<text v-if="prompt.ipa != ''" class="pr-ipa sp-ans-ipa">{{ prompt.ipa }}</text>
+				</view>
+
+				<!-- 字母格: 透明输入框盖在上面,点哪里都能打字 -->
+				<view class="sp-type sp-mt16" @click="focusNow">
+					<view class="eh-row eh-wrap sp-slots">
+						<view v-for="g in groupsView" :key="'g' + g.index" class="eh-row sp-gwrap">
+							<view v-if="g.index > 0" class="sp-space" :style="{ height: tileH + 'px' }">
+								<text v-if="g.spaceBad != ''" class="sp-space-ch">{{ g.spaceBad }}</text>
+							</view>
+							<view class="eh-row eh-wrap" :style="g.tiles.length * (tileW + 5) > cardInnerW ? { width: cardInnerW + 'px' } : {}">
+								<view v-for="t in g.tiles" :key="'t' + t.at" :class="t.cur ? 'sp-tile sp-t-' + t.state + ' sp-tile-cur' : 'sp-tile sp-t-' + t.state"
+									:style="{ width: tileW + 'px', height: tileH + 'px', borderRadius: tileR + 'px' }">
+									<view v-if="t.cur && t.ch == ''" class="sp-caret" :style="{ height: Math.round(tileH * 0.46) + 'px' }" />
+									<text v-else :class="'sp-tt sp-tt-' + t.state" :style="{ fontSize: tileFs + 'px' }">{{ t.ch }}</text>
+								</view>
+							</view>
+						</view>
+					</view>
+					<input v-if="typing" id="pr-sp-in" class="sp-input" type="text" :value="typed" :maxlength="capLen" :focus="focusOn" confirm-type="done"
+						:adjust-position="true" :hold-keyboard="true" @input="onInput" @confirm="onConfirm" @blur="focusOn = false" @focus="onInputFocus" />
+				</view>
+
+				<!-- 提示一个字母(照着写时不给: 答案已经亮在上面) -->
+				<template v-if="!isChecking && !copyMode">
+					<view v-if="revealed.length > 0" class="eh-row-top sp-tip sp-mt16">
+						<text class="sp-tip-em">💡</text>
+						<text class="sp-tip-t eh-grow">黄格是提示给你的字母,也要自己打进去。{{ revealed.length < maxHints ? ('还能再要 ' + (maxHints - revealed.length) + ' 个。') : '提示已经给满了。' }}</text>
+					</view>
+					<view class="eh-center sp-mt16">
+						<view :class="revealed.length >= maxHints ? 'eh-btn eh-btn-sm eh-btn-off' : 'eh-btn eh-btn-sm eh-btn-ghost'" hover-class="eh-btn-down" @click="handleHint">
+							<text :class="revealed.length >= maxHints ? 'eh-btn-t-off sp-hint-t' : 'eh-btn-t-ink'">{{ (revealed.length > 0 ? '再给我一个字母' : '给我一个字母') + ' (' + revealed.length + '/' + maxHints + ')' }}</text>
+						</view>
+					</view>
+				</template>
+
+				<view v-if="copyMistake" class="sp-fb sp-mt16">
+					<text class="sp-fb-title sp-fb-title-s">{{ copyMistakeText(checkedInput, answer) }}</text>
+					<text class="eh-t-sm sp-mt4">把红的那一格改对,再交这一遍。照着写不算分,写错也不扣分。</text>
+				</view>
+				<view v-if="copyMode && !isChecking" class="eh-row sp-copydots sp-mt16">
+					<view v-for="k in copyDots" :key="k" :class="k <= copyDoneCount ? 'sp-cdot sp-cdot-on' : 'sp-cdot'" />
+					<text class="sp-cd-t">{{ copyDoneCount > 0 ? ('写对了 ' + copyDoneCount + '/3 遍') : '照着写 0/3 遍' }}</text>
+				</view>
+
+				<view v-if="isChecking" class="sp-mt16">
+					<pr-feedback :ok="true" :title="isCorrect ? '拼对了!' : '写好 3 遍了,记住它'" :note="isCorrect ? '' : '这题算没拼对,进了错题本,结算时再看一眼'"
+						:word="currentQuestion!.word" :word-id="currentQuestion!.word_id" :phonetic="prompt.ipa" :meaning="(prompt.pos != '' ? prompt.pos + ' ' : '') + prompt.text" />
+				</view>
+			</view>
+
+			<template #dock>
+				<view v-if="currentQuestion != null">
+					<view v-if="isChecking" :class="isCorrect ? 'eh-btn eh-btn-green pr-lg' : 'eh-btn eh-btn-primary pr-lg'" hover-class="eh-btn-down" @click="next">
+						<text class="eh-btn-t">{{ isLast ? '看结算' : '下一题' }}</text>
+					</view>
+					<template v-else>
+						<view :class="userInput.trim() == '' ? 'eh-btn eh-btn-off pr-lg' : 'eh-btn eh-btn-primary pr-lg'" hover-class="eh-btn-down" @click="submit">
+							<text :class="userInput.trim() == '' ? 'eh-btn-t-off' : 'eh-btn-t'">{{ submitLabel }}</text>
+						</view>
+						<text v-if="!copyMode" class="sp-dockhint">写好了就检查</text>
+					</template>
+				</view>
+			</template>
+		</pr-layout>
+
+		<eh-focus :nudge="nudge && !loading" :block="netIdle && !loading && !hidden" :hidden="hidden" :back-at="backAt" :back-ms="backMs"
+			:nudge-top="screen.topInset + 100" page="/student/units/spelling" @wake="onTouch" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { back } from '@/common/nav'
+	import { play, stop } from '@/common/audio'
+	import { createPractice } from '@/common/prPractice'
+	import { createStageLife } from '@/common/prLife'
+	import { createTapGuard } from '@/common/prGuard'
+	import { spellPrompt, copyMistakeText, fmtClock, intArg, vibrateWrong, stageBodyW } from '@/common/prModel'
+	import type { PrQuestion, PrSideWord, SpellPrompt } from '@/common/prModel'
+	// #ifdef APP
+	import { noSuggest } from '@/uni_modules/eh-no-suggest'
+	// #endif
+
+	type TileView = { at: number; ch: string; state: string; cur: boolean }
+	type GroupView = { index: number; tiles: TileView[]; spaceBad: string }
+	type YourChar = { ch: string; ok: boolean }
+
+	const COPY_REQUIRED = 3
+	const copyDots: number[] = [1, 2, 3]
+
+	// ---- 取题 + 答题状态(common/prPractice.ts,网页 usePracticeQuestions + usePracticeState) ----
+	const P = createPractice('spelling', '拼写练习', 'spelling', 10)
+	const questions = P.questions
+	const loading = P.loading
+	const error = P.error
+	const currentIndex = P.currentIndex
+	const isChecking = P.isChecking
+	const isCorrect = P.isCorrect
+	const results = P.results
+	const timeSpent = P.timeSpent
+	const guard = createTapGuard(350)
+
+	const unitId = ref(-1)
+	const groupIndex = ref(0)
+	const fromHomework = ref(false)
+	const asking = ref(false)
+	let leaving = false
+
+	// ---- 这一题的作答状态 ----
+	const userInput = ref('')
+	/** 绑在输入框上的值(被过滤掉字符时要回写一次,不然输入框里还留着) */
+	const typed = ref('')
+	const focusOn = ref(false)
+	const revealed = ref<number[]>([])
+	const letterResults = ref<string[]>([])
+	const copyMode = ref(false)
+	const copyDoneCount = ref(0)
+	const hasChecked = ref(false)
+	const checkedInput = ref('')
+	const checkedCopy = ref(false)
+	const firstWrong = ref('')
+	const wrongs = ref<PrSideWord[]>([])
+	let firstWrongRaw = ''
+	let readyTimer = 0
+
+	const currentQuestion = computed((): PrQuestion | null => (currentIndex.value < questions.value.length ? questions.value[currentIndex.value] : null))
+	const answer = computed((): string => (currentQuestion.value != null ? currentQuestion.value!.correct_answer : ''))
+	const answerLength = computed((): number => answer.value.length)
+	const hasSpace = computed((): boolean => answer.value.indexOf(' ') >= 0)
+	const prompt = computed((): SpellPrompt => spellPrompt(currentQuestion.value))
+	const letters = computed((): number => answer.value.replace(/ /g, '').length)
+	const spaceCount = computed((): number => answerLength.value - letters.value)
+	const maxHints = computed((): number => Math.max(0, answerLength.value - 1))
+	const isLast = computed((): boolean => currentIndex.value >= questions.value.length - 1)
+	const typing = computed((): boolean => !isChecking.value)
+	const capLen = computed((): number => Math.max(answerLength.value + 4, Math.ceil(answerLength.value * 1.5)))
+	const where = computed((): string => (P.unitName.value != '' ? P.unitName.value : (unitId.value == 0 ? '错题' : '本单元')) + ' · 拼写练习')
+
+	const answered = computed((): number => {
+		let n = 0
+		for (const r of results.value) if (r !== null && r !== undefined) n++
+		return n
+	})
+	const accuracy = computed((): number => (answered.value > 0 ? Math.round((P.score.value / answered.value) * 100) : 0))
+	const subText = computed((): string => (answered.value > 0 ? '正确率 ' + accuracy.value + '% · ' + fmtClock(timeSpent.value) : '用时 ' + fmtClock(timeSpent.value)))
+	const exitText = computed((): string => {
+		const n = questions.value.length
+		if (answered.value > 0) return '做过的 ' + answered.value + ' 题已经记下了。下次进来会重新出 ' + n + ' 题' + (fromHomework.value ? ',作业要做完一整轮才交' : '') + '。'
+		return '下次进来会重新出 ' + n + ' 题。'
+	})
+
+	// 格子对错: 刚交完、还没改动时标出来(改了一个字母就回到正常打字的样子)
+	const showMarks = computed((): boolean => letterResults.value.length > 0 && (isChecking.value || (hasChecked.value && userInput.value == checkedInput.value)))
+	// 照着写交过一遍以后: 版面换成「照着它写」那一块
+	const copyStarted = computed((): boolean => copyMode.value && !isChecking.value && (checkedCopy.value || copyDoneCount.value > 0))
+	const copyMistake = computed((): boolean => copyMode.value && !isChecking.value && checkedCopy.value && checkedInput.value.trim() != answer.value.trim())
+	const submitLabel = computed((): string => {
+		if (copyMode.value) return (copyMistake.value ? '改好了,' : '') + '交第 ' + Math.min(copyDoneCount.value + 1, COPY_REQUIRED) + ' 遍'
+		return '检查拼写'
+	})
+	const yoursChars = computed((): YourChar[] => {
+		const out: YourChar[] = []
+		const w = firstWrong.value
+		for (let i = 0; i < w.length; i++) out.push({ ch: w.charAt(i), ok: w.charAt(i) == answer.value.charAt(i) })
+		return out
+	})
+
+	// ---- 格子大小: 宽度跟着卡片走,一个字母一格,最窄 30(网页容器查询那条 clamp) ----
+	const cardInnerW = computed((): number => stageBodyW(screen.width, true) - 2 - (screen.width >= 900 ? 64 : 36))
+	const tileW = computed((): number => {
+		const n = Math.max(letters.value, 1)
+		const raw = Math.floor((cardInnerW.value - (n - 1) * 5 - spaceCount.value * 14) / n)
+		const max = screen.width >= 900 ? 56 : 46
+		return Math.max(30, Math.min(max, raw))
+	})
+	const tileH = computed((): number => Math.round(tileW.value * 1.22))
+	const tileFs = computed((): number => Math.round(tileW.value * 0.58))
+	const tileR = computed((): number => Math.round(tileW.value * 0.27))
+
+	/** 一个词一组(组内不断),词和词之间的空格单独一小块: 没打空格时那个字母红着显示在这里 */
+	const groupsView = computed((): GroupView[] => {
+		const out: GroupView[] = []
+		const ans = answer.value
+		const input = userInput.value
+		let cur: TileView[] = []
+		let gi = 0
+		let spaceBad = ''
+		for (let i = 0; i < ans.length; i++) {
+			const ch = ans.charAt(i)
+			if (ch == ' ') {
+				out.push({ index: gi, tiles: cur, spaceBad: spaceBad })
+				gi++
+				cur = []
+				const t = i < input.length ? input.charAt(i) : ''
+				spaceBad = (t != '' && t != ' ') ? t : ''
+				continue
+			}
+			let letter = ''
+			let state = 'plain'
+			if (showMarks.value) {
+				const r = i < letterResults.value.length ? letterResults.value[i] : ''
+				letter = i < input.length ? input.charAt(i) : ''
+				state = r == 'correct' ? 'ok' : (r == 'wrong' ? 'bad' : 'miss')
+			} else if (i < input.length) {
+				letter = input.charAt(i)
+				if (revealed.value.indexOf(i) >= 0) state = 'hint'
+			} else if (revealed.value.indexOf(i) >= 0) {
+				letter = ch
+				state = 'hint'
+			} else if (i == 0 && input == '' && !copyMode.value) {
+				letter = ch
+				state = 'ghost'
+			}
+			const isCur = !isChecking.value && !showMarks.value && i == input.length
+			cur.push({ at: i, ch: letter, state: state, cur: isCur })
+		}
+		out.push({ index: gi, tiles: cur, spaceBad: spaceBad })
+		return out
+	})
+
+	// ---- 发音 / 光标 ----
+	function say() {
+		const q = currentQuestion.value
+		if (q != null) play(q.word, q.word_id > 0 ? q.word_id : null, 1)
+	}
+	function guardInput() {
+		// #ifdef APP
+		noSuggest('pr-sp-in')
+		// #endif
+	}
+	function focusNow() {
+		if (!typing.value) return
+		focusOn.value = false
+		setTimeout(() => { guardInput(); focusOn.value = true }, 30)
+	}
+	function onInputFocus() { focusOn.value = true; guardInput() }
+	function onSpeakWrong(i: number) {
+		if (i < wrongs.value.length) play(wrongs.value[i].word, wrongs.value[i].wordId > 0 ? wrongs.value[i].wordId : null, 1)
+	}
+
+	// ---- 打字 ----
+	function onInput(e: UniInputEvent) {
+		onTouch()
+		if (isChecking.value) return
+		const raw = e.detail.value
+		const val = raw.replace(/[^a-zA-Z '\-!?.,！？，。…]/g, '')
+		const cut = val.length > capLen.value ? val.substring(0, capLen.value) : val
+		userInput.value = cut
+		if (cut != raw) {
+			// 被过滤掉了字符: 先把输入框里的值放成原样再换成过滤后的,输入框才会跟着变
+			typed.value = raw
+			setTimeout(() => { typed.value = cut }, 0)
+		} else {
+			typed.value = cut
+		}
+	}
+	function onConfirm() { submit() }
+	function clearInput() {
+		userInput.value = ''
+		typed.value = ''
+		letterResults.value = []
+	}
+
+	function handleHint() {
+		const q = currentQuestion.value
+		if (q == null || revealed.value.length >= maxHints.value) return
+		const ans = q.correct_answer
+		for (let i = 0; i < ans.length; i++) {
+			// 跳过空格位置
+			if (ans.charAt(i) == ' ') continue
+			if (revealed.value.indexOf(i) < 0) {
+				revealed.value = revealed.value.concat([i])
+				break
+			}
+		}
+		focusNow()
+	}
+
+	function compareLetters(ans: string, input: string): string[] {
+		const out: string[] = []
+		for (let i = 0; i < ans.length; i++) {
+			if (i < input.length) out.push(input.charAt(i) == ans.charAt(i) ? 'correct' : 'wrong')
+			else out.push('missing')
+		}
+		return out
+	}
+
+	function handleCheck() {
+		const q = currentQuestion.value
+		if (q == null) return
+		const ans = q.correct_answer.trim()
+		const input = userInput.value.trim()
+		const correct = input == ans
+		letterResults.value = compareLetters(ans, input)
+
+		// 抄写模式下: 只判断是否完整正确,正确则计数;不再调 recordAnswer
+		if (copyMode.value) {
+			if (correct) {
+				const nextDone = copyDoneCount.value + 1
+				copyDoneCount.value = nextDone
+				if (nextDone >= COPY_REQUIRED) {
+					// 抄完三遍 → 真正进入「已答完」状态,让反馈出现并允许下一题
+					P.recordAnswer(false, firstWrongRaw)
+				} else {
+					// 还差几遍: 清空输入、保持答案可见,重新让用户写
+					setTimeout(() => { clearInput(); focusNow() }, 350)
+				}
+			} else {
+				// 抄写时输错不计数,也不影响成绩 — 标出错的那一格,让他改
+				vibrateWrong()
+			}
+			return
+		}
+
+		// 正常首答
+		if (correct) {
+			P.recordAnswer(true, '')
+			return
+		}
+		// 错一次就进抄写模式,亮答案、清输入、要求抄 3 遍
+		firstWrongRaw = input // 记住首次错误输入(拼写诊断数据源)
+		firstWrong.value = input
+		copyMode.value = true
+		copyDoneCount.value = 0
+		vibrateWrong()
+		const base = prompt.value.text != '' ? prompt.value.text : q.meaning
+		wrongs.value = wrongs.value.concat([{
+			key: currentIndex.value + '-' + q.word_id,
+			word: q.word,
+			line: base + (input != '' ? (' · 写成了 ' + input) : ''),
+			wordId: q.word_id,
+			speakText: q.word,
+		}])
+		setTimeout(() => { clearInput(); focusNow() }, 700)
+	}
+
+	/** 交卷(检查拼写 / 交第 N 遍): 键盘上的「完成」和按钮走同一个口,刚换完 350ms 内不算 */
+	function submit() {
+		if (currentQuestion.value == null || isChecking.value || userInput.value.trim() == '') return
+		if (guard.accidental()) return
+		guard.mark() // 连点两下不会把同一遍算两次
+		hasChecked.value = true
+		checkedInput.value = userInput.value
+		checkedCopy.value = copyMode.value
+		handleCheck()
+	}
+
+	function resetQuestion() {
+		clearInput()
+		revealed.value = []
+		copyMode.value = false
+		copyDoneCount.value = 0
+		hasChecked.value = false
+		checkedInput.value = ''
+		checkedCopy.value = false
+		firstWrong.value = ''
+		firstWrongRaw = ''
+	}
+	function next() {
+		if (!isChecking.value || guard.accidental()) return
+		P.goToNext(resetQuestion)
+	}
+
+	function retry() { P.load() }
+
+	// 换题: 防误触计时重来、光标回到格子上、自动读一遍(先听再写)
+	watch([currentIndex, questions], () => {
+		if (currentQuestion.value == null) return
+		guard.mark()
+		if (readyTimer != 0) clearTimeout(readyTimer)
+		readyTimer = setTimeout(() => { readyTimer = 0; focusNow(); say() }, 300)
+	})
+	// 判完(反馈出来那一刻)也重新计 350ms:「检查拼写」和「下一题」在同一个位置
+	watch(isChecking, (v: boolean) => { if (v) guard.mark() })
+
+	// ---- 发呆 / 切出 / 心跳 / 时长(common/prLife.ts) ----
+	const life = createStageLife(P.net, () => ({ unitId: unitId.value, unitName: P.unitName.value, ready: questions.value.length > 0 }), true, true)
+	const nudge = life.nudge
+	const hidden = life.hidden
+	const backAt = life.backAt
+	const backMs = life.backMs
+	const netIdle = computed((): boolean => P.net.idle.value)
+	function onTouch() { life.touch() }
+
+	// ---- 退出 ----
+	function onAsk() { asking.value = true }
+	function leave() {
+		if (leaving) return
+		leaving = true
+		asking.value = false
+		back()
+	}
+
+	onLoad((q) => {
+		const raw = q['unitId']
+		unitId.value = typeof raw === 'string' && !isNaN(parseInt(raw as string)) ? parseInt(raw as string) : -1
+		groupIndex.value = intArg(q['groupIndex'])
+		fromHomework.value = q['fromHomework'] === '1'
+		P.begin(unitId.value, groupIndex.value, intArg(q['assignmentId']), fromHomework.value)
+	})
+	onShow(() => { refreshScreen(); life.show() })
+	onHide(() => { life.hide() })
+	onReady(() => { refreshScreen(); life.ready() })
+	onResize(() => { refreshScreen(); guard.shift() })
+	onUnload(() => {
+		life.unload()
+		P.dispose()
+		if (readyTimer != 0) clearTimeout(readyTimer)
+		stop()
+	})
+	// 系统返回键 / iOS 侧滑: 学到一半先问一句
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving || loading.value || error.value != '') return false
+		if (asking.value) { asking.value = false; return true }
+		asking.value = true
+		return true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.sp-root { flex-direction: column; }
+	.sp-mt4 { margin-top: 4px; }
+	.sp-mt8 { margin-top: 8px; }
+	.sp-mt16 { margin-top: 16px; }
+	.sp-prompt { align-items: center; padding-top: 4px; }
+	.sp-speak { margin-top: 10px; }
+	.sp-meanrow { justify-content: center; align-items: flex-end; margin-top: 10px; }
+	.sp-pos { font-size: 15px; font-weight: 700; color: $ink3; margin-right: 6px; }
+	.sp-mean { font-weight: 700; color: $ink; text-align: center; }
+	.sp-ipa { font-size: 15px; margin-top: 10px; text-align: center; }
+	.sp-len { font-size: 13px; color: $ink2; margin-top: 10px; text-align: center; }
+
+	.sp-fb { border-radius: 22px; padding: 14px 16px; background-color: $coral-soft; border-width: 2px; border-style: solid; border-color: #F6C2C2; }
+	.sp-fb-title { font-size: 17px; line-height: 24px; font-weight: 700; color: $coral-deep; }
+	.sp-fb-title-s { font-size: 15px; }
+	.sp-yours { margin-top: 6px; }
+	.sp-yo { font-family: 'BoardWord'; font-weight: 700; font-size: 20px; color: $ink2; }
+	.sp-yx { font-family: 'BoardWord'; font-weight: 700; font-size: 20px; color: $coral-deep; text-decoration-line: line-through; }
+	.sp-answer { align-items: center; padding: 12px; border-radius: 18px; background-color: $paper; border-width: 2px; border-style: dashed; border-color: $edge; }
+	.sp-ans-k { font-size: 12px; font-weight: 700; color: $ink2; }
+	.sp-bigword { font-family: 'BoardWord'; font-weight: 700; color: $ink; text-align: center; }
+	.sp-ans-ipa { font-size: 15px; margin-top: 2px; }
+
+	.sp-type { }
+	.sp-slots { justify-content: center; }
+	.sp-gwrap { margin-bottom: 6px; align-items: flex-start; }
+	.sp-space { width: 14px; align-items: center; justify-content: center; }
+	.sp-space-ch { font-family: 'BoardWord'; font-weight: 700; font-size: 18px; color: $coral-deep; }
+	.sp-tile { margin-right: 5px; margin-bottom: 6px; align-items: center; justify-content: center; background-color: $paper; border-width: 2px; border-style: solid; border-color: $edge; }
+	.sp-tile-cur { border-color: $orange; box-shadow: 0 0 0 4px rgba(255, 107, 53, 0.16); }
+	.sp-t-ok { background-color: $green-soft; border-color: $green-btn; }
+	.sp-t-bad { background-color: $coral-soft; border-color: $coral; }
+	.sp-t-hint { background-color: $yellow-soft; border-color: #E0A800; }
+	.sp-t-miss { background-color: $paper2; border-style: dashed; }
+	.sp-tt { font-family: 'BoardWord'; font-weight: 700; color: $ink; }
+	.sp-tt-ok { color: $green-deep; }
+	.sp-tt-bad { color: $coral-deep; }
+	.sp-tt-hint { color: $yellow-deep; }
+	.sp-tt-miss { color: $ink3; }
+	.sp-tt-ghost { color: #C9B29E; }
+	.sp-caret { width: 2px; border-radius: 2px; background-color: $orange; }
+	.sp-input { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; }
+
+	.sp-tip { padding: 10px 12px; border-radius: 14px; background-color: $yellow-soft; }
+	.sp-tip-em { font-size: 18px; margin-right: 8px; }
+	.sp-tip-t { font-size: 13px; line-height: 19px; font-weight: 600; color: $yellow-deep; }
+	.sp-hint-t { }
+	.sp-copydots { justify-content: center; }
+	.sp-cdot { width: 12px; height: 12px; border-radius: 6px; background-color: $line; margin-right: 6px; }
+	.sp-cdot-on { background-color: $green-btn; }
+	.sp-cd-t { font-size: 12px; font-weight: 700; color: $ink2; margin-left: 4px; }
+	.sp-dockhint { text-align: center; font-size: 12px; color: $ink3; margin-top: 8px; }
+</style>

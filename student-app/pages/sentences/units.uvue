@@ -1,0 +1,156 @@
+<template>
+	<!-- 句子背诵 · 选单元(网页 pages/StudentSentenceUnits.tsx + styles/pages/sentences.css 的「选单元」那段)。
+	     没有句子的单元照旧灰掉不能点,写明「还没有句子」。电脑 / 大平板(≥ 900)书在左、单元在右。
+	     书名 / 封面从选书页带过来(本机存的 sr_book,读一次就删);直接打开链接没有时只写「选单元」,不另调接口。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
+		<eh-top :title="book != null ? String(book['name']) : '选单元'" sub="选一个单元,从没背完的那组接着来" :lined="true" />
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: (pageTop() - 6) + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<view :class="wide ? 'eh-row-top' : ''">
+					<!-- 书的卡片(电脑上在左边) -->
+					<view :style="{ width: leftW + 'px' }">
+						<view :class="wide ? 'eh-card sun-head sun-head-w' : 'eh-card sun-head'">
+							<eh-jacket v-if="book != null" :book="book" :width="wide ? 132 : 72" />
+							<view :class="wide ? 'sun-head-mid sun-head-mid-w' : 'eh-grow sun-head-mid'">
+								<text class="eh-h3 sun-bt">{{ book != null ? String(book['name']) : '这本书的单元' }}</text>
+								<text class="eh-t-sm sun-bm">{{ countLine }}</text>
+								<sr-flow />
+							</view>
+						</view>
+					</view>
+
+					<view :style="{ width: rightW + 'px', marginLeft: wide ? '24px' : '0px', marginTop: wide ? '0px' : '14px' }">
+						<!-- 加载中 -->
+						<view v-if="loading" class="eh-card sun-units">
+							<view v-for="(k, i) in skels" :key="k" :class="i > 0 ? 'eh-li eh-li-line sun-row' : 'eh-li sun-row'">
+								<view class="sun-skel-n" />
+								<view class="eh-grow"><view class="sun-skel-t" /></view>
+							</view>
+						</view>
+						<view v-else-if="error != ''" class="eh-card">
+							<eh-state kind="error" title="单元列表没打开" :desc="error + '。不是没有内容,背过的进度都记着。'">
+								<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t">再试一次</text></view>
+							</eh-state>
+						</view>
+						<view v-else-if="units.length == 0" class="eh-card">
+							<eh-state kind="empty" title="这本书还没有单元" desc="老师在后台加好单元和句子以后,这里就会出现。">
+								<view class="eh-btn eh-btn-ghost" hover-class="eh-btn-down" @click="back"><text class="eh-btn-t-ink">换一本书</text></view>
+							</eh-state>
+						</view>
+						<view v-else class="eh-card sun-units">
+							<view v-for="(u, i) in units" :key="u.id" :class="rowClass(u, i)" :hover-class="u.sentence_count > 0 ? 'eh-press' : 'none'" @click="openUnit(u)">
+								<view class="sun-n"><text class="sun-n-t">{{ u.unit_number }}</text></view>
+								<view class="eh-grow sun-mid">
+									<text class="eh-h3">{{ u.name }}</text>
+									<text class="sun-meta">{{ u.sentence_count + ' 句' + (u.sentence_count == 0 ? ' · 这个单元还没有句子' : '') }}</text>
+								</view>
+								<image v-if="u.sentence_count > 0" class="sun-chev" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+		<!-- 悬浮宠物(网页 FloatingPetWidget): 网页这页没有底部导航,手机上也有它 -->
+		<eh-petfloat :phone="true" :bottom="screen.bottomInset" :poke="petPoke" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad, pageTop } from '@/common/screen'
+	import { go, back } from '@/common/nav'
+	import { errText } from '@/common/http'
+	import { listSentenceUnits } from '@/common/srApi'
+	import type { SrUnit } from '@/common/srApi'
+
+	const petPoke = ref(0)
+	const skels: number[] = [0, 1, 2, 3]
+	const bookId = ref(0)
+	const book = ref<any | null>(null)
+	const units = ref<SrUnit[]>([])
+	const loading = ref(true)
+	const error = ref('')
+
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	const leftW = computed((): number => (wide.value ? 300 : contentW.value))
+	const rightW = computed((): number => (wide.value ? contentW.value - 300 - 24 : contentW.value))
+
+	const readyCount = computed((): number => units.value.filter((u: SrUnit): boolean => u.sentence_count > 0).length)
+	const countLine = computed((): string => {
+		if (loading.value || error.value != '') return ' '
+		let total = 0
+		for (const u of units.value) total += u.sentence_count
+		const off = units.value.length - readyCount.value
+		return units.value.length + ' 单元 · ' + total + ' 句' + (off > 0 ? (' · ' + off + ' 个单元还没有句子') : '')
+	})
+
+	function rowClass(u: SrUnit, i: number): string {
+		let c = i > 0 ? 'eh-li eh-li-line sun-row' : 'eh-li sun-row'
+		if (u.sentence_count == 0) c += ' sun-off'
+		return c
+	}
+
+	async function load() {
+		if (bookId.value <= 0) return
+		loading.value = true
+		error.value = ''
+		try {
+			units.value = await listSentenceUnits(bookId.value)
+		} catch (e) {
+			error.value = errText(e, '加载失败')
+		} finally {
+			loading.value = false
+		}
+	}
+
+	function openUnit(u: SrUnit) {
+		if (u.sentence_count <= 0) return
+		go('/student/sentences/' + bookId.value + '/' + u.id + '/learn')
+	}
+
+	/** 选书页存的那本书;id 对得上才用,读完就删 */
+	function takeBook(id: number) {
+		let raw: any = null
+		try { raw = uni.getStorageSync('sr_book') } catch (e) { raw = null }
+		if (typeof raw !== 'string' || raw == '') return
+		try { uni.removeStorageSync('sr_book') } catch (e) { /* 删不掉下次覆盖 */ }
+		try {
+			const b = JSON.parse(raw as string)
+			if (b != null && Number(b['id']) == id) book.value = b
+		} catch (e) { /* 坏了就只写「选单元」 */ }
+	}
+
+	onLoad((q) => {
+		const raw = q['bookId']
+		bookId.value = typeof raw === 'string' && !isNaN(parseInt(raw as string)) ? parseInt(raw as string) : 0
+		takeBook(bookId.value)
+		load()
+	})
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.sun-head { flex-direction: row; align-items: center; padding: 14px; }
+	.sun-head-w { flex-direction: column; align-items: flex-start; padding: 18px; }
+	.sun-head-mid { margin-left: 14px; }
+	.sun-head-mid-w { margin-left: 0px; margin-top: 14px; align-self: stretch; }
+	.sun-bt { font-size: 16px; line-height: 22px; }
+	.sun-bm { margin-top: 2px; }
+	.sun-units { padding: 0; overflow: hidden; }
+	.sun-row { min-height: 48px; }
+	.sun-off { opacity: 0.55; }
+	.sun-n { width: 40px; height: 40px; border-radius: 12px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 12px; }
+	.sun-n-t { font-family: 'HQNum'; font-weight: 700; font-size: 16px; line-height: 20px; color: $ink2; }
+	.sun-mid { }
+	.sun-meta { font-size: 12px; line-height: 17px; color: $ink2; margin-top: 1px; }
+	.sun-chev { width: 18px; height: 18px; margin-left: 8px; }
+	.sun-skel-n { width: 40px; height: 40px; border-radius: 12px; background-color: #F3E9DE; margin-right: 12px; }
+	.sun-skel-t { width: 60%; height: 16px; border-radius: 8px; background-color: #F3E9DE; }
+</style>

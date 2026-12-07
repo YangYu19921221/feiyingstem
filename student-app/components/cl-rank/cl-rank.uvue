@@ -1,0 +1,168 @@
+<template>
+	<!-- 今日班级词量榜(网页 LiveRankBadge): 平板横屏时放在学习页右边那一栏最上面。
+	     前三名 + 词数,我不在前三写我第几名;冲上一名差几个词、身后的人差几个词追上我;60 秒刷新一次,名次升了弹一句。
+	     点标题收成一个小条(不彻底消失,再点展开)。没班级 / 今天还没上榜 / 接口失败: 整块不显示 -->
+	<view v-if="rank > 0" class="rk-wrap">
+		<view v-if="collapsed" class="eh-row rk-mini" hover-class="eh-press" @click="collapsed = false">
+			<text class="rk-mini-t">{{ isTop ? '👑' : ('#' + rank) }}</text>
+			<text class="rk-mini-s">今日班级排名 · 点开看</text>
+		</view>
+		<view v-else :class="isTop ? 'rk-card rk-card-top' : 'rk-card'">
+			<view :class="isTop ? 'eh-row rk-head rk-head-top' : 'eh-row rk-head'" @click="collapsed = true">
+				<view class="eh-grow">
+					<text :class="isTop ? 'rk-title rk-title-top' : 'rk-title'">🏆 今日班级词量榜</text>
+					<text v-if="className != ''" :class="isTop ? 'rk-cls rk-cls-top' : 'rk-cls'">{{ className }}</text>
+				</view>
+				<text :class="isTop ? 'rk-dash rk-cls-top' : 'rk-dash'">—</text>
+			</view>
+			<view class="rk-rows">
+				<view v-for="e in top" :key="e.uid" :class="e.me ? 'eh-row rk-row rk-row-me' : 'eh-row rk-row'">
+					<text class="rk-medal">{{ medal(e.rank) }}</text>
+					<text :class="e.me ? 'rk-name rk-name-me eh-grow' : 'rk-name eh-grow'">{{ e.me ? ('我(' + e.name + ')') : e.name }}</text>
+					<text :class="e.me ? 'rk-val rk-val-me' : 'rk-val'">{{ e.value }} 词</text>
+				</view>
+			</view>
+			<view v-if="rank > 3" class="eh-row rk-mine">
+				<text class="rk-mine-t eh-grow"><text class="rk-mine-t">第 </text><text class="rk-mine-n">{{ rank }}</text><text class="rk-mine-t">{{ ' 名 · 我' + (myName != '' ? ('(' + myName + ')') : '') }}</text></text>
+				<text class="rk-val">{{ value }} 词</text>
+			</view>
+			<view v-for="(h, i) in hints" :key="'h' + i" :class="h.hot ? 'rk-hint rk-hint-hot' : 'rk-hint'">
+				<text :class="h.hot ? 'rk-hint-t rk-hint-t-hot' : 'rk-hint-t'">{{ h.text }}</text>
+			</view>
+			<view v-if="climb > 0" class="rk-climb">
+				<text class="rk-climb-t">🚀 超越 {{ climb }} 人!现在班级第 {{ rank }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { get } from '@/common/http'
+	import { getUser } from '@/common/auth'
+
+	type RankRow = { uid: number; rank: number; name: string; value: number; me: boolean }
+	type Hint = { text: string; hot: boolean }
+
+	const POLL_MS = 60000
+
+	const rank = ref(0)
+	const value = ref(0)
+	const className = ref('')
+	const top = ref<RankRow[]>([])
+	const hints = ref<Hint[]>([])
+	const collapsed = ref(false)
+	const climb = ref(0)
+	const isTop = computed((): boolean => rank.value == 1)
+
+	const myName = ((): string => {
+		const u = getUser()
+		if (u == null) return ''
+		const fn = (u.full_name ?? '').trim()
+		return fn != '' ? fn : u.username
+	})()
+
+	function medal(r: number): string { return r == 1 ? '🥇' : (r == 2 ? '🥈' : '🥉') }
+	function nameOf(e: any): string {
+		const fn = String(e['full_name'] ?? '').trim()
+		return fn != '' ? fn : String(e['username'] ?? '')
+	}
+
+	let prevRank = 0
+	let timer = 0
+	let climbTimer = 0
+	let alive = true
+
+	async function poll() {
+		try {
+			const r = await get<any>('/student/leaderboard?kind=vocabulary&period=today&scope=class')
+			if (!alive) return
+			const mr = r['my_rank']
+			if (mr == null) return
+			const my = Number(mr)
+			const myVal = Number(r['my_value'] ?? 0)
+			// 名次升了(数变小): 弹一句
+			if (prevRank > 0 && my < prevRank) {
+				climb.value = prevRank - my
+				if (climbTimer != 0) clearTimeout(climbTimer)
+				climbTimer = setTimeout(() => { climbTimer = 0; climb.value = 0 }, 3500)
+			}
+			prevRank = my
+			const rows: RankRow[] = []
+			const t = r['top']
+			if (Array.isArray(t)) {
+				const list = t as any[]
+				for (let i = 0; i < list.length && i < 3; i++) {
+					const e = list[i]
+					const er = Number(e['rank'] ?? 0)
+					rows.push({ uid: Number(e['user_id'] ?? i), rank: er, name: nameOf(e), value: Number(e['value'] ?? 0), me: er == my })
+				}
+			}
+			// 前面一名差几个词 / 身后一名差几个词追上我
+			let ahead = -1
+			let behind = -1
+			const nb = r['neighbors']
+			if (Array.isArray(nb)) {
+				for (const e of (nb as any[])) {
+					const er = Number(e['rank'] ?? 0)
+					const ev = Number(e['value'] ?? 0)
+					if (er == my - 1) ahead = Math.max(0, ev - myVal)
+					if (er == my + 1) behind = Math.max(0, myVal - ev)
+				}
+			}
+			const hs: Hint[] = []
+			if (ahead > 0 && my > 1) hs.push({ text: '再学 ' + ahead + ' 词升第 ' + (my - 1) + ' 名 🚀', hot: false })
+			if (behind == 0) hs.push({ text: '⚡ 已被追平,快冲下一组!', hot: true })
+			else if (behind > 0 && behind <= 3) hs.push({ text: '⚡ 身后只差 ' + behind + ' 词,别停!', hot: true })
+			else if (behind > 3) hs.push({ text: '🛡️ 领先身后同学 ' + behind + ' 词,继续保持!', hot: false })
+			top.value = rows
+			hints.value = hs
+			rank.value = my
+			value.value = myVal
+			className.value = String(r['class_name'] ?? '').trim()
+		} catch (e) { /* 没班级 / 接口失败: 不显示 */ }
+	}
+
+	onMounted(() => {
+		poll()
+		timer = setInterval(() => { poll() }, POLL_MS)
+	})
+	onUnmounted(() => {
+		alive = false
+		if (timer != 0) clearInterval(timer)
+		if (climbTimer != 0) clearTimeout(climbTimer)
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.rk-wrap { margin-bottom: 12px; }
+	.rk-card { background-color: rgba(255, 255, 255, 0.95); border-radius: 16px; border-width: 2px; border-style: solid; border-color: rgba(255, 107, 53, 0.4); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1); overflow: hidden; }
+	.rk-card-top { box-shadow: 0 0 18px rgba(255, 180, 0, 0.45); }
+	.rk-head { padding: 8px 12px; background-color: rgba(255, 107, 53, 0.1); align-items: center; }
+	.rk-head-top { background-image: linear-gradient(to right, #FBBF24, #FDE047); }
+	.rk-title { font-size: 12px; line-height: 16px; font-weight: 700; color: $ink; }
+	.rk-title-top { color: #78350F; }
+	.rk-cls { lines: 1; text-overflow: ellipsis; font-size: 10px; line-height: 14px; color: $ink3; }
+	.rk-cls-top { color: rgba(146, 64, 14, 0.7); }
+	.rk-dash { font-size: 16px; color: $ink3; margin-left: 8px; }
+	.rk-rows { padding: 6px 8px 4px; }
+	.rk-row { align-items: center; padding: 4px 8px; border-radius: 8px; margin-bottom: 2px; }
+	.rk-row-me { background-color: rgba(255, 107, 53, 0.15); border-width: 1px; border-style: solid; border-color: rgba(255, 107, 53, 0.4); }
+	.rk-medal { width: 22px; font-size: 15px; text-align: center; }
+	.rk-name { lines: 1; text-overflow: ellipsis; font-size: 12px; color: $ink; margin-left: 4px; }
+	.rk-name-me { font-weight: 700; color: $orange-deep; }
+	.rk-val { font-family: 'HQNum'; font-size: 12px; font-weight: 600; color: $ink2; margin-left: 6px; }
+	.rk-val-me { color: $orange-deep; }
+	.rk-mine { padding: 6px 12px; border-top-width: 1px; border-top-style: solid; border-top-color: rgba(0, 0, 0, 0.05); align-items: center; }
+	.rk-mine-t { lines: 1; text-overflow: ellipsis; font-size: 12px; color: $ink; }
+	.rk-mine-n { font-family: 'HQNum'; font-size: 14px; font-weight: 700; color: $orange-deep; }
+	.rk-hint { padding: 6px 12px; border-top-width: 1px; border-top-style: solid; border-top-color: rgba(0, 0, 0, 0.05); }
+	.rk-hint-hot { background-color: #FEF2F2; }
+	.rk-hint-t { font-size: 11px; line-height: 15px; font-weight: 600; color: $orange-deep; }
+	.rk-hint-t-hot { color: #EF4444; }
+	.rk-climb { margin: 4px 8px 8px; padding: 8px 12px; border-radius: 14px; background-image: linear-gradient(to right, #FF6B35, #FBBF24); }
+	.rk-climb-t { font-size: 13px; font-weight: 700; color: #FFFFFF; text-align: center; }
+	.rk-mini { align-self: flex-start; align-items: center; padding: 6px 12px; border-radius: 18px; background-color: rgba(255, 255, 255, 0.95); border-width: 2px; border-style: solid; border-color: rgba(255, 107, 53, 0.5); }
+	.rk-mini-t { font-size: 13px; font-weight: 700; color: $orange-deep; }
+	.rk-mini-s { font-size: 11px; color: $ink2; margin-left: 6px; }
+</style>

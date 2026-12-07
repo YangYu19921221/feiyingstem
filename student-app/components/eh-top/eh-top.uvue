@@ -1,0 +1,44 @@
+<template>
+	<!-- 子页面顶栏(网页 components/eh/EhTopbar + eh.css .eh-topbar): 返回 + 标题(+ 小字) + 右边一格(slot right)。
+	     状态栏的高度它自己空出来,页面根节点不用再加 paddingTop。
+	     返回: 默认回上一页(没有上一页回首页);传 custom-back 时只发 back 事件,页面自己处理(比如学到一半先问一句)。 -->
+	<view :class="lined ? 'et-bar et-lined' : 'et-bar'" :style="{ paddingTop: (screen.topInset + 8) + 'px', paddingRight: (10 + screen.capsuleRight) + 'px' }">
+		<view class="et-btn" hover-class="et-btn-down" @click="onBack">
+			<image class="et-ico" src="/static/icons/back-ink.png" mode="aspectFit" />
+		</view>
+		<view class="et-title">
+			<text class="et-title-t">{{ title }}</text>
+			<text v-if="sub != ''" class="et-sub-t">{{ sub }}</text>
+		</view>
+		<view class="et-right">
+			<slot name="right"></slot>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { back } from '@/common/nav'
+
+	const props = withDefaults(defineProps<{ title: string; sub?: string; lined?: boolean; customBack?: boolean }>(), { sub: '', lined: false, customBack: false })
+	const emit = defineEmits(['back'])
+
+	function onBack() {
+		if (props.customBack) { emit('back'); return }
+		back()
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.et-bar { flex-direction: row; align-items: center; padding-left: 10px; padding-bottom: 8px; min-height: 56px; background-color: $ground;
+		border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: rgba(0, 0, 0, 0); }
+	.et-lined { border-bottom-color: $line; }
+	.et-btn { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; }
+	.et-btn-down { background-color: $paper2; }
+	.et-ico { width: 22px; height: 22px; }
+	.et-title { flex: 1; align-items: center; justify-content: center; margin-left: 8px; margin-right: 8px; }
+	.et-title-t { font-size: 16px; font-weight: 700; color: $ink; text-align: center; lines: 1; text-overflow: ellipsis; }
+	.et-sub-t { font-size: 12px; font-weight: 700; color: $ink2; text-align: center; lines: 1; text-overflow: ellipsis; }
+	.et-right { min-width: 44px; flex-direction: row; justify-content: flex-end; align-items: center; }
+</style>

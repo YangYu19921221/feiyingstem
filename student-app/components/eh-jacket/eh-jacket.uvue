@@ -1,0 +1,113 @@
+<template>
+	<!-- 书封,照网页版 components/eh/EhJacket.tsx + eh.css 的 .eh-jacket 画(挑哪张 / 纸签写什么的规则在 common/ehCover,和网页同一份)。
+	     人教版课本用真封面;别的书用飞鹰折纸封面(场景图 + 顶上色带 + 白纸签写简称)。
+	     网页里纸签的字号用容器宽度(cqw)写,这里按传进来的宽度现算。 -->
+	<view :class="locked ? 'ej-root ej-locked' : 'ej-root'" :style="{ width: width + 'px', height: height + 'px' }">
+		<image class="ej-bg" :style="{ width: width + 'px', height: height + 'px' }" :src="bgUrl" :mode="pep != null ? 'aspectFill' : 'aspectFill'" />
+		<view class="ej-spine" />
+
+		<template v-if="pep == null">
+			<view class="ej-band" :style="{ height: (height * 0.07) + 'px', backgroundColor: fc }" />
+			<view class="ej-plate" :style="plateBox">
+				<view class="ej-brandline">
+					<image class="ej-brand-mark" :style="{ width: cq(7) + 'px', height: cq(7) + 'px' }" src="/static/eagle-orange.png" mode="aspectFit" />
+					<text class="ej-brand-t" :style="{ fontSize: cq(6) + 'px', marginLeft: cq(1.6) + 'px' }">飞鹰英语</text>
+				</view>
+				<text class="ej-t" :style="{ fontSize: cq(17) + 'px', lineHeight: (cq(17) * 1.15) + 'px', marginTop: cq(2) + 'px' }">{{ fy.t }}</text>
+				<text class="ej-s" :style="{ fontSize: cq(7) + 'px', marginTop: cq(1.5) + 'px' }">{{ fy.s }}</text>
+			</view>
+		</template>
+
+		<view v-if="reading && !locked" class="ej-ribbon">
+			<view class="ej-ribbon-top" />
+			<view class="ej-ribbon-tail" />
+		</view>
+		<view v-if="phrase" class="ej-sticker">
+			<text class="ej-sticker-t">短语</text>
+		</view>
+		<view v-if="showBar" class="ej-pbar">
+			<view class="ej-pbar-i" :style="{ width: Math.min(100, progress) + '%', backgroundColor: done ? '#2FA84F' : '#EE5A1F' }" />
+		</view>
+		<view v-if="locked" class="ej-lockfog" :style="{ width: width + 'px', height: height + 'px' }" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { pepCoverKey, fyCoverOf } from '@/common/ehCover'
+	import { asset } from '@/common/env'
+
+	const props = withDefaults(defineProps<{
+		book: any
+		width: number
+		progress?: number
+		reading?: boolean
+		locked?: boolean
+	}>(), { progress: -1, reading: false, locked: false })
+
+	// 网页版的颜色变量换成色值(ehCover 里写的是 var(--x))
+	const VARS: Record<string, string> = {
+		'var(--yellow)': '#FFD23F', 'var(--sky)': '#1FA2E0', 'var(--green-btn)': '#2FA84F', 'var(--orange)': '#FF6B35',
+		'var(--coral)': '#FF5757', 'var(--rose)': '#F25C7A', 'var(--navy)': '#2F5DA8',
+	}
+
+	const cb = computed(() => ({
+		name: String(props.book['name'] ?? ''),
+		grade_level: props.book['grade_level'] ?? null,
+		volume: props.book['volume'] ?? null,
+		series: props.book['series'] ?? null,
+	}))
+	const height = computed(() => (props.width * 350) / 248)
+	const pep = computed((): string | null => pepCoverKey(cb.value))
+	const fy = computed(() => fyCoverOf(cb.value))
+	const fc = computed(() => VARS[fy.value.fc] ?? '#FF6B35')
+	const bgUrl = computed(() => (pep.value != null ? asset('/eh/covers/' + pep.value + '.jpg') : asset(fy.value.img)))
+	const phrase = computed(() => cb.value.name.indexOf('短语') >= 0)
+	const done = computed(() => props.progress >= 100)
+	const showBar = computed(() => props.progress > 0 && !props.locked)
+
+	/** 网页的 cqw: 书封宽度的百分之几 */
+	function cq(n: number): number {
+		return (props.width * n) / 100
+	}
+	const plateBox = computed(() => ({
+		left: props.width * 0.1 + 'px',
+		right: props.width * 0.08 + 'px',
+		top: height.value * 0.11 + 'px',
+		borderRadius: cq(7) + 'px',
+		paddingLeft: cq(5) + 'px',
+		paddingRight: cq(5) + 'px',
+		paddingTop: cq(5) + 'px',
+		paddingBottom: cq(5.5) + 'px',
+		borderTopWidth: cq(2.4) + 'px',
+		borderTopColor: fc.value,
+	}))
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.ej-root { position: relative; border-top-left-radius: 6px; border-bottom-left-radius: 6px; border-top-right-radius: 12px;
+		border-bottom-right-radius: 12px; overflow: hidden; background-color: #E9E2D8; box-shadow: 0 3px 0 rgba(0, 0, 0, 0.18); }
+	.ej-bg { position: absolute; left: 0; top: 0; }
+	.ej-spine { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background-image: linear-gradient(to right, rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0)); }
+	.ej-band { position: absolute; left: 0; right: 0; top: 0; }
+	.ej-plate { position: absolute; background-color: #FFFFFF; align-items: center; border-top-style: solid; box-shadow: 0 2px 0 rgba(0, 0, 0, 0.12); }
+	.ej-brandline { flex-direction: row; align-items: center; justify-content: center; }
+	.ej-brand-mark { }
+	.ej-brand-t { font-weight: 700; color: $ink2; }
+	.ej-t { lines: 1; text-overflow: ellipsis; font-weight: 700; color: $ink; font-family: 'HQNum'; text-align: center; }
+	.ej-s { lines: 1; text-overflow: ellipsis; font-weight: 700; color: $ink2; text-align: center; }
+	.ej-ribbon { position: absolute; right: 10px; top: 0; width: 16px; }
+	.ej-ribbon-top { width: 16px; height: 20px; background-color: $yellow; }
+	/* 书签带下面的燕尾: 两个三角(网页是 clip-path,App 不认) */
+	.ej-ribbon-tail { width: 0; height: 0; border-left-width: 8px; border-left-style: solid; border-left-color: $yellow; border-right-width: 8px;
+		border-right-style: solid; border-right-color: $yellow; border-bottom-width: 6px; border-bottom-style: solid; border-bottom-color: transparent; }
+	.ej-sticker { position: absolute; right: 6px; bottom: 14px; padding: 4px 7px; border-radius: 6px; background-color: #FFFFFF;
+		box-shadow: 0 2px 0 $edge; transform: rotate(-4deg); }
+	.ej-sticker-t { font-size: 11px; font-weight: 700; color: $ink; }
+	.ej-pbar { position: absolute; left: 8px; right: 0; bottom: 0; height: 6px; background-color: rgba(255, 255, 255, 0.72); }
+	.ej-pbar-i { height: 6px; }
+	/* 没开通的书: 网页是 grayscale + 半透明,App 没有滤镜,盖一层米白 */
+	.ej-locked { }
+	.ej-lockfog { position: absolute; left: 0; top: 0; background-color: rgba(255, 248, 240, 0.5); }
+</style>

@@ -1,0 +1,27 @@
+{
+  "id": "eh-no-suggest",
+  "displayName": "答题框关掉联想和首字母大写",
+  "version": "1.0.0",
+  "description": "拼写、听写、过关检测的输入框: 关掉输入法联想(候选栏会直接给出答案)、自动大写、自动纠错",
+  "keywords": ["eh-no-suggest"],
+  "repository": "",
+  "engines": { "HBuilderX": "^4.0" },
+  "dcloudext": {
+    "type": "uts",
+    "sale": { "regular": { "price": "0.00" }, "sourcecode": { "price": "0.00" } },
+    "contact": { "qq": "" },
+    "declaration": { "ads": "", "data": "", "permissions": "" },
+    "npmurl": ""
+  },
+  "uni_modules": {
+    "dependencies": [],
+    "encrypt": [],
+    "platforms": {
+      "cloud": { "tcb": "u", "aliyun": "u", "alipay": "u" },
+      "client": {
+        "Vue": { "vue2": "u", "vue3": "u" },
+        "App": { "app-android": "y", "app-ios": "y" }
+      }
+    }
+  }
+}

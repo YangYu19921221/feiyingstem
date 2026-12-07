@@ -1,0 +1,244 @@
+<template>
+	<!-- 看课件(网页 pages/StudentMaterialViewer.tsx): 深色看片台,一页一页看,能看不能下。
+	     每一页都是服务器按本人烧了姓名 + ID + 时间水印的图,带登录凭据下载到 App 的缓存目录里显示(不给直链);
+	     离开页面就把这些缓存文件删掉,不在手机上留。截屏和拍照防不住,传出去一眼看得出是谁传的。
+	     手机上讲义小字看不清: 点「+」按现在的宽度放大一倍,放大后上下左右都能滑着看;返回键先缩回再退出。 -->
+	<view class="lm-screen" :style="{ height: screen.height + 'px' }">
+		<view class="lm-top" :style="{ paddingTop: (screen.topInset + 6) + 'px' }">
+			<view class="eh-row lm-top-in" :style="{ width: barW + 'px' }">
+				<view class="lm-back" hover-class="eh-press" @click="onBack"><image class="lm-back-ico" src="/static/icons/back-white.png" mode="aspectFit" /></view>
+				<view class="eh-grow pr-ml8">
+					<text class="lm-top-t">{{ mTitle != '' ? mTitle : '课件' }}</text>
+					<text class="lm-top-sub">{{ found || !showError ? ('第 ' + page + ' / ' + total + ' 页 · 仅供本人在线查看') : '这份课件现在打不开' }}</text>
+				</view>
+			</view>
+		</view>
+
+		<!-- 画面 -->
+		<scroll-view direction="vertical" class="eh-grow" :scroll-top="vTop" :show-scrollbar="zoomed">
+			<view class="lm-stage" :style="{ minHeight: stageH + 'px', padding: stagePad + 'px' }">
+				<view v-if="loading && !showError" class="lm-sheet lm-ph" :style="{ width: phW + 'px', height: Math.round(phW * 1.414) + 'px' }">
+					<view class="pr-skel lm-ph-skel" />
+					<text class="lm-ph-p">{{ '正在取第 ' + page + ' 页…' }}</text>
+				</view>
+
+				<view v-else-if="showError" class="lm-sheet lm-ph" :style="{ width: phW + 'px', height: Math.round(phW * 1.414) + 'px' }">
+					<image class="lm-ph-art" :src="asset('/eh/art/error.webp')" mode="aspectFit" />
+					<text class="eh-h2 lm-ph-h">{{ error }}</text>
+					<text class="lm-ph-p">{{ found ? '多半是网络慢了一下,再试一次就好。' : '回线上课堂看看老师开放的课件。' }}</text>
+					<view class="eh-btn eh-btn-primary lm-ph-btn" hover-class="eh-btn-down" @click="found ? loadPage(page) : leave()">
+						<text class="eh-btn-t lm-ph-btn-t">{{ found ? '再试一次' : '返回' }}</text>
+					</view>
+				</view>
+
+				<template v-else-if="imgPath != ''">
+					<!-- 放大: 宽度翻倍,横着滑;外面那层竖着滑 -->
+					<scroll-view v-if="zoomed" direction="horizontal" :show-scrollbar="true" :style="{ width: (screen.width - stagePad * 2) + 'px', height: (zoomW * ratio) + 'px' }">
+						<view class="lm-sheet" :style="{ width: zoomW + 'px', height: (zoomW * ratio) + 'px' }">
+							<image :src="imgPath" mode="aspectFit" :style="{ width: zoomW + 'px', height: (zoomW * ratio) + 'px' }" @load="onImgLoad" />
+						</view>
+					</scroll-view>
+					<view v-else class="lm-sheet" :style="{ width: fitW + 'px', height: (fitW * ratio) + 'px' }">
+						<image :src="imgPath" mode="aspectFit" :style="{ width: fitW + 'px', height: (fitW * ratio) + 'px' }" @load="onImgLoad" />
+					</view>
+				</template>
+			</view>
+		</scroll-view>
+
+		<text class="lm-tip">页面已标记你的身份信息,请勿外传</text>
+
+		<!-- 底部翻页条(课件打不开时没有可翻的页,整条不显示) -->
+		<view v-if="found || !showError" class="lm-bar" :style="{ paddingBottom: (10 + screen.bottomInset) + 'px' }">
+			<view class="eh-row lm-bar-in" :style="{ width: barW + 'px' }">
+				<view :class="page <= 1 ? 'eh-btn lm-flip lm-flip-off' : 'eh-btn lm-flip'" :hover-class="page <= 1 ? 'none' : 'eh-btn-down'" @click="flip(-1)">
+					<text :class="page <= 1 ? 'lm-flip-t lm-flip-t-off' : 'lm-flip-t'">上一页</text>
+				</view>
+				<text class="lm-no">{{ page + ' / ' + total }}</text>
+				<view :class="page >= total ? 'eh-btn lm-flip lm-flip-off' : 'eh-btn lm-flip'" :hover-class="page >= total ? 'none' : 'eh-btn-down'" @click="flip(1)">
+					<text :class="page >= total ? 'lm-flip-t lm-flip-t-off' : 'lm-flip-t'">下一页</text>
+				</view>
+				<view class="eh-grow" />
+				<view :class="zoomed ? 'lm-zoom' : 'lm-zoom lm-zoom-off'" :hover-class="zoomed ? 'eh-press' : 'none'" @click="zoomOut"><text class="lm-zoom-t">−</text></view>
+				<view :class="!zoomed && imgPath != '' ? 'lm-zoom pr-ml6' : 'lm-zoom lm-zoom-off pr-ml6'" :hover-class="!zoomed && imgPath != '' ? 'eh-press' : 'none'" @click="zoomIn"><text class="lm-zoom-t">+</text></view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { get } from '@/common/http'
+	import { asset, apiBase } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { getToken } from '@/common/auth'
+	import { num, str, arr } from '@/common/mhText'
+
+	const mid = ref(0)
+	const sessionId = ref('')
+	const found = ref(false)
+	const mTitle = ref('')
+	const total = ref(1)
+	const page = ref(1)
+	const imgPath = ref('')
+	const loading = ref(true)
+	const error = ref('')
+	const zoomed = ref(false)
+	const zoomW = ref(0)
+	/** 图的高 ÷ 宽: 取到图之前按竖版 A4 */
+	const ratio = ref(1.414)
+	const vTop = ref(0)
+	/** 下载到缓存目录的页面文件,离开页面统一删掉 */
+	const files: string[] = []
+	let seq = 0
+
+	const wide = computed((): boolean => screen.width >= 900)
+	const stagePad = computed((): number => (wide.value ? 20 : 14))
+	const barW = computed((): number => Math.min(1180, screen.width))
+	/** 顶栏约 62 + 底部提示 22 + 翻页条 70 */
+	const stageH = computed((): number => screen.height - screen.topInset - 62 - 22 - 70 - screen.bottomInset)
+	/** 没放大: 一页整页放进画面(宽度不超过屏宽,高度不超过画面) */
+	const fitW = computed((): number => {
+		const maxW = screen.width - stagePad.value * 2
+		const maxH = stageH.value - stagePad.value * 2
+		return Math.floor(Math.max(120, Math.min(maxW, maxH / ratio.value)))
+	})
+	const phW = computed((): number => Math.floor(Math.min(screen.width * (wide.value ? 0.6 : 0.86), wide.value ? 560 : 640, (stageH.value - stagePad.value * 2) / 1.414)))
+	/** 课件本身没取到时 loading 还停在 true,也要把原因摆出来,别一直转圈 */
+	const showError = computed((): boolean => error.value != '' && (!loading.value || !found.value))
+
+	function loadInfo() {
+		const q: Record<string, string | number | boolean | null> = {}
+		if (sessionId.value != '') q['session_id'] = parseInt(sessionId.value)
+		get<any>('/student/live/materials', { query: q }).then((r: any) => {
+			const list = arr(r)
+			let hit: any | null = null
+			for (const m of list) { if (num(m['id']) == mid.value) { hit = m; break } }
+			if (hit == null) {
+				error.value = '课件不存在或还没开放'
+				return
+			}
+			found.value = true
+			mTitle.value = str(hit!['title'])
+			total.value = Math.max(1, num(hit!['page_count']))
+			loadPage(page.value)
+		}).catch(() => { error.value = '加载课件信息失败' })
+	}
+
+	function loadPage(n: number) {
+		seq++
+		const mySeq = seq
+		loading.value = true
+		error.value = ''
+		const path = uni.env.CACHE_PATH + 'eh-lm-' + mid.value + '-' + n + '-' + Date.now() + '.png'
+		uni.downloadFile({
+			url: apiBase() + '/student/live/materials/' + mid.value + '/page/' + n,
+			header: { Authorization: 'Bearer ' + getToken() },
+			filePath: path,
+			timeout: 30000,
+			success: (r: DownloadFileSuccess) => {
+				if (r.statusCode == 200) files.push(r.tempFilePath)
+				if (mySeq != seq) return
+				loading.value = false
+				if (r.statusCode != 200) {
+					error.value = r.statusCode == 429 ? '翻得太快了,稍等一下再试' : '这一页加载失败,请重试'
+					return
+				}
+				imgPath.value = r.tempFilePath
+			},
+			fail: (_: DownloadFileFail) => {
+				if (mySeq != seq) return
+				loading.value = false
+				error.value = '这一页加载失败,请重试'
+			},
+		})
+	}
+
+	function onImgLoad(e: UniImageLoadEvent) {
+		const w = e.detail.width
+		const h = e.detail.height
+		if (w > 0 && h > 0) ratio.value = h / w
+	}
+
+	function flip(d: number) {
+		const n = page.value + d
+		if (n < 1 || n > total.value) return
+		page.value = n
+		imgPath.value = ''
+		// 翻页后放大着的话回到这一页的最上面
+		vTop.value = vTop.value == 0 ? 0.1 : 0
+		loadPage(n)
+	}
+	function zoomIn() {
+		if (zoomed.value || imgPath.value == '') return
+		zoomW.value = Math.round(fitW.value * 2)
+		zoomed.value = true
+	}
+	function zoomOut() { zoomed.value = false }
+
+	function leave() {
+		const pages = getCurrentPages()
+		if (pages.length > 1) uni.navigateBack({})
+		else go('/student/live')
+	}
+	function onBack() {
+		if (zoomed.value) zoomed.value = false
+		else leave()
+	}
+
+	onLoad((q: OnLoadOptions) => {
+		mid.value = parseInt(q['id'] ?? '0')
+		sessionId.value = q['session'] ?? ''
+		loadInfo()
+	})
+	onShow(() => {
+		refreshScreen()
+		uni.setNavigationBarColor({ frontColor: '#ffffff', backgroundColor: '#2B2118' })
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (zoomed.value) {
+			zoomed.value = false
+			return true
+		}
+		return false
+	})
+	onUnload(() => {
+		seq++
+		const fs = uni.getFileSystemManager()
+		for (const f of files) {
+			fs.unlink({ filePath: f } as UnLinkOptions)
+		}
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.lm-screen { background-color: $ink; }
+	.lm-top { background-color: $ink; border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: rgba(255, 255, 255, 0.08); align-items: center; }
+	.lm-top-in { align-items: center; min-height: 56px; padding: 4px 12px 8px; }
+	.lm-back { width: 44px; height: 44px; border-radius: 12px; background-color: rgba(255, 255, 255, 0.1); align-items: center; justify-content: center; }
+	.lm-back-ico { width: 20px; height: 20px; }
+	.lm-top-t { font-size: 16px; line-height: 21px; font-weight: 700; color: #FFFFFF; lines: 1; text-overflow: ellipsis; }
+	.lm-top-sub { font-size: 12px; line-height: 17px; color: rgba(255, 255, 255, 0.72); margin-top: 2px; }
+	.lm-stage { align-items: center; justify-content: center; }
+	.lm-sheet { background-color: #FFFFFF; border-radius: 6px; overflow: hidden; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
+	.lm-ph { align-items: center; justify-content: center; padding: 24px; }
+	.lm-ph-skel { width: 78%; height: 62%; border-radius: 10px; }
+	.lm-ph-p { font-size: 14px; line-height: 20px; color: $ink2; text-align: center; margin-top: 10px; }
+	.lm-ph-art { width: 120px; height: 120px; }
+	.lm-ph-h { color: $ink; text-align: center; margin-top: 6px; }
+	.lm-ph-btn { height: 46px; padding: 0 18px; margin-top: 14px; }
+	.lm-ph-btn-t { font-size: 15px; }
+	.lm-tip { text-align: center; font-size: 12px; line-height: 17px; color: rgba(255, 255, 255, 0.66); padding: 4px 12px 1px; }
+	.lm-bar { border-top-width: 1px; border-top-style: solid; border-top-color: rgba(255, 255, 255, 0.08); align-items: center; padding-top: 10px; }
+	.lm-bar-in { align-items: center; padding: 0 12px; }
+	.lm-flip { height: 48px; min-width: 88px; padding: 0 14px; background-color: #FFFFFF; box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); }
+	.lm-flip-off { background-color: rgba(255, 255, 255, 0.12); }
+	.lm-flip-t { font-size: 15px; font-weight: 700; color: $ink; }
+	.lm-flip-t-off { color: rgba(255, 255, 255, 0.45); }
+	.lm-no { min-width: 56px; text-align: center; font-size: 15px; font-family: 'HQNum'; font-weight: 700; color: #FFFFFF; margin: 0 6px; }
+	.lm-zoom { width: 44px; height: 44px; border-radius: 12px; background-color: rgba(255, 255, 255, 0.1); align-items: center; justify-content: center; }
+	.lm-zoom-off { opacity: 0.35; }
+	.lm-zoom-t { font-size: 22px; font-weight: 700; color: #FFFFFF; }
+</style>

@@ -1,0 +1,71 @@
+<template>
+	<!-- PK 里的单题听写(网页 components/classify/DictationSingle.tsx): 看中文写英文;拼错了照着正确写法再抄 copiesLeft 遍。
+	     倒计时只是给孩子看(服务器说了算)、键盘上「发送」直接交、空的不交。父页面每题用 :key 换新的。 -->
+	<view class="pkd-card">
+		<view class="eh-row">
+			<view :class="copying ? 'pkd-chip pkd-chip-o' : 'pkd-chip'"><text :class="copying ? 'pkd-chip-t pkd-chip-t-o' : 'pkd-chip-t'">{{ copying ? '抄写巩固' : '听写' }}</text></view>
+			<view class="eh-grow" />
+			<text :class="secs <= 10 ? 'pkd-clock pkd-clock-low' : 'pkd-clock'">{{ '剩 ' + secs + ' 秒' }}</text>
+		</view>
+		<view class="pkd-timer"><view :class="secs <= 10 ? 'pkd-timer-i pkd-timer-low' : 'pkd-timer-i'" :style="{ width: Math.round(remaining / timeoutMs * 100) + '%' }" /></view>
+		<view class="pkd-prompt">
+			<template v-if="copying">
+				<text class="pkd-copyword">{{ word }}</text>
+				<text class="pkd-hint">{{ '拼错啦,照着再抄对 ' + copiesLeft + ' 遍就过' }}</text>
+			</template>
+			<text v-else class="pkd-cn">{{ translation }}</text>
+		</view>
+		<input class="pkd-input" type="text" :value="text" :disabled="disabled" :placeholder="copying ? '照着上面再写一遍' : '写出英文'" confirm-type="send"
+			:focus="focusOn" :adjust-position="true" @input="onInput" @confirm="submit" />
+		<view :class="disabled || text.trim() == '' ? 'eh-btn eh-btn-off pr-lg pkd-mt10' : 'eh-btn eh-btn-primary pr-lg pkd-mt10'" hover-class="eh-btn-down" @click="submit">
+			<text :class="disabled || text.trim() == '' ? 'eh-btn-t-off' : 'eh-btn-t'">交这一题</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	const props = withDefaults(defineProps<{ word: string; translation: string; disabled: boolean; timeoutMs: number; copiesLeft: number }>(), { disabled: false, timeoutMs: 60000, copiesLeft: 0 })
+	const emit = defineEmits(['answer'])
+
+	const text = ref('')
+	const remaining = ref(props.timeoutMs)
+	const focusOn = ref(false)
+	let startAt = Date.now()
+	let tick = 0
+
+	const secs = computed((): number => Math.ceil(remaining.value / 1000))
+	const copying = computed((): boolean => props.copiesLeft > 0)
+
+	function onInput(e: UniInputEvent) { text.value = e.detail.value }
+	function submit() {
+		if (props.disabled || text.value.trim() == '') return
+		emit('answer', text.value.trim(), Date.now() - startAt)
+	}
+
+	onMounted(() => {
+		startAt = Date.now()
+		tick = setInterval(() => { remaining.value = Math.max(0, props.timeoutMs - (Date.now() - startAt)) }, 250)
+		setTimeout(() => { focusOn.value = true }, 100)
+	})
+	onUnmounted(() => { if (tick != 0) { clearInterval(tick); tick = 0 } })
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.pkd-card { background-color: $paper; border-radius: 26px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 18px; }
+	.pkd-chip { height: 28px; padding: 0 10px; border-radius: 14px; background-color: $sky-soft; justify-content: center; }
+	.pkd-chip-o { background-color: $orange-soft; }
+	.pkd-chip-t { font-size: 12px; font-weight: 700; color: $sky-deep; }
+	.pkd-chip-t-o { color: $orange-deep; }
+	.pkd-clock { font-size: 14px; font-weight: 700; color: $ink2; }
+	.pkd-clock-low { color: $coral-deep; }
+	.pkd-timer { height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; margin-top: 10px; }
+	.pkd-timer-i { height: 6px; border-radius: 3px; background-color: $sky; }
+	.pkd-timer-low { background-color: $coral; }
+	.pkd-prompt { align-items: center; margin-top: 18px; margin-bottom: 16px; }
+	.pkd-cn { font-size: 26px; line-height: 34px; font-weight: 700; color: $ink; text-align: center; }
+	.pkd-copyword { font-family: 'BoardWord'; font-weight: 700; font-size: 36px; color: $orange-deep; text-align: center; }
+	.pkd-hint { font-size: 14px; color: $ink2; margin-top: 6px; }
+	.pkd-input { height: 56px; padding: 0 14px; border-radius: 14px; background-color: $paper2; border-width: 1.5px; border-style: solid; border-color: $edge; font-family: 'BoardWord'; font-size: 22px; color: $ink; text-align: center; }
+	.pkd-mt10 { margin-top: 10px; }
+</style>

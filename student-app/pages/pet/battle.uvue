@@ -1,0 +1,1315 @@
+<template>
+	<!-- 宠物对战(网页 pages/PetBattlePage.tsx + components/battle/*)。
+	     网页的战场是 three.js 立体的,App 里用网页给「起不来 3D 的电脑」准备的那套平面战场: 同一张场地图、同一条招式时间线
+	     (common/pbBattle.buildRoundFx),宠物冲过去 / 打出一发 / 打中闪一下、掉血、跳伤害数字,大招有切入画面。
+	     流程和网页一样: 两条连接(对战 + 答题)→ 进场画面(谁 对 谁、3-2-1)→ 每回合出题 → 选答案 → 选怎么出招 → 结算演出 → 下一题 → 终幕 → 结算页。
+	     血条在招式打中的那一刻才掉;最后一记演完、终幕演完才出结算(网页 11-12 修过的同一处)。
+	     卡住的保险: 出题后 时限 + 12 秒没结果、出了结果 25 秒没下一题 → 重新进一次这一页,同一场最多 2 次。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top :title="topTitle" :sub="topSub" lined custom-back @back="leave">
+			<template #right>
+				<!-- 对战音效开关(网页右上角那个喇叭): 按设备记;只管音效,单词读音照常 -->
+				<view class="pbx-mute" hover-class="eh-press" @click="toggleMute">
+					<image class="pbx-mute-ico" :src="muted ? '/static/icons/volume-off-ink.png' : '/static/icons/volume-on-ink.png'" mode="aspectFit" />
+				</view>
+			</template>
+		</eh-top>
+
+		<scroll-view direction="vertical" class="eh-grow" :show-scrollbar="false">
+			<view :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: '10px', paddingBottom: (24 + screen.bottomInset) + 'px' }">
+
+				<!-- ======== 还没开打 ======== -->
+				<view v-if="battle == null && connErr != ''" class="eh-card eh-pad-lg pbx-errcard" :style="{ width: Math.min(460, inner) + 'px' }">
+					<text class="pbx-err-ico">{{ endedElsewhere ? '✓' : '📡' }}</text>
+					<text class="eh-h2 eh-text-center pbx-mt12">{{ endedElsewhere ? '这场对战已经结束了' : '对战暂时没连上' }}</text>
+					<text class="eh-t-md eh-c-muted eh-text-center pbx-mt8 pbx-lh">{{ endedElsewhere ? '结果已经记下了,可以接着打下一场。' : (connErr + ' 宠物状态不会受影响。') }}</text>
+					<view class="eh-btn eh-btn-primary pbx-mt16 pbx-block" hover-class="eh-btn-down" @click="endedElsewhere ? goHall() : retry()">
+						<text class="eh-btn-t">{{ endedElsewhere ? (endedTrial ? '回闯关地图' : '去对战大厅') : '再试一次' }}</text>
+					</view>
+					<view class="eh-btn eh-btn-ghost pbx-mt8 pbx-block" hover-class="eh-btn-down" @click="goPet">
+						<text class="eh-btn-t eh-btn-t-ink">返回宠物页面</text>
+					</view>
+				</view>
+
+				<!-- ======== 进场画面(先用普通接口取回来的这一场,或者已经开打前的倒计时) ======== -->
+				<view v-else-if="introBattle != null" :style="{ width: inner + 'px' }">
+					<view class="pbx-intro" :style="{ height: introH + 'px' }">
+						<image class="pbx-abs" :src="asset(introArena)" mode="aspectFill" :style="{ width: inner + 'px', height: introH + 'px', opacity: 0.6 }" />
+						<view class="pbx-abs pbx-intro-veil" :style="{ width: inner + 'px', height: introH + 'px' }" />
+						<view class="pbx-intro-in">
+							<text class="pbx-intro-title">{{ battleTitle(introBattle!) }}</text>
+							<text v-if="weakNote(introBattle!) != ''" class="pbx-intro-note">{{ weakNote(introBattle!) }}</text>
+							<view class="eh-row pbx-intro-vs">
+								<view class="pbx-intro-side" :style="{ opacity: introIn ? 1 : 0, transform: introIn ? 'translateX(0px)' : 'translateX(-90px)' }">
+									<image :src="asset(petImgOf(introMine))" mode="aspectFit" :style="{ width: introPet + 'px', height: introPet + 'px' }" />
+									<text class="pbx-intro-name">{{ introMine.name }}</text>
+									<text class="pbx-intro-lv">{{ 'Lv.' + introMine.level }}</text>
+								</view>
+								<text class="pbx-vs" :style="{ opacity: introIn ? 1 : 0, transform: introIn ? 'scale(1)' : 'scale(2.4)' }">VS</text>
+								<view class="pbx-intro-side pbx-intro-side2" :style="{ opacity: introIn ? 1 : 0, transform: introIn ? 'translateX(0px)' : 'translateX(90px)' }">
+									<image :src="asset(petImgOf(introTheirs))" mode="aspectFit" :style="{ width: introPet + 'px', height: introPet + 'px', transform: 'scaleX(-1)' }" />
+									<text class="pbx-intro-name">{{ introTheirs.name }}</text>
+									<text class="pbx-intro-lv">{{ 'Lv.' + introTheirs.level }}</text>
+								</view>
+							</view>
+							<view v-if="introBuffs.length > 0" class="eh-row eh-wrap pbx-intro-buffs">
+								<text v-for="b in introBuffs" :key="b['key']" class="pbx-intro-buff">{{ str(b['label']) + ' · ' + str(b['detail']) }}</text>
+							</view>
+							<view class="pbx-intro-count">
+								<text v-if="phase == 'countdown' && countdown > 0" class="pbx-count-n">{{ countdown }}</text>
+								<text v-else class="pbx-count-t">{{ introWaiting ? '等对手进场…' : (phase == 'countdown' ? '开始!' : '马上开打…') }}</text>
+							</view>
+						</view>
+					</view>
+					<view class="pbx-backlink" hover-class="eh-press" @click="goPet"><text class="pbx-backlink-t">返回宠物页面</text></view>
+				</view>
+
+				<!-- ======== 什么都还没取到 ======== -->
+				<view v-else-if="battle == null" class="pbx-loading" :style="{ width: inner + 'px', height: Math.max(360, screen.height - 160) + 'px' }">
+					<text class="pbx-loading-ico" :style="{ transform: bob ? 'rotate(10deg) scale(1.1)' : 'rotate(-10deg) scale(1)' }">⚔️</text>
+					<text class="eh-h2 pbx-mt12">准备战斗中...</text>
+					<text class="eh-t-sm pbx-mt4">{{ phase == 'waiting' ? '等待对手连接...' : '加载战斗数据...' }}</text>
+					<view class="pbx-backlink" hover-class="eh-press" @click="goPet"><text class="pbx-backlink-t">返回宠物页面</text></view>
+				</view>
+
+				<!-- ======== 开打了 ======== -->
+				<view v-else :class="wide ? 'eh-row-top' : ''" :style="{ width: inner + 'px' }">
+					<!-- 手机: 克制提示在战场上面 -->
+					<view v-if="!wide && phase != 'end'" class="eh-row pbx-match">
+						<text class="pbx-match-ico">{{ typeIcon(myType) }}</text>
+						<view class="eh-grow pbx-match-mid">
+							<text :class="'pbx-match-t pbx-tone-' + matchup.tone">{{ matchup.emoji + ' ' + matchup.text }}</text>
+							<text class="pbx-match-n">{{ '你 ' + multText(myEff) + ' | 对手 ' + multText(oppEff) }}</text>
+						</view>
+						<text class="pbx-match-ico">{{ typeIcon(oppType) }}</text>
+					</view>
+
+					<!-- 战场 -->
+					<view class="pbx-stage" :style="{ width: stageW + 'px', height: stageH + 'px' }">
+						<image class="pbx-abs" :src="asset(arenaImg)" mode="aspectFill" :style="{ width: stageW + 'px', height: stageH + 'px' }" />
+
+						<!-- 对手(右后方) -->
+						<view class="pbx-pet" :style="petBoxStyle(2)">
+							<view class="pbx-shake" :style="{ transform: 'translateX(' + shake2 + 'px)' }">
+								<image :src="asset(oppImg)" mode="aspectFit" :style="{ width: oppSize + 'px', height: oppSize + 'px', opacity: flash2 ? 0.35 : 1 }" />
+							</view>
+						</view>
+						<!-- 我(左前方) -->
+						<view class="pbx-pet" :style="petBoxStyle(1)">
+							<view class="pbx-shake" :style="{ transform: 'translateX(' + shake1 + 'px)' }">
+								<image :src="asset(myImg)" mode="aspectFit" :style="{ width: mySize + 'px', height: mySize + 'px', opacity: flash1 ? 0.35 : 1 }" />
+							</view>
+						</view>
+
+						<!-- 打出去的那一发 -->
+						<view v-for="s in shots" :key="s.id" class="pbx-shot"
+							:style="{ left: (s.x - 9) + 'px', top: (s.y - 9) + 'px', backgroundColor: s.color, transform: s.go ? ('translate(' + s.dx + 'px,' + s.dy + 'px)') : 'translate(0px,0px)', transitionDuration: s.ms + 'ms', opacity: s.go ? 1 : 0.9 }">
+							<view class="pbx-shot-core" />
+						</view>
+						<!-- 打中炸开 -->
+						<view v-for="b in bursts" :key="b.id" class="pbx-burst"
+							:style="{ left: (b.x - b.size / 2) + 'px', top: (b.y - b.size / 2) + 'px', width: b.size + 'px', height: b.size + 'px', borderRadius: (b.size / 2) + 'px',
+								backgroundColor: b.color, opacity: b.go ? 0 : 0.9, transform: b.go ? ('scale(' + b.scale + ')') : 'scale(0.2)' }">
+							<view class="pbx-burst-core" :style="{ width: (b.size * 0.45) + 'px', height: (b.size * 0.45) + 'px', borderRadius: (b.size * 0.225) + 'px' }" />
+						</view>
+
+						<!-- 名字牌 + 血条(我方左上,对手右上) -->
+						<view class="pbx-plate" :style="{ left: Math.round(stageW * 0.04) + 'px', top: Math.round(stageH * 0.06) + 'px', width: plateW + 'px' }">
+							<view class="eh-row">
+								<text class="pbx-plate-ico">{{ typeIcon(myType) }}</text>
+								<text class="pbx-plate-name eh-grow">{{ me.name }}</text>
+								<text class="pbx-plate-lv">{{ 'Lv.' + me.level }}</text>
+							</view>
+							<view class="pbx-hp"><view class="pbx-hp-fill" :style="{ width: pctOf(shownMyHp, me.maxHp) + '%', backgroundColor: hpTone(shownMyHp, me.maxHp) }" /></view>
+							<view class="eh-row eh-between">
+								<text class="pbx-plate-n">{{ Math.max(0, Math.round(shownMyHp)) + ' / ' + me.maxHp }}</text>
+								<text v-if="me.combo >= 2" class="pbx-plate-combo">{{ me.combo + ' 连对' }}</text>
+							</view>
+						</view>
+						<view class="pbx-plate" :style="{ right: Math.round(stageW * 0.04) + 'px', top: Math.round(stageH * 0.06) + 'px', width: plateW + 'px' }">
+							<view class="eh-row">
+								<text class="pbx-plate-ico">{{ typeIcon(oppType) }}</text>
+								<text class="pbx-plate-name eh-grow">{{ opp.name }}</text>
+								<text class="pbx-plate-lv">{{ 'Lv.' + opp.level }}</text>
+							</view>
+							<view class="pbx-hp"><view class="pbx-hp-fill" :style="{ width: pctOf(shownOppHp, opp.maxHp) + '%', backgroundColor: hpTone(shownOppHp, opp.maxHp) }" /></view>
+							<view class="eh-row eh-between">
+								<text class="pbx-plate-n">{{ Math.max(0, Math.round(shownOppHp)) + ' / ' + opp.maxHp }}</text>
+								<text v-if="opp.combo >= 2" class="pbx-plate-combo">{{ opp.combo + ' 连对' }}</text>
+							</view>
+						</view>
+
+						<!-- 大招切入画面 -->
+						<view v-if="cut != null" class="pbx-abs pbx-cut" :style="{ width: stageW + 'px', height: stageH + 'px', opacity: cutOn ? 1 : 0 }">
+							<view class="pbx-abs pbx-cut-veil" :style="{ width: stageW + 'px', height: stageH + 'px' }" />
+							<image class="pbx-cut-img" :src="asset(cut!.cutIn)" mode="aspectFit"
+								:style="{ width: (stageH * 0.82) + 'px', height: (stageH * 0.82) + 'px', bottom: (stageH * 0.04) + 'px',
+									left: cut!.attacker == 1 ? (stageW * 0.03) + 'px' : 'auto', right: cut!.attacker == 1 ? 'auto' : (stageW * 0.03) + 'px',
+									transform: (cut!.attacker == 1 ? '' : 'scaleX(-1) ') + 'translateX(' + (cutOn ? 0 : -140) + 'px)' }" />
+							<view class="pbx-cut-name" :style="{ top: (stageH * 0.18) + 'px', width: (stageW * 0.6) + 'px',
+								left: cut!.attacker == 1 ? 'auto' : (stageW * 0.05) + 'px', right: cut!.attacker == 1 ? (stageW * 0.05) + 'px' : 'auto',
+								alignItems: cut!.attacker == 1 ? 'flex-end' : 'flex-start', transform: 'translateX(' + (cutOn ? 0 : (cut!.attacker == 1 ? 60 : -60)) + 'px)' }">
+								<text class="pbx-cut-t" :style="{ fontSize: (wide ? 44 : 28) + 'px', lineHeight: (wide ? 52 : 34) + 'px', textAlign: cut!.attacker == 1 ? 'right' : 'left' }">{{ cut!.skillName }}</text>
+								<view class="pbx-cut-bar" :style="{ backgroundColor: cut!.color }" />
+							</view>
+						</view>
+
+						<!-- 大招打中: 全场白一下 -->
+						<view class="pbx-abs pbx-white" :style="{ width: stageW + 'px', height: stageH + 'px', opacity: whiteOn ? 0.7 : 0, transitionDuration: whiteOn ? '0ms' : '380ms' }" />
+
+						<!-- 伤害数字 -->
+						<view v-for="p in pops" :key="p.id" class="pbx-pop"
+							:style="{ left: (p.x - 90) + 'px', top: p.y + 'px', opacity: p.phase == 1 ? 1 : 0,
+								transform: p.phase == 0 ? 'translateY(0px) scale(0.4)' : (p.phase == 1 ? ('translateY(-28px) scale(' + (p.big ? 1.35 : 1.1) + ')') : 'translateY(-64px) scale(1)'),
+								transitionDuration: p.phase == 1 ? '240ms' : '420ms' }">
+							<view class="pbx-pop-pill"><text :class="p.big ? 'pbx-pop-n pbx-pop-big' : 'pbx-pop-n'">{{ '-' + p.damage }}</text></view>
+							<text v-if="p.text != ''" class="pbx-pop-text">{{ p.text }}</text>
+						</view>
+
+						<!-- 连对 -->
+						<text v-if="streakN > 0" class="pbx-streak"
+							:style="{ left: (myCx - 90) + 'px', top: (myTop - 10) + 'px', opacity: streakPhase == 1 ? 1 : 0,
+								transform: streakPhase == 0 ? 'translateY(10px) scale(0.3)' : (streakPhase == 1 ? 'translateY(-20px) scale(1.15)' : 'translateY(-50px) scale(1)'),
+								transitionDuration: streakPhase == 1 ? '230ms' : '450ms' }">{{ streakN + ' 连对!' }}</text>
+
+						<text class="pbx-arena-name">{{ arenaName }}</text>
+					</view>
+
+					<!-- 右栏(电脑 / 大平板)或下面(手机) -->
+					<view :style="{ width: panelW + 'px', marginLeft: wide ? '16px' : '0px', marginTop: wide ? '0px' : '10px' }">
+						<view v-if="wide && phase != 'end'" class="eh-row pbx-match pbx-mb10">
+							<text class="pbx-match-ico">{{ typeIcon(myType) }}</text>
+							<view class="eh-grow pbx-match-mid">
+								<text :class="'pbx-match-t pbx-tone-' + matchup.tone">{{ matchup.emoji + ' ' + matchup.text }}</text>
+								<text class="pbx-match-n">{{ '你 ' + multText(myEff) + ' | 对手 ' + multText(oppEff) }}</text>
+							</view>
+							<text class="pbx-match-ico">{{ typeIcon(oppType) }}</text>
+						</view>
+
+						<view v-if="connErr != ''" class="pbx-warn">
+							<text class="pbx-warn-t">{{ connErr }}</text>
+							<view class="eh-btn eh-btn-primary eh-btn-sm pbx-mt8" hover-class="eh-btn-down" @click="retry"><text class="eh-btn-t-sm">重新连上</text></view>
+						</view>
+
+						<!-- 题目(出结果和结束时藏起来,不拆: 安卓上拆掉按钮后同位置新按钮会吞第一下) -->
+						<view v-show="question != null && phase != 'result' && phase != 'end'" class="pbx-qcard">
+							<text class="pbx-q-prompt">{{ qPrompt }}</text>
+							<view v-if="qKind == 'listen' && !showListenWord" class="pbx-listen">
+								<view class="eh-row pbx-listen-btn" hover-class="eh-press" @click="playQuestion"><text class="pbx-listen-t">🔊 再听一遍</text></view>
+								<view class="pbx-listen-show" hover-class="eh-press" @click="showListenWord = true"><text class="pbx-listen-show-t">听不到声音?显示单词</text></view>
+							</view>
+							<text v-else class="pbx-q-word" :style="{ fontSize: qWordSize + 'px', lineHeight: (qWordSize * 1.2) + 'px' }">{{ qWord }}</text>
+
+							<view v-if="myBuffs.length > 0 && round <= 1" class="eh-row eh-wrap pbx-buffs">
+								<text v-for="b in myBuffs" :key="b['key']" class="pbx-buff">{{ str(b['label']) + ' · ' + str(b['detail']) }}</text>
+							</view>
+
+							<!-- 倒计时条: 金色那一截还没被盖住 = 现在答对 +10(服务端规则: 3 秒内 +10,5 秒内 +5) -->
+							<view class="pbx-speed">
+								<view class="eh-row pbx-speed-track">
+									<view class="pbx-speed-seg" :style="{ width: (100 - amberPct) + '%', backgroundColor: '#FF6B35' }" />
+									<view class="pbx-speed-seg" :style="{ width: (amberPct - goldPct) + '%', backgroundColor: '#FFBE3D' }" />
+									<view class="pbx-speed-seg" :style="{ width: goldPct + '%', backgroundColor: '#FFD23F' }" />
+									<view class="pbx-speed-cover" :style="{ width: coverPct + '%', transitionDuration: myAnswer == '' ? '1000ms' : '0ms' }" />
+								</view>
+								<view class="eh-row eh-between pbx-speed-row">
+									<text class="pbx-speed-l">{{ '还有 ' + Math.max(0, timeLeft) + ' 秒' }}</text>
+									<text :class="speedBonus > 0 && myAnswer == '' ? 'pbx-speed-r pbx-speed-hot' : 'pbx-speed-r'">{{ speedText }}</text>
+								</view>
+							</view>
+
+							<view :class="optCols == 2 ? 'eh-row eh-wrap' : ''">
+								<view v-for="(o, oi) in options" :key="oi" v-show="!(casting && myAnswer == '' && selected != letterOf(o))"
+									:class="optClass(o)" :style="{ width: optCols == 2 ? optW + 'px' : 'auto', marginLeft: optCols == 2 && oi % 2 == 1 ? '8px' : '0px' }"
+									:hover-class="myAnswer == '' ? 'eh-press' : 'none'" @click="choose(o)">
+									<text :class="optTextClass(o)">{{ o }}</text>
+								</view>
+							</view>
+
+							<view v-show="myAnswer == ''" class="pbx-mt4">
+								<pb-actions :round="round" :selected="selected" :charges="me.charges" :skill-name="skillName" :skill-progress="skillProgress"
+									:spell="mySpell" :stances="playStances" :spell-on="playSpell" :hints="playHints" :spell-bonus="playSpellBonus"
+									@act="onAct" @casting="onCasting" />
+							</view>
+							<view v-show="myAnswer != ''" class="pbx-waiting">
+								<text class="pbx-waiting-ok">{{ '✅ 已出招' + (myMove != '' ? (': ' + myMove) : '') }}</text>
+								<text :class="opponentAnswered ? 'pbx-waiting-t pbx-waiting-hot' : 'pbx-waiting-t'">{{ opponentAnswered ? '对手已答题,计算结果中...' : '等待对手答题...' }}</text>
+							</view>
+						</view>
+
+						<!-- 回合结果 -->
+						<view v-show="phase == 'result' && result != null">
+							<view v-if="myRoster.length > 1" class="pbx-switch">
+								<text class="pbx-switch-h">回合间歇 · 更换宠物</text>
+								<text class="pbx-switch-hp">{{ '生命 ' + me.hp + ' HP' }}</text>
+								<scroll-view direction="horizontal" class="pbx-switch-scroll" :show-scrollbar="false">
+									<view class="eh-row">
+										<view v-for="(r, ri) in myRoster" :key="num(r['pet_id'])" :class="rosterClass(r)" :style="{ marginLeft: ri > 0 ? '8px' : '0px' }"
+											:hover-class="canSwitch(r) ? 'eh-press' : 'none'" @click="switchPet(r)">
+											<view class="eh-row">
+												<image :src="asset(getPetImage(str(r['species']), num(r['evolution_stage'])))" mode="aspectFit" class="pbx-rs-img" />
+												<view class="eh-grow pbx-ml6">
+													<text class="pbx-rs-name">{{ str(r['name']) }}</text>
+													<text class="pbx-rs-lv">{{ 'Lv.' + num(r['level']) }}</text>
+													<text :class="rosterTagClass(r)">{{ rosterTag(r) }}</text>
+												</view>
+											</view>
+											<view class="eh-row pbx-mt4">
+												<view class="pbx-rs-bar eh-grow"><view class="pbx-rs-fill" :style="{ width: pctOf(num(r['hp']), num(r['max_hp'])) + '%', backgroundColor: hpTone(num(r['hp']), num(r['max_hp'])) }" /></view>
+												<text class="pbx-rs-n">{{ num(r['hp']) + '/' + num(r['max_hp']) }}</text>
+											</view>
+										</view>
+									</view>
+								</scroll-view>
+								<text v-if="switchErr != ''" class="pbx-switch-err">{{ switchErr }}</text>
+							</view>
+
+							<view class="pbx-rcard">
+								<text class="pbx-r-h">回合结果</text>
+								<text v-if="rWord != ''" class="pbx-r-word">{{ rWord }}</text>
+								<view class="eh-row pbx-r-ans">
+									<text class="pbx-r-k">正确答案: </text>
+									<text class="pbx-r-v">{{ rCorrect }}</text>
+								</view>
+								<view v-if="rSpell != null" :class="rSpell!['ok'] === true ? 'pbx-r-spell pbx-r-spell-ok' : 'pbx-r-spell pbx-r-spell-bad'">
+									<text v-if="rSpell!['ok'] === true" class="pbx-r-spell-t pbx-c-amber">{{ '咒语念对了: ' + str(rSpell!['word']) + '(' + str(rSpell!['meaning']) + ')' }}</text>
+									<view v-else>
+										<text class="pbx-r-spell-t pbx-c-red">咒语没念对,这一下只是普通攻击,大招还留着</text>
+										<view class="eh-row eh-wrap pbx-mt2">
+											<text class="pbx-r-spell-m">{{ str(rSpell!['meaning']) + ' = ' }}</text>
+											<text class="pbx-r-spell-w">{{ str(rSpell!['word']) }}</text>
+											<text v-if="str(rSpell!['typed']) != ''" class="pbx-r-spell-typed">{{ str(rSpell!['typed']) }}</text>
+										</view>
+									</view>
+								</view>
+								<view class="eh-row pbx-mt12">
+									<view v-for="(s, si) in rSides" :key="s.who" :class="(s.correct ? 'pbx-r-side pbx-r-ok' : 'pbx-r-side pbx-r-bad') + (si > 0 ? ' pbx-ml8' : '')">
+										<text class="pbx-r-mark">{{ s.correct ? '✅' : '❌' }}</text>
+										<text class="pbx-r-line">{{ s.who + '答案: ' + s.answer }}</text>
+										<text v-if="s.ult" class="pbx-r-ult">⚡ 放出了大招</text>
+										<text v-else-if="s.stance != ''" class="pbx-r-stance">{{ '出招: ' + s.stance }}</text>
+										<text v-if="s.damage > 0" class="pbx-r-dmg">{{ '造成 ' + s.damage + ' 伤害!' }}</text>
+										<text v-if="s.damage > 0 && s.typeText != ''" class="pbx-r-type">{{ s.typeText }}</text>
+										<text v-if="s.damage < 0 && s.mine" class="pbx-r-taken">{{ '受到 ' + Math.abs(s.damage) + ' 伤害' }}</text>
+									</view>
+								</view>
+								<text class="pbx-r-next">下一回合即将开始...</text>
+							</view>
+						</view>
+
+						<!-- 结算 -->
+						<pb-end v-if="phase == 'end' && endResult != null && endVisible" :result="endResult!" :battle="battle!" :is-p1="isP1" :width="panelW"
+							@back="endBack" @heal="goHeal" @again="openBattle" />
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { get } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { getUser } from '@/common/auth'
+	import { num, str, arr } from '@/common/mhText'
+	import { play, stop } from '@/common/audio'
+	import { BattleSocket } from '@/common/battleSocket'
+	import { preloadBattleSfx, playBattleSfx, releaseBattleSfx, isBattleSfxMuted, setBattleSfxMuted } from '@/common/battleSfx'
+	import { typeIcon } from '@/common/peModel'
+	import {
+		getPetDefinition, getPetImage, getPetBackImage, FINALE_KO_SECONDS, FINALE_PLAIN_SECONDS,
+	} from '@/common/petSpecies'
+	import {
+		BPet, Fx, parsePet, buildRoundFx, roundDuration, fxCues, ARENA_IMAGE, ARENA_NAME, arenaFor,
+		effectiveness, multText, matchupOf, battleTitle, weakNote, vsComputer, stanceName,
+	} from '@/common/pbBattle'
+
+	type Shot = { id: number; x: number; y: number; dx: number; dy: number; color: string; ms: number; go: boolean }
+	type Burst = { id: number; x: number; y: number; size: number; scale: number; color: string; go: boolean }
+	type Pop = { id: number; x: number; y: number; damage: number; text: string; big: boolean; phase: number }
+	type RSide = { who: string; mine: boolean; correct: boolean; answer: string; ult: boolean; stance: string; damage: number; typeText: string }
+
+	// ---------------------------------------------------------------- 状态
+	const battleId = ref(0)
+	const retries = ref(0)
+	const uid = ref(0)
+
+	/** waiting / countdown / question / answering / result / end */
+	const phase = ref('waiting')
+	const battle = ref<any | null>(null)
+	const preview = ref<any | null>(null)
+	const p1 = ref<BPet>(parsePet(null))
+	const p2 = ref<BPet>(parsePet(null))
+	const roster1 = ref<any[]>([])
+	const roster2 = ref<any[]>([])
+	const arena = ref('meadow')
+
+	const question = ref<any | null>(null)
+	const round = ref(0)
+	const timeLimit = ref(15)
+	const timeLeft = ref(15)
+	const selected = ref('')
+	const myAnswer = ref('')
+	const muted = ref(isBattleSfxMuted())
+	const myMove = ref('')
+	const opponentAnswered = ref(false)
+	const showListenWord = ref(false)
+	const casting = ref(false)
+	const result = ref<any | null>(null)
+	const countdown = ref(3)
+	const endResult = ref<any | null>(null)
+	const endVisible = ref(false)
+	const connErr = ref('')
+	const endedElsewhere = ref(false)
+	const endedTrial = ref(false)
+	const switchingId = ref(0)
+	const switchErr = ref('')
+	const introIn = ref(false)
+	const bob = ref(false)
+
+	// 战场演出
+	const shownMy = ref(-1)
+	const shownOpp = ref(-1)
+	const baseMy = ref(0)
+	const baseOpp = ref(0)
+	const flash1 = ref(false)
+	const flash2 = ref(false)
+	const shake1 = ref(0)
+	const shake2 = ref(0)
+	const lunge1 = ref(0)
+	const lunge2 = ref(0)
+	const hop1 = ref(0)
+	const hop2 = ref(0)
+	const loser = ref(0)
+	const shots = ref<Shot[]>([])
+	const bursts = ref<Burst[]>([])
+	const pops = ref<Pop[]>([])
+	const cut = ref<Fx | null>(null)
+	const cutOn = ref(false)
+	const whiteOn = ref(false)
+	const streakN = ref(0)
+	const streakPhase = ref(0)
+
+	let battleWs: BattleSocket | null = null
+	let answerWs: BattleSocket | null = null
+	let ended = false
+	let lastFxEndsAt = 0
+	let lastKo = false
+	let questionAt = 0
+	let seq = 1
+	let roundTimer = 0
+	let stallTimer = 0
+	let countTimer = 0
+	let bobTimer = 0
+	let fxTimers: number[] = []
+	let endTimers: number[] = []
+	let comboSeen = 0
+
+	// ---------------------------------------------------------------- 排版
+	const side = computed(() => (screen.width >= 640 ? 16 : 10) + Math.max(0, (screen.width - 1280) / 2))
+	const inner = computed(() => Math.min(1280, screen.width) - (screen.width >= 640 ? 32 : 20))
+	const wide = computed(() => screen.width >= 1024)
+	const boardH = computed(() => Math.max(400, Math.min(640, screen.height - screen.topInset - 92)))
+	const panelW = computed(() => (wide.value ? Math.round(Math.max(340, Math.min(420, screen.width * 0.3))) : inner.value))
+	const stageW = computed(() => (wide.value ? inner.value - panelW.value - 16 : inner.value))
+	const stageH = computed(() => {
+		if (wide.value) return boardH.value
+		if (screen.width >= 640) return Math.round(Math.max(240, Math.min(420, screen.height * 0.38)))
+		return Math.round(Math.max(170, Math.min(300, screen.height * 0.29)))
+	})
+	const mySize = computed(() => Math.round(Math.min(stageW.value * 0.3, stageH.value * 0.6)))
+	const oppSize = computed(() => Math.round(Math.min(stageW.value * 0.22, stageH.value * 0.44)))
+	const plateW = computed(() => Math.round(Math.min(stageW.value * 0.46, 240)))
+	const myLeft = computed(() => Math.round(stageW.value * 0.1))
+	const myTop = computed(() => stageH.value - Math.round(stageH.value * 0.06) - mySize.value)
+	const oppLeft = computed(() => stageW.value - Math.round(stageW.value * 0.12) - oppSize.value)
+	const oppTop = computed(() => stageH.value - Math.round(stageH.value * 0.3) - oppSize.value)
+	const myCx = computed(() => myLeft.value + mySize.value / 2)
+	const oppCx = computed(() => oppLeft.value + oppSize.value / 2)
+	const introH = computed(() => Math.max(380, Math.min(520, screen.height - screen.topInset - 150)))
+	const introPet = computed(() => (inner.value >= 640 ? 176 : 112))
+	const optCols = computed(() => (wide.value || casting.value ? 1 : 2))
+	// 题卡左右内边距 12 + 边框 1,两列中间空 8;再留 2px 余量(安卓按 dp 取整,正好卡满时第二个会掉到下一行)
+	const optW = computed(() => Math.floor((panelW.value - 26 - 8 - 2) / 2))
+
+	// ---------------------------------------------------------------- 谁是谁
+	const isP1 = computed(() => battle.value != null && num(battle.value!['player1_id']) == uid.value)
+	const me = computed((): BPet => (isP1.value ? p1.value : p2.value))
+	const opp = computed((): BPet => (isP1.value ? p2.value : p1.value))
+	const myRoster = computed((): any[] => (isP1.value ? roster1.value : roster2.value))
+	const myType = computed(() => (me.value.species != '' ? getPetDefinition(me.value.species).element : 'normal'))
+	const oppType = computed(() => (opp.value.species != '' ? getPetDefinition(opp.value.species).element : 'normal'))
+	const skillName = computed(() => (me.value.species != '' ? getPetDefinition(me.value.species).ultimate.name : '大招'))
+	const skillProgress = computed(() => (me.value.charges > 0 ? 3 : me.value.combo % 3))
+	const myImg = computed(() => (me.value.species != '' ? getPetBackImage(me.value.species, me.value.stage) : ''))
+	const oppImg = computed(() => (opp.value.species != '' ? getPetImage(opp.value.species, opp.value.stage) : ''))
+	const arenaImg = computed((): string => ARENA_IMAGE[arena.value] ?? '/battle-arena/meadow.jpg')
+	const arenaName = computed((): string => ARENA_NAME[arena.value] ?? '')
+	const shownMyHp = computed(() => (shownMy.value >= 0 ? shownMy.value : me.value.hp))
+	const shownOppHp = computed(() => (shownOpp.value >= 0 ? shownOpp.value : opp.value.hp))
+
+	// 属性克制: 闯关和影子里只帮不坑(你打对手最少 ×1,对手打你最多 ×1),倍率后端给
+	const typeSrc = computed((): any | null => {
+		if (battle.value == null) return null
+		const t = battle.value!['trial']
+		if (t != null) return t
+		return battle.value!['shadow']
+	})
+	const helpOnly = computed(() => typeSrc.value != null && str(typeSrc.value!['type_rule']) == 'help_only')
+	const helpMult = computed(() => (typeSrc.value != null && typeSrc.value!['type_mult'] != null ? num(typeSrc.value!['type_mult']) : 2))
+	const myEff = computed(() => {
+		const raw = effectiveness(myType.value, oppType.value)
+		return helpOnly.value ? (raw > 1 ? helpMult.value : 1) : raw
+	})
+	const oppEff = computed(() => {
+		const raw = effectiveness(oppType.value, myType.value)
+		return helpOnly.value ? Math.min(1, raw) : raw
+	})
+	const matchup = computed(() => matchupOf(myEff.value, oppEff.value))
+
+	const play0 = computed((): any | null => (battle.value != null ? battle.value!['play'] : null))
+	const playStances = computed(() => play0.value != null && play0.value!['stances'] === true)
+	const playSpell = computed(() => play0.value != null && play0.value!['spell_ultimate'] === true)
+	const playHints = computed((): any | null => (play0.value != null ? play0.value!['hints'] : null))
+	const playSpellBonus = computed(() => (play0.value != null ? str(play0.value!['spell_bonus']) : ''))
+	const myBuffs = computed((): any[] => {
+		if (battle.value == null || battle.value!['buffs'] == null) return []
+		return arr(battle.value!['buffs']![isP1.value ? 'player1' : 'player2'])
+	})
+	const mySpell = computed((): any | null => {
+		const q = question.value
+		if (q == null) return null
+		if (q['spell'] != null) return q['spell']
+		const pub = q['spells_public']
+		if (pub != null) return pub['' + uid.value]
+		return null
+	})
+
+	// ---------------------------------------------------------------- 进场画面
+	const introBattle = computed((): any | null => {
+		if (battle.value != null) return (phase.value == 'waiting' || phase.value == 'countdown') ? battle.value : null
+		return preview.value
+	})
+	function introPetOf(b: any, mine: boolean): BPet {
+		const p1Is = num(b['player1_id']) == uid.value
+		return parsePet(b[(p1Is == mine) ? 'player1_pet' : 'player2_pet'])
+	}
+	const introMine = computed((): BPet => (introBattle.value != null ? introPetOf(introBattle.value!, true) : parsePet(null)))
+	const introTheirs = computed((): BPet => (introBattle.value != null ? introPetOf(introBattle.value!, false) : parsePet(null)))
+	const introArena = computed((): string => {
+		const b = introBattle.value
+		if (b == null || introMine.value.species == '') return '/battle-arena/meadow.jpg'
+		return ARENA_IMAGE[arenaFor(b, introMine.value.species, introTheirs.value.species)] ?? '/battle-arena/meadow.jpg'
+	})
+	const introBuffs = computed((): any[] => {
+		const b = introBattle.value
+		if (b == null || b['buffs'] == null) return []
+		const p1Is = num(b['player1_id']) == uid.value
+		return arr(b['buffs']![p1Is ? 'player1' : 'player2'])
+	})
+	const introWaiting = computed(() => phase.value == 'waiting' && introBattle.value != null && !vsComputer(introBattle.value!))
+	function petImgOf(p: BPet): string {
+		return p.species != '' ? getPetImage(p.species, p.stage) : ''
+	}
+
+	// ---------------------------------------------------------------- 题目
+	const qKind = computed(() => (question.value != null ? str(question.value!['kind']) : ''))
+	const qPrompt = computed((): string => {
+		if (qKind.value == 'zh2en') return '哪个单词是这个意思?'
+		if (qKind.value == 'listen') return '听读音,选出它的意思'
+		return question.value != null ? str(question.value!['question_text']) : ''
+	})
+	const qWord = computed((): string => {
+		const q = question.value
+		if (q == null) return ''
+		if (qKind.value == 'listen') return str(q['word'])
+		const d = str(q['display'])
+		return d != '' ? d : str(q['word'])
+	})
+	const qWordSize = computed(() => {
+		if (qKind.value == 'zh2en') return qWord.value.length > 14 ? (wide.value ? 20 : 18) : (wide.value ? 30 : 24)
+		return wide.value ? 36 : 30
+	})
+	const options = computed((): string[] => {
+		if (question.value == null) return []
+		return arr(question.value!['options']).map((o: any): string => str(o))
+	})
+	function letterOf(o: string): string { return o.length > 0 ? o.substring(0, 1) : '' }
+
+	const elapsed = computed(() => Math.max(0, timeLimit.value - timeLeft.value))
+	const speedBonus = computed(() => (elapsed.value < 3 ? 10 : (elapsed.value < 5 ? 5 : 0)))
+	const goldPct = computed(() => Math.min(100, (3 / Math.max(1, timeLimit.value)) * 100))
+	const amberPct = computed(() => Math.min(100, (5 / Math.max(1, timeLimit.value)) * 100))
+	const frozenCover = ref(0)
+	const coverPct = computed(() => {
+		if (myAnswer.value != '') return frozenCover.value
+		return Math.min(100, (elapsed.value / Math.max(1, timeLimit.value)) * 100)
+	})
+	const speedText = computed((): string => {
+		if (myAnswer.value != '') return '已出招'
+		if (speedBonus.value == 10) return '⚡ 现在答对 伤害 +10'
+		if (speedBonus.value == 5) return '现在答对 伤害 +5'
+		return '答对就能打中'
+	})
+
+	function optClass(o: string): string {
+		const l = letterOf(o)
+		if (myAnswer.value == l) return 'pbx-opt pbx-opt-mine'
+		if (selected.value == l) return 'pbx-opt pbx-opt-sel'
+		return 'pbx-opt'
+	}
+	function optTextClass(o: string): string {
+		const l = letterOf(o)
+		if (myAnswer.value == l) return 'pbx-opt-t pbx-opt-t-mine'
+		if (selected.value == l) return 'pbx-opt-t pbx-opt-t-sel'
+		return 'pbx-opt-t'
+	}
+
+	// ---------------------------------------------------------------- 回合结果
+	const rQuestion = computed((): any | null => (result.value != null ? result.value!['question'] : null))
+	const rWord = computed(() => (rQuestion.value != null ? str(rQuestion.value!['word']) : ''))
+	const rCorrect = computed((): string => {
+		const q = rQuestion.value
+		if (q == null) return ''
+		const c = str(q['correct_answer'])
+		for (const o of arr(q['options'])) {
+			const s = str(o)
+			if (s.substring(0, 1) == c) return s
+		}
+		return c
+	})
+	const rSpell = computed((): any | null => (result.value != null ? result.value![isP1.value ? 'player1_spell' : 'player2_spell'] : null))
+	function rSideOf(p: string, who: string, mine: boolean): RSide {
+		const r = result.value!
+		const st = str(r[p + '_stance'])
+		return {
+			who: who,
+			mine: mine,
+			correct: r[p + '_correct'] === true,
+			answer: str(r[p + '_answer']),
+			ult: r[p + '_used_ultimate'] === true,
+			stance: stanceName(st),
+			damage: num(r[p + '_damage']),
+			typeText: str(r[p + '_type_text']),
+		} as RSide
+	}
+	const rSides = computed((): RSide[] => {
+		if (result.value == null) return []
+		const mineP = isP1.value ? 'player1' : 'player2'
+		const theirP = isP1.value ? 'player2' : 'player1'
+		return [rSideOf(mineP, '你的', true), rSideOf(theirP, '对手', false)]
+	})
+
+	function rosterTag(r: any): string {
+		if (switchingId.value == num(r['pet_id'])) return '切换中...'
+		if (num(r['pet_id']) == me.value.petId) return '出战中'
+		return r['can_switch'] === true ? '可切换' : '不可出战'
+	}
+	function rosterTagClass(r: any): string {
+		if (num(r['pet_id']) == me.value.petId) return 'pbx-rs-tag pbx-c-orange'
+		return r['can_switch'] === true ? 'pbx-rs-tag pbx-c-green' : 'pbx-rs-tag'
+	}
+	function canSwitch(r: any): boolean {
+		return num(r['pet_id']) != me.value.petId && r['can_switch'] === true && switchingId.value == 0
+	}
+	function rosterClass(r: any): string {
+		if (num(r['pet_id']) == me.value.petId) return 'pbx-rs pbx-rs-cur'
+		return r['can_switch'] === true ? 'pbx-rs' : 'pbx-rs pbx-rs-off'
+	}
+
+	// ---------------------------------------------------------------- 顶栏
+	const topTitle = computed(() => (battle.value != null && phase.value != 'waiting' && phase.value != 'countdown')
+		? ('回合 ' + round.value + '/' + num(battle.value!['max_rounds'])) : '宠物对战')
+	const topSub = computed((): string => {
+		const b = battle.value != null ? battle.value : preview.value
+		if (b == null) return ''
+		if (b['trial'] != null) return str(b['trial']!['title'])
+		if (b['shadow'] != null) return str(b['shadow']!['owner_name']) + ' 的影子'
+		return ''
+	})
+
+	// ---------------------------------------------------------------- 小工具
+	function pctOf(v: number, max: number): number {
+		return Math.max(0, Math.min(100, (v / Math.max(1, max)) * 100))
+	}
+	function hpTone(v: number, max: number): string {
+		const r = v / Math.max(1, max)
+		if (r > 0.5) return '#5FD35F'
+		if (r > 0.2) return '#FFD23F'
+		return '#FF5757'
+	}
+	function later(ms: number, fn: () => void): void {
+		fxTimers.push(setTimeout(fn, ms))
+	}
+	function clearFxTimers() {
+		for (const t of fxTimers) clearTimeout(t)
+		fxTimers = []
+	}
+	function clearStall() {
+		if (stallTimer != 0) { clearTimeout(stallTimer); stallTimer = 0 }
+	}
+	function armStall(seconds: number) {
+		clearStall()
+		stallTimer = setTimeout(() => { stallTimer = 0; recover() }, seconds * 1000)
+	}
+	function clearRoundTimer() {
+		if (roundTimer != 0) { clearInterval(roundTimer); roundTimer = 0 }
+	}
+
+	/** 宠物外层: 冲过去 / 终幕(倒下、跳) */
+	function petBoxStyle(s: number): UTSJSONObject {
+		const mine = s == 1
+		const size = mine ? mySize.value : oppSize.value
+		const lunge = mine ? lunge1.value : lunge2.value
+		const hop = mine ? hop1.value : hop2.value
+		const down = loser.value == s
+		// 我在左下往右上冲,对手在右上往左下冲
+		const dx = (mine ? 1 : -1) * size * 0.46 * lunge
+		const dy = (mine ? -1 : 1) * size * 0.18 * lunge
+		const rot = down ? (mine ? -72 : 72) : 0
+		const y = down ? size * 0.12 : -size * 0.14 * hop
+		return {
+			left: (mine ? myLeft.value : oppLeft.value) + 'px',
+			top: (mine ? myTop.value : oppTop.value) + 'px',
+			width: size + 'px',
+			height: size + 'px',
+			opacity: down ? 0.55 : 1,
+			transform: 'translateX(' + dx + 'px) translateY(' + (dy + y) + 'px) rotate(' + rot + 'deg)',
+			transitionDuration: down ? '800ms' : (lunge != 0 ? '180ms' : '300ms'),
+		} as UTSJSONObject
+	}
+
+	// ---------------------------------------------------------------- 演出
+	/** 目标宠物身上大概在哪儿(伤害数字、炸开的位置) */
+	function centerOf(s: number): number[] {
+		if (s == 1) return [myCx.value, myTop.value + mySize.value * 0.55]
+		return [oppCx.value, oppTop.value + oppSize.value * 0.55]
+	}
+
+	function shakeTarget(s: number) {
+		const seqs: number[] = [-6, 6, -4, 3, 0]
+		for (let i = 0; i < seqs.length; i++) {
+			const v = seqs[i]
+			later(i * 55, () => { if (s == 1) shake1.value = v; else shake2.value = v })
+		}
+		const blinks: boolean[] = [true, false, true, false]
+		for (let i = 0; i < blinks.length; i++) {
+			const v = blinks[i]
+			later(i * 70, () => { if (s == 1) flash1.value = v; else flash2.value = v })
+		}
+	}
+
+	function impact(f: Fx) {
+		if (f.target == 1) shownMy.value = f.hpAfter
+		else shownOpp.value = f.hpAfter
+		shakeTarget(f.target)
+		const c = centerOf(f.target)
+		const big = f.kind == 'ultimate'
+		// 炸开
+		const bid = seq++
+		const size = Math.round(stageW.value * (big ? 0.24 : 0.16))
+		bursts.value = bursts.value.concat([{ id: bid, x: c[0], y: c[1], size: size, scale: big ? 2.6 : 1.5, color: f.color, go: false } as Burst])
+		later(30, () => { bursts.value = bursts.value.map((b: Burst): Burst => (b.id == bid ? ({ id: b.id, x: b.x, y: b.y, size: b.size, scale: b.scale, color: b.color, go: true } as Burst) : b)) })
+		later(620, () => { bursts.value = bursts.value.filter((b: Burst): boolean => b.id != bid) })
+		// 伤害数字
+		const pid = seq++
+		pops.value = pops.value.concat([{ id: pid, x: c[0], y: c[1] - 20, damage: f.damage, text: f.text, big: big, phase: 0 } as Pop])
+		later(30, () => { setPop(pid, 1) })
+		later(820, () => { setPop(pid, 2) })
+		later(1250, () => { pops.value = pops.value.filter((p: Pop): boolean => p.id != pid) })
+		// 大招打中全场白一下
+		if (big) {
+			whiteOn.value = true
+			later(40, () => { whiteOn.value = false })
+		}
+	}
+	function setPop(id: number, ph: number) {
+		pops.value = pops.value.map((p: Pop): Pop => (p.id == id ? ({ id: p.id, x: p.x, y: p.y, damage: p.damage, text: p.text, big: p.big, phase: ph } as Pop) : p))
+	}
+
+	function lungeOf(s: number, v: number) {
+		if (s == 1) lunge1.value = v
+		else lunge2.value = v
+	}
+
+	function runFx(fx: Fx[]) {
+		clearFxTimers()
+		if (fx.length == 0) return
+		// 血条先停在「打之前」,打中那一下再掉;这一回合没挨打的一方直接是现在的数
+		shownMy.value = fx.some((f: Fx): boolean => f.target == 1) ? baseMy.value : me.value.hp
+		shownOpp.value = fx.some((f: Fx): boolean => f.target == 2) ? baseOpp.value : opp.value.hp
+		for (const f of fx) {
+			const startMs = Math.round(f.start * 1000)
+			const impactMs = Math.round(f.impact * 1000)
+			if (f.kind == 'ultimate') {
+				// 切入画面: 暗场 + 立绘冲进来 + 招式名(1.5 秒)
+				later(startMs, () => { cut.value = f; cutOn.value = false })
+				later(startMs + 30, () => { cutOn.value = true })
+				later(startMs + 1250, () => { cutOn.value = false })
+				later(startMs + 1500, () => { cut.value = null })
+				later(impactMs - 380, () => { lungeOf(f.attacker, 0.6) })
+				later(impactMs - 120, () => { lungeOf(f.attacker, 0) })
+			} else {
+				// 往后一缩再冲出去
+				later(startMs, () => { lungeOf(f.attacker, -0.15) })
+				later(startMs + 150, () => { lungeOf(f.attacker, f.mode == 'dash' ? 1 : 0.45) })
+				later(impactMs + 60, () => { lungeOf(f.attacker, 0) })
+				if (f.mode == 'shot' && f.kind != 'backfire') {
+					const a = centerOf(f.attacker)
+					const t = centerOf(f.target)
+					const sid = seq++
+					const travel = Math.max(120, impactMs - startMs - 160)
+					later(startMs + 160, () => {
+						shots.value = shots.value.concat([{ id: sid, x: a[0], y: a[1], dx: t[0] - a[0], dy: t[1] - a[1], color: f.color, ms: travel, go: false } as Shot])
+					})
+					later(startMs + 190, () => {
+						shots.value = shots.value.map((s: Shot): Shot => (s.id == sid ? ({ id: s.id, x: s.x, y: s.y, dx: s.dx, dy: s.dy, color: s.color, ms: s.ms, go: true } as Shot) : s))
+					})
+					later(impactMs + 20, () => { shots.value = shots.value.filter((s: Shot): boolean => s.id != sid) })
+				}
+			}
+			later(impactMs, () => { impact(f) })
+			for (const cue of fxCues(f)) {
+				const name = cue.name
+				later(startMs + Math.round(cue.at * 1000), () => { playBattleSfx(name) })
+			}
+			if (f.ko) later(impactMs + 250, () => { playBattleSfx('ko') })
+		}
+	}
+
+	function showStreak(n: number) {
+		streakN.value = n
+		streakPhase.value = 0
+		later(30, () => { streakPhase.value = 1 })
+		later(900, () => { streakPhase.value = 2 })
+		later(1350, () => { streakN.value = 0 })
+	}
+
+	// ---------------------------------------------------------------- 数据
+	function applyBattle(b: any) {
+		battle.value = b
+		p1.value = parsePet(b['player1_pet'])
+		p2.value = parsePet(b['player2_pet'])
+		roster1.value = arr(b['player1_roster'])
+		roster2.value = arr(b['player2_roster'])
+	}
+	function withRound(p: BPet, hp: number, combo: number, charges: number): BPet {
+		return { petId: p.petId, name: p.name, species: p.species, level: p.level, stage: p.stage, hp: hp, maxHp: p.maxHp, combo: combo, charges: charges } as BPet
+	}
+	function rosterWithHp(list: any[], petId: number, hp: number): any[] {
+		return list.map((r: any): any => {
+			if (num(r['pet_id']) != petId) return r
+			const o: UTSJSONObject = {}
+			for (const k of Object.keys(r as UTSJSONObject)) o[k] = (r as UTSJSONObject)[k]
+			o['hp'] = hp
+			return o
+		})
+	}
+
+	function playQuestion() {
+		const q = question.value
+		if (q == null) return
+		const w = str(q['word'])
+		if (w != '') play(w, num(q['word_id']))
+	}
+
+	function onWaiting(_: any) { phase.value = 'waiting' }
+
+	function onCountdown(d: any) {
+		phase.value = 'countdown'
+		let count = num(d['seconds'])
+		countdown.value = count
+		playBattleSfx('beep')
+		if (countTimer != 0) clearInterval(countTimer)
+		countTimer = setInterval(() => {
+			count--
+			countdown.value = count
+			playBattleSfx(count > 0 ? 'beep' : 'go')
+			if (count <= 0 && countTimer != 0) { clearInterval(countTimer); countTimer = 0 }
+		}, 1000)
+	}
+
+	function onBattleStart(d: any) {
+		const b = d['battle']
+		if (b == null) return
+		applyBattle(b)
+		// 中途重进(或进来时已经打完): 还没收到这一回合的题,先用这一场记着的回合号,顶栏不写「回合 0」
+		if (round.value <= 0) round.value = Math.max(1, Math.min(num(b['max_rounds']), num(b['current_round'])))
+		const mine = isP1.value ? p1.value : p2.value
+		const theirs = isP1.value ? p2.value : p1.value
+		arena.value = arenaFor(b, mine.species, theirs.species)
+		baseMy.value = mine.hp
+		baseOpp.value = theirs.hp
+		comboSeen = mine.combo
+	}
+
+	function onNewRound(d: any) {
+		if (ended) return
+		const q = d['question']
+		phase.value = 'question'
+		round.value = num(d['round_number'])
+		question.value = q
+		const limit = num(d['time_limit']) > 0 ? num(d['time_limit']) : 15
+		timeLeft.value = limit
+		timeLimit.value = limit
+		showListenWord.value = false
+		armStall(limit + 12)
+		// 每一题读一遍: 看中文选英文的题不读(读了就是报答案),结算时再读
+		if (q != null && str(q['kind']) != 'zh2en' && str(q['word']) != '') play(str(q['word']), num(q['word_id']))
+		selected.value = ''
+		myAnswer.value = ''
+		myMove.value = ''
+		casting.value = false
+		opponentAnswered.value = false
+		result.value = null
+		clearFxTimers()
+		shownMy.value = -1
+		shownOpp.value = -1
+		baseMy.value = me.value.hp
+		baseOpp.value = opp.value.hp
+		lunge1.value = 0
+		lunge2.value = 0
+		cut.value = null
+		shots.value = []
+		switchingId.value = 0
+		switchErr.value = ''
+		questionAt = Date.now()
+		clearRoundTimer()
+		let time = limit
+		roundTimer = setInterval(() => {
+			time--
+			timeLeft.value = time
+			// 最后 3 秒滴答响(已经出过招就不响)
+			if (time > 0 && time <= 3 && myAnswer.value == '') playBattleSfx('tick')
+			if (time <= 0) clearRoundTimer()
+		}, 1000)
+	}
+
+	function onAnswerReceived(d: any) {
+		if (num(d['player_id']) != uid.value) opponentAnswered.value = true
+	}
+
+	function onRoundResult(d: any) {
+		if (ended) return
+		const r = d['result']
+		if (r == null) return
+		phase.value = 'result'
+		result.value = r
+		clearRoundTimer()
+		armStall(25)
+		const q = r['question']
+		if (q != null && str(q['kind']) == 'zh2en' && str(q['word']) != '') play(str(q['word']), num(q['word_id']))
+		if (battle.value == null) return
+		const before1 = p1.value
+		const before2 = p2.value
+		const mineCorrect = isP1.value ? r['player1_correct'] === true : r['player2_correct'] === true
+		playBattleSfx(mineCorrect ? 'correct' : 'wrong')
+		const chargesBefore = me.value.charges
+		p1.value = withRound(before1, num(r['player1_hp_after']), num(r['player1_combo']), num(r['player1_ultimate_charges']))
+		p2.value = withRound(before2, num(r['player2_hp_after']), num(r['player2_combo']), num(r['player2_ultimate_charges']))
+		roster1.value = rosterWithHp(roster1.value, before1.petId, num(r['player1_hp_after']))
+		roster2.value = rosterWithHp(roster2.value, before2.petId, num(r['player2_hp_after']))
+		const fx = buildRoundFx(r, before1, before2, isP1.value)
+		lastFxEndsAt = Date.now() + roundDuration(fx) * 1000
+		lastKo = me.value.hp <= 0 || opp.value.hp <= 0
+		runFx(fx)
+		if (chargesBefore < 1 && me.value.charges >= 1) later(350, () => { playBattleSfx('ready') })
+		// 连对数涨了: 在我的宠物头上跳一下(名字牌上那行小字孩子注意不到)
+		const combo = me.value.combo
+		if (combo > comboSeen && combo >= 2) showStreak(combo)
+		comboSeen = combo
+	}
+
+	function onPetSwitched(d: any) {
+		const b = d['battle']
+		if (b == null) return
+		applyBattle(b)
+		shownMy.value = -1
+		shownOpp.value = -1
+		baseMy.value = me.value.hp
+		baseOpp.value = opp.value.hp
+		comboSeen = me.value.combo
+		switchingId.value = 0
+		switchErr.value = ''
+		playBattleSfx('switch')
+	}
+
+	function onBattleEnd(d: any) {
+		ended = true
+		if (battleWs != null) battleWs!.stopReconnect()
+		clearStall()
+		clearRoundTimer()
+		endResult.value = d
+		// 最后一回合的结果和结束消息几乎一起到: 先让最后那一记演完,再演终幕(输的倒下、赢的跳),终幕演完才出结算
+		const fxLeft = Math.max(0, lastFxEndsAt - Date.now())
+		const finaleMs = (lastKo ? FINALE_KO_SECONDS : FINALE_PLAIN_SECONDS) * 1000
+		const wid = d['winner_id'] != null ? num(d['winner_id']) : 0
+		endTimers.push(setTimeout(() => {
+			if (wid != 0) {
+				const winSide = wid == uid.value ? 1 : 2
+				loser.value = winSide == 1 ? 2 : 1
+				for (let i = 0; i < 6; i++) {
+					endTimers.push(setTimeout(() => {
+						if (winSide == 1) hop1.value = i % 2 == 0 ? 1 : 0
+						else hop2.value = i % 2 == 0 ? 1 : 0
+					}, i * 200))
+				}
+			}
+		}, fxLeft))
+		endTimers.push(setTimeout(() => {
+			phase.value = 'end'
+			endVisible.value = true
+			playBattleSfx(wid == 0 ? 'draw' : (wid == uid.value ? 'victory' : 'defeat'))
+			// 闯关 / 影子打赢了体力回满: 战场上的血条也跟着涨满
+			const healed = d['healed'] === true || (d['trial'] != null && d['trial']!['healed'] === true)
+			if (healed && battle.value != null) {
+				if (isP1.value) p1.value = withRound(p1.value, p1.value.maxHp, p1.value.combo, p1.value.charges)
+				else p2.value = withRound(p2.value, p2.value.maxHp, p2.value.combo, p2.value.charges)
+				shownMy.value = -1
+			}
+		}, fxLeft + finaleMs))
+	}
+
+	function onWsError(d: any) {
+		if (str(d['code']) == 'driver_crashed') { recover(); return }
+		clearStall()
+		const m = str(d['message'])
+		connErr.value = m != '' ? m : '对战连接出现问题,请重试。'
+	}
+
+	// ---------------------------------------------------------------- 动作
+	function onCasting(on: boolean) { casting.value = on }
+
+	function toggleMute() {
+		const next = !muted.value
+		setBattleSfxMuted(next)
+		muted.value = next
+		// 不弹提示: 正在答题时提示框会盖住题目(网页也只换图标)
+	}
+
+	function choose(o: string) {
+		if (myAnswer.value != '' || phase.value != 'question') return
+		playBattleSfx('tap')
+		selected.value = letterOf(o)
+	}
+
+	function onAct(stance: string, ultimate: boolean, spell: string) {
+		if (myAnswer.value != '' || selected.value == '' || answerWs == null) return
+		const answer = selected.value
+		const ms = Date.now() - questionAt
+		frozenCover.value = Math.min(100, (elapsed.value / Math.max(1, timeLimit.value)) * 100)
+		myAnswer.value = answer
+		myMove.value = ultimate ? '大招' : (stance == 'heavy' ? '重击' : (stance == 'guard' ? '防守' : '攻击'))
+		phase.value = 'answering'
+		playBattleSfx('arm')
+		// v: 2 = 这个页面认得「出招三选一 / 念咒语」(没带 v 的老页面服务端照老规矩)
+		const msg: UTSJSONObject = { type: 'submit_answer', v: 2, round_number: round.value, answer: answer, time_ms: ms, use_ultimate: ultimate }
+		if (!ultimate) msg['stance'] = stance != '' ? stance : 'normal'
+		if (spell != '') msg['spell'] = spell
+		answerWs!.send(msg)
+	}
+
+	function switchPet(r: any) {
+		if (phase.value != 'result' || !canSwitch(r) || answerWs == null) return
+		switchErr.value = ''
+		switchingId.value = num(r['pet_id'])
+		const msg: UTSJSONObject = { type: 'switch_pet', pet_id: num(r['pet_id']) }
+		answerWs!.send(msg)
+	}
+
+	/** 卡住了 / 服务端说回合循环停了: 重新进一次这一页(从上一个结算完的回合接着打),同一场最多 2 次 */
+	function recover() {
+		if (ended) return
+		if (retries.value < 2) {
+			uni.redirectTo({ url: '/pages/pet/battle?id=' + battleId.value + '&r=' + (retries.value + 1) })
+			return
+		}
+		connErr.value = '这场对战卡住了,接不上了。回宠物页面重新开一场。'
+	}
+	function retry() {
+		uni.redirectTo({ url: '/pages/pet/battle?id=' + battleId.value })
+	}
+	function openBattle(id: number) {
+		uni.redirectTo({ url: '/pages/pet/battle?id=' + id })
+	}
+
+	/** 回到某一页: 上一页正好是它就退回去(不在栈里叠一份),不是就换过去 */
+	function backTo(page: string, route: string) {
+		const pages = getCurrentPages()
+		if (pages.length > 1) {
+			const prev = pages[pages.length - 2]
+			if (('/' + String(prev.route)) == page) { uni.navigateBack({}); return }
+		}
+		uni.redirectTo({ url: page })
+	}
+	function goPet() { backTo('/pages/pet/pet', '/student/pet') }
+	function goHall() { backTo('/pages/pet/hall', '/student/pet/battle-hall') }
+	function goHeal() { uni.redirectTo({ url: '/pages/pet/heal' }) }
+	function endBack() {
+		const er = endResult.value
+		if ((er != null && er['trial'] != null) || (battle.value != null && battle.value!['shadow'] != null)) goHall()
+		else goPet()
+	}
+	function leave() {
+		const pages = getCurrentPages()
+		if (pages.length > 1) uni.navigateBack({})
+		else goPet()
+	}
+
+	// ---------------------------------------------------------------- 连接
+	function connect() {
+		const id = battleId.value
+		const ws = new BattleSocket('/student/battle/ws/' + id, true)
+		const aws = new BattleSocket('/student/battle/ws/' + id + '/answer', false)
+		battleWs = ws
+		answerWs = aws
+		ws.on('waiting', onWaiting)
+		ws.on('countdown', onCountdown)
+		ws.on('battle_start', onBattleStart)
+		ws.on('new_round', onNewRound)
+		ws.on('answer_received', onAnswerReceived)
+		ws.on('round_result', onRoundResult)
+		ws.on('pet_switched', onPetSwitched)
+		ws.on('battle_end', onBattleEnd)
+		ws.on('error', onWsError)
+		aws.on('switch_error', (d: any) => {
+			switchingId.value = 0
+			const m = str(d['message'])
+			switchErr.value = m != '' ? m : '换宠失败'
+		})
+		aws.on('switch_accepted', (_: any) => { switchingId.value = 0 })
+		let failed = false
+		const onFail = () => {
+			if (failed) return
+			failed = true
+			// 连不上有两种: 网络真的不通,或者这一场已经打完了(打完的对战服务端不让再连)。后一种不能说「检查网络」
+			get<any>('/student/battle/' + id).then((b) => {
+				const st = str(b['status'])
+				if (st == 'active' || st == 'pending') {
+					connErr.value = '暂时没有连上对战服务器,请检查网络后重试。'
+				} else {
+					endedElsewhere.value = true
+					endedTrial.value = b['trial'] != null
+					connErr.value = '这场对战已经结束了,结果已经记下了。'
+				}
+			}).catch(() => { connErr.value = '暂时没有连上对战服务器,请检查网络后重试。' })
+		}
+		ws.connect(() => {}, onFail)
+		aws.connect(() => {}, onFail)
+	}
+
+	watch(introBattle, (b: any | null) => {
+		if (b == null) { introIn.value = false; return }
+		if (!introIn.value) setTimeout(() => { introIn.value = true }, 60)
+	})
+
+	onLoad((q) => {
+		battleId.value = num(q['id'])
+		retries.value = num(q['r'])
+		const u = getUser()
+		uid.value = u != null ? u.id : 0
+		if (battleId.value <= 0 || uid.value <= 0) {
+			connErr.value = '没有找到这场对战,请返回宠物页面重新进入。'
+			return
+		}
+		// 开打前那 3 秒服务端还没发 battle_start: 先用普通接口取回来,倒计时的时候就能摆出「谁 对 谁」
+		get<any>('/student/battle/' + battleId.value).then((b) => {
+			const st = str(b['status'])
+			if (st == 'active' || st == 'pending') preview.value = b
+		}).catch(() => {})
+		preloadBattleSfx()
+		connect()
+		bobTimer = setInterval(() => { bob.value = !bob.value }, 750)
+	})
+	onReady(() => { refreshScreen() })
+	onShow(() => { refreshScreen() })
+	onUnload(() => {
+		ended = true
+		clearFxTimers()
+		clearStall()
+		clearRoundTimer()
+		if (countTimer != 0) clearInterval(countTimer)
+		if (bobTimer != 0) clearInterval(bobTimer)
+		for (const t of endTimers) clearTimeout(t)
+		endTimers = []
+		if (battleWs != null) battleWs!.close()
+		if (answerWs != null) answerWs!.close()
+		stop()
+		releaseBattleSfx()
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pbx-mt2 { margin-top: 2px; }
+	.pbx-mt4 { margin-top: 4px; }
+	.pbx-mt8 { margin-top: 8px; }
+	.pbx-mt12 { margin-top: 12px; }
+	.pbx-mt16 { margin-top: 16px; }
+	.pbx-mb10 { margin-bottom: 10px; }
+	.pbx-ml6 { margin-left: 6px; }
+	.pbx-ml8 { margin-left: 8px; }
+	.pbx-lh { line-height: 22px; }
+	.pbx-block { width: 100%; }
+	.pbx-abs { position: absolute; left: 0; top: 0; }
+	.pbx-c-orange { color: #C2410C; }
+	.pbx-c-green { color: #047857; }
+	.pbx-c-amber { color: #92400E; }
+	.pbx-c-red { color: #991B1B; }
+
+	.pbx-errcard { align-self: center; align-items: center; margin-top: 40px; }
+	.pbx-err-ico { font-size: 40px; line-height: 48px; }
+
+	.pbx-loading { align-items: center; justify-content: center; }
+	.pbx-loading-ico { font-size: 56px; line-height: 66px; transition-property: transform; transition-duration: 700ms; transition-timing-function: ease-in-out; }
+	.pbx-backlink { margin-top: 18px; align-self: center; min-height: 44px; padding: 0 16px; border-radius: 12px; align-items: center; justify-content: center; }
+	.pbx-backlink-t { font-size: 14px; font-weight: 700; color: $orange; }
+
+	/* 进场画面 */
+	.pbx-intro { border-radius: 16px; overflow: hidden; background-color: #1B100A; align-items: center; justify-content: center; }
+	.pbx-intro-veil { background-color: rgba(27, 16, 10, 0.45); }
+	.pbx-intro-in { width: 100%; align-items: center; padding: 0 16px; }
+	.pbx-intro-title { font-size: 16px; font-weight: 700; color: #FFD23F; text-align: center; line-height: 22px; }
+	.pbx-intro-note { margin-top: 4px; font-size: 12px; font-weight: 700; color: rgba(255, 255, 255, 0.85); text-align: center; }
+	.pbx-intro-vs { margin-top: 16px; align-items: center; justify-content: center; }
+	.pbx-intro-side { flex: 1; align-items: center; transition-property: transform, opacity; transition-duration: 500ms; transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+	.pbx-intro-side2 { transition-delay: 150ms; }
+	.pbx-intro-name { margin-top: 8px; font-size: 17px; font-weight: 700; color: #FFFFFF; max-width: 160px; lines: 1; text-overflow: ellipsis; }
+	.pbx-intro-lv { font-size: 12px; font-weight: 700; color: rgba(255, 255, 255, 0.75); }
+	.pbx-vs { font-size: 44px; font-weight: 700; font-style: italic; color: #FFFFFF; margin: 0 8px; transition-property: transform, opacity; transition-duration: 350ms; transition-delay: 380ms; }
+	.pbx-intro-buffs { margin-top: 12px; justify-content: center; }
+	.pbx-intro-buff { font-size: 11px; font-weight: 700; color: #FFE38A; background-color: rgba(58, 42, 18, 0.85); border-width: 1px; border-style: solid;
+		border-color: rgba(255, 210, 63, 0.7); border-radius: 12px; padding: 4px 10px; margin: 0 3px 6px 3px; }
+	.pbx-intro-count { margin-top: 14px; height: 80px; align-items: center; justify-content: center; }
+	.pbx-count-n { font-family: 'HQNum'; font-size: 70px; font-weight: 700; color: #FFFFFF; line-height: 84px; padding-top: 6px; }
+	.pbx-count-t { font-size: 16px; font-weight: 700; color: rgba(255, 255, 255, 0.85); }
+
+	/* 克制提示 */
+	.pbx-match { background-color: #FFFFFF; border-radius: 12px; padding: 6px 12px; margin-bottom: 8px; border-width: 1px; border-style: solid; border-color: rgba(0, 0, 0, 0.05); }
+	.pbx-match-ico { font-size: 20px; line-height: 26px; }
+	.pbx-match-mid { align-items: center; margin: 0 8px; }
+	.pbx-match-t { font-size: 14px; font-weight: 700; text-align: center; line-height: 19px; }
+	.pbx-match-n { font-size: 11px; color: #6B7280; line-height: 15px; }
+	.pbx-tone-green { color: #16A34A; }
+	.pbx-tone-red { color: #DC2626; }
+	.pbx-tone-orange { color: #EA580C; }
+	.pbx-tone-yellow { color: #CA8A04; }
+	.pbx-tone-emerald { color: #047857; }
+	.pbx-tone-gray { color: #4B5563; }
+
+	/* 战场 */
+	.pbx-stage { position: relative; border-radius: 16px; overflow: hidden; background-color: #0B1420; }
+	.pbx-pet { position: absolute; transition-property: transform, opacity; transition-timing-function: ease-out; transform-origin: 50% 100%; }
+	.pbx-shake { transition-property: transform; transition-duration: 50ms; }
+	.pbx-shot { position: absolute; width: 18px; height: 18px; border-radius: 9px; align-items: center; justify-content: center;
+		transition-property: transform; transition-timing-function: linear; }
+	.pbx-shot-core { width: 8px; height: 8px; border-radius: 4px; background-color: #FFFFFF; }
+	.pbx-burst { position: absolute; align-items: center; justify-content: center; transition-property: transform, opacity; transition-duration: 500ms; transition-timing-function: ease-out; }
+	.pbx-burst-core { background-color: #FFFFFF; }
+	.pbx-plate { position: absolute; border-radius: 12px; background-color: rgba(27, 20, 16, 0.82); border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.25);
+		padding: 6px 10px; }
+	.pbx-plate-ico { font-size: 12px; margin-right: 4px; }
+	.pbx-plate-name { font-size: 12px; font-weight: 700; color: #FFFFFF; line-height: 16px; lines: 1; text-overflow: ellipsis; }
+	.pbx-plate-lv { font-family: 'HQNum'; font-size: 11px; font-weight: 700; color: rgba(255, 255, 255, 0.75); margin-left: 4px; padding-top: 2px; }
+	.pbx-hp { height: 8px; border-radius: 4px; background-color: rgba(255, 255, 255, 0.2); overflow: hidden; margin-top: 4px; }
+	.pbx-hp-fill { height: 8px; border-radius: 4px; transition-property: width, background-color; transition-duration: 450ms; transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+	.pbx-plate-n { font-family: 'HQNum'; font-size: 11px; color: rgba(255, 255, 255, 0.8); margin-top: 2px; padding-top: 2px; }
+	.pbx-plate-combo { font-size: 11px; font-weight: 700; color: #FFD23F; margin-top: 2px; }
+	.pbx-cut { transition-property: opacity; transition-duration: 220ms; }
+	.pbx-cut-veil { background-color: rgba(13, 9, 6, 0.7); }
+	.pbx-cut-img { position: absolute; transition-property: transform; transition-duration: 320ms; transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+	.pbx-cut-name { position: absolute; transition-property: transform; transition-duration: 330ms; transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+	.pbx-cut-t { font-weight: 700; font-style: italic; color: #FFFFFF; }
+	.pbx-cut-bar { margin-top: 6px; width: 110px; height: 4px; border-radius: 2px; }
+	.pbx-white { background-color: #FFFFFF; transition-property: opacity; }
+	.pbx-pop { position: absolute; width: 180px; align-items: center; transition-property: transform, opacity; transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+	.pbx-pop-pill { background-color: rgba(122, 31, 12, 0.88); border-radius: 12px; padding: 0 10px; }
+	.pbx-pop-n { font-family: 'HQNum'; font-size: 30px; font-weight: 700; color: #FFFFFF; line-height: 38px; padding-top: 4px; }
+	.pbx-pop-big { font-size: 42px; line-height: 52px; }
+	.pbx-pop-text { margin-top: 4px; font-size: 11px; font-weight: 700; color: #FFD23F; background-color: rgba(27, 20, 16, 0.85); border-radius: 10px; padding: 2px 10px; }
+	.pbx-streak { position: absolute; width: 180px; text-align: center; font-size: 26px; font-weight: 700; font-style: italic; color: #FFD23F; line-height: 32px;
+		transition-property: transform, opacity; transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+	.pbx-arena-name { position: absolute; right: 10px; bottom: 8px; font-size: 10px; font-weight: 700; color: rgba(255, 255, 255, 0.78);
+		background-color: rgba(0, 0, 0, 0.35); border-radius: 9px; padding: 2px 8px; }
+
+	.pbx-warn { border-radius: 12px; background-color: #FEF2F2; padding: 10px 12px; margin-bottom: 10px; align-items: flex-start; }
+	.pbx-warn-t { font-size: 13px; font-weight: 700; color: #B91C1C; line-height: 19px; }
+
+	/* 题目 */
+	.pbx-qcard { background-color: #FFFFFF; border-radius: 14px; padding: 12px; border-width: 1px; border-style: solid; border-color: $line; }
+	.pbx-q-prompt { font-size: 13px; font-weight: 700; color: #6B7280; text-align: center; line-height: 18px; }
+	.pbx-q-word { margin-top: 2px; font-weight: 700; color: #F97316; text-align: center; }
+	.pbx-listen { margin-top: 4px; align-items: center; }
+	.pbx-listen-btn { min-height: 48px; padding: 0 20px; border-radius: 24px; border-width: 2px; border-style: solid; border-color: #FDBA74; background-color: #FFF7ED; align-items: center; }
+	.pbx-listen-t { font-size: 18px; font-weight: 700; color: #C2410C; }
+	.pbx-listen-show { min-height: 32px; padding: 0 8px; justify-content: center; }
+	.pbx-listen-show-t { font-size: 12px; font-weight: 700; color: #6B7280; text-decoration-line: underline; }
+	.pbx-buffs { margin-top: 6px; justify-content: center; }
+	.pbx-buff { font-size: 10px; font-weight: 700; color: #8A5A00; background-color: #FFF3C4; border-radius: 9px; padding: 2px 8px; margin: 0 2px 4px 2px; }
+	.pbx-speed { margin-top: 8px; margin-bottom: 10px; }
+	.pbx-speed-track { position: relative; height: 8px; border-radius: 4px; overflow: hidden; background-color: #E2E8F0; }
+	.pbx-speed-seg { height: 8px; }
+	.pbx-speed-cover { position: absolute; right: 0; top: 0; height: 8px; background-color: #E2E8F0; transition-property: width; transition-timing-function: linear; }
+	.pbx-speed-row { margin-top: 4px; }
+	.pbx-speed-l { font-family: 'HQNum'; font-size: 11px; font-weight: 700; color: #6B7280; padding-top: 2px; }
+	.pbx-speed-r { font-size: 11px; font-weight: 700; color: #6B7280; }
+	.pbx-speed-hot { color: #B45309; }
+	.pbx-opt { min-height: 52px; border-radius: 10px; border-width: 2px; border-style: solid; border-color: #E5E7EB; background-color: #F9FAFB;
+		padding: 6px 12px; justify-content: center; margin-bottom: 8px; }
+	.pbx-opt-sel { border-color: #FB923C; background-color: #FFEDD5; }
+	.pbx-opt-mine { border-color: #F97316; background-color: #F97316; }
+	.pbx-opt-t { font-size: 14px; font-weight: 700; color: #1F2937; line-height: 19px; }
+	.pbx-opt-t-sel { color: #9A3412; }
+	.pbx-opt-t-mine { color: #FFFFFF; }
+	.pbx-waiting { padding: 14px 0; align-items: center; }
+	.pbx-waiting-ok { font-size: 15px; font-weight: 700; color: #16A34A; }
+	.pbx-waiting-t { margin-top: 6px; font-size: 13px; color: #6B7280; }
+	.pbx-waiting-hot { color: #C2410C; font-weight: 700; }
+
+	/* 换宠物 */
+	.pbx-switch { border-radius: 12px; border-width: 1px; border-style: solid; border-color: #FFEDD5; background-color: rgba(255, 255, 255, 0.92); padding: 12px; margin-bottom: 10px; }
+	.pbx-switch-h { font-size: 14px; font-weight: 700; color: #1E293B; }
+	.pbx-switch-hp { font-size: 12px; font-weight: 700; color: #C2410C; margin-top: 2px; }
+	.pbx-switch-scroll { margin-top: 10px; }
+	.pbx-rs { width: 140px; border-radius: 10px; border-width: 2px; border-style: solid; border-color: #E2E8F0; background-color: #FFFFFF; padding: 8px; }
+	.pbx-rs-cur { border-color: #FB923C; background-color: #FFF7ED; }
+	.pbx-rs-off { background-color: #F1F5F9; opacity: 0.55; }
+	.pbx-rs-img { width: 50px; height: 50px; }
+	.pbx-rs-name { font-size: 12px; font-weight: 700; color: #1E293B; lines: 1; text-overflow: ellipsis; }
+	.pbx-rs-lv { font-size: 10px; font-weight: 700; color: #64748B; }
+	.pbx-rs-tag { margin-top: 2px; font-size: 10px; font-weight: 700; color: #64748B; }
+	.pbx-rs-bar { height: 6px; border-radius: 3px; background-color: #E2E8F0; overflow: hidden; }
+	.pbx-rs-fill { height: 6px; border-radius: 3px; }
+	.pbx-rs-n { margin-left: 6px; font-size: 9px; font-weight: 700; color: #64748B; }
+	.pbx-switch-err { margin-top: 8px; font-size: 12px; font-weight: 700; color: #DC2626; }
+
+	/* 回合结果 */
+	.pbx-rcard { background-color: #FFFFFF; border-radius: 14px; padding: 14px 12px; }
+	.pbx-r-h { font-size: 20px; font-weight: 700; color: #1F2937; text-align: center; }
+	.pbx-r-word { margin-top: 2px; font-size: 21px; font-weight: 700; color: #EA580C; text-align: center; }
+	.pbx-r-ans { justify-content: center; flex-wrap: wrap; margin-top: 2px; }
+	.pbx-r-k { font-size: 14px; color: #4B5563; }
+	.pbx-r-v { font-size: 14px; font-weight: 700; color: #16A34A; }
+	.pbx-r-spell { margin-top: 8px; border-radius: 8px; padding: 6px 12px; align-self: center; }
+	.pbx-r-spell-ok { background-color: #FFFBEB; }
+	.pbx-r-spell-bad { background-color: #FEF2F2; }
+	.pbx-r-spell-t { font-size: 13px; font-weight: 700; line-height: 19px; }
+	.pbx-r-spell-m { font-size: 13px; color: #991B1B; }
+	.pbx-r-spell-w { font-size: 15px; font-weight: 700; color: #991B1B; }
+	.pbx-r-spell-typed { margin-left: 8px; font-size: 13px; color: rgba(185, 28, 28, 0.8); text-decoration-line: line-through; }
+	.pbx-r-side { flex: 1; border-radius: 12px; border-width: 2px; border-style: solid; padding: 8px; align-items: center; }
+	.pbx-r-ok { background-color: #F0FDF4; border-color: #86EFAC; }
+	.pbx-r-bad { background-color: #FEF2F2; border-color: #FCA5A5; }
+	.pbx-r-mark { font-size: 24px; line-height: 30px; }
+	.pbx-r-line { margin-top: 2px; font-size: 12px; font-weight: 700; color: #374151; text-align: center; line-height: 17px; }
+	.pbx-r-ult { margin-top: 2px; font-size: 12px; font-weight: 700; color: #B45309; }
+	.pbx-r-stance { margin-top: 2px; font-size: 12px; font-weight: 700; color: #475569; }
+	.pbx-r-dmg { margin-top: 4px; font-size: 14px; font-weight: 700; color: #DC2626; text-align: center; }
+	.pbx-r-type { margin-top: 2px; font-size: 12px; font-weight: 700; color: #CA8A04; text-align: center; }
+	.pbx-r-taken { margin-top: 6px; font-size: 14px; font-weight: 700; color: #4B5563; }
+	.pbx-r-next { margin-top: 12px; font-size: 12px; color: #6B7280; text-align: center; }
+	.pbx-mute { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; }
+	.pbx-mute-ico { width: 22px; height: 22px; }
+</style>

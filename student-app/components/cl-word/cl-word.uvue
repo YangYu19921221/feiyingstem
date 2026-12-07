@@ -1,0 +1,19 @@
+<template>
+	<!-- 单词按音节上色(网页 ColoredWord + classify.css .eh-cl-bigword 的四个颜色),字体 Andika(BoardWord) -->
+	<view class="cw-row" :style="{ justifyContent: center ? 'center' : 'flex-start' }">
+		<text v-for="(s, i) in segs" :key="i" class="cw-t"
+			:style="{ color: ink != '' ? ink : s.color, fontSize: size + 'px', lineHeight: Math.round(size * 1.15) + 'px' }">{{ s.text }}</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { wordSegments, type Segment } from '@/common/syllables'
+
+	const props = defineProps<{ word: string; syllables: string | null; size: number; center: boolean; ink: string }>()
+	const segs = computed((): Segment[] => wordSegments(props.word, props.syllables))
+</script>
+
+<style lang="scss">
+	.cw-row { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
+	.cw-t { font-family: 'BoardWord'; font-weight: 700; }
+</style>

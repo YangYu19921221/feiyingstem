@@ -1,0 +1,93 @@
+<template>
+	<!-- 开发用的页面目录(上架前从 pages.json 删掉): 一点就进某一页,测搬过来的页面不用每次从首页点进去。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top title="开发: 页面目录" :sub="who" />
+		<scroll-view direction="vertical" class="eh-grow">
+			<view class="dv-body" :style="{ paddingBottom: (24 + screen.bottomInset) + 'px' }">
+				<view class="eh-row dv-item" hover-class="eh-press" @click="toMain">
+					<text class="eh-t-md eh-grow">首页(四个 tab)</text>
+				</view>
+				<view class="eh-row dv-item" hover-class="eh-press" @click="review">
+					<text class="eh-t-md eh-grow">今日复习(首页那一格)</text>
+					<text class="eh-t-xs">daily-review → 单元 0</text>
+				</view>
+				<view v-for="r in ROUTES" :key="r" class="eh-row dv-item" hover-class="eh-press" @click="open(r)">
+					<text class="eh-t-md eh-grow">{{ nameOf(r.split('?')[0]) }}</text>
+					<text class="eh-t-xs">{{ r }}</text>
+				</view>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { go, nameOf } from '@/common/nav'
+	import { getUser } from '@/common/auth'
+	import { dailyReviewToday } from '@/common/learnApi'
+	import { startReviewSession } from '@/common/rvStart'
+	import { errText } from '@/common/http'
+
+	const ROUTES: string[] = [
+		'/student/books/19/units',
+		'/student/books/19/progress',
+		'/student/homework',
+		'/student/units/113/classify',
+		'/student/units/113/spelling',
+		'/student/units/113/quiz',
+		'/student/units/113/fillblank',
+		'/student/units/113/dictation',
+		'/student/units/113/sentencefill',
+		'/student/units/113/exam',
+		'/student/units/113/read-aloud',
+		'/student/memory-curve',
+		'/student/mistake-book',
+		'/student/mistake-challenge',
+		'/student/phonetics',
+		'/student/phonetics/textbook',
+		'/student/sentences',
+		'/student/reading',
+		'/pages/report/today',
+		'/student/leaderboard',
+		'/student/achievements',
+		'/student/analytics',
+		'/student/join-class',
+		'/subscription/redeem',
+		'/student/pet',
+		'/student/pet/battle-hall',
+		'/student/pet/heal',
+		'/pk/lobby',
+		'/student/competition',
+		'/student/tutor',
+		'/student/homework-check',
+		'/student/school-exams',
+		'/student/paper-quiz',
+		'/student/catchup',
+		'/student/placement',
+		'/student/handwriting',
+		'/student/live',
+	]
+	const who = computed((): string => {
+		const u = getUser()
+		return u != null ? ('登录的是 id ' + u.id) : '还没登录(先去首页登录)'
+	})
+	function open(r: string) { if (r.indexOf('/pages/') == 0) uni.navigateTo({ url: r }); else go(r) }
+	async function review() {
+		try {
+			const dr = await dailyReviewToday(true)
+			const ws = dr['words']
+			if (!Array.isArray(ws) || (ws as any[]).length === 0) { uni.showToast({ title: '今天这一份已经复习完了', icon: 'none' }); return }
+			startReviewSession(ws as any[])
+		} catch (e) { uni.showToast({ title: errText(e, '取不到今日复习'), icon: 'none' }) }
+	}
+	function toMain() { uni.reLaunch({ url: '/pages/main/main' }) }
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.dv-body { padding: 12px 16px; }
+	.dv-item { background-color: $paper; border-radius: 14px; padding: 12px 14px; margin-bottom: 8px; border-width: 1px; border-style: solid; border-color: $line; }
+</style>

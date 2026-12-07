@@ -1,0 +1,22 @@
+<template>
+	<!-- 题卡顶上一行提示(网页 components/sentence/ui.tsx StageLead): 重练轮前面多一个「再练一轮 · 只练刚才错的」小标签 -->
+	<view class="sl-row" :style="{ justifyContent: center ? 'center' : 'flex-start' }">
+		<view v-if="round > 1" class="sr-chip sr-chip-orange sl-chip"><text class="sr-chip-t sr-chip-t-orange">再练一轮 · 只练刚才错的</text></view>
+		<text class="sr-lead" :style="{ textAlign: center ? 'center' : 'left' }">{{ hint }}</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	const props = withDefaults(defineProps<{
+		hint: string
+		round?: number
+		center?: boolean
+	}>(), { round: 1, center: false })
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.sl-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+	.sl-chip { margin-right: 8px; }
+</style>

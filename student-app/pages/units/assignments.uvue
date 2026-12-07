@@ -1,0 +1,182 @@
+<template>
+	<!-- 学生端「教材任务」(网页 pages/StudentAssignments.tsx): 老师 / 学校分配给孩子的书和单元。
+	     先学的几本在前,学完的收起来。入口: 作业页右栏「全部 N 本」/ 更多行点进来。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: (screen.topInset + 4) + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<view class="eh-row as-head">
+					<view class="as-back" hover-class="eh-press" @click="back"><image class="as-back-ico" src="/static/icons/back-ink.png" mode="aspectFit" /></view>
+					<view class="eh-grow as-headmid">
+						<text class="eh-h1 as-h1">教材任务</text>
+						<text v-if="headLine != ''" class="as-sub">{{ headLine }}</text>
+					</view>
+					<view class="eh-btn eh-btn-sm eh-btn-ghost as-headbtn" hover-class="eh-press" @click="goHomework"><text class="as-headbtn-t">全部任务</text></view>
+				</view>
+
+				<!-- 加载 -->
+				<view v-if="loading" class="eh-row eh-wrap as-grid">
+					<view v-for="i in [0, 1, 2, 3]" :key="i" :style="cardStyle(Number(i))"><view class="as-skel" /></view>
+				</view>
+
+				<!-- 出错 -->
+				<view v-else-if="error != ''" class="eh-card as-statecard">
+					<eh-state kind="error" title="教材任务没加载出来" :desc="'不是没有教材任务,是这一次没取到(' + error + ')。你学过的进度都在,再试一次。'">
+						<view class="eh-btn eh-btn-primary as-statebtn" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t">重新加载</text></view>
+					</eh-state>
+				</view>
+
+				<!-- 没有 -->
+				<view v-else-if="assignments.length == 0" class="eh-card as-statecard">
+					<eh-state kind="empty" title="还没有教材任务" desc="老师给你分配了书或单元以后,会出现在这里。书架上的书照样能自己学。">
+						<view class="eh-btn eh-btn-primary as-statebtn" hover-class="eh-btn-down" @click="goLearn"><text class="eh-btn-t">去书架看看</text></view>
+					</eh-state>
+				</view>
+
+				<template v-else>
+					<!-- 先学这几本 -->
+					<view v-if="priority.length > 0">
+						<view class="eh-row as-grp">
+							<text class="as-grp-t">先学这几本</text>
+							<text class="eh-t-xs as-grp-hint">学了一半的、3 天内截止的</text>
+							<view v-if="priority.length > 3" class="eh-row as-morebtn" hover-class="eh-press" @click="showAllPriority = !showAllPriority">
+								<text class="as-morebtn-t">{{ showAllPriority ? '收起' : ('看全部 ' + priority.length + ' 本') }}</text>
+								<image :class="showAllPriority ? 'as-morebtn-chev as-morebtn-chev-up' : 'as-morebtn-chev'" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+							</view>
+						</view>
+						<view class="eh-row eh-wrap as-grid">
+							<view v-for="(a, i) in visiblePriority" :key="a['id']" :style="cardStyle(i)">
+								<ub-book-card :a="a" :primary="Number(a['id']) == primaryId" :width="cardW" @open="openAssignment" />
+							</view>
+						</view>
+					</view>
+
+					<!-- 不急的 / 按顺序学 -->
+					<view v-if="other.length > 0">
+						<view class="eh-row as-grp">
+							<text class="as-grp-t">{{ priority.length > 0 ? '不急的' : '按顺序学' }}</text>
+							<view v-if="other.length > 6" class="eh-row as-morebtn" hover-class="eh-press" @click="showAllOther = !showAllOther">
+								<text class="as-morebtn-t">{{ showAllOther ? '收起' : ('看全部 ' + other.length + ' 本') }}</text>
+								<image :class="showAllOther ? 'as-morebtn-chev as-morebtn-chev-up' : 'as-morebtn-chev'" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+							</view>
+						</view>
+						<view class="eh-row eh-wrap as-grid">
+							<view v-for="(a, i) in visibleOther" :key="a['id']" :style="cardStyle(i)">
+								<ub-book-card :a="a" :primary="Number(a['id']) == primaryId" :width="cardW" @open="openAssignment" />
+							</view>
+						</view>
+					</view>
+
+					<!-- 学完的 -->
+					<view v-if="completed.length > 0" class="as-donesec">
+						<view class="eh-row as-foldbtn" hover-class="eh-press" @click="showCompleted = !showCompleted">
+							<view class="eh-grow eh-row"><text class="eh-h3">学完的</text><text class="eh-t-xs as-foldn">{{ completed.length }} 本</text></view>
+							<image :class="showCompleted ? 'as-fold-chev as-fold-chev-up' : 'as-fold-chev'" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+						</view>
+						<view v-if="showCompleted" class="eh-row eh-wrap as-grid as-grid-mt">
+							<view v-for="(a, i) in completed" :key="a['id']" :style="cardStyle(i)">
+								<ub-book-card :a="a" :primary="false" :width="cardW" @open="openAssignment" />
+							</view>
+						</view>
+					</view>
+				</template>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { go, back } from '@/common/nav'
+	import { myAssignments } from '@/common/ubApi'
+	import { errText } from '@/common/http'
+	import { groupAssignments, assignmentPath } from '@/common/ubModel'
+
+	const assignments = ref<any[]>([])
+	const loading = ref(true)
+	const error = ref('')
+	const showAllPriority = ref(false)
+	const showAllOther = ref(false)
+	const showCompleted = ref(false)
+	let firstLoaded = false
+
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1080, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	const cols = computed((): number => wide.value ? 2 : 1)
+	const gap = computed((): number => wide.value ? 14 : 10)
+	const cardW = computed((): number => cols.value == 2 ? Math.floor((contentW.value - gap.value) / 2) : contentW.value)
+
+	function cardStyle(i: number): any {
+		const c = cols.value
+		return { width: cardW.value + 'px', marginLeft: (c == 2 && i % 2 == 1) ? (gap.value + 'px') : '0px', marginTop: (i >= c) ? (gap.value + 'px') : '0px' }
+	}
+
+	const grouped = computed((): any => groupAssignments(assignments.value))
+	const priority = computed((): any[] => grouped.value['priority'] as any[])
+	const other = computed((): any[] => grouped.value['other'] as any[])
+	const completed = computed((): any[] => grouped.value['completed'] as any[])
+	const visiblePriority = computed((): any[] => showAllPriority.value ? priority.value : priority.value.slice(0, 3))
+	const visibleOther = computed((): any[] => showAllOther.value ? other.value : other.value.slice(0, 6))
+	const primaryId = computed((): number => {
+		const a = priority.value.length > 0 ? priority.value[0] : (other.value.length > 0 ? other.value[0] : null)
+		return a != null ? Number(a['id']) : -1
+	})
+
+	const headLine = computed((): string => {
+		if (loading.value) return '正在取…'
+		if (error.value != '') return ''
+		if (assignments.value.length == 0) return ''
+		if (priority.value.length > 0) return priority.value.length + ' 本在学或快截止了,先学它们'
+		if (other.value.length > 0) return '没有快到截止的,按顺序学就行'
+		return '分配给你的 ' + assignments.value.length + ' 本都学完了'
+	})
+
+	function openAssignment(a: any) { go(assignmentPath(a)) }
+	function goHomework() { go('/student/homework') }
+	function goLearn() { go('/student/learn') }
+
+	async function load() {
+		try { loading.value = true; error.value = ''; assignments.value = await myAssignments() as any[] }
+		catch (e) { error.value = errText(e, '教材任务加载失败') }
+		finally { loading.value = false }
+	}
+
+	onLoad(() => { load() })
+	onShow(() => { refreshScreen(); if (firstLoaded) load(); firstLoaded = true })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.as-head { padding: 2px 0 12px 0; }
+	.as-back { width: 44px; height: 44px; margin-left: -8px; align-items: center; justify-content: center; border-radius: 14px; }
+	.as-back-ico { width: 22px; height: 22px; }
+	.as-headmid { margin-left: 6px; }
+	.as-h1 { font-size: 26px; line-height: 32px; }
+	.as-sub { font-size: 13px; line-height: 18px; font-weight: 600; color: $ink2; margin-top: 2px; }
+	.as-headbtn { margin-left: 8px; }
+	.as-headbtn-t { font-size: 14px; font-weight: 700; color: $ink; }
+
+	.as-grid { align-items: stretch; }
+	.as-grid-mt { margin-top: 12px; }
+	.as-skel { width: 100%; height: 150px; border-radius: 22px; background-color: #F3E9DE; }
+	.as-statecard { margin-top: 12px; }
+	.as-statebtn { min-width: 200px; }
+
+	.as-grp { margin: 18px 2px 8px 2px; align-items: flex-end; }
+	.as-grp-t { font-size: 14px; line-height: 19px; font-weight: 700; color: $ink; }
+	.as-grp-hint { margin-left: 8px; }
+	.as-morebtn { margin-left: auto; }
+	.as-morebtn-t { font-size: 13px; font-weight: 700; color: $orange-deep; }
+	/* 网页 eh-hw-chev: 收起时朝下,展开时朝上 */
+	.as-morebtn-chev { width: 16px; height: 16px; margin-left: 4px; transform: rotate(90deg); }
+	.as-morebtn-chev-up { transform: rotate(-90deg); }
+
+	.as-donesec { margin-top: 22px; border-top-width: 1px; border-top-style: solid; border-top-color: $line; padding-top: 8px; }
+	.as-foldbtn { min-height: 48px; }
+	.as-foldn { margin-left: 8px; }
+	.as-fold-chev { width: 18px; height: 18px; transform: rotate(90deg); }
+	.as-fold-chev-up { transform: rotate(-90deg); }
+</style>

@@ -1,0 +1,765 @@
+<template>
+	<!-- 分类记忆第二步「听写」(网页 components/classify/DictationPhase.tsx + styles/pages/classify-steps.css)。
+	     听发音写单词,一个字母一格;第一次写错 → 看正确写法照着写 N 遍;一轮写完错的再来一轮,直到全对。
+	     只认每个词第一次写的结果;第一次写之前想了 40 秒、15 秒没打字 → 问「卡住了吗」(每个词只问一次,上报给老师)。
+	     配图只露上面 62%(图里下面画着单词,交卷后才滑上来);有几张单词画得太靠上的不用(common/dictationArtUnsafe)。 -->
+	<view class="cd-root" :style="{ flexDirection: sideOn ? 'row' : 'column', justifyContent: sideOn ? 'center' : 'flex-start' }" @touchstart="emit('touch')">
+		<view class="cd-col" :style="{ width: colW + 'px', flex: sideOn ? 'none' : '1' }">
+			<scroll-view class="cd-scroll" :style="{ width: colW + 'px', flex: sideOn ? '0 1 auto' : '1' }" direction="vertical" :show-scrollbar="false">
+				<view class="cd-inner" :style="{ width: colW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px', paddingTop: (sideOn ? 18 : 6) + 'px' }">
+					<!-- 一轮写完 -->
+					<view v-if="showRoundSummary" class="cd-card cd-round" :style="{ width: Math.min(560, cardW) + 'px', alignSelf: 'center', marginTop: '14px' }">
+						<image class="cd-roundart" :src="asset('/eh/art/result-good.webp')" mode="aspectFit" />
+						<text class="eh-h1 eh-text-center">第 {{ round }} 轮听写写完了</text>
+						<view class="eh-row cd-stat2">
+							<view class="cd-stat"><text class="cd-stat-v eh-c-green">{{ roundCorrectCount }}</text><text class="cd-stat-k">{{ round == 1 ? '一次拼对' : '这一轮拼对' }}</text></view>
+							<view class="cd-stat cd-ml8"><text class="cd-stat-v eh-c-orange">{{ roundErrorWords.length }}</text><text class="cd-stat-k">还要再写</text></view>
+						</view>
+						<text class="eh-t-sm eh-text-center cd-mt12">拼错的 {{ roundErrorWords.length }} 个词马上再听写一遍</text>
+						<view class="cd-autobar" :style="{ width: Math.min(320, cardW - 60) + 'px' }"><view class="cd-autobar-fill" :style="{ width: autoPct + '%' }" /></view>
+					</view>
+
+					<template v-else-if="cur != null">
+						<view v-if="round > 1 && !sideOn" class="cd-roundtag"><text class="cd-roundtag-t">第 {{ round }} 轮 · 刚才错的再写一遍</text></view>
+						<view :key="'w-' + round + '-' + card.id" class="cd-card" :style="{ padding: cardPad }">
+							<!-- 配图(只露上半截)+ 喇叭在右下角;没有图就是一个声音台 -->
+							<view v-if="artUrl != ''" class="cd-art" :style="{ width: artW + 'px', height: (artW * 0.62) + 'px', alignSelf: 'center' }">
+								<view class="cd-artwin" :style="{ width: artW + 'px', height: (artW * 0.62) + 'px' }">
+									<image class="cd-artimg" :src="artUrl" mode="aspectFill" :style="{ width: artW + 'px', height: artW + 'px', top: submitted ? (-(artW * 0.38) + 'px') : '0px' }" @error="artBroken" />
+								</view>
+								<view class="cd-artspeak" :style="submitted ? { top: '-10px', right: '-8px' } : { bottom: '-10px', right: '-8px' }">
+									<cl-speak :size="56" :disabled="false" :ring="true" @tap="say" />
+								</view>
+							</view>
+							<view v-else class="cd-stage" :style="{ height: stageH + 'px' }">
+								<view v-for="r in RINGS" :key="r" class="cd-ring" :style="ringStyle(r)" />
+								<cl-speak :size="84" :disabled="false" :ring="true" @tap="say" />
+							</view>
+
+							<view v-if="meanParts.pos != '' || meanParts.text != ''" class="eh-row cd-meanrow">
+								<text class="cd-mean eh-text-center"><text v-if="meanParts.pos != ''" class="cd-pos">{{ meanParts.pos + ' ' }}</text><text class="cd-mean">{{ meanParts.text }}</text></text>
+							</view>
+
+							<!-- 拼错了 / 看了答案: 正确写法 + 照着写几遍;写够了换成绿的 -->
+							<view v-if="retryMode" :class="retryPassed ? 'cd-fb cd-fb-ok' : 'cd-fb cd-fb-no'">
+								<text :class="retryPassed ? 'cd-fbt cd-fbt-ok' : 'cd-fbt cd-fbt-no'">{{ retryPassed ? ('写好 ' + copyRequired + ' 遍了,记住它') : (firstInput != '' ? ('差一点,' + copyTitle) : copyTitle) }}</text>
+								<text v-if="!retryPassed && firstInput != ''" class="cd-you"><text class="cd-you">你写的 </text><text class="cd-you cd-strike">{{ firstInput }}</text></text>
+								<view class="cd-mt6"><cl-word :word="card.word" :syllables="card.syllables" :size="bigWordSize" :center="true" ink="" /></view>
+								<view class="cd-mt6"><cl-ipa :phonetic="card.phonetic" mode="line" :size="17" :center="true" /></view>
+							</view>
+
+							<!-- 字母格: 透明输入框盖在上面,点哪里都能打字 -->
+							<view class="cd-type" @click="focusNow">
+								<view class="eh-row eh-wrap cd-slots" :style="{ justifyContent: 'center' }">
+									<view v-for="g in groupsView" :key="'g' + g.index" class="eh-row cd-gwrap">
+										<view v-if="g.index > 0" class="cd-space" :style="{ width: (tile * 0.62) + 'px', height: (tile * 1.24) + 'px', paddingBottom: (tile * 1.24 * 0.16) + 'px' }">
+											<text v-if="g.spaceBad != ''" class="cd-space-ch" :style="{ fontSize: (tile * 0.52) + 'px' }">{{ g.spaceBad }}</text>
+											<view class="cd-space-dot" :style="spaceDotStyle(g)" />
+										</view>
+										<view v-for="t in g.tiles" :key="'t' + t.at" :class="'cd-tile cd-tile-' + t.state" :style="tileStyle(t)">
+											<view v-if="t.state == 'next'" class="cd-caret" :style="{ height: (tile * 1.24 * 0.46) + 'px' }" />
+											<text v-else :class="'cd-tile-t cd-tile-t-' + t.state" :style="{ fontSize: (tile * 0.68) + 'px' }">{{ t.ch }}</text>
+										</view>
+									</view>
+								</view>
+								<input v-if="typing" id="cd-in" class="cd-input" type="text" :value="typedValue" :maxlength="maxLen" :focus="focusOn" confirm-type="done"
+									:adjust-position="true" :hold-keyboard="true" @input="onInput" @confirm="onConfirm" @blur="focusOn = false" @focus="onInputFocus" />
+							</view>
+
+							<text v-if="!submitted" class="cd-hint eh-text-center">{{ letters }} 个字母{{ isPhraseWord ? ' · 词和词之间要打空格' : '' }}</text>
+							<view v-if="retryMode && !retryPassed" class="eh-row cd-copy">
+								<text class="cd-copy-t">照着写 {{ copyRequired }} 遍</text>
+								<view v-for="k in copyDots" :key="k" :class="k <= copyDone ? 'cd-dot cd-dot-on' : 'cd-dot'" />
+							</view>
+
+							<!-- 卡住了吗 -->
+							<view v-if="stuckShown" class="eh-row cd-stuck">
+								<image class="cd-stuckart" :src="asset('/eh/art/tutor.webp')" mode="aspectFit" />
+								<view class="eh-grow">
+									<text class="eh-h3">这个词想了好一会儿了,卡住了吗?</text>
+									<text class="eh-t-sm cd-mt2">再听一遍,或者看答案照着写,都比一直空着强。</text>
+								</view>
+							</view>
+
+							<view v-if="submitted && isCorrect" class="cd-fb cd-fb-ok">
+								<text class="cd-fbt cd-fbt-ok">拼对了!</text>
+								<view class="cd-mt6"><cl-ipa :phonetic="card.phonetic" mode="line" :size="17" :center="true" /></view>
+							</view>
+						</view>
+					</template>
+				</view>
+			</scroll-view>
+
+			<!-- 主按钮: 写好了 → 写好第 N 遍 → 下一个,一直在这个位置(换状态后 350ms 内的点击不算) -->
+			<view v-if="!showRoundSummary && cur != null" class="cd-dock" :style="{ width: colW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px', paddingTop: (sideOn ? 14 : 12) + 'px', paddingBottom: (sideOn ? 32 : (14 + bottomInset)) + 'px' }">
+				<template v-if="!submitted && !stuckShown">
+					<view :class="userInput.length == 0 ? 'eh-btn eh-btn-off cd-lg' : 'eh-btn eh-btn-primary cd-lg'" hover-class="eh-btn-down" @click="tapSubmit">
+						<text :class="userInput.length == 0 ? 'eh-btn-t-off' : 'eh-btn-t'">写好了</text>
+					</view>
+					<view class="cd-textbtn" hover-class="eh-press" @click="giveUp"><text class="cd-textbtn-t">不会,看答案(算没拼对)</text></view>
+				</template>
+				<view v-if="stuckShown" class="eh-row cd-two">
+					<view class="eh-btn eh-btn-sky cd-lg eh-grow" hover-class="eh-btn-down" @click="relisten">
+						<image class="cd-btnico" src="/static/icons/speaker-white.png" mode="aspectFit" />
+						<text class="eh-btn-t">再听一遍</text>
+					</view>
+					<view class="eh-btn eh-btn-ghost cd-lg eh-grow cd-ml10" hover-class="eh-press" @click="giveUp">
+						<text class="eh-btn-t-ink">不会,看答案</text>
+					</view>
+				</view>
+				<view v-if="retryMode && !retryPassed" :class="retryInput.length == 0 ? 'eh-btn eh-btn-off cd-lg' : 'eh-btn eh-btn-primary cd-lg'" hover-class="eh-btn-down" @click="tapRetry">
+					<text :class="retryInput.length == 0 ? 'eh-btn-t-off' : 'eh-btn-t'">写好第 {{ copyDone + 1 }} 遍</text>
+				</view>
+				<view v-if="retryPassed || (submitted && isCorrect)" class="eh-btn eh-btn-green cd-lg" hover-class="eh-btn-down" @click="tapNext">
+					<text class="eh-btn-t">下一个</text>
+				</view>
+			</view>
+		</view>
+
+		<!-- 宽屏右边: 这一轮写到哪、刚才抄过的 -->
+		<view v-if="sideOn && !showRoundSummary" class="cd-side" :style="{ width: sideW + 'px', marginLeft: gapW + 'px' }">
+			<cl-rank />
+			<view class="cd-sidecard">
+				<view class="eh-row cd-sidehead">
+					<text class="cd-sideh eh-grow">{{ round > 1 ? ('第 ' + round + ' 轮 · 错的再写') : '这一组听写' }}</text>
+					<text class="cd-sidesm">{{ currentIndex + 1 }} / {{ roundWords.length }}</text>
+				</view>
+				<view class="eh-row eh-wrap">
+					<view v-for="(w, i) in roundWords" :key="w.id" :class="'cd-mapc ' + mapClass(i, w.id)" :style="{ width: mapCellW + 'px', marginLeft: (i % 5 == 0) ? '0px' : '6px' }">
+						<text :class="'cd-mapt ' + mapTextClass(i, w.id)">{{ i + 1 }}</text>
+					</view>
+				</view>
+				<view class="eh-row eh-wrap cd-legend">
+					<view class="eh-row cd-lg1"><view class="cd-lgdot" style="background-color: #E4F8E4" /><text class="cd-lgt1">{{ round == 1 ? '第一次就拼对' : '这一轮拼对' }} {{ roundRight }}</text></view>
+					<view class="eh-row cd-lg1"><view class="cd-lgdot" style="background-color: #FFE6E6" /><text class="cd-lgt1">要照着写 {{ roundErrorWords.length }}</text></view>
+				</view>
+			</view>
+			<view v-if="copiedList.length > 0" class="cd-sidecard cd-mt14">
+				<view class="eh-row cd-sidehead">
+					<text class="cd-sideh eh-grow">刚才抄过的</text>
+					<text class="cd-sidesm">这几个等会儿还要再写</text>
+				</view>
+				<view v-for="(w, i) in copiedList" :key="w.id" :class="i > 0 ? 'eh-row cd-sw cd-swline' : 'eh-row cd-sw'">
+					<cl-speak :size="36" :disabled="false" :ring="false" @tap="sayWord(w)" />
+					<view class="eh-grow cd-swtext">
+						<text class="cd-swword">{{ w.word }}</text>
+						<text class="cd-swm">{{ (firstWrong.get(w.id) ?? '') != '' ? ('你写的 ' + firstWrong.get(w.id)) : '看了答案' }}</text>
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { type Word, type DictResult, EMPTY_WORD, meaningParts, type MeanParts, letterCount } from '@/common/classify'
+	import { normalizeAnswer } from '@/common/normalizeAnswer'
+	import { isDictationArtSafe } from '@/common/dictationArtUnsafe'
+	import { asset, apiOrigin } from '@/common/env'
+	import { screen } from '@/common/screen'
+	import { play, stop } from '@/common/audio'
+	// #ifdef APP
+	import { noSuggest } from '@/uni_modules/eh-no-suggest'
+	// #endif
+
+	const props = defineProps<{
+		words: Word[]
+		copyRequired: number
+		/** 走神(60 秒没动)或切出 App 时 true: 不问「卡住了吗」 */
+		paused: boolean
+		/** 切出 App 时 true: 这段时间不算进这个词的用时 */
+		hidden: boolean
+		areaW: number
+		areaH: number
+		bottomInset: number
+	}>()
+	const emit = defineEmits(['complete', 'stuck', 'report', 'touch'])
+
+	const STUCK_MS = 40000
+	const QUIET_MS = 15000
+	const RINGS = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+
+	type TileView = { at: number; ch: string; state: string; first: boolean }
+	type GroupView = { index: number; tiles: TileView[]; spaceBad: string; spaceState: string }
+
+	// ---- 排版(网页: 这块宽 ≥ 860 时题目卡 ≤720 + 侧栏 264–316;窄的时候正文最宽 760) ----
+	const contW = computed((): number => Math.min(props.areaW, props.areaW >= 1100 ? 1064 : 896))
+	const sideOn = computed((): boolean => contW.value >= 860)
+	const sideW = computed((): number => Math.max(264, Math.min(316, Math.round(contW.value * 0.3))))
+	const gapW = computed((): number => Math.max(20, Math.min(28, Math.round(contW.value * 0.026))))
+	const colW = computed((): number => (sideOn.value ? Math.min(720, contW.value - sideW.value - gapW.value) : Math.min(props.areaW, 760)))
+	const padX = computed((): number => (sideOn.value ? 0 : 16))
+	const cardW = computed((): number => colW.value - padX.value * 2)
+	const wideCard = computed((): boolean => cardW.value >= 640 - 32)
+	const cardPad = computed((): string => (contW.value >= 640 ? '26px 32px 28px' : '20px 18px'))
+	const cardInnerW = computed((): number => cardW.value - (contW.value >= 640 ? 64 : 36) - 2)
+	const stageH = computed((): number => (retryMode.value ? 112 : (contW.value >= 640 ? 170 : 148)))
+	const bigWordSize = computed((): number => (contW.value >= 640 ? 48 : 40))
+	const mapCellW = computed((): number => Math.floor((sideW.value - 34 - 24) / 5))  // 34 = 卡片左右内边距 16+16 + 边框 1+1
+
+	// ---- 状态 ----
+	const roundWords = ref<Word[]>(props.words.slice())
+	const currentIndex = ref(0)
+	const round = ref(1)
+	const userInput = ref('')
+	const submitted = ref(false)
+	const isCorrect = ref(false)
+	const retryMode = ref(false)
+	const retryInput = ref('')
+	const retryPassed = ref(false)
+	const copyDone = ref(0)
+	const firstAttempt = ref<Map<number, boolean>>(new Map<number, boolean>())
+	const firstWrong = ref<Map<number, string>>(new Map<number, string>())
+	const roundErrorWords = ref<Word[]>([])
+	const showRoundSummary = ref(false)
+	const roundCorrectCount = ref(0)
+	const stuckAsk = ref(false)
+	const focusOn = ref(false)
+	const broken = ref<string[]>([])
+	const autoPct = ref(0)
+
+	let shownAt = Date.now()
+	let hiddenMs = 0
+	let hiddenSince = 0
+	let lastTypeAt = Date.now()
+	let firstMs = new Map<number, number>()
+	let stuckIds: number[] = []
+	let settledAt = 0
+	let playTimer = 0
+	let focusTimer = 0
+	let stuckTimer = 0
+	let roundTimer = 0
+	let autoTimer = 0
+	let ended = false
+
+	const cur = computed((): Word | null => (currentIndex.value < roundWords.value.length ? roundWords.value[currentIndex.value] : null))
+	const card = computed((): Word => cur.value ?? EMPTY_WORD)
+	const maxLen = computed((): number => card.value.word.length)
+	const letters = computed((): number => letterCount(card.value.word))
+	const isPhraseWord = computed((): boolean => card.value.word.indexOf(' ') >= 0)
+	const meanParts = computed((): MeanParts => meaningParts(card.value))
+	const typing = computed((): boolean => !submitted.value || (retryMode.value && !retryPassed.value))
+	const typedValue = computed((): string => (retryMode.value ? retryInput.value : userInput.value))
+	const showResult = computed((): boolean => submitted.value && !retryMode.value)
+	const firstInput = computed((): string => userInput.value)
+	const copyDots = computed((): number[] => {
+		const a: number[] = []
+		for (let i = 1; i <= props.copyRequired; i++) a.push(i)
+		return a
+	})
+	const copyTitle = computed((): string => (props.copyRequired > 1 ? ('照着写 ' + props.copyRequired + ' 遍就记住了') : '照着写一遍就记住了'))
+	const stuckShown = computed((): boolean => stuckAsk.value && !submitted.value)
+	const doneCount = computed((): number => currentIndex.value + (submitted.value ? 1 : 0))
+	const roundRight = computed((): number => {
+		let n = 0
+		for (let i = 0; i < doneCount.value && i < roundWords.value.length; i++) {
+			if (!isErr(roundWords.value[i].id)) n++
+		}
+		return n
+	})
+	/** 侧栏「刚才抄过的」只在第 1 轮给(第 2 轮正要再写这些词,摆出来就是送答案);正在写的这个也不放 */
+	const copiedList = computed((): Word[] => {
+		if (round.value != 1) return [] as Word[]
+		const out: Word[] = []
+		for (const w of roundErrorWords.value) if (w.id != card.value.id) out.push(w)
+		return out
+	})
+
+	function isErr(id: number): boolean {
+		for (const w of roundErrorWords.value) if (w.id == id) return true
+		return false
+	}
+
+	// ---- 配图 ----
+	function mediaUrl(u: string): string {
+		if (u.startsWith('http')) return u
+		if (u.startsWith('/api/')) return apiOrigin() + u
+		return asset(u)
+	}
+	const artUrl = computed((): string => {
+		const u = card.value.image_url
+		if (u == null || u == '' || !isDictationArtSafe(u)) return ''
+		const full = mediaUrl(u)
+		return broken.value.indexOf(full) >= 0 ? '' : full
+	})
+	function artBroken() {
+		const u = artUrl.value
+		if (u != '') broken.value = broken.value.concat([u])
+	}
+	/** 图的大小跟着屏幕高度走(网页: 宽 = (屏高 - 470) × 1.613,最大 300;拼错要照着写时缩小给正确写法让地方) */
+	const artW = computed((): number => {
+		const H = screen.height
+		const big = contW.value >= 860
+		let w = 0
+		if (retryMode.value) w = Math.min(cardInnerW.value, big ? 250 : 210, (H - (big ? 600 : 640)) * 1.613)
+		else w = Math.min(cardInnerW.value, big ? 390 : 300, (H - (big ? 500 : 470)) * 1.613)
+		return Math.round(Math.max(retryMode.value ? 120 : 150, w))
+	})
+
+	// ---- 声音台的同心圆(网页用 repeating-radial-gradient,App 没有,画几个圈) ----
+	function ringStyle(r: number): any {
+		const d = (22 + r * 23.5) * 2 + 1.5
+		return { width: d + 'px', height: d + 'px', borderRadius: (d / 2) + 'px', left: ((cardInnerW.value - d) / 2) + 'px', top: ((stageH.value - d) / 2) + 'px' }
+	}
+
+	// ---- 字母格 ----
+	const tile = computed((): number => {
+		const w = card.value.word
+		const parts = w.split(' ')
+		let longest = 0
+		for (const g of parts) longest = Math.max(longest, g.length)
+		const total = letterCount(w) + parts.length - 1
+		const n = total <= 11 ? Math.max(5, total) : Math.max(8, longest)
+		const nt = total <= 16 ? Math.max(5, total) : n
+		let s = 0
+		if (contW.value >= 860) s = (colW.value - 72) / (nt * 1.16)
+		else if (contW.value >= 640) s = (Math.min(contW.value, 760) - 96) / (nt * 1.16)
+		else s = (contW.value - 73.6) / (n * 1.16)
+		return Math.max(19.2, Math.min(45.6, s))
+	})
+
+	function charInfo(at: number): TileView {
+		const correct = card.value.word.charAt(at)
+		const u = userInput.value
+		if (at >= u.length) return { at: at, ch: correct, state: 'missing', first: false }
+		const uc = u.charAt(at)
+		if (uc == correct) return { at: at, ch: uc, state: 'right', first: false }
+		return { at: at, ch: uc, state: 'wrong', first: false }
+	}
+
+	const groupsView = computed((): GroupView[] => {
+		const w = card.value.word
+		const parts = w.split(' ')
+		const typed = typedValue.value
+		const nextAt = typed.length
+		const resultMode = showResult.value
+		const out: GroupView[] = []
+		let idx = 0
+		for (let gi = 0; gi < parts.length; gi++) {
+			const g = parts[gi]
+			const start = idx
+			idx += g.length + 1
+			const sp = start - 1
+			let spaceBad = ''
+			let spaceState = 'empty'
+			if (gi > 0 && !resultMode) {
+				if (sp < typed.length) {
+					const c = typed.charAt(sp)
+					if (c == ' ') spaceState = 'filled'
+					else { spaceState = 'bad'; spaceBad = c }
+				} else if (sp == nextAt) spaceState = 'next'
+			}
+			const tiles: TileView[] = []
+			for (let ci = 0; ci < g.length; ci++) {
+				const at = start + ci
+				if (resultMode) {
+					const ti = charInfo(at)
+					ti.first = ci == 0
+					tiles.push(ti)
+					continue
+				}
+				if (at < typed.length) {
+					tiles.push({ at: at, ch: typed.charAt(at), state: retryPassed.value ? 'right' : 'filled', first: ci == 0 })
+				} else {
+					tiles.push({ at: at, ch: '', state: at == nextAt && !retryPassed.value ? 'next' : 'empty', first: ci == 0 })
+				}
+			}
+			out.push({ index: gi, tiles: tiles, spaceBad: spaceBad, spaceState: spaceState })
+		}
+		return out
+	})
+
+	function tileStyle(t: TileView): any {
+		const s = tile.value
+		return { width: s + 'px', height: (s * 1.24) + 'px', borderRadius: (s * 0.28) + 'px', marginLeft: t.first ? '0px' : ((s * 0.16) + 'px') }
+	}
+	function spaceDotStyle(g: GroupView): any {
+		const st = g.spaceState
+		const wide = st == 'filled' || st == 'bad' || st == 'next'
+		const color = st == 'filled' || st == 'next' ? '#FF6B35' : (st == 'bad' ? '#F6C2C2' : '#E9D6C2')
+		return { width: (wide ? 12 : 5) + 'px', backgroundColor: color }
+	}
+
+	// ---- 侧栏格子 ----
+	function mapClass(i: number, id: number): string {
+		if (i == currentIndex.value) return 'cd-map-cur'
+		if (i < doneCount.value) return isErr(id) ? 'cd-map-no' : 'cd-map-ok'
+		return ''
+	}
+	function mapTextClass(i: number, id: number): string {
+		const c = mapClass(i, id)
+		return c == '' ? '' : ('cd-mapt-' + c.substring(7))
+	}
+
+	// ---- 上报给外壳 ----
+	function report() {
+		const total = props.words.length
+		if (showRoundSummary.value) {
+			emit('report', { count: roundWords.value.length + '/' + roundWords.value.length, progress: total > 0 ? (total - roundErrorWords.value.length) / total : 0 })
+			return
+		}
+		emit('report', { count: (currentIndex.value + 1) + '/' + roundWords.value.length, progress: total > 0 ? (total - roundWords.value.length + roundRight.value) / total : 0 })
+	}
+
+	// ---- 计时 ----
+	function elapsedMs(): number {
+		const now = Date.now()
+		const hiddenNow = hiddenSince > 0 ? now - hiddenSince : 0
+		return Math.max(0, now - shownAt - hiddenMs - hiddenNow)
+	}
+	function resetClock() {
+		const now = Date.now()
+		shownAt = now
+		lastTypeAt = now
+		hiddenMs = 0
+		hiddenSince = props.hidden ? now : 0
+		stuckAsk.value = false
+	}
+	function markSettled() { settledAt = Date.now() }
+	function tooSoon(): boolean { return Date.now() - settledAt < 350 }
+
+	function settleFirst(wordId: number, outcome: string) {
+		if (firstMs.has(wordId)) return
+		const ms = elapsedMs()
+		firstMs.set(wordId, ms)
+		if (stuckIds.indexOf(wordId) >= 0) emit('stuck', { wordId: wordId, ms: ms, outcome: outcome })
+	}
+	function setFirst(id: number, ok: boolean) {
+		if (firstAttempt.value.has(id)) return
+		const m = new Map<number, boolean>()
+		firstAttempt.value.forEach((v: boolean, k: number) => { m.set(k, v) })
+		m.set(id, ok)
+		firstAttempt.value = m
+	}
+	function addErr(w: Word) {
+		if (isErr(w.id)) return
+		roundErrorWords.value = roundErrorWords.value.concat([w])
+	}
+
+	// ---- 发音 / 光标 ----
+	function sayWord(w: Word) { play(w.word, w.id, 0.75) }
+	function say() { sayWord(card.value) }
+	function focusNow() {
+		if (!typing.value) return
+		focusOn.value = false
+		setTimeout(() => { guardInput(); focusOn.value = true }, 30)
+	}
+	function autoPlay() {
+		if (playTimer != 0) clearTimeout(playTimer)
+		if (focusTimer != 0) clearTimeout(focusTimer)
+		if (cur.value == null || showRoundSummary.value) return
+		if (retryMode.value && retryPassed.value) return
+		const w = card.value
+		playTimer = setTimeout(() => { playTimer = 0; sayWord(w) }, 500)
+		focusTimer = setTimeout(() => { focusTimer = 0; focusNow() }, 600)
+	}
+
+	// ---- 卡住了吗(只在第一次写这个词、还没交的时候看) ----
+	function stopStuck() { if (stuckTimer != 0) { clearInterval(stuckTimer); stuckTimer = 0 } }
+	function syncStuck() {
+		const w = cur.value
+		const firstTry = w != null && !firstAttempt.value.has(w!.id)
+		const run = w != null && !submitted.value && !showRoundSummary.value && firstTry && !stuckAsk.value && stuckIds.indexOf(w!.id) < 0
+		if (!run) { stopStuck(); return }
+		if (stuckTimer != 0) return
+		const id = w!.id
+		stuckTimer = setInterval(() => {
+			if (props.hidden || props.paused) return
+			if (elapsedMs() >= STUCK_MS && Date.now() - lastTypeAt >= QUIET_MS) {
+				stopStuck()
+				stuckIds.push(id)
+				stuckAsk.value = true
+			}
+		}, 1000)
+	}
+
+	// ---- 作答 ----
+	function onInput(e: UniInputEvent) {
+		emit('touch')
+		const v = e.detail.value
+		const cut = v.length > maxLen.value ? v.substring(0, maxLen.value) : v
+		if (retryMode.value) {
+			if (!retryPassed.value) retryInput.value = cut
+			return
+		}
+		if (submitted.value) return
+		lastTypeAt = Date.now()
+		stuckAsk.value = false
+		userInput.value = cut
+	}
+
+	function handleSubmit() {
+		const w = cur.value
+		if (submitted.value || w == null || userInput.value.length == 0) return
+		const ok = normalizeAnswer(userInput.value) == normalizeAnswer(w.word)
+		markSettled()
+		isCorrect.value = ok
+		submitted.value = true
+		setFirst(w.id, ok)
+		if (!ok && !firstWrong.value.has(w.id)) {
+			const m = new Map<number, string>()
+			firstWrong.value.forEach((v: string, k: number) => { m.set(k, v) })
+			m.set(w.id, userInput.value.trim())
+			firstWrong.value = m
+		}
+		settleFirst(w.id, ok ? 'correct' : 'wrong')
+		stuckAsk.value = false
+		if (!ok) {
+			addErr(w)
+			retryMode.value = true
+			setTimeout(() => { focusNow() }, 100)
+		} else {
+			focusOn.value = false
+		}
+	}
+
+	function roundEnd() {
+		if (ended) return
+		if (roundErrorWords.value.length == 0) {
+			ended = true
+			const results: DictResult[] = []
+			for (const w of props.words) {
+				results.push({
+					wordId: w.id,
+					word: w.word,
+					userInput: firstWrong.value.get(w.id) ?? w.word,
+					isCorrect: firstAttempt.value.get(w.id) ?? true,
+					ms: firstMs.get(w.id) ?? 0,
+					stuck: stuckIds.indexOf(w.id) >= 0,
+				})
+			}
+			emit('complete', results)
+			return
+		}
+		roundCorrectCount.value = roundWords.value.length - roundErrorWords.value.length
+		showRoundSummary.value = true
+		focusOn.value = false
+		autoPct.value = 0
+		const started = Date.now()
+		if (autoTimer != 0) clearInterval(autoTimer)
+		autoTimer = setInterval(() => {
+			autoPct.value = Math.min(100, ((Date.now() - started) / 2500) * 100)
+			if (autoPct.value >= 100) { clearInterval(autoTimer); autoTimer = 0 }
+		}, 50)
+		roundTimer = setTimeout(() => {
+			roundTimer = 0
+			round.value = round.value + 1
+			roundWords.value = roundErrorWords.value.slice()
+			roundErrorWords.value = []
+			currentIndex.value = 0
+			userInput.value = ''
+			submitted.value = false
+			isCorrect.value = false
+			retryMode.value = false
+			retryInput.value = ''
+			retryPassed.value = false
+			copyDone.value = 0
+			showRoundSummary.value = false
+		}, 2500)
+	}
+
+	function handleNext() {
+		markSettled()
+		if (currentIndex.value + 1 >= roundWords.value.length) {
+			setTimeout(() => { roundEnd() }, 50)
+			return
+		}
+		currentIndex.value = currentIndex.value + 1
+		userInput.value = ''
+		submitted.value = false
+		isCorrect.value = false
+		retryMode.value = false
+		retryInput.value = ''
+		retryPassed.value = false
+		copyDone.value = 0
+	}
+
+	function handleRetry() {
+		const w = cur.value
+		if (w == null || retryInput.value.length == 0) return
+		if (normalizeAnswer(retryInput.value) == normalizeAnswer(w.word)) {
+			markSettled()
+			const next = copyDone.value + 1
+			copyDone.value = next
+			if (next >= props.copyRequired) {
+				retryPassed.value = true
+				focusOn.value = false
+			} else {
+				retryInput.value = ''
+				setTimeout(() => { focusNow() }, 50)
+			}
+		} else {
+			retryInput.value = ''
+			focusNow()
+			// 抄错了: 次数不变,再读一遍
+			setTimeout(() => { sayWord(w) }, 200)
+		}
+	}
+
+	/** 「不会,看答案」= 交空答案、算没拼对、进抄写 */
+	function giveUp() {
+		const w = cur.value
+		if (w == null || submitted.value) return
+		settleFirst(w.id, 'gave_up')
+		stuckAsk.value = false
+		userInput.value = ''
+		isCorrect.value = false
+		submitted.value = true
+		retryMode.value = true
+		setFirst(w.id, false)
+		addErr(w)
+		setTimeout(() => { focusNow() }, 100)
+	}
+
+	function relisten() {
+		lastTypeAt = Date.now()
+		stuckAsk.value = false
+		say()
+		setTimeout(() => { focusNow() }, 50)
+	}
+
+	function tapSubmit() { if (!tooSoon()) handleSubmit() }
+	function tapRetry() { if (!tooSoon()) handleRetry() }
+	function tapNext() { if (!tooSoon()) handleNext() }
+	/** 键盘上的「完成」: 没交卷时交卷,抄写时交这一遍;下一个要点按钮(和网页输入框里的回车只管交卷一样) */
+	/** 关掉输入法联想和自动大写(网页 imeSafeInputProps 同一个目的): 联想栏会直接给出答案,iOS 会把 nice 改成 Nice 判错 */
+	function guardInput() {
+		// #ifdef APP
+		noSuggest('cd-in')
+		// #endif
+	}
+	function onInputFocus() { focusOn.value = true; guardInput() }
+	function onConfirm() {
+		if (tooSoon()) return
+		if (!submitted.value) { if (userInput.value.length > 0) handleSubmit(); return }
+		if (retryMode.value && !retryPassed.value) handleRetry()
+	}
+
+	// ---- 监听(函数要先定义) ----
+	watch([currentIndex, round], () => { resetClock() }, { immediate: true })
+	watch([submitted, retryPassed, currentIndex, round], () => { markSettled() })
+	watch([currentIndex, round, showRoundSummary, retryMode, copyDone, retryPassed], () => { autoPlay() }, { immediate: true })
+	watch([cur, submitted, showRoundSummary, stuckAsk, firstAttempt], () => { syncStuck() }, { immediate: true })
+	watch([currentIndex, round, submitted, showRoundSummary, roundErrorWords, roundWords], () => { report() }, { immediate: true })
+	watch((): boolean => props.hidden, (h: boolean) => {
+		const now = Date.now()
+		if (h) { if (hiddenSince == 0) hiddenSince = now }
+		else if (hiddenSince > 0) { hiddenMs += now - hiddenSince; hiddenSince = 0 }
+	})
+
+	onUnmounted(() => {
+		stopStuck()
+		if (playTimer != 0) clearTimeout(playTimer)
+		if (focusTimer != 0) clearTimeout(focusTimer)
+		if (roundTimer != 0) clearTimeout(roundTimer)
+		if (autoTimer != 0) clearInterval(autoTimer)
+		stop()
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.cd-root { flex: 1; }
+	.cd-col { flex-direction: column; align-items: center; }
+	.cd-scroll { flex: 1; }
+	.cd-inner { flex-direction: column; padding-bottom: 4px; }
+	.cd-mt2 { margin-top: 2px; }
+	.cd-mt6 { margin-top: 6px; }
+	.cd-mt12 { margin-top: 12px; }
+	.cd-mt14 { margin-top: 14px; }
+	.cd-ml8 { margin-left: 8px; }
+	.cd-ml10 { margin-left: 10px; }
+
+	.cd-card { background-color: $paper; border-radius: 26px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 20px 18px; }
+	.cd-roundtag { align-items: center; margin-bottom: 10px; }
+	.cd-roundtag-t { font-size: 12px; font-weight: 700; color: $orange-deep; background-color: $orange-soft; padding: 4px 10px; border-radius: 13px; }
+
+	.cd-stage { border-radius: 20px; background-color: $paper2; border-width: 1px; border-style: solid; border-color: $line; overflow: hidden; align-items: center; justify-content: center; }
+	.cd-ring { position: absolute; border-width: 1.5px; border-style: solid; border-color: $line; }
+
+	.cd-art { }
+	.cd-artwin { border-radius: 20px; background-color: $paper2; border-width: 1px; border-style: solid; border-color: $line; overflow: hidden; }
+	.cd-artimg { position: absolute; left: 0; }
+	.cd-artspeak { position: absolute; }
+
+	.cd-meanrow { justify-content: center; margin-top: 14px; }
+	.cd-mean { font-size: 22px; line-height: 29px; font-weight: 700; color: $ink; }
+	.cd-pos { font-size: 14px; font-weight: 700; color: $ink3; }
+
+	.cd-fb { margin-top: 14px; border-radius: 22px; padding: 14px 16px; align-items: center; border-width: 2px; border-style: solid; }
+	.cd-fb-ok { background-color: $green-soft; border-color: #BFE8C6; }
+	.cd-fb-no { background-color: $coral-soft; border-color: #F6C2C2; }
+	.cd-fbt { font-size: 17px; font-weight: 700; text-align: center; }
+	.cd-fbt-ok { color: $green-deep; }
+	.cd-fbt-no { color: $coral-deep; }
+	.cd-you { font-size: 13px; color: $ink2; margin-top: 6px; }
+	.cd-strike { font-family: 'BoardWord'; font-size: 17px; font-weight: 700; text-decoration-line: line-through; }
+
+	.cd-type { margin-top: 14px; }
+	.cd-slots { }
+	.cd-gwrap { margin-top: 5px; margin-bottom: 5px; }
+	.cd-tile { align-items: center; justify-content: center; background-color: $paper2; border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $line; }
+	.cd-tile-filled { background-color: $paper; border-color: $edge; box-shadow: 0 2px 0 $edge; }
+	.cd-tile-next { background-color: $paper; border-color: $orange; box-shadow: 0 0 0 4px rgba(255, 107, 53, 0.16); }
+	.cd-tile-right { background-color: $green-soft; border-color: $green-btn; box-shadow: 0 2px 0 #BFE8C6; }
+	.cd-tile-wrong { background-color: $coral-soft; border-color: $coral; box-shadow: 0 2px 0 #F6C2C2; }
+	.cd-tile-missing { background-color: $paper; border-style: dashed; border-color: #F6C2C2; box-shadow: none; }
+	.cd-tile-t { font-family: 'BoardWord'; font-weight: 700; color: $ink; }
+	.cd-tile-t-right { color: $green-deep; }
+	.cd-tile-t-wrong { color: $coral-deep; text-decoration-line: line-through; }
+	.cd-tile-t-missing { color: $coral; }
+	.cd-caret { width: 2px; border-radius: 2px; background-color: $orange; }
+	.cd-space { align-items: center; justify-content: flex-end; }
+	.cd-space-ch { font-family: 'BoardWord'; font-weight: 700; color: $coral-deep; }
+	.cd-space-dot { height: 5px; border-radius: 9px; }
+	.cd-input { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; }
+
+	.cd-hint { margin-top: 12px; font-size: 13px; font-weight: 700; color: $ink2; }
+	.cd-copy { justify-content: center; margin-top: 12px; }
+	.cd-copy-t { font-size: 13px; font-weight: 700; color: $orange-deep; margin-right: 4px; }
+	.cd-dot { width: 10px; height: 10px; border-radius: 9px; background-color: $line; margin-left: 6px; }
+	.cd-dot-on { width: 22px; background-color: $green-btn; }
+
+	.cd-stuck { margin-top: 14px; padding: 12px 14px; border-radius: 16px; background-color: $sky-soft; }
+	.cd-stuckart { width: 56px; height: 56px; margin-right: 12px; }
+
+	.cd-dock { flex-direction: column; }
+	.cd-lg { height: 58px; }
+	.cd-two { align-items: stretch; }
+	.cd-btnico { width: 22px; height: 22px; margin-right: 8px; }
+	.cd-textbtn { height: 48px; align-items: center; justify-content: center; margin-top: 6px; }
+	.cd-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+
+	.cd-round { align-items: center; padding-top: 26px; padding-bottom: 26px; }
+	.cd-roundart { width: 120px; height: 120px; margin-bottom: 10px; }
+	.cd-stat2 { margin-top: 14px; width: 320px; align-items: stretch; }
+	.cd-stat { flex: 1; background-color: $paper; border-radius: 16px; border-width: 1px; border-style: solid; border-color: $line; padding: 10px 8px; align-items: center; box-shadow: 0 2px 0 $edge; }
+	.cd-stat-v { font-size: 24px; line-height: 27px; font-weight: 700; font-family: 'HQNum'; }
+	.cd-stat-k { font-size: 12px; color: $ink2; }
+	.cd-autobar { height: 6px; border-radius: 3px; background-color: #EFE2D4; overflow: hidden; margin-top: 14px; }
+	.cd-autobar-fill { height: 6px; background-color: $orange; border-radius: 3px; }
+
+	.cd-side { padding-top: 12px; flex-direction: column; }
+	.cd-sidecard { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 16px; }
+	.cd-sidehead { margin-bottom: 10px; }
+	.cd-sideh { font-size: 15px; font-weight: 700; color: $ink; }
+	.cd-sidesm { font-size: 12px; font-weight: 700; color: $ink3; margin-left: 8px; }
+	.cd-mapc { height: 32px; border-radius: 10px; background-color: $paper2; align-items: center; justify-content: center; margin-bottom: 6px; }
+	.cd-map-ok { background-color: $green-soft; }
+	.cd-map-no { background-color: $coral-soft; }
+	.cd-map-cur { background-color: $paper; border-width: 2px; border-style: solid; border-color: $orange; }
+	.cd-mapt { font-size: 13px; font-weight: 700; color: $ink3; font-family: 'HQNum'; }
+	.cd-mapt-ok { color: $green-deep; }
+	.cd-mapt-no { color: $coral-deep; }
+	.cd-mapt-cur { color: $orange-deep; }
+	.cd-legend { margin-top: 4px; }
+	.cd-lg1 { margin-right: 12px; margin-top: 6px; }
+	.cd-lgdot { width: 12px; height: 12px; border-radius: 4px; margin-right: 4px; border-width: 1px; border-style: solid; border-color: rgba(0,0,0,0.08); }
+	.cd-lgt1 { font-size: 12px; color: $ink2; }
+	.cd-sw { padding: 8px 0; }
+	.cd-swline { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.cd-swtext { flex-direction: column; margin-left: 10px; }
+	.cd-swword { font-family: 'BoardWord'; font-weight: 700; font-size: 16px; color: $ink; }
+	.cd-swm { font-size: 12px; color: $ink2; }
+</style>

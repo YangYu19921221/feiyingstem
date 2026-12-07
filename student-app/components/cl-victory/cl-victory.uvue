@@ -1,0 +1,674 @@
+<template>
+	<!-- 分类记忆过关页(网页 components/classify/VictoryScreen.tsx + styles/pages/result.css 过关页那段)。
+	     舞台 = AI 出的空舞台背景 + 孩子自己宠物的最终形态站在台上 + 压在舞台下沿的成绩条(孩子拍照 / 截图发给家长的那一张)。
+	     没过不出成绩条,只鼓励、写清差几分,舞台换蓝色不用红。背景每档 3 套按一年第几天轮换,竖屏用 -m、横屏用 -w,底边对齐。
+	     「保存成绩图」App 里把舞台截成图存进相册(网页是现画一张);「全屏拍照」把按钮都藏起来、舞台铺满屏幕。
+	     出现后 700ms 内的点击不算(交卷那一下会点穿到「继续」上)。 -->
+	<view class="cv-root" :style="{ width: W + 'px', height: H + 'px', flexDirection: wideLayout && !photo ? 'row' : 'column' }">
+		<scroll-view v-if="!wideLayout || photo" class="cv-scroll" :style="{ width: W + 'px', height: H + 'px' }" direction="vertical" :show-scrollbar="false" >
+			<view class="cv-col">
+				<!-- 舞台(手机 / 竖着的平板 / 拍照) -->
+				<view ref="stageRef" :class="'cv-stage cv-stage-' + tier" :style="stageBoxStyle">
+					<image class="cv-bg" :src="bgUrl" mode="scaleToFill" :style="bgStyle" />
+					<view class="cv-shade-top" :style="{ width: sW + 'px', height: (sH * 0.46) + 'px' }" />
+					<view :class="'cv-shade-bot cv-shade-bot-' + tier" :style="{ width: sW + 'px', height: (sH * 0.38) + 'px', top: (sH * 0.62) + 'px' }" />
+					<view v-if="petUrl != ''" class="cv-pet" :style="petBoxStyle">
+						<view class="cv-glow" :style="glowStyle" />
+						<view class="cv-pshadow" :style="pshadowStyle" />
+						<image class="cv-petimg" :src="petUrl" mode="aspectFit" :style="{ width: petW + 'px', height: petW + 'px' }" />
+						<view class="cv-platewrap" :style="{ width: petW + 'px' }"><text class="cv-plate">{{ petLabel }}</text></view>
+					</view>
+					<view class="eh-row cv-top" :style="{ left: topX + 'px', right: topX + 'px', top: topY + 'px' }">
+						<view class="eh-row cv-brandchip" :style="{ maxWidth: (sW - topX * 2 - 56) + 'px' }">
+							<image class="cv-brandmark" src="/static/eagle-mark.png" mode="aspectFit" />
+							<text class="cv-brandchip-t">{{ chipText }}</text>
+						</view>
+						<view class="eh-grow" />
+						<view v-if="!photo && !snapping" class="cv-close" hover-class="eh-press" @click="doClose"><image class="cv-close-ico" src="/static/icons/close-white.png" mode="aspectFit" /></view>
+					</view>
+					<view class="cv-title" :style="{ top: titleY + 'px', width: sW + 'px' }">
+						<text class="cv-clear">{{ clearLine }}</text>
+						<text class="cv-h1" :style="{ fontSize: h1Size + 'px', lineHeight: Math.round(h1Size * 1.1) + 'px', opacity: titleIn ? 1 : 0, transform: titleIn ? 'translateY(0px)' : 'translateY(-26px)' }">{{ title }}</text>
+						<text class="cv-sub" :style="{ opacity: titleIn ? 0.95 : 0 }">{{ sub }}</text>
+						<view v-if="sH > 620" class="cv-rank" :style="{ opacity: titleIn ? 1 : 0 }"><text class="cv-rank-t">{{ rankText }}</text></view>
+					</view>
+
+					<!-- 过了: 成绩条 -->
+					<view v-if="passed" class="cv-cert" :style="certStyle">
+						<view class="cv-dash" />
+						<view class="eh-row-top cv-certtop">
+							<view class="eh-grow cv-certmain">
+								<view class="eh-row">
+									<image class="cv-brandmark" src="/static/eagle-orange.png" mode="aspectFit" />
+									<text class="cv-brandrow-t eh-grow">{{ brandLine }}</text>
+								</view>
+								<view v-if="childName != ''" class="eh-row cv-who">
+									<text class="cv-who-b">{{ childName }}</text>
+									<text v-if="className != ''" class="cv-who-c">{{ className }}</text>
+								</view>
+								<text class="cv-what">{{ what }}</text>
+							</view>
+							<view class="cv-scorebox">
+								<view :class="'cv-stamp cv-stamp-' + tier" :style="{ opacity: stampIn ? 1 : 0, transform: stampIn ? 'rotate(-14deg) scale(1)' : 'rotate(-14deg) scale(1.8)' }">
+									<text :class="'cv-stamp-t cv-stamp-t-' + tier">{{ stamp }}</text>
+									<text :class="'cv-stamp-s cv-stamp-t-' + tier">{{ stampSmall }}</text>
+								</view>
+								<view class="eh-row cv-scorerow">
+									<text :class="'cv-score cv-score-' + tier" :style="{ fontSize: scoreSize + 'px', lineHeight: Math.round(scoreSize * 1.12) + 'px' }">{{ shownScore }}</text>
+									<text :class="'cv-score-u cv-score-' + tier">分</text>
+								</view>
+							</view>
+						</view>
+						<view class="eh-row eh-wrap cv-line">
+							<text class="cv-fact"><text class="cv-fact-b">{{ correct }}/{{ total }}</text><text class="cv-fact">答对</text></text>
+							<text class="cv-fact cv-ml14"><text class="cv-fact-b">{{ timeText }}</text><text class="cv-fact">用时</text></text>
+							<text v-if="streak > 1" class="cv-fact cv-ml14"><text class="cv-fact-b">{{ streak }}</text><text class="cv-fact">天连着学</text></text>
+							<view class="eh-grow" />
+							<text class="cv-date">{{ dateText }}</text>
+						</view>
+					</view>
+					<!-- 没过: 只有分数和差几分 -->
+					<view v-else class="cv-retrybox" :style="retryStyle">
+						<view class="eh-row cv-bigrow">
+							<text class="cv-big">{{ shownScore }}</text>
+							<text class="cv-big-u">分</text>
+						</view>
+						<text class="cv-retry-p">过关线 {{ passLine }} 分,还差 {{ passLine - score }} 分{{ wrong.length > 0 ? (' · 错的 ' + wrong.length + ' 个词先看一眼') : '' }}</text>
+					</view>
+
+					<!-- 拍照: 点任意处回去,提示 3 秒后收掉 -->
+					<view v-if="photo" class="cv-phototap" :style="{ width: sW + 'px', height: sH + 'px' }" @click="exitPhoto">
+						<view v-if="photoHint" class="eh-row cv-photohint" :style="{ top: (sH * 0.4) + 'px', width: sW + 'px' }"><text class="cv-photohint-t">拍好了点一下屏幕回去</text></view>
+					</view>
+					<view v-if="photo && photoHint" class="cv-photoback" :style="{ top: topY + 'px', right: '12px' }" hover-class="eh-press" @click="exitPhoto"><text class="cv-photoback-t">回去</text></view>
+				</view>
+
+				<!-- 按钮和错词(手机上跟在舞台下面) -->
+				<view v-if="!photo" class="cv-body" :style="{ width: bodyW + 'px', paddingBottom: (24 + bottomInset) + 'px' }">
+					<view v-if="passed" class="eh-row">
+						<view v-if="canSave" class="eh-btn eh-btn-primary cv-lg eh-grow" hover-class="eh-btn-down" @click="saveCert"><text class="eh-btn-t">{{ saving ? '正在存…' : '保存成绩图,发给家长' }}</text></view>
+						<view :class="canSave ? 'eh-btn eh-btn-ghost cv-lg cv-photobtn' : 'eh-btn eh-btn-ghost cv-lg eh-grow'" hover-class="eh-press" @click="enterPhoto"><text class="eh-btn-t-ink">全屏拍照</text></view>
+					</view>
+					<view v-if="passed" class="eh-btn eh-btn-green cv-lg cv-mt12" hover-class="eh-btn-down" @click="doPass"><text class="eh-btn-t">{{ passLabel }}</text></view>
+					<view v-else class="eh-row">
+						<view class="eh-btn eh-btn-ghost cv-lg cv-g1" hover-class="eh-press" @click="doRelearn"><text class="eh-btn-t-ink">重学本组</text></view>
+						<view class="eh-btn eh-btn-sky cv-lg cv-g2" hover-class="eh-btn-down" @click="doRetry"><text class="eh-btn-t">再测一次</text></view>
+					</view>
+					<view v-if="wrong.length > 0" class="cv-wrongs cv-mt12">
+						<view class="eh-row cv-wronghead">
+							<text class="eh-h2 eh-grow">这几个再看一眼</text>
+							<view class="cv-chip"><text class="cv-chip-t">{{ wrong.length }} 个</text></view>
+						</view>
+						<view v-for="(w, i) in shownWrong" :key="w.id" :class="i > 0 ? 'eh-row cv-wl cv-wl-line' : 'eh-row cv-wl'">
+							<cl-speak :size="40" :disabled="false" :ring="false" @tap="say(w.word)" />
+							<view class="eh-grow cv-wltext">
+								<cl-word :word="w.word" :syllables="w.syllables" :size="19" :center="false" ink="" />
+								<text class="cv-yours"><text v-if="!sameAsWord(w)" class="cv-yours">正确 </text><text v-if="!sameAsWord(w)" class="cv-yours cv-yours-ok">{{ w.correctAnswer }}</text><text v-if="!sameAsWord(w)" class="cv-yours"> · </text><text class="cv-yours">{{ w.userAnswer != '' ? (sameAsWord(w) ? '你写的 ' : '你答 ') : '这题没答' }}</text><text v-if="w.userAnswer != ''" class="cv-yours cv-strike">{{ w.userAnswer }}</text></text>
+							</view>
+						</view>
+						<view v-if="wrong.length > WRONG_PREVIEW" class="cv-more" hover-class="eh-press" @click="showAll = !showAll"><text class="cv-more-t">{{ showAll ? '收起' : ('看全部 ' + wrong.length + ' 个') }}</text></view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 电脑 / 横着的平板: 舞台在左边铺满一屏,右边按钮和错词 -->
+		<template v-else>
+			<view ref="stageRef" :class="'cv-stage cv-stage-' + tier" :style="stageBoxStyle">
+				<image class="cv-bg" :src="bgUrl" mode="scaleToFill" :style="bgStyle" />
+				<view class="cv-shade-top" :style="{ width: sW + 'px', height: (sH * 0.46) + 'px' }" />
+				<view :class="'cv-shade-bot cv-shade-bot-' + tier" :style="{ width: sW + 'px', height: (sH * 0.38) + 'px', top: (sH * 0.62) + 'px' }" />
+				<view v-if="petUrl != ''" class="cv-pet" :style="petBoxStyle">
+					<view class="cv-glow" :style="glowStyle" />
+					<view class="cv-pshadow" :style="pshadowStyle" />
+					<image class="cv-petimg" :src="petUrl" mode="aspectFit" :style="{ width: petW + 'px', height: petW + 'px' }" />
+					<view class="cv-platewrap" :style="{ width: petW + 'px' }"><text class="cv-plate">{{ petLabel }}</text></view>
+				</view>
+				<view class="eh-row cv-top" :style="{ left: topX + 'px', right: topX + 'px', top: topY + 'px' }">
+					<view class="eh-row cv-brandchip" :style="{ maxWidth: (sW - topX * 2 - 56) + 'px' }">
+						<image class="cv-brandmark" src="/static/eagle-mark.png" mode="aspectFit" />
+						<text class="cv-brandchip-t">{{ chipText }}</text>
+					</view>
+					<view class="eh-grow" />
+					<view v-if="!snapping" class="cv-close" hover-class="eh-press" @click="doClose"><image class="cv-close-ico" src="/static/icons/close-white.png" mode="aspectFit" /></view>
+				</view>
+				<view class="cv-title" :style="{ top: titleY + 'px', width: sW + 'px' }">
+					<text class="cv-clear">{{ clearLine }}</text>
+					<text class="cv-h1" :style="{ fontSize: h1Size + 'px', lineHeight: Math.round(h1Size * 1.1) + 'px', opacity: titleIn ? 1 : 0, transform: titleIn ? 'translateY(0px)' : 'translateY(-26px)' }">{{ title }}</text>
+					<text class="cv-sub" :style="{ opacity: titleIn ? 0.95 : 0 }">{{ sub }}</text>
+					<view v-if="sH > 620" class="cv-rank" :style="{ opacity: titleIn ? 1 : 0 }"><text class="cv-rank-t">{{ rankText }}</text></view>
+				</view>
+				<view v-if="passed" class="cv-cert" :style="certStyle">
+					<view class="cv-dash" />
+					<view class="eh-row-top cv-certtop">
+						<view class="eh-grow cv-certmain">
+							<view class="eh-row">
+								<image class="cv-brandmark" src="/static/eagle-orange.png" mode="aspectFit" />
+								<text class="cv-brandrow-t eh-grow">{{ brandLine }}</text>
+							</view>
+							<view v-if="childName != ''" class="eh-row cv-who">
+								<text class="cv-who-b">{{ childName }}</text>
+								<text v-if="className != ''" class="cv-who-c">{{ className }}</text>
+							</view>
+							<text class="cv-what">{{ what }}</text>
+						</view>
+						<view class="cv-scorebox">
+							<view :class="'cv-stamp cv-stamp-' + tier" :style="{ opacity: stampIn ? 1 : 0, transform: stampIn ? 'rotate(-14deg) scale(1)' : 'rotate(-14deg) scale(1.8)' }">
+								<text :class="'cv-stamp-t cv-stamp-t-' + tier">{{ stamp }}</text>
+								<text :class="'cv-stamp-s cv-stamp-t-' + tier">{{ stampSmall }}</text>
+							</view>
+							<view class="eh-row cv-scorerow">
+								<text :class="'cv-score cv-score-' + tier" :style="{ fontSize: scoreSize + 'px', lineHeight: Math.round(scoreSize * 1.12) + 'px' }">{{ shownScore }}</text>
+								<text :class="'cv-score-u cv-score-' + tier">分</text>
+							</view>
+						</view>
+					</view>
+					<view class="eh-row eh-wrap cv-line">
+						<text class="cv-fact"><text class="cv-fact-b">{{ correct }}/{{ total }}</text><text class="cv-fact">答对</text></text>
+						<text class="cv-fact cv-ml14"><text class="cv-fact-b">{{ timeText }}</text><text class="cv-fact">用时</text></text>
+						<text v-if="streak > 1" class="cv-fact cv-ml14"><text class="cv-fact-b">{{ streak }}</text><text class="cv-fact">天连着学</text></text>
+						<view class="eh-grow" />
+						<text class="cv-date">{{ dateText }}</text>
+					</view>
+				</view>
+				<view v-else class="cv-retrybox" :style="retryStyle">
+					<view class="eh-row cv-bigrow">
+						<text class="cv-big">{{ shownScore }}</text>
+						<text class="cv-big-u">分</text>
+					</view>
+					<text class="cv-retry-p">过关线 {{ passLine }} 分,还差 {{ passLine - score }} 分{{ wrong.length > 0 ? (' · 错的 ' + wrong.length + ' 个词先看一眼') : '' }}</text>
+				</view>
+			</view>
+			<scroll-view class="cv-side" :style="{ width: SIDE_W + 'px', height: H + 'px' }" direction="vertical" :show-scrollbar="false">
+				<view class="cv-sidein" :style="{ minHeight: H + 'px', paddingBottom: (32 + bottomInset) + 'px' }">
+					<view v-if="passed" class="eh-row">
+						<view v-if="canSave" class="eh-btn eh-btn-primary cv-lg eh-grow" hover-class="eh-btn-down" @click="saveCert"><text class="eh-btn-t">{{ saving ? '正在存…' : '保存成绩图,发给家长' }}</text></view>
+						<view :class="canSave ? 'eh-btn eh-btn-ghost cv-lg cv-photobtn' : 'eh-btn eh-btn-ghost cv-lg eh-grow'" hover-class="eh-press" @click="enterPhoto"><text class="eh-btn-t-ink">全屏拍照</text></view>
+					</view>
+					<text v-if="passed" class="cv-sharetip">截个屏就能发;「全屏拍照」会把按钮都藏起来,方便用另一台手机拍</text>
+					<view v-if="passed" class="eh-btn eh-btn-green cv-lg cv-mt12" hover-class="eh-btn-down" @click="doPass"><text class="eh-btn-t">{{ passLabel }}</text></view>
+					<view v-else class="eh-row">
+						<view class="eh-btn eh-btn-ghost cv-lg cv-g1" hover-class="eh-press" @click="doRelearn"><text class="eh-btn-t-ink">重学本组</text></view>
+						<view class="eh-btn eh-btn-sky cv-lg cv-g2" hover-class="eh-btn-down" @click="doRetry"><text class="eh-btn-t">再测一次</text></view>
+					</view>
+					<view v-if="wrong.length > 0" class="cv-wrongs cv-mt12">
+						<view class="eh-row cv-wronghead">
+							<text class="eh-h2 eh-grow">这几个再看一眼</text>
+							<view class="cv-chip"><text class="cv-chip-t">{{ wrong.length }} 个</text></view>
+						</view>
+						<view v-for="(w, i) in shownWrong" :key="w.id" :class="i > 0 ? 'eh-row cv-wl cv-wl-line' : 'eh-row cv-wl'">
+							<cl-speak :size="40" :disabled="false" :ring="false" @tap="say(w.word)" />
+							<view class="eh-grow cv-wltext">
+								<cl-word :word="w.word" :syllables="w.syllables" :size="19" :center="false" ink="" />
+								<text class="cv-yours"><text v-if="!sameAsWord(w)" class="cv-yours">正确 </text><text v-if="!sameAsWord(w)" class="cv-yours cv-yours-ok">{{ w.correctAnswer }}</text><text v-if="!sameAsWord(w)" class="cv-yours"> · </text><text class="cv-yours">{{ w.userAnswer != '' ? (sameAsWord(w) ? '你写的 ' : '你答 ') : '这题没答' }}</text><text v-if="w.userAnswer != ''" class="cv-yours cv-strike">{{ w.userAnswer }}</text></text>
+							</view>
+						</view>
+						<view v-if="wrong.length > WRONG_PREVIEW" class="cv-more" hover-class="eh-press" @click="showAll = !showAll"><text class="cv-more-t">{{ showAll ? '收起' : ('看全部 ' + wrong.length + ' 个') }}</text></view>
+					</view>
+				</view>
+			</scroll-view>
+		</template>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { type ExamWrong } from '@/common/classify'
+	import { asset } from '@/common/env'
+	import { screen } from '@/common/screen'
+	import { getUser } from '@/common/auth'
+	import { play, stop } from '@/common/audio'
+	import { getPetFinalStage, getPetDefinition } from '@/common/petSpecies'
+	import { myPet, myClass, myStats, todayReport } from '@/common/learnApi'
+
+	const props = defineProps<{
+		score: number
+		correct: number
+		total: number
+		seconds: number
+		wrong: ExamWrong[]
+		passLine: number
+		bookName: string
+		unitName: string
+		/** 第几组(从 1 数;不知道为 0) */
+		groupNo: number
+		totalGroups: number
+		isLast: boolean
+		/** 按组布置的作业(只有这一组) */
+		isHwGroup: boolean
+		bottomInset: number
+		/** 过了之后最后一组点「继续」去哪(单元复习搬进 App 之前直接去小结) */
+		lastLabel: string
+	}>()
+	const emit = defineEmits(['pass', 'retry', 'relearn'])
+
+	const WRONG_PREVIEW = 6
+	const SIDE_W = 440
+	const SCENES_PERFECT = ['perfect-1', 'perfect-2', 'perfect-3']
+	const SCENES_GREAT = ['great-1', 'great-2', 'great-3']
+	const SCENES_RETRY = ['retry-1', 'retry-2', 'retry-3']
+	const TITLES_PERFECT = ['初露锋芒', '渐入佳境', '驾轻就熟', '所向披靡', '无人能挡']
+	const TITLES_GREAT = ['不错', '稳步前进', '越战越勇', '日臻成熟', '深得要领']
+	const TITLES_RETRY = ['继续努力', '别灰心', '再来一遍', '坚持就赢', '收拾再战']
+	const TITLE_THRESHOLDS = [3, 6, 11, 21]
+
+	/** 每张背景里舞台圆盘上沿离底多高(占背景铺开后高度的比例),[竖版, 横版]。网页逐张量的,换图要重量 */
+	function platformOf(scene: string): number[] {
+		if (scene == 'perfect-1') return [0.21, 0.13]
+		if (scene == 'perfect-2') return [0.22, 0.15]
+		if (scene == 'perfect-3') return [0.2, 0.13]
+		if (scene == 'great-1') return [0.19, 0.13]
+		if (scene == 'great-2') return [0.2, 0.12]
+		if (scene == 'great-3') return [0.2, 0.12]
+		if (scene == 'retry-1') return [0.19, 0.12]
+		if (scene == 'retry-2') return [0.2, 0.1]
+		if (scene == 'retry-3') return [0.19, 0.1]
+		return [0.2, 0.125]
+	}
+
+	// ---- 档位和场景 ----
+	const passed = computed((): boolean => props.score >= props.passLine)
+	const tier = computed((): string => (props.score == 100 ? 'perfect' : (passed.value ? 'great' : 'retry')))
+	function pickScene(t: string): string {
+		const now = new Date()
+		const start = new Date(now.getFullYear(), 0, 1)
+		const day = Math.floor((now.getTime() - start.getTime()) / 86400000)
+		const hash = t == 'perfect' ? 0 : (t == 'great' ? 1 : 2)
+		const list = t == 'perfect' ? SCENES_PERFECT : (t == 'great' ? SCENES_GREAT : SCENES_RETRY)
+		return list[(day + hash * 2) % list.length]
+	}
+	const scene = pickScene(tier.value)
+
+	// ---- 排版 ----
+	const W = computed((): number => screen.width)
+	const H = computed((): number => screen.height)
+	const landscape = computed((): boolean => screen.width >= screen.height)
+	const wideLayout = computed((): boolean => screen.width >= 1100)
+	const photo = ref(false)
+	/** 平板横屏: 舞台离顶边留出状态栏(时间、电量)的位置,不然状态栏的字压在舞台上 */
+	const wideTop = computed((): number => Math.max(20, screen.topInset + 6))
+	const photoHint = ref(false)
+	/** 舞台多大(拍照时铺满屏幕) */
+	const sW = computed((): number => {
+		if (photo.value) return W.value
+		return wideLayout.value ? (W.value - SIDE_W - 20) : W.value
+	})
+	const sH = computed((): number => {
+		if (photo.value) return H.value
+		if (wideLayout.value) return Math.max(600, H.value - wideTop.value - 20)
+		if (landscape.value && H.value <= 520) return Math.max(360, H.value - 20)
+		return Math.max(520, H.value - 190)
+	})
+	/** 电脑上舞台底下那条深色带(成绩条压在上面) */
+	const band = computed((): number => (wideLayout.value ? 150 : 0))
+	const ar = computed((): number => (landscape.value ? (900 / 1600) : (1672 / 941)))
+	const bgUrl = computed((): string => asset('/victory/' + scene + '-' + (landscape.value ? 'w' : 'm') + '.webp'))
+	/** 背景铺满(cover)、底边对齐: 舞台圆盘画在背景下缘 */
+	const bgStyle = computed((): any => {
+		const aw = sW.value
+		const ah = sH.value - band.value
+		let w = aw
+		let h = aw * ar.value
+		if (h < ah) { h = ah; w = ah / ar.value }
+		return { width: w + 'px', height: h + 'px', left: ((aw - w) / 2) + 'px', top: (ah - h) + 'px' }
+	})
+	const stageBoxStyle = computed((): any => {
+		if (wideLayout.value && !photo.value) {
+			return { width: sW.value + 'px', height: sH.value + 'px', marginLeft: '20px', marginTop: wideTop.value + 'px', borderRadius: '34px' }
+		}
+		return { width: sW.value + 'px', height: sH.value + 'px', borderRadius: '0px' }
+	})
+	const topX = computed((): number => (wideLayout.value ? 20 : 12))
+	const topY = computed((): number => (wideLayout.value && !photo.value ? 18 : (10 + screen.topInset)))
+	const titleY = computed((): number => (wideLayout.value && !photo.value ? 64 : (58 + screen.topInset)))
+	const h1Size = computed((): number => (wideLayout.value ? 52 : (sH.value <= 620 ? 34 : 40)))
+	const scoreSize = computed((): number => (wideLayout.value ? 76 : 66))
+
+	// 成绩条 / 没过那块占多高(宠物站在它上面): 网页是量出来的,这里按各行写死的高度算
+	const certH = computed((): number => (passed.value ? (wideLayout.value ? 168 : 156) : 112))
+	const certW = computed((): number => (wideLayout.value ? Math.min(680, sW.value - 48) : (sW.value - 24)))
+	const certStyle = computed((): any => ({ width: certW.value + 'px', left: ((sW.value - certW.value) / 2) + 'px', bottom: (wideLayout.value ? 22 : 12) + 'px', padding: wideLayout.value ? '16px 22px 14px' : '14px 16px 12px' }))
+	const retryW = computed((): number => (wideLayout.value ? Math.min(560, sW.value - 48) : (sW.value - 24)))
+	const retryStyle = computed((): any => ({ width: retryW.value + 'px', left: ((sW.value - retryW.value) / 2) + 'px', bottom: (wideLayout.value ? 28 : 12) + 'px' }))
+
+	/** 宠物的脚踩在台上: 圆盘高度按背景实际铺开的大小换算;成绩条比圆盘高时站在成绩条上面 */
+	const petB = computed((): number => {
+		const p0 = platformOf(scene)
+		const p = landscape.value ? p0[1] : p0[0]
+		const plat = band.value + Math.max((sH.value - band.value) * p, sW.value * ar.value * p) - (wideLayout.value ? 6 : 0)
+		const certTop = certH.value + 12 + 10
+		return Math.max(plat, certTop)
+	})
+	const petW = computed((): number => {
+		if (wideLayout.value) return Math.max(140, Math.min(sW.value * 0.36, sH.value * 0.42, sH.value - petB.value - 190, 360))
+		return Math.max(120, Math.min(sW.value * 0.62, sH.value - petB.value - 164, 330))
+	})
+	const petBoxStyle = computed((): any => ({ width: petW.value + 'px', height: petW.value + 'px', left: ((sW.value - petW.value) / 2) + 'px', bottom: petB.value + 'px' }))
+	const glowStyle = computed((): any => {
+		const w = petW.value
+		const gw = w * 0.8
+		const gh = w * 0.8
+		return { width: gw + 'px', height: gh + 'px', left: (w * 0.1) + 'px', top: (w * 0.14) + 'px', borderRadius: (gw / 2) + 'px' }
+	})
+	const pshadowStyle = computed((): any => {
+		const w = petW.value
+		return { width: (w * 0.52) + 'px', height: (w * 0.06) + 'px', left: (w * 0.24) + 'px', bottom: (w * 0.01) + 'px', borderRadius: (w * 0.03) + 'px' }
+	})
+	const bodyW = computed((): number => Math.min(W.value, 720))
+
+	// ---- 宠物(拿不到就只显示舞台,不挡孩子往下走) ----
+	const petUrl = ref('')
+	const petLabel = ref('')
+	const petName = ref('')
+	async function loadPet() {
+		try {
+			const p = await myPet()
+			if (p == null || p['species'] == null) return
+			const species = String(p['species'])
+			const st = getPetFinalStage(species, Number(p['evolution_stage'] ?? 0))
+			const img = st.image
+			if (img == null || img == '') return
+			petUrl.value = asset(img)
+			const nm = String(p['name'] ?? '')
+			petLabel.value = nm != '' ? (nm + ' · ' + (st.name != '' ? st.name : getPetDefinition(species).label)) : st.name
+			petName.value = nm
+		} catch (e) { /* 没养宠物 / 没取到 */ }
+	}
+
+	// ---- 成绩条上的谁、哪个机构哪个班、连着学几天(只读的 GET,失败了那一项就不写) ----
+	const orgName = ref('')
+	const className = ref('')
+	const streak = ref(0)
+	async function loadInfo() {
+		try { const r = await todayReport(); orgName.value = String(r['org_name'] ?? '').trim() } catch (e) { /* 不写机构 */ }
+		try {
+			const r = await myClass()
+			const cs = r['classes']
+			if (Array.isArray(cs) && (cs as any[]).length > 0) className.value = String((cs as any[])[0]['class_name'] ?? '').trim()
+		} catch (e) { /* 不写班级 */ }
+		try { const r = await myStats(); streak.value = Number(r['streak_days'] ?? 0) } catch (e) { /* 不写连学天数 */ }
+	}
+	/** 名字: 姓名优先,没填用用户名;带数字的用户名(常是手机号)不写 —— 图要发到家长群 */
+	function childNameOf(): string {
+		const u = getUser()
+		if (u == null) return ''
+		const fn = (u.full_name ?? '').trim()
+		if (fn != '') return fn
+		const un = u.username.trim()
+		return un != '' && !/\d/.test(un) ? un : ''
+	}
+	const childName = childNameOf()
+
+	// ---- 文案 ----
+	function cleanBook(name: string): string {
+		return name.replace(/[（(][^）)]*[）)]/g, '').replace(/\s+/g, ' ').trim()
+	}
+	function pad2(n: number): string { return n < 10 ? ('0' + n) : ('' + n) }
+	const at = new Date()
+	const dateText = (at.getMonth() + 1) + ' 月 ' + at.getDate() + ' 日 ' + pad2(at.getHours()) + ':' + pad2(at.getMinutes())
+	const what = computed((): string => {
+		const parts: string[] = []
+		const b = cleanBook(props.bookName)
+		if (b != '') parts.push(b)
+		if (props.unitName.trim() != '') parts.push(props.unitName.trim())
+		let where = parts.join(' ')
+		const showGroup = props.groupNo > 0 && !(props.totalGroups == 1 && !props.isHwGroup)
+		if (showGroup) where = (where != '' ? (where + ' ') : '') + '第 ' + props.groupNo + ' 组'
+		return where != '' ? (where + ' · 分类记忆') : '分类记忆'
+	})
+	const clearLine = computed((): string => '◆ ' + (props.groupNo > 0 ? ('第 ' + props.groupNo + ' 组 · ') : '') + '过关检测 ◆')
+	const title = computed((): string => (tier.value == 'perfect' ? '满分通关!' : (tier.value == 'great' ? '过关了!' : '再来一次')))
+	const sub = computed((): string => {
+		if (tier.value == 'perfect') return props.total + ' 个词一个没错'
+		if (tier.value == 'great') return props.score > props.passLine ? ('比过关线多了 ' + (props.score - props.passLine) + ' 分') : '正好踩在过关线上'
+		return petName.value != '' ? (petName.value + '陪你把这 ' + props.wrong.length + ' 个词弄会') : ('把这 ' + props.wrong.length + ' 个词弄会就过了')
+	})
+	const chipText = computed((): string => '飞鹰AI英语' + (orgName.value != '' ? (' · ' + orgName.value) : ''))
+	const brandLine = computed((): string => {
+		if (childName != '') return orgName.value != '' ? orgName.value : '飞鹰AI英语'
+		const a: string[] = []
+		if (orgName.value != '') a.push(orgName.value)
+		if (className.value != '') a.push(className.value)
+		return a.length > 0 ? a.join(' · ') : '飞鹰AI英语'
+	})
+	const stamp = computed((): string => (tier.value == 'perfect' ? '满分' : '过关'))
+	const stampSmall = computed((): string => (tier.value == 'perfect' ? '一个没错' : ('过关线 ' + props.passLine)))
+	const timeText = computed((): string => {
+		const s = Math.max(0, Math.round(props.seconds))
+		return Math.floor(s / 60) + ':' + pad2(s % 60)
+	})
+	const passLabel = computed((): string => {
+		if (props.isLast) return props.lastLabel
+		return props.groupNo > 0 ? ('接着学第 ' + (props.groupNo + 1) + ' 组') : '继续下一组'
+	})
+
+	// 称号: 本次 = 本机累计这一档的次数 + 1
+	function readCount(t: string): number {
+		const v = uni.getStorageSync('victory_count_' + t)
+		const n = typeof v === 'string' ? parseInt(v as string) : (typeof v === 'number' ? (v as number) : 0)
+		return isNaN(n) ? 0 : n
+	}
+	const victoryCount = readCount(tier.value) + 1
+	uni.setStorageSync('victory_count_' + tier.value, '' + victoryCount)
+	const rankText = computed((): string => {
+		const list = tier.value == 'perfect' ? TITLES_PERFECT : (tier.value == 'great' ? TITLES_GREAT : TITLES_RETRY)
+		let idx = 0
+		for (const t of TITLE_THRESHOLDS) if (victoryCount >= t) idx++
+		const name = list[Math.min(idx, list.length - 1)]
+		if (tier.value == 'perfect') return '⊹ ' + name + ' · 第 ' + victoryCount + ' 次满分'
+		if (tier.value == 'great') return '⊹ ' + name + ' · 第 ' + victoryCount + ' 次过关'
+		return '⊹ ' + name
+	})
+
+	// ---- 动一下: 标题落下、分数从 0 数上来、印章盖下去 ----
+	const titleIn = ref(false)
+	const stampIn = ref(false)
+	const shownScore = ref(0)
+	let countTimer = 0
+	let t1 = 0
+	let t2 = 0
+	function startCount() {
+		const start = Date.now() + 550
+		const dur = 1200
+		countTimer = setInterval(() => {
+			const p = Math.max(0, Math.min(1, (Date.now() - start) / dur))
+			shownScore.value = Math.round(props.score * (1 - Math.pow(1 - p, 3)))
+			if (p >= 1) { clearInterval(countTimer); countTimer = 0 }
+		}, 30)
+	}
+
+	// ---- 错词 ----
+	const showAll = ref(false)
+	const shownWrong = computed((): ExamWrong[] => (showAll.value ? props.wrong : props.wrong.slice(0, WRONG_PREVIEW)))
+	function sameAsWord(w: ExamWrong): boolean { return w.correctAnswer.trim().toLowerCase() == w.word.trim().toLowerCase() }
+	function say(word: string) { play(word, null, 1) }
+
+	// ---- 按钮(出现后 700ms 内的点击不算) ----
+	const mountedAt = Date.now()
+	function tooEarly(): boolean { return Date.now() - mountedAt < 700 }
+	function doPass() { if (!tooEarly()) emit('pass') }
+	function doRetry() { if (!tooEarly()) emit('retry') }
+	function doRelearn() { if (!tooEarly()) emit('relearn') }
+	function doClose() { if (passed.value) doPass(); else doRelearn() }
+
+	// ---- 全屏拍照 ----
+	let photoAt = 0
+	let hintTimer = 0
+	function enterPhoto() {
+		if (tooEarly()) return
+		photoAt = Date.now()
+		photo.value = true
+		photoHint.value = true
+		if (hintTimer != 0) clearTimeout(hintTimer)
+		hintTimer = setTimeout(() => { hintTimer = 0; photoHint.value = false }, 3000)
+	}
+	/** 状态栏的字: 深色舞台铺到顶上(手机、拍照)用白字;平板横屏舞台在左边、顶上是米白底,用黑字 */
+	function paintBar() {
+		const light = photo.value || !wideLayout.value
+		uni.setNavigationBarColor({ frontColor: light ? '#ffffff' : '#000000', backgroundColor: light ? '#000000' : '#FFF8F0' })
+	}
+	watch(photo, () => { paintBar() })
+	watch(wideLayout, () => { paintBar() })
+	function exitPhoto() {
+		if (!photo.value) return
+		if (Date.now() - photoAt < 450) return
+		photo.value = false
+		photoHint.value = false
+	}
+
+	// ---- 保存成绩图(App: 把舞台截成图存进相册;小程序先不给这个按钮,截屏也能发) ----
+	const stageRef = ref<UniElement | null>(null)
+	const saving = ref(false)
+	const snapping = ref(false)
+	let canSaveFlag = false
+	// #ifdef APP
+	canSaveFlag = true
+	// #endif
+	const canSave = canSaveFlag
+	function saveCert() {
+		if (tooEarly() || saving.value) return
+		const el = stageRef.value
+		if (el == null) { uni.showToast({ title: '没存上,截个屏也能发给家长', icon: 'none' }); return }
+		saving.value = true
+		snapping.value = true
+		shownScore.value = props.score
+		stampIn.value = true
+		setTimeout(() => {
+			// #ifdef APP
+			el.takeSnapshot({
+				success: (res: TakeSnapshotSuccess) => {
+					snapping.value = false
+					uni.saveImageToPhotosAlbum({
+						filePath: res.tempFilePath,
+						success: () => { saving.value = false; uni.showToast({ title: '存好了,在相册里,发给家长吧', icon: 'none' }) },
+						fail: () => { saving.value = false; uni.showToast({ title: '没存进相册: 要在系统设置里允许 App 用相册。截个屏也能发', icon: 'none', duration: 3000 }) },
+					})
+				},
+				fail: () => {
+					snapping.value = false
+					saving.value = false
+					uni.showToast({ title: '没存上,截个屏也能发给家长', icon: 'none' })
+				},
+			})
+			// #endif
+		}, 80)
+	}
+
+	onMounted(() => {
+		paintBar()
+		t1 = setTimeout(() => { t1 = 0; titleIn.value = true }, 100)
+		t2 = setTimeout(() => { t2 = 0; stampIn.value = true }, 1050)
+		startCount()
+		loadPet()
+		if (passed.value) loadInfo()
+	})
+	onUnmounted(() => {
+		if (countTimer != 0) clearInterval(countTimer)
+		if (t1 != 0) clearTimeout(t1)
+		if (t2 != 0) clearTimeout(t2)
+		if (hintTimer != 0) clearTimeout(hintTimer)
+		stop()
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.cv-root { background-color: $ground; }
+	.cv-scroll { }
+	.cv-col { flex-direction: column; align-items: center; }
+	.cv-mt12 { margin-top: 12px; }
+	.cv-ml14 { margin-left: 14px; }
+
+	.cv-stage { overflow: hidden; background-color: #1d1407; }
+	.cv-stage-great { background-color: #0d2340; }
+	.cv-stage-retry { background-color: #121a2c; }
+	.cv-bg { position: absolute; }
+	.cv-shade-top { position: absolute; left: 0; top: 0; background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0)); }
+	.cv-shade-bot { position: absolute; left: 0; background-image: linear-gradient(to top, rgba(30, 12, 0, 0.55), rgba(30, 12, 0, 0)); }
+	.cv-shade-bot-great { background-image: linear-gradient(to top, rgba(10, 22, 48, 0.55), rgba(10, 22, 48, 0)); }
+	.cv-shade-bot-retry { background-image: linear-gradient(to top, rgba(16, 22, 40, 0.6), rgba(16, 22, 40, 0)); }
+
+	.cv-top { position: absolute; }
+	.cv-brandchip { height: 30px; padding: 0 11px 0 7px; border-radius: 15px; background-color: rgba(0, 0, 0, 0.34); border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.22); }
+	.cv-brandmark { width: 18px; height: 18px; margin-right: 6px; }
+	.cv-brandchip-t { lines: 1; text-overflow: ellipsis; font-size: 12px; font-weight: 700; color: #FFFFFF; letter-spacing: 0.3px; }
+	.cv-close { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.34); border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.22); }
+	.cv-close-ico { width: 20px; height: 20px; }
+
+	.cv-title { position: absolute; left: 0; align-items: center; padding: 0 16px; }
+	.cv-clear { font-size: 12px; font-weight: 700; letter-spacing: 3px; color: #FFFFFF; opacity: 0.9; text-align: center; }
+	.cv-h1 { margin-top: 6px; font-weight: 900; color: #FFFFFF; letter-spacing: 2px; text-shadow: 0 3px 0 rgba(20, 30, 70, 0.45); text-align: center; transition-property: opacity, transform; transition-duration: 500ms; transition-timing-function: ease-out; }
+	.cv-sub { text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45); margin-top: 6px; font-size: 14px; font-weight: 700; color: #FFFFFF; text-align: center; transition-property: opacity; transition-duration: 500ms; transition-delay: 300ms; }
+	.cv-rank { margin-top: 10px; padding: 5px 13px; border-radius: 13px; background-color: rgba(0, 0, 0, 0.34); border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.22); transition-property: opacity; transition-duration: 500ms; transition-delay: 400ms; }
+	.cv-rank-t { font-size: 12px; font-weight: 700; color: #FFFFFF; letter-spacing: 1px; }
+
+	.cv-pet { position: absolute; }
+	.cv-glow { position: absolute; background-color: rgba(255, 220, 130, 0.22); box-shadow: 0 0 40px rgba(255, 220, 130, 0.55); }
+	.cv-pshadow { position: absolute; background-color: rgba(0, 0, 0, 0.45); }
+	.cv-petimg { position: absolute; left: 0; top: 0; }
+	.cv-platewrap { position: absolute; left: 0; bottom: -6px; flex-direction: row; justify-content: center; }
+	.cv-plate { lines: 1; text-overflow: ellipsis; padding: 3px 12px; border-radius: 12px; background-color: rgba(0, 0, 0, 0.5); border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.22); font-size: 12px; font-weight: 700; color: #FFFFFF; letter-spacing: 1px; }
+
+	.cv-cert { overflow: visible; position: absolute; background-color: $paper; border-radius: 20px; box-shadow: 0 5px 0 rgba(0, 0, 0, 0.14); }
+	.cv-dash { position: absolute; left: 8px; top: 8px; right: 8px; bottom: 8px; border-width: 2px; border-style: dashed; border-color: $line; border-radius: 14px; }
+	/* iOS 上这一行默认会裁掉伸出去的印章(安卓不裁) */
+	.cv-certtop { overflow: visible; }
+	.cv-certmain { padding-right: 8px; }
+	.cv-brandrow-t { lines: 1; text-overflow: ellipsis; font-size: 12px; font-weight: 700; color: $ink2; }
+	.cv-who { margin-top: 8px; align-items: flex-end; flex-wrap: wrap; }
+	.cv-who-b { font-size: 24px; line-height: 27px; font-weight: 700; color: $ink; margin-right: 8px; }
+	.cv-who-c { font-size: 13px; line-height: 20px; font-weight: 600; color: $ink2; }
+	.cv-what { margin-top: 2px; font-size: 14px; line-height: 19px; font-weight: 700; color: $ink; }
+	.cv-scorebox { overflow: visible; padding-top: 22px; align-self: flex-end; }
+	.cv-scorerow { overflow: visible; align-items: flex-end; margin-bottom: -6px; }
+	.cv-score { font-family: 'HQNum'; font-weight: 700; }
+	.cv-score-u { font-family: 'HQNum'; font-size: 22px; line-height: 28px; font-weight: 700; margin-left: 2px; margin-bottom: 12px; }
+	.cv-score-perfect { color: $green-deep; }
+	.cv-score-great { color: $orange-deep; }
+	.cv-stamp { position: absolute; right: 4px; top: -42px; width: 78px; height: 78px; border-radius: 39px; border-width: 4px; border-style: solid; background-color: rgba(255, 255, 255, 0.6);
+		align-items: center; justify-content: center; transition-property: opacity, transform; transition-duration: 450ms; transition-timing-function: ease-out; }
+	.cv-stamp-perfect { border-color: $green-btn; }
+	.cv-stamp-great { border-color: $orange-btn; }
+	.cv-stamp-t { font-size: 19px; line-height: 22px; font-weight: 900; letter-spacing: 1px; }
+	.cv-stamp-s { font-size: 9px; line-height: 12px; font-weight: 700; }
+	.cv-stamp-t-perfect { color: $green-btn; }
+	.cv-stamp-t-great { color: $orange-btn; }
+	.cv-line { margin-top: 8px; padding-top: 8px; border-top-width: 1px; border-top-style: dashed; border-top-color: $line; }
+	.cv-fact { font-size: 12px; font-weight: 700; color: $ink2; }
+	.cv-fact-b { font-family: 'HQNum'; font-size: 15px; font-weight: 700; color: $ink; margin-right: 3px; }
+	.cv-date { font-size: 12px; font-weight: 700; color: $ink3; }
+
+	.cv-retrybox { position: absolute; align-items: center; padding: 14px 16px; border-radius: 20px; background-color: rgba(10, 18, 36, 0.62); border-width: 1px; border-style: solid; border-color: rgba(255, 255, 255, 0.16); }
+	.cv-bigrow { align-items: flex-end; }
+	.cv-big { font-family: 'HQNum'; font-size: 54px; line-height: 64px; margin-bottom: -6px; font-weight: 700; color: #FFFFFF; }
+	.cv-big-u { font-family: 'HQNum'; font-size: 20px; line-height: 24px; font-weight: 700; color: rgba(255, 255, 255, 0.85); margin-left: 2px; margin-bottom: 6px; }
+	.cv-retry-p { margin-top: 6px; font-size: 14px; font-weight: 700; color: #FFFFFF; text-align: center; }
+
+	.cv-phototap { position: absolute; left: 0; top: 0; }
+	.cv-photohint { position: absolute; left: 0; justify-content: center; }
+	.cv-photohint-t { padding: 6px 14px; border-radius: 15px; background-color: rgba(0, 0, 0, 0.5); font-size: 13px; font-weight: 700; color: #FFFFFF; }
+	.cv-photoback { position: absolute; height: 40px; padding: 0 14px; border-radius: 12px; background-color: #FFFFFF; align-items: center; justify-content: center; box-shadow: 0 3px 0 rgba(0, 0, 0, 0.18); }
+	.cv-photoback-t { font-size: 14px; font-weight: 700; color: $ink; }
+
+	.cv-body { padding: 14px 16px 24px; }
+	.cv-lg { height: 58px; }
+	.cv-photobtn { margin-left: 8px; padding: 0 18px; }
+	.cv-g1 { flex: 1; }
+	.cv-g2 { flex: 1.4; margin-left: 10px; }
+	.cv-sharetip { margin-top: 8px; font-size: 12px; font-weight: 600; color: $ink3; }
+	.cv-wrongs { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding-bottom: 4px; }
+	.cv-wronghead { padding: 12px 14px 4px; }
+	.cv-chip { height: 26px; padding: 0 10px; border-radius: 13px; background-color: $paper2; justify-content: center; }
+	.cv-chip-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.cv-wl { padding: 10px 14px; }
+	.cv-wl-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.cv-wltext { margin-left: 12px; }
+	.cv-yours { font-size: 13px; color: $ink2; margin-top: 2px; }
+	.cv-yours-ok { color: $green-deep; font-weight: 700; }
+	.cv-strike { text-decoration-line: line-through; }
+	.cv-more { padding: 6px 14px 10px; }
+	.cv-more-t { font-size: 14px; font-weight: 700; color: $orange-deep; }
+
+	.cv-side { }
+	.cv-sidein { padding: 40px 32px 32px 24px; justify-content: center; }
+</style>

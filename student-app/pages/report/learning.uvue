@@ -1,0 +1,160 @@
+<template>
+	<!-- 分类学习「学习报告」(网页 components/classify/LearningReportDialog.tsx + utils/learningReport.ts): 给家长看这次学了啥、哪些要多练、家长怎么帮。
+	     数据由分类学习结算页交过来: 本机键 eh_learning_report(格式写在 common/mhReport.ts LEARNING_REPORT_KEY),这一页 onLoad 读一次就删。
+	     能不能点进来(老师今天的任务全部做完才给)由结算页判,这一页不再判。
+	     网页是在 750 宽的 canvas 上画、导出成图;这里同一张图用 view 摆出来(尺寸按 750 写、乘 k),保存时整张截图存相册。 -->
+	<view class="lr-page">
+		<hx-share-shell title="学习报告" :text="copyText" :ready="report != null" :img-w="imgW">
+			<view v-if="report == null" :style="{ width: imgW + 'px' }">
+				<eh-state kind="error" title="学习报告没打开" desc="要从分类学习学完一组后的结算页点「生成学习报告」进来。回去再点一次就好。">
+					<view class="eh-btn eh-btn-primary eh-btn-sm" hover-class="eh-btn-down" @click="back"><text class="eh-btn-t-sm">返回</text></view>
+				</eh-state>
+			</view>
+
+			<view v-else :style="{ width: imgW + 'px', backgroundColor: '#FFF8F0' }">
+				<hx-rp-head :k="k" :tier="report!.tier" :org-name="orgName" :title="report!.childName != '' ? report!.childName + '的学习报告' : '今日学习报告'"
+					:lines="headLines" :meta="headMeta" />
+
+				<!-- 成绩卡: 大分数 + 分档胶囊 + 三格小数字(压在头图下沿) -->
+				<view class="lr-card" :style="cardStyle">
+					<!-- 网页画在卡片顶下 132 处(基线),数字顶离卡片边约 45;这里原来 marginTop 14 让数字贴着卡片上边。
+					     行高不能小于 140: Baloo 的字头高,行高一小数字顶上就被裁掉 -->
+					<view class="eh-row lr-scorerow" :style="{ marginLeft: px(34), marginTop: px(40), height: px(140) }">
+						<text class="lr-score" :style="{ fontSize: px(124), lineHeight: px(140), color: tone.deep }">{{ report!.rate }}</text>
+						<text class="lr-fen" :style="{ fontSize: px(34), lineHeight: px(44), color: tone.deep, marginLeft: px(6), marginBottom: px(26) }">分</text>
+						<view class="lr-pill" :style="{ height: px(48), borderRadius: px(24), paddingLeft: px(20), paddingRight: px(20), marginLeft: px(18), marginBottom: px(32), backgroundColor: tone.main }">
+							<text class="lr-pill-t" :style="{ fontSize: px(26), lineHeight: px(34) }">{{ report!.rankText }}</text>
+						</view>
+					</view>
+					<text class="lr-cap" :style="{ fontSize: px(22), lineHeight: px(30), marginLeft: px(34) }">听写第一次就拼对的比例</text>
+					<view :style="{ marginTop: px(24), marginBottom: px(34) }">
+						<hx-rp-stats :k="k" :cells="statCells" />
+					</view>
+				</view>
+
+				<view :style="{ marginTop: px(44) }">
+					<hx-rp-sec :k="k" title="还要多练" color="#FF6B35" :extra="report!.weak.length + ' 个'" />
+					<hx-rp-weak :k="k" :words="weakRows" :more="weakMore" empty-text="这次没有拼错的词,全部第一次就拼对了"
+						:more-text="'另有 ' + weakMore + ' 个词,都在孩子的「错题集」里'" />
+				</view>
+
+				<view :style="{ marginTop: px(36) }">
+					<hx-rp-sec :k="k" title="给家长的建议" color="#FFD23F" />
+					<hx-rp-tips :k="k" :tips="report!.suggestions" />
+				</view>
+
+				<!-- 第一次就拼对的词: 胶囊一行放不下就换行;单元动辄 40 词,最多 40 个(第 40 个写「…等共 N 个」) -->
+				<view v-if="report!.mastered.length > 0" :style="{ marginTop: px(36) }">
+					<hx-rp-sec :k="k" title="第一次就拼对" color="#2FA84F" :extra="report!.mastered.length + ' 个'" />
+					<view class="eh-row eh-wrap" :style="{ paddingLeft: px(40), paddingRight: px(28) }">
+						<view v-for="(c, i) in chips" :key="i" :class="c.more ? 'eh-row lr-chip lr-chip-more' : 'eh-row lr-chip'"
+							:style="{ height: px(52), borderRadius: px(26), paddingLeft: px(18), paddingRight: px(18), marginRight: px(12), marginBottom: px(12), maxWidth: px(670) }">
+							<text v-if="c.more" class="lr-chip-more-t" :style="{ fontSize: px(24), lineHeight: px(32) }">{{ c.word }}</text>
+							<text v-else class="lr-chip-w" :style="{ fontSize: px(26), lineHeight: px(34) }">{{ c.word }}</text>
+							<text v-if="c.meaning != ''" class="lr-chip-m" :style="{ fontSize: px(22), lineHeight: px(30), marginLeft: px(8) }">{{ c.meaning }}</text>
+						</view>
+					</view>
+				</view>
+
+				<view :style="{ marginTop: px(report!.mastered.length > 0 ? 24 : 36) }">
+					<hx-rp-foot :k="k" :signature="orgName != '' ? orgName : '分类学习 · 学习报告'" note="成绩来自孩子这次的真实作答" />
+				</view>
+			</view>
+		</hx-share-shell>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { back } from '@/common/nav'
+	import { getUser } from '@/common/auth'
+	import { buildLearningReport, learningReportText, reportChildName, takeLearningReportInput, type LearningReport, type WeakWord } from '@/common/mhReport'
+
+	type Chip = { word: string; meaning: string; more: boolean }
+	type Tone = { main: string; deep: string }
+
+	const MAX_WEAK_ROWS = 20
+	const MAX_CHIPS = 40
+
+	const report = ref<LearningReport | null>(null)
+	const orgName = ref('')
+
+	const imgW = computed((): number => Math.min(screen.width - 32, 540))
+	const k = computed((): number => imgW.value / 750)
+	function px(v: number): string { return (v * k.value) + 'px' }
+	const cardStyle = computed((): any => ({
+		marginTop: px(-40), marginLeft: px(40), marginRight: px(40), borderRadius: px(28), borderWidth: px(1.5),
+		boxShadow: '0 ' + px(4) + ' 0 #E9D6C2',
+	}))
+	/** 分数的颜色跟档位走(低分用蓝色,不用红) */
+	const tone = computed((): Tone => {
+		const t = report.value != null ? report.value!.tier : 'good'
+		if (t == 'excellent') return { main: '#2FA84F', deep: '#1B7A34' } as Tone
+		if (t == 'keep') return { main: '#1FA2E0', deep: '#0A6FA3' } as Tone
+		return { main: '#EE5A1F', deep: '#C2410C' } as Tone
+	})
+	const headLines = computed((): string[] => {
+		const r = report.value
+		const out: string[] = []
+		if (r == null) return out
+		if (r.bookName != null) out.push(r.bookName!)
+		if (r.unitName != '') out.push(r.unitName)
+		return out
+	})
+	const headMeta = computed((): string => {
+		const r = report.value
+		if (r == null) return ''
+		return r.progressText != null ? r.progressText! + ' · ' + r.dateText : r.dateText
+	})
+	const statCells = computed((): string[] => {
+		const r = report.value
+		if (r == null) return [] as string[]
+		return [
+			'' + r.totalWords, ' 个', '这次学的词',
+			r.firstTryCorrect + '/' + r.dictTotal, '', '一次拼对',
+			'' + r.minutes, ' 分钟', '专注学习',
+		]
+	})
+	const weakRows = computed((): WeakWord[] => report.value != null ? report.value!.weak.slice(0, MAX_WEAK_ROWS) : ([] as WeakWord[]))
+	const weakMore = computed((): number => report.value != null ? report.value!.weak.length - weakRows.value.length : 0)
+	const chips = computed((): Chip[] => {
+		const r = report.value
+		const out: Chip[] = []
+		if (r == null) return out
+		const words = r.mastered
+		const shown = words.length > MAX_CHIPS ? words.slice(0, MAX_CHIPS - 1) : words
+		for (const w of shown) out.push({ word: w.word, meaning: w.meaning != null ? w.meaning! : '', more: false } as Chip)
+		if (shown.length < words.length) out.push({ word: '…等共 ' + words.length + ' 个', meaning: '', more: true } as Chip)
+		return out
+	})
+	const copyText = computed((): string => report.value != null ? learningReportText(report.value!, orgName.value != '' ? orgName.value : null) : '')
+
+	onLoad(() => {
+		const u = getUser()
+		// 姓名优先,没填姓名用用户名,带数字的用户名(常是手机号)不用 —— 图会发到群里
+		const name = u != null ? reportChildName(u.full_name, u.username) : ''
+		const p = takeLearningReportInput(name)
+		if (p == null) return
+		orgName.value = p.orgName != null ? p.orgName! : ''
+		report.value = buildLearningReport(p.input)
+	})
+	onShow(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.lr-page { flex: 1; }
+	.lr-card { background-color: $paper; border-style: solid; border-color: $line; }
+	.lr-scorerow { align-items: flex-end; }
+	.lr-score { font-family: 'HQNum'; font-weight: 700; }
+	.lr-fen { font-weight: 700; }
+	.lr-pill { align-items: center; justify-content: center; }
+	.lr-pill-t { font-weight: 700; color: #FFFFFF; }
+	.lr-cap { font-weight: 700; color: $ink3; }
+	.lr-chip { background-color: $green-soft; align-items: center; }
+	.lr-chip-more { background-color: $paper2; }
+	.lr-chip-w { font-family: 'BoardWord'; font-weight: 700; color: $green-deep; lines: 1; text-overflow: ellipsis; flex-shrink: 1; }
+	.lr-chip-more-t { font-weight: 700; color: $ink2; }
+	.lr-chip-m { color: $ink2; lines: 1; text-overflow: ellipsis; flex-shrink: 1; }
+</style>

@@ -1,0 +1,44 @@
+<template>
+	<!-- chip = 网页 ColoredPhonetic size="sm"(一个音节一块底色,元音大而深、辅音小而浅);
+	     line = 网页 EhIpaLine(/ 元音橙、辅音天蓝 /) -->
+	<view v-if="mode == 'chip' && syls.length > 0" class="ci-row">
+		<text class="ci-del">/</text>
+		<view v-for="(s, i) in syls" :key="i" class="ci-pill" :style="{ backgroundColor: s.stress != 'none' ? s.tone.stressBg : s.tone.bg, borderColor: s.tone.border }">
+			<text v-if="s.stress == 'primary'" class="ci-stress">ˈ</text>
+			<text v-for="(p, pi) in s.phonemes" :key="pi" :class="p.vowel ? 'ci-v' : 'ci-c'" :style="{ color: p.vowel ? s.tone.vowel : s.tone.cons }">{{ p.text }}</text>
+		</view>
+		<text class="ci-del">/</text>
+	</view>
+	<view v-else-if="mode == 'line' && segs.length > 0" class="ci-line" :style="{ justifyContent: center ? 'center' : 'flex-start' }">
+		<text class="ci-ld" :style="{ fontSize: size + 'px' }">/</text>
+		<text v-for="(s, i) in segs" :key="i" :class="s.kind == 'vowel' ? 'ci-lv' : s.kind == 'consonant' ? 'ci-lc' : 'ci-ld'" :style="{ fontSize: size + 'px' }">{{ s.text }}</text>
+		<text class="ci-ld" :style="{ fontSize: size + 'px' }">/</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { ipaSyllables, type IpaSyllable } from '@/common/syllables'
+	import { segmentIpa } from '@/common/ipaPhonemes'
+
+	const props = defineProps<{ phonetic: string | null; mode: string; size: number; center: boolean }>()
+	const syls = computed((): IpaSyllable[] => ipaSyllables(props.phonetic))
+	const segs = computed(() => {
+		const p = props.phonetic
+		if (p == null || p == '') return []
+		return segmentIpa(p)
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.ci-row { flex-direction: row; align-items: center; flex-wrap: wrap; }
+	.ci-del { font-size: 14px; color: #D1D5DB; margin-left: 3px; margin-right: 3px; }
+	.ci-pill { flex-direction: row; align-items: flex-end; padding: 4px 8px; border-radius: 12px; border-width: 1px; border-style: solid; margin-left: 3px; margin-right: 3px; }
+	.ci-stress { position: absolute; top: -8px; left: -4px; font-size: 16px; font-weight: 700; color: #F87171; }
+	.ci-v { font-size: 18px; line-height: 22px; font-weight: 700; margin-left: 1px; margin-right: 1px; }
+	.ci-c { font-size: 16px; line-height: 20px; font-weight: 400; margin-left: 1px; margin-right: 1px; }
+	.ci-line { flex-direction: row; flex-wrap: wrap; align-items: center; }
+	.ci-ld { color: $ink3; }
+	.ci-lv { color: $orange-deep; font-weight: 700; }
+	.ci-lc { color: $sky-deep; font-weight: 400; }
+</style>

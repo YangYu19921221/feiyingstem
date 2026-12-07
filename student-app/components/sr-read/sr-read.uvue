@@ -1,0 +1,110 @@
+<template>
+	<!-- 单元收尾: 跟读整篇(网页 components/sentence/ReadAlongStage.tsx)。整个单元的句子连着播,当前句高亮,孩子跟着说一遍。不打分、不录音,只练流利度。
+	     可以随时「跳过」(这一步是锦上添花,不该挡住拿到「背完了」)。当前句滚到屏幕里(scroll-into-view)。 -->
+	<sr-frame :dock="true" :into-view="viewId">
+		<text class="srd-lead">{{ finished ? '整个单元读完了,点「完成」看成绩。' : '整个单元连起来播一遍,每句放完跟着说。不打分。' }}</text>
+		<view v-for="(s, i) in sentences" :key="s.id" :id="'srd-' + i" :class="i == idx ? 'srd-li srd-now' : (i < idx ? 'srd-li srd-past' : 'srd-li')">
+			<text :class="i == idx ? 'srd-no srd-no-now' : 'srd-no'">{{ i + 1 }}</text>
+			<view class="eh-grow">
+				<sr-marked :text="s.english" :marked="s.marked ?? ''" :size="wide ? 21 : 18" />
+				<text class="sr-zh sr-mt4">{{ s.chinese }}</text>
+				<view v-if="i == idx && playing" class="srd-follow">
+					<image class="srd-follow-ico" :src="srSound.playing ? '/static/icons/speaker-orange.png' : '/static/icons/mic-orange.png'" mode="aspectFit" />
+					<text class="srd-follow-t">{{ srSound.playing ? '认真听' : '放完了,跟着说' }}</text>
+				</view>
+			</view>
+		</view>
+		<template #dock>
+			<template v-if="finished">
+				<view class="eh-btn eh-btn-primary sr-btn-lg" hover-class="eh-btn-down" @click="emit('done')"><text class="eh-btn-t">完成</text></view>
+			</template>
+			<template v-else-if="playing">
+				<view class="eh-btn eh-btn-ghost sr-btn-lg" hover-class="eh-btn-down" @click="pause"><text class="eh-btn-t-ink">暂停</text></view>
+			</template>
+			<template v-else>
+				<view class="eh-btn eh-btn-primary sr-btn-lg" hover-class="eh-btn-down" @click="run(idx < 0 ? 0 : idx)">
+					<image class="srd-btn-ico" src="/static/icons/play-white.png" mode="aspectFit" /><text class="eh-btn-t">{{ idx < 0 ? '开始跟读' : '接着读' }}</text>
+				</view>
+				<view class="eh-btn eh-btn-ghost sr-btn-lg sr-dock-sp" hover-class="eh-btn-down" @click="emit('done')"><text class="eh-btn-t-ink">跳过</text></view>
+			</template>
+		</template>
+	</sr-frame>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { srPlayOnce, srStop, srSound } from '@/common/srAudio'
+	import { sentenceText } from '@/common/srModel'
+	import { stripDialogueDash } from '@/common/srCheck'
+	import type { LearnSentence } from '@/common/srApi'
+
+	const props = defineProps<{ sentences: LearnSentence[] }>()
+	const emit = defineEmits(['done', 'meter'])
+
+	const wide = computed((): boolean => screen.width >= 900)
+	/** -1 = 还没开始 */
+	const idx = ref(-1)
+	const playing = ref(false)
+	let token = 0
+
+	const finished = computed((): boolean => idx.value >= props.sentences.length)
+	const viewId = computed((): string => (idx.value >= 0 && idx.value < props.sentences.length ? 'srd-' + idx.value : ''))
+
+	function meter() {
+		const n = props.sentences.length
+		emit('meter', Math.max(0, Math.min(idx.value, n - 1)), n)
+	}
+
+	/** 等 ms 毫秒,中途被暂停也会按时醒来(醒来后各自用 token 判断还要不要往下) */
+	function wait(ms: number): Promise<void> {
+		return new Promise<void>((resolve) => { setTimeout(() => { resolve() }, ms) })
+	}
+
+	async function run(from: number) {
+		token++
+		const my = token
+		playing.value = true
+		for (let i = from; i < props.sentences.length; i++) {
+			if (token != my) return
+			idx.value = i
+			const s = props.sentences[i]
+			await srPlayOnce(sentenceText(s))
+			if (token != my) return
+			// 每句后留出跟读时间: 按词数估,至少 1.5 秒
+			const words = stripDialogueDash(s.english).split(/\s+/).length
+			await wait(Math.max(1500, words * 450))
+		}
+		if (token == my) {
+			playing.value = false
+			idx.value = props.sentences.length
+		}
+	}
+
+	function pause() {
+		token++
+		srStop()
+		playing.value = false
+	}
+
+	watch(idx, () => { meter() })
+	onMounted(() => { meter() })
+	onUnmounted(() => {
+		token++
+		srStop()
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.srd-lead { font-size: 13px; line-height: 19px; font-weight: 600; color: $ink2; text-align: center; margin-bottom: 12px; }
+	.srd-li { flex-direction: row; align-items: flex-start; padding: 12px 14px; margin-bottom: 8px; border-radius: 18px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; }
+	.srd-now { border-width: 2px; border-color: $orange; padding: 11px 13px; }
+	.srd-past { opacity: 0.62; }
+	.srd-no { width: 22px; font-family: 'HQNum'; font-weight: 700; font-size: 13px; line-height: 16px; color: $ink3; padding-top: 3px; }
+	.srd-no-now { color: $orange-deep; }
+	.srd-follow { flex-direction: row; align-items: center; margin-top: 6px; }
+	.srd-follow-ico { width: 15px; height: 15px; margin-right: 6px; }
+	.srd-follow-t { font-size: 12px; font-weight: 700; color: $orange-deep; }
+	.srd-btn-ico { width: 20px; height: 20px; margin-right: 8px; }
+</style>

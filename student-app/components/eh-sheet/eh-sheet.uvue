@@ -1,0 +1,46 @@
+<template>
+	<!-- 底部弹层(网页 components/eh/EhSheet + eh.css .eh-bsheet): 手机贴底、宽 ≥ 900 居中。
+	     点遮罩 / 右上角 ✕ 关(dismissible=false 时都不给)。内容放默认 slot,太高会在里面滚。
+	     用 v-if 控制有没有,或者传 open。 -->
+	<view v-if="open" class="eh-sheet-scrim" :style="{ justifyContent: center ? 'center' : 'flex-end' }" @click="onScrim">
+		<view :class="center ? 'eh-sheet-box eh-sheet-box-c' : 'eh-sheet-box'"
+			:style="{ width: boxW + 'px', maxHeight: maxH + 'px', paddingBottom: (18 + (center ? 0 : screen.bottomInset)) + 'px' }" @click.stop="noop">
+			<view v-if="!center" class="eh-sheet-grab" />
+			<view v-if="title != '' || dismissible" class="eh-row eh-sheet-head">
+				<text class="eh-h2 eh-grow">{{ title }}</text>
+				<view v-if="dismissible" class="eh-sheet-x" hover-class="eh-sheet-x-down" @click="emit('close')">
+					<image class="eh-sheet-x-ico" src="/static/icons/close-ink.png" mode="aspectFit" />
+				</view>
+			</view>
+			<scroll-view class="eh-sheet-body" direction="vertical" :style="{ maxHeight: (maxH - 80) + 'px' }">
+				<slot></slot>
+			</scroll-view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+
+	const props = withDefaults(defineProps<{ open?: boolean; title?: string; dismissible?: boolean }>(), { open: true, title: '', dismissible: true })
+	const emit = defineEmits(['close'])
+	const center = computed(() => screen.width >= 900)
+	const boxW = computed(() => Math.min(screen.width, center.value ? 480 : 560))
+	const maxH = computed(() => Math.round(screen.height * 0.88))
+	function onScrim() { if (props.dismissible) emit('close') }
+	function noop() {}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.eh-sheet-scrim { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(43, 33, 24, 0.45); align-items: center; z-index: 60; }
+	.eh-sheet-box { background-color: $paper; border-top-left-radius: 26px; border-top-right-radius: 26px; padding-top: 10px; padding-left: 18px; padding-right: 18px;
+		box-shadow: 0 -20px 40px rgba(0, 0, 0, 0.18); }
+	.eh-sheet-box-c { border-radius: 26px; padding-top: 18px; }
+	.eh-sheet-grab { width: 44px; height: 5px; border-radius: 9px; background-color: $edge; align-self: center; margin-bottom: 12px; }
+	.eh-sheet-head { margin-bottom: 6px; }
+	.eh-sheet-x { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; }
+	.eh-sheet-x-down { background-color: $paper2; }
+	.eh-sheet-x-ico { width: 22px; height: 22px; }
+	.eh-sheet-body { }
+</style>

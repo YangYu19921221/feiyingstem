@@ -1,0 +1,359 @@
+<template>
+	<!-- 我的金币(网页首页 MyCoinsCard 里点开的两个弹窗: 金币明细 + 金币商城 RedeemShopModal)。
+	     App 里做成一页两个标签: 明细 / 兑换,从首页进来带 ?tab=detail|shop 选好。文案和网页一样,
+	     网页这两个弹窗还是改版前的样子(白底灰字),这里按「折纸课桌」画,琥珀色还用在金币数字和「申请兑换」上。
+	     申请兑换: 先在本机判一次够不够(和网页一样提示还差几枚),交上去等老师审批;交完自动切到「我的申请」。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top title="我的金币">
+			<template #right>
+				<view class="cn-rules" hover-class="eh-press" @click="rulesOpen = true"><text class="cn-rules-t">规则</text></view>
+			</template>
+		</eh-top>
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: pageTop() + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<view :style="{ width: boxW + 'px', alignSelf: 'center' }">
+					<!-- 余额 -->
+					<view class="eh-row cn-bal">
+						<image class="cn-coin" src="/static/coin-gold.webp" mode="aspectFit" />
+						<view class="eh-grow cn-bal-mid">
+							<text class="cn-bal-k">{{ tab == 'shop' ? '金币商城' : '我的金币' }}</text>
+							<view class="cn-bal-row">
+								<text class="cn-bal-n">{{ balance }}</text>
+								<text class="cn-bal-u">{{ tab == 'shop' ? '枚可用' : '枚' }}</text>
+							</view>
+						</view>
+						<view class="cn-rulelink" hover-class="eh-press" @click="rulesOpen = true">
+							<text class="cn-rulelink-t">{{ ruleLink }}</text>
+						</view>
+					</view>
+
+					<!-- 两个标签 -->
+					<view class="eh-row cn-tabs">
+						<view :class="tab == 'detail' ? 'cn-tab cn-tab-on' : 'cn-tab'" @click="switchTab('detail')">
+							<text :class="tab == 'detail' ? 'cn-tab-t cn-tab-t-on' : 'cn-tab-t'">明细</text>
+						</view>
+						<view :class="tab == 'shop' ? 'cn-tab cn-tab-on' : 'cn-tab'" @click="switchTab('shop')">
+							<text :class="tab == 'shop' ? 'cn-tab-t cn-tab-t-on' : 'cn-tab-t'">兑换</text>
+						</view>
+					</view>
+
+					<!-- ===== 明细 ===== -->
+					<view v-if="tab == 'detail'">
+						<eh-state v-if="txLoading && items.length == 0" kind="loading" />
+						<view v-else-if="txError != ''" class="eh-card">
+							<eh-state kind="error" title="金币明细没取到" :desc="txError">
+								<view class="eh-btn eh-btn-primary eh-btn-sm" hover-class="eh-btn-down" @click="loadPage(page)"><text class="eh-btn-t-sm">再试一次</text></view>
+							</eh-state>
+						</view>
+						<view v-else class="eh-card cn-list">
+							<view v-for="(t, i) in items" :key="t['id']" :class="i > 0 ? 'eh-row cn-tx cn-tx-line' : 'eh-row cn-tx'">
+								<view class="eh-grow cn-tx-mid">
+									<view class="eh-row">
+										<view v-if="t['source'] == 'word_king'" class="cn-king"><text class="cn-king-t">{{ '👑 ' + kingLabel(t) }}</text></view>
+										<text v-else class="cn-src">{{ t['source_label'] }}</text>
+									</view>
+									<text class="cn-reason">{{ reasonLine(t) }}</text>
+									<text v-if="showDay(t)" class="cn-day"><text class="cn-day">当天完成 </text><text class="cn-day cn-day-o">{{ dayTasks(t) }}</text><text class="cn-day"> 个任务 · </text><text class="cn-day cn-day-s">{{ dayNum(t, 'day_units_done') }}</text><text class="cn-day"> 个单元 · 学了 </text><text class="cn-day cn-day-g">{{ dayNum(t, 'day_words') }}</text><text class="cn-day"> 个单词</text></text>
+								</view>
+								<text :class="amountOf(t) >= 0 ? 'cn-amt cn-amt-up' : 'cn-amt cn-amt-down'">{{ amountLine(t) }}</text>
+							</view>
+							<text v-if="items.length == 0" class="cn-empty">{{ emptyDetail }}</text>
+						</view>
+						<view v-if="totalPages > 1" class="eh-row cn-pager">
+							<view :class="page <= 1 ? 'cn-pg cn-pg-off' : 'cn-pg'" @click="prevPage"><text class="cn-pg-t">上一页</text></view>
+							<text class="cn-pg-n">{{ page }} / {{ totalPages }}</text>
+							<view :class="page >= totalPages ? 'cn-pg cn-pg-off' : 'cn-pg'" @click="nextPage"><text class="cn-pg-t">下一页</text></view>
+						</view>
+					</view>
+
+					<!-- ===== 兑换 ===== -->
+					<view v-else>
+						<view class="eh-row cn-seg">
+							<view :class="shopTab == 'shop' ? 'cn-seg-b cn-seg-on' : 'cn-seg-b'" @click="shopTab = 'shop'">
+								<text :class="shopTab == 'shop' ? 'cn-seg-t cn-seg-t-on' : 'cn-seg-t'">可兑换</text>
+							</view>
+							<view :class="shopTab == 'mine' ? 'cn-seg-b cn-seg-on' : 'cn-seg-b'" @click="shopTab = 'mine'">
+								<text :class="shopTab == 'mine' ? 'cn-seg-t cn-seg-t-on' : 'cn-seg-t'">{{ mine.length > 0 ? '我的申请 (' + mine.length + ')' : '我的申请' }}</text>
+							</view>
+						</view>
+
+						<eh-state v-if="shopLoading && !shopLoaded" kind="loading" />
+						<view v-else-if="shopError != ''" class="eh-card">
+							<eh-state kind="error" title="奖品没取到" :desc="shopError">
+								<view class="eh-btn eh-btn-primary eh-btn-sm" hover-class="eh-btn-down" @click="loadShop"><text class="eh-btn-t-sm">再试一次</text></view>
+							</eh-state>
+						</view>
+						<view v-else-if="shopTab == 'shop'">
+							<view v-for="r in rewards" :key="r['id']" class="eh-row cn-rw">
+								<image v-if="imgOf(r) != ''" class="cn-rw-img" :src="imgOf(r)" mode="aspectFill" />
+								<view v-else class="cn-rw-img cn-rw-noimg"><text class="cn-rw-gift">🎁</text></view>
+								<view class="eh-grow cn-rw-mid">
+									<text class="cn-rw-name">{{ r['name'] }}</text>
+									<text class="cn-rw-cost"><text class="cn-rw-cost">{{ r['cost'] + ' 🪙' }}</text><text v-if="r['stock'] != null" class="cn-rw-stock">{{ ' · 剩 ' + r['stock'] }}</text></text>
+									<text v-if="strOf(r['note']) != ''" class="cn-rw-note">{{ r['note'] }}</text>
+								</view>
+								<view :class="canApply(r) ? 'cn-apply' : 'cn-apply cn-apply-off'" :hover-class="canApply(r) ? 'eh-press' : 'none'" @click="apply(r)">
+									<text class="cn-apply-t">{{ applyLabel(r) }}</text>
+								</view>
+							</view>
+							<view v-if="rewards.length == 0" class="eh-card"><text class="cn-empty">老师还没上架奖品,先努力攒金币吧!</text></view>
+						</view>
+						<view v-else class="eh-card cn-list">
+							<view v-for="(m, i) in mine" :key="m['id']" :class="i > 0 ? 'eh-row cn-tx cn-tx-line' : 'eh-row cn-tx'">
+								<view class="eh-grow cn-tx-mid">
+									<text class="cn-mine-name">{{ m['reward_name'] }}</text>
+									<text class="cn-reason">{{ m['cost'] + ' 🪙 · ' + mdhm(m['created_at']) }}</text>
+								</view>
+								<view :class="'cn-st cn-st-' + statusKey(m)"><text :class="'cn-st-t cn-st-t-' + statusKey(m)">{{ statusText(m) }}</text></view>
+							</view>
+							<text v-if="mine.length == 0" class="cn-empty">还没有兑换申请</text>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<hx-coin-rules :open="rulesOpen" :auto-coin="autoCoin" :rules="today" @close="rulesOpen = false" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad, pageTop, contentWidth } from '@/common/screen'
+	import { get, post, errText } from '@/common/http'
+	import { apiOrigin } from '@/common/env'
+	import { mdhm, num, str, arr } from '@/common/mhText'
+
+	const PAGE_SIZE = 20
+
+	const tab = ref('detail')
+	const shopTab = ref('shop')
+	const rulesOpen = ref(false)
+
+	const balance = ref(0)
+	const today = ref<any | null>(null)
+
+	const items = ref<any[]>([])
+	const total = ref(0)
+	const page = ref(1)
+	const txLoading = ref(false)
+	const txError = ref('')
+	let txLoaded = false
+
+	const rewards = ref<any[]>([])
+	const mine = ref<any[]>([])
+	const shopLoading = ref(false)
+	const shopLoaded = ref(false)
+	const shopError = ref('')
+	const busy = ref(false)
+
+	const side = computed((): number => pagePad() + Math.max(0, (contentWidth() - 1180) / 2))
+	// 网页两个弹窗都是 max-w-md(448),这里也不铺满大屏
+	const boxW = computed((): number => Math.min(560, screen.width - side.value * 2))
+	const totalPages = computed((): number => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+	const autoCoin = computed((): boolean => today.value == null || today.value!['auto_coin'] != false)
+	const ruleLink = computed((): string => {
+		if (today.value != null && today.value!['auto_coin'] == false) return '老师手动加币 · 看规则'
+		const t = today.value != null ? num(today.value!['task_reward']) : 1
+		const k = today.value != null ? num(today.value!['word_king_reward']) : 1
+		return '完成任务+' + t + ' · 单词王+' + k + ' · 规则'
+	})
+	const emptyDetail = computed((): string => (today.value != null && today.value!['auto_coin'] == false)
+		? '还没有金币记录。认真完成学习任务,老师核实后会给你加金币!'
+		: '还没有金币记录。把老师布置的任务全部做完就能拿到第一枚金币!')
+
+	function strOf(v: any): string { return str(v) }
+	function amountOf(t: any): number { return num(t['amount']) }
+	function amountLine(t: any): string {
+		const a = amountOf(t)
+		return (a >= 0 ? '+' + a : '' + a) + ' 🪙'
+	}
+	function kingLabel(t: any): string {
+		const l = str(t['king_label'])
+		return l != '' ? l : '单词王'
+	}
+	function reasonLine(t: any): string {
+		return str(t['reason']) + ' · ' + mdhm(t['created_at'])
+	}
+	// 系统流水才带「当天完成几个任务 / 单元 / 学了几个词」
+	function showDay(t: any): boolean {
+		const s = str(t['source'])
+		if (s != 'task' && s != 'unit' && s != 'word_king') return false
+		return t['day_tasks_done'] != null || t['day_words'] != null || t['day_units_done'] != null
+	}
+	function dayNum(t: any, key: string): number { return t[key] != null ? num(t[key]) : 0 }
+	function dayTasks(t: any): string {
+		const done = dayNum(t, 'day_tasks_done')
+		const tot = dayNum(t, 'day_tasks_total')
+		return tot > 0 ? done + '/' + tot : '' + done
+	}
+
+	// 奖品图: 老师传的图在 /api/v1/files/… 下(公开),拼上接口那台服务器的地址
+	function imgOf(r: any): string {
+		const u = str(r['image_url'])
+		if (u == '') return ''
+		if (u.startsWith('http')) return u
+		return apiOrigin() + u
+	}
+	function canApply(r: any): boolean {
+		return !busy.value && r['sold_out'] != true && r['pending'] != true && balance.value >= num(r['cost'])
+	}
+	function applyLabel(r: any): string {
+		if (r['sold_out'] == true) return '已兑完'
+		if (r['pending'] == true) return '申请中'
+		return balance.value >= num(r['cost']) ? '申请兑换' : '币不足'
+	}
+	function statusKey(m: any): string {
+		const s = str(m['status'])
+		return s == 'approved' || s == 'rejected' ? s : 'pending'
+	}
+	function statusText(m: any): string {
+		const k = statusKey(m)
+		if (k == 'approved') return '已通过'
+		if (k == 'rejected') return '已拒绝'
+		return '申请中'
+	}
+
+	function loadToday() {
+		get<any>('/student/coins/today').then((d) => { today.value = d }).catch(() => {})
+	}
+	function loadPage(p: number) {
+		txLoading.value = true
+		txError.value = ''
+		get<any>('/student/coins/me', { query: { page: p, page_size: PAGE_SIZE } }).then((d) => {
+			items.value = arr(d['items'])
+			total.value = num(d['total'])
+			balance.value = num(d['balance'])
+			page.value = p
+			txLoaded = true
+		}).catch((e) => {
+			txError.value = errText(e, '网络没连上,再试一次')
+		}).finally(() => { txLoading.value = false })
+	}
+	function loadShop() {
+		shopLoading.value = true
+		shopError.value = ''
+		Promise.all([get<any>('/student/rewards'), get<any>('/student/redeem-requests/mine')]).then((res) => {
+			const r = res[0]
+			balance.value = num(r['balance'])
+			rewards.value = arr(r['rewards'])
+			mine.value = arr(res[1])
+			shopLoaded.value = true
+		}).catch((e) => {
+			shopError.value = errText(e, '网络没连上,再试一次')
+		}).finally(() => { shopLoading.value = false })
+	}
+	function prevPage() { if (page.value > 1 && !txLoading.value) loadPage(page.value - 1) }
+	function nextPage() { if (page.value < totalPages.value && !txLoading.value) loadPage(page.value + 1) }
+	function switchTab(t: string) {
+		tab.value = t
+		if (t == 'shop' && !shopLoaded.value) loadShop()
+		if (t == 'detail' && !txLoaded) loadPage(1)
+	}
+
+	function apply(r: any) {
+		if (busy.value) return
+		if (r['sold_out'] == true || r['pending'] == true) return
+		const cost = num(r['cost'])
+		if (balance.value < cost) {
+			uni.showToast({ title: '金币不足,还差 ' + (cost - balance.value) + ' 枚', icon: 'none' })
+			return
+		}
+		busy.value = true
+		post<any>('/student/redeem-requests', { reward_id: r['id'] }).then(() => {
+			uni.showToast({ title: '已提交申请,等老师审批', icon: 'none' })
+			loadShop()
+			shopTab.value = 'mine'
+		}).catch((e) => {
+			uni.showToast({ title: errText(e, '申请失败'), icon: 'none' })
+		}).finally(() => { busy.value = false })
+	}
+
+	onLoad((q) => {
+		const t = q['tab']
+		tab.value = t == 'shop' ? 'shop' : 'detail'
+		loadToday()
+		if (tab.value == 'shop') loadShop()
+		else loadPage(1)
+	})
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.cn-rules { height: 36px; padding: 0 12px; border-radius: 12px; justify-content: center; background-color: $paper2; }
+	.cn-rules-t { font-size: 14px; font-weight: 700; color: $ink2; }
+
+	.cn-bal { background-image: linear-gradient(to bottom right, #FBBF24, #FBBF24, #FDE047); border-radius: 22px;
+		border-width: 1px; border-style: solid; border-color: #FCD34D; padding: 14px 16px; box-shadow: 0 4px 0 #E3A008; }
+	.cn-coin { width: 52px; height: 52px; }
+	.cn-bal-mid { margin-left: 12px; }
+	.cn-bal-k { font-size: 14px; font-weight: 700; color: #78350F; }
+	.cn-bal-n { font-family: 'HQNum'; font-size: 32px; line-height: 38px; color: #FFFFFF; }
+	.cn-bal-row { flex-direction: row; align-items: flex-end; }
+	.cn-bal-u { font-size: 14px; line-height: 20px; color: #78350F; margin-left: 6px; margin-bottom: 5px; }
+	.cn-rulelink { max-width: 150px; padding: 4px 8px; border-radius: 12px; }
+	.cn-rulelink-t { font-size: 11px; line-height: 16px; color: #78350F; text-align: right; text-decoration-line: underline; }
+
+	.cn-tabs { margin-top: 16px; margin-bottom: 12px; background-color: $paper2; border-radius: 16px; padding: 4px; }
+	.cn-tab { flex: 1; height: 40px; border-radius: 12px; align-items: center; justify-content: center; }
+	.cn-tab-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.cn-tab-t { font-size: 15px; font-weight: 700; color: $ink3; }
+	.cn-tab-t-on { color: #B45309; }
+
+	.cn-list { padding: 4px 14px; }
+	.cn-tx { padding: 10px 0; }
+	.cn-tx-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.cn-tx-mid { margin-right: 10px; }
+	.cn-src { font-size: 13px; color: $ink2; }
+	.cn-king { background-color: #FEF3C7; border-radius: 6px; padding: 2px 6px; }
+	.cn-king-t { font-size: 12px; font-weight: 700; color: #B45309; }
+	.cn-reason { font-size: 11px; line-height: 16px; color: $ink3; margin-top: 3px; lines: 1; text-overflow: ellipsis; }
+	.cn-day { font-size: 11px; line-height: 16px; color: $ink2; margin-top: 3px; }
+	.cn-day-o { font-weight: 700; color: $orange-deep; }
+	.cn-day-s { font-weight: 700; color: $sky-deep; }
+	.cn-day-g { font-weight: 700; color: $green-deep; }
+	.cn-amt { font-family: 'HQNum'; font-size: 15px; line-height: 18px; }
+	.cn-amt-up { color: $green-deep; }
+	.cn-amt-down { color: $coral-deep; }
+	.cn-empty { font-size: 13px; line-height: 20px; color: $ink3; text-align: center; padding: 32px 8px; }
+
+	.cn-pager { justify-content: center; margin-top: 14px; }
+	.cn-pg { height: 44px; padding: 0 14px; border-radius: 12px; justify-content: center; background-color: $paper;
+		border-width: 1px; border-style: solid; border-color: $edge; }
+	.cn-pg-off { opacity: 0.4; }
+	.cn-pg-t { font-size: 14px; color: $ink; }
+	.cn-pg-n { font-size: 13px; color: $ink2; margin-left: 12px; margin-right: 12px; }
+
+	.cn-seg { background-color: $paper2; border-radius: 14px; padding: 4px; margin-bottom: 14px; }
+	.cn-seg-b { flex: 1; height: 34px; border-radius: 10px; align-items: center; justify-content: center; }
+	.cn-seg-on { background-color: $paper; box-shadow: 0 1px 0 $edge; }
+	.cn-seg-t { font-size: 14px; color: $ink3; }
+	.cn-seg-t-on { font-weight: 700; color: #D97706; }
+
+	.cn-rw { background-color: $paper; border-radius: 16px; border-width: 1px; border-style: solid; border-color: $line;
+		padding: 10px; margin-bottom: 10px; }
+	.cn-rw-img { width: 56px; height: 56px; border-radius: 10px; background-color: $paper2; }
+	.cn-rw-noimg { align-items: center; justify-content: center; background-color: #FFFBEB; }
+	.cn-rw-gift { font-size: 26px; }
+	.cn-rw-mid { margin-left: 12px; margin-right: 10px; }
+	.cn-rw-name { font-size: 15px; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.cn-rw-cost { font-size: 13px; font-weight: 700; color: #D97706; margin-top: 2px; }
+	.cn-rw-stock { font-size: 13px; font-weight: 400; color: $ink3; }
+	.cn-rw-note { font-size: 11px; color: $ink3; margin-top: 2px; lines: 1; text-overflow: ellipsis; }
+	.cn-apply { height: 36px; padding: 0 12px; border-radius: 10px; justify-content: center; background-color: #F59E0B; box-shadow: 0 3px 0 #B45309; }
+	.cn-apply-off { opacity: 0.4; }
+	.cn-apply-t { font-size: 13px; font-weight: 700; color: #FFFFFF; }
+
+	.cn-mine-name { font-size: 14px; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.cn-st { padding: 2px 8px; border-radius: 10px; }
+	.cn-st-pending { background-color: #FEF3C7; }
+	.cn-st-approved { background-color: #DCFCE7; }
+	.cn-st-rejected { background-color: #F3F4F6; }
+	.cn-st-t { font-size: 12px; font-weight: 700; }
+	.cn-st-t-pending { color: #B45309; }
+	.cn-st-t-approved { color: #15803D; }
+	.cn-st-t-rejected { color: #6B7280; }
+</style>

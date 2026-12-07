@@ -1,0 +1,723 @@
+<template>
+	<!-- 错题闯关(网页 pages/MistakeChallenge.tsx + styles/pages/mistakes.css 地图 / 答题 / 结算那几段)。
+	     逻辑和网页一样: 关卡后端按 10 个词一关排好(该复习的关排最前、必须先打),看中文拼单词,答完当场给对错,
+	     一关打完整关交给后端判(10 个全对才算通关)。当场判是「和单词一模一样」(大小写也算)。
+	     退出先问一句;答完主按钮原地换成「下一题」,换出来 350ms 内的点击不算(防点穿)。
+	     加载失败、交卷失败单独写原因 + 再试一次。满分先放一段全屏庆祝(rv-victory)再出结算页。
+	     没有的: 键盘快捷键(App 没键盘);输入框左右抖一下换成震一下手机。 -->
+	<view class="eh-screen mg-root" :style="{ height: screen.height + 'px' }" @touchstart="onTouch">
+		<!-- ============ 关卡地图 ============ -->
+		<template v-if="phase == 'map'">
+			<eh-top title="错题闯关" :sub="mapSub" :lined="true" />
+			<scroll-view direction="vertical" class="eh-grow" :show-scrollbar="false">
+				<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: (wide ? 28 : 14) + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+					<!-- 加载中(骨架) -->
+					<view v-if="loading && levels.length == 0" :class="wide ? 'eh-row-top' : ''">
+						<view :style="{ width: mainW + 'px' }">
+							<view class="mg-skel" :style="{ height: '72px', borderRadius: '22px' }" />
+							<view class="mg-skel mg-mt12" :style="{ height: '52px', borderRadius: '18px' }" />
+							<view v-for="i in skelRows" :key="i" class="eh-row mg-mt16">
+								<view class="mg-skel" :style="{ width: '64px', height: '64px', borderRadius: '32px' }" />
+								<view class="mg-skel eh-grow" :style="{ height: '76px', borderRadius: '20px', marginLeft: '14px' }" />
+							</view>
+							<text class="eh-t-sm mg-center mg-mt16">{{ slowLoading ? '错题较多，正在整理关卡…' : '正在排关卡…' }}</text>
+							<text v-if="slowLoading" class="eh-t-xs mg-center mg-mt4">不用重复点击，准备好后会自动显示。</text>
+						</view>
+						<view v-if="wide" :style="{ width: sideW + 'px', marginLeft: '24px' }">
+							<view class="mg-skel" :style="{ height: '150px', borderRadius: '22px' }" />
+							<view class="mg-skel mg-mt12" :style="{ height: '180px', borderRadius: '22px' }" />
+						</view>
+					</view>
+
+					<!-- 没加载出来 -->
+					<view v-else-if="loadError != '' && levels.length == 0" class="eh-card mg-state">
+						<eh-state kind="error" title="关卡没加载出来" :desc="'不是没有错题,是网络没连上或者错题太多整理超时了。\n' + loadError" />
+						<view class="mg-state-acts">
+							<view class="eh-btn eh-btn-primary mg-state-btn" hover-class="eh-btn-down" @click="loadLevels"><text class="eh-btn-t">重新加载</text></view>
+							<view class="mg-textbtn" hover-class="eh-press" @click="goBook"><text class="mg-textbtn-t">回错题本</text></view>
+						</view>
+					</view>
+
+					<!-- 没有错题 -->
+					<view v-else-if="levels.length == 0" class="eh-card mg-state">
+						<eh-state kind="empty" art="/eh/art/em-mistakes-clear.webp" title="没有未解决的错题" desc="错题本里的词都攻克了,继续保持!以后拼错的词会自动排进新的关卡。" />
+						<view class="mg-state-acts">
+							<view class="eh-btn eh-btn-primary mg-state-btn" hover-class="eh-btn-down" @click="goBook"><text class="eh-btn-t">回错题本</text></view>
+						</view>
+					</view>
+
+					<!-- 地图 -->
+					<view v-else :class="wide ? 'eh-row-top' : ''">
+						<view :style="{ width: mainW + 'px' }">
+							<view v-if="loadError != ''" class="eh-inset eh-row mg-refresh">
+								<text class="eh-t-sm eh-grow">{{ '关卡没刷新: ' + loadError }}</text>
+								<view class="eh-btn eh-btn-sm eh-btn-ghost mg-ml8" hover-class="eh-press" @click="loadLevels"><text class="eh-btn-t-ink">再试一次</text></view>
+							</view>
+							<view v-if="reviewCount > 0" class="eh-row mg-due">
+								<view class="eh-tile-ico mg-due-ico"><text class="mg-due-em">⏰</text></view>
+								<view class="eh-grow mg-ml12">
+									<text class="eh-h3">{{ '有 ' + reviewCount + ' 关该复习了' }}</text>
+									<text class="eh-t-sm mg-due-p">{{ '隔了几天再打一遍,才记得牢。先打' + (reviewCount > 1 ? '这几关' : '这一关') + '。' }}</text>
+								</view>
+							</view>
+							<view v-if="target != null" class="eh-btn eh-btn-primary mg-mt12" hover-class="eh-btn-down" @click="startTarget">
+								<text class="eh-btn-t">{{ (target!.status == 'review' ? '复习第 ' : '挑战第 ') + target!.level + ' 关' }}</text>
+							</view>
+							<view v-else class="eh-inset mg-mt12"><text class="eh-t-sm">这些关都通关了。新拼错的词会排进新的关卡。</text></view>
+
+							<!-- 关卡: 左边一串圆点(虚线连着),右边一张卡 -->
+							<view class="mg-path">
+								<view class="mg-pathline" />
+								<view v-for="lv in shownLevels" :key="lv.level" class="eh-row mg-lv" :hover-class="lv.status == 'locked' ? 'none' : 'mg-lv-down'" @click="tapLevel(lv)">
+									<view :class="'mg-node mg-node-' + lv.status">
+										<text v-if="lv.status == 'cleared'" class="mg-node-t mg-node-t-cleared">✓</text>
+										<text v-else-if="lv.status == 'locked'" class="mg-node-lock">🔒</text>
+										<text v-else :class="'mg-node-t mg-node-t-' + lv.status">{{ lv.level }}</text>
+									</view>
+									<view :class="lv.status == 'locked' ? 'eh-grow mg-card mg-card-lock' : 'eh-grow mg-card'">
+										<view class="eh-row">
+											<view class="eh-row eh-grow">
+												<text :class="lv.status == 'locked' ? 'eh-h3 mg-h3-lock' : 'eh-h3'">{{ '第 ' + lv.level + ' 关' }}</text>
+												<view v-if="lv.status == 'review'" class="mg-chip mg-chip-yellow"><text class="mg-chip-t mg-chip-t-yellow">该复习了</text></view>
+											</view>
+											<view v-if="lv.status == 'cleared'" class="mg-chip mg-chip-green"><text class="mg-chip-t mg-chip-t-green">通关了</text></view>
+											<text v-else-if="lv.status == 'locked'" class="eh-t-xs">{{ '过了第 ' + (lv.level - 1) + ' 关就开' }}</text>
+											<view v-else class="eh-btn eh-btn-sm eh-btn-ghost mg-go"><text class="eh-btn-t-ink">{{ lv.status == 'review' ? '复习' : '挑战' }}</text></view>
+										</view>
+										<view class="eh-row eh-wrap mg-zh">
+											<view v-for="(z, zi) in lv.preview" :key="zi" :class="lv.status == 'locked' ? 'mg-zhchip mg-zhchip-lock' : 'mg-zhchip'">
+												<text class="mg-zhchip-t" :style="{ maxWidth: (zhMax - 16) + 'px' }">{{ z }}</text>
+											</view>
+										</view>
+									</view>
+								</view>
+							</view>
+							<view v-if="hiddenCount > 0" class="mg-more" hover-class="eh-press" @click="showAll = true">
+								<text class="mg-more-t">{{ '后面还有 ' + hiddenCount + ' 关,展开看看' }}</text>
+							</view>
+						</view>
+
+						<!-- 右边(手机在下面): 打到哪了 / 怎么打 -->
+						<view :style="wide ? { width: sideW + 'px', marginLeft: '24px' } : { width: mainW + 'px', marginTop: '20px' }">
+							<view class="eh-card mg-pad">
+								<view class="eh-row">
+									<text class="eh-h3 eh-grow">打到哪了</text>
+									<view hover-class="eh-press" @click="goBook"><text class="mg-link">错题本 ›</text></view>
+								</view>
+								<view class="eh-row mg-mt12 mg-progrow">
+									<text class="mg-prog-big">{{ clearedCount }}</text>
+									<text class="eh-t-sm mg-ml6 mg-prog-s">{{ '/ ' + levels.length + ' 关通关' }}</text>
+								</view>
+								<view class="eh-bar mg-mt8"><view class="mg-bar-fill" :style="{ width: pct + '%' }" /></view>
+								<text class="eh-t-sm mg-mt8">{{ '一共 ' + totalWords + ' 个错题词,10 个一关。' + (reviewCount > 0 ? ('其中 ' + reviewCount + ' 关该复习了。') : '') }}</text>
+							</view>
+							<view class="eh-card mg-pad mg-mt12">
+								<text class="eh-h3">怎么打</text>
+								<text v-for="(h, hi) in howTo" :key="hi" class="eh-t-sm mg-how">{{ h }}</text>
+							</view>
+						</view>
+					</view>
+				</view>
+			</scroll-view>
+		</template>
+
+		<!-- ============ 答题 ============ -->
+		<pr-layout v-else-if="phase == 'playing' && level != null" :where="playWhere" :sub="''" :total="level!.words.length" :results="results" :current-index="wordIndex"
+			:wrongs="answeredSide" wrongs-title="答过的词" :side-note="'答了 ' + history.length + ' 个'" :exit-text="exitText" :asking="asking" :loading="false"
+			@ask="asking = true" @stay="asking = false" @exit="backToMap" @touch="onTouch" @speak="onSpeakSide">
+			<view v-if="submitError != ''" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<eh-state kind="error" title="成绩没交上去" :desc="submitError + '\n你答的都还在,点「再交一次」就行。'" />
+			</view>
+			<template v-else-if="word != null">
+				<view :key="'q' + wordIndex" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w mg-ask' : 'pr-qcard mg-ask'">
+					<!-- 词性跟着中文一行排(网页是行内的): 嵌套 text,长释义换行时词性不会单独占一行 -->
+					<text class="mg-zhbig" :style="{ fontSize: zhSize + 'px', lineHeight: Math.round(zhSize * 1.25) + 'px' }"><text v-if="prompt.pos != ''" class="mg-pos" :style="{ fontSize: (screen.width >= 900 ? 16 : 13) + 'px' }">{{ prompt.pos + ' ' }}</text><text class="mg-zhbig" :style="{ fontSize: zhSize + 'px' }">{{ prompt.text }}</text></text>
+					<view class="eh-row eh-wrap mg-say">
+						<view v-if="word!.phonetic != ''" class="mg-ipa"><cl-ipa :phonetic="word!.phonetic" mode="line" :size="17" :center="false" /></view>
+						<cl-speak :size="40" :disabled="false" :ring="false" @tap="say" />
+					</view>
+					<input id="mg-in" :class="inputClass" type="text" :value="typed" :disabled="fb != null || submitting" :focus="focusOn"
+						placeholder="拼出这个英文单词" placeholder-class="mg-in-ph" confirm-type="done" :adjust-position="true" :hold-keyboard="true"
+						@input="onInput" @confirm="onConfirm" @blur="focusOn = false" @focus="onInputFocus" />
+					<text v-if="fb == null" class="eh-t-xs mg-center mg-mt10">拼完点「确认」· 大小写也要和单词一样</text>
+				</view>
+
+				<!-- 对了 / 差一点 -->
+				<view v-if="fb != null" :class="fb!.ok ? 'mg-fb mg-fb-ok' : 'mg-fb mg-fb-no'">
+					<text :class="fb!.ok ? 'mg-fb-title mg-fb-title-ok' : 'mg-fb-title mg-fb-title-no'">{{ fb!.ok ? '对了!' : '差一点' }}</text>
+					<view v-if="!fb!.ok" class="eh-row eh-wrap mg-mt4">
+						<text class="eh-t-sm">你写的 </text>
+						<text class="mg-strike">{{ fb!.answer }}</text>
+						<text class="eh-t-sm">{{ caseOnly ? ',只差大小写。正确是' : ',正确是' }}</text>
+					</view>
+					<view class="eh-row eh-wrap mg-fbline">
+						<view class="eh-row mg-ansrow">
+							<text class="mg-ans">{{ diff.pre }}</text>
+							<text v-if="diff.mid != ''" class="mg-ans mg-ans-mid">{{ diff.mid }}</text>
+							<text class="mg-ans">{{ diff.post }}</text>
+						</view>
+						<cl-speak :size="40" :disabled="false" :ring="false" @tap="say" />
+					</view>
+				</view>
+			</template>
+
+			<template #dock>
+				<view v-if="submitError != ''">
+					<view :class="submitting ? 'eh-btn eh-btn-off pr-lg' : 'eh-btn eh-btn-primary pr-lg'" hover-class="eh-btn-down" @click="resubmit">
+						<text :class="submitting ? 'eh-btn-t-off' : 'eh-btn-t'">{{ submitting ? '正在交成绩…' : '再交一次' }}</text>
+					</view>
+					<view class="mg-textbtn" hover-class="eh-press" @click="backToMap"><text class="mg-textbtn-t">先回地图(这次不算)</text></view>
+				</view>
+				<view v-else-if="submitting" class="eh-btn eh-btn-off pr-lg"><text class="eh-btn-t-off">正在交成绩…</text></view>
+				<view v-else-if="fb != null" class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="goNext">
+					<text class="eh-btn-t">{{ isLast ? '看成绩' : '下一题' }}</text>
+				</view>
+				<view v-else class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="check">
+					<text class="eh-btn-t">确认</text>
+				</view>
+			</template>
+		</pr-layout>
+
+		<!-- ============ 结算 ============ -->
+		<rv-victory v-else-if="phase == 'result' && result != null && victory" :word="featureWord" @done="onVictoryDone" />
+		<pr-result v-else-if="phase == 'result' && result != null && level != null" :where="'错题闯关 · 第 ' + level!.level + ' 关'" :score="resScore" :score-value="result!.correct"
+			:score-small="'/' + result!.total" :tone="resTone" :title="resTitle" :sub="resLine" :facts="resFacts" :words="resWords" words-title="这一关的词" :actions="resActions"
+			art="review" @close="backToMap" @action="onResAction" @speak="onSpeakRes" @touch="onTouch" />
+
+		<eh-focus v-if="phase == 'playing'" :nudge="nudge" :block="netIdle && !hidden" :hidden="hidden" :back-at="backAt" :back-ms="backMs"
+			:nudge-top="screen.topInset + 100" page="/student/mistake-challenge" @wake="onTouch" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { go } from '@/common/nav'
+	import { get, post, errText } from '@/common/http'
+	import { play, stop } from '@/common/audio'
+	import { posMeaningParts } from '@/common/wordMeaning'
+	import { createTapGuard } from '@/common/prGuard'
+	import { createNetTimer } from '@/common/netTime'
+	import { createStageLife } from '@/common/prLife'
+	import { reportStudyTime } from '@/common/learnApi'
+	import { vibrateWrong } from '@/common/prModel'
+	import type { PrSideWord, PrFact, PrResultWord, PrAction } from '@/common/prModel'
+	// #ifdef APP
+	import { noSuggest } from '@/uni_modules/eh-no-suggest'
+	// #endif
+
+	type LvWord = { word_id: number; word: string; meaning: string; phonetic: string; pos: string; text: string }
+	type Level = { level: number; status: string; words: LvWord[]; word_count: number; preview: string[] }
+	type Feedback = { w: LvWord; answer: string; ok: boolean }
+	type Result = { passed: boolean; correct: number; total: number }
+	type Diff = { pre: string; mid: string; post: string }
+
+	const skelRows: number[] = [0, 1, 2, 3]
+	const howTo: string[] = [
+		'看中文拼单词,不会读就点喇叭听一遍',
+		'要和单词一模一样,大小写也算(Monday 要大写 M)',
+		'一关全对才算通关;通关的关过几天会跳出来,再打一遍才记得牢',
+		'中途退出这次不算,错题都还在',
+	]
+
+	const phase = ref('map')
+	const levels = ref<Level[]>([])
+	const loading = ref(true)
+	const slowLoading = ref(false)
+	const loadError = ref('')
+	const showAll = ref(false)
+	const level = ref<Level | null>(null)
+	const wordIndex = ref(0)
+	const answers = ref<Map<number, string>>(new Map<number, string>())
+	const userInput = ref('')
+	const typed = ref('')
+	const focusOn = ref(false)
+	const fb = ref<Feedback | null>(null)
+	const history = ref<Feedback[]>([])
+	const submitting = ref(false)
+	const submitError = ref('')
+	const asking = ref(false)
+	const result = ref<Result | null>(null)
+	const victory = ref(false)
+	/** 满分时结算页的「下一关」(见 submitLevel: 通关了要刷新关卡,所以实际只在没算通关的满分时才有) */
+	const nextLevel = ref<Level | null>(null)
+	const guard = createTapGuard(350)
+	let loadSeq = 0
+	let slowTimer = 0
+	let readyTimer = 0
+
+	// ---- 版面 ----
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1080, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	const sideW = computed((): number => Math.floor((contentW.value - 24) / 2.45))
+	const mainW = computed((): number => (wide.value ? contentW.value - 24 - sideW.value : contentW.value))
+	/** 关卡卡片里中文小块最宽多少(网页 max-width 12em) */
+	const zhMax = computed((): number => Math.min(144, mainW.value - 78 - 24))
+	const zhSize = computed((): number => (screen.width >= 900 ? 40 : 32))
+
+	// ---- 地图 ----
+	const clearedCount = computed((): number => levels.value.filter((l: Level): boolean => l.status == 'cleared').length)
+	const reviewCount = computed((): number => levels.value.filter((l: Level): boolean => l.status == 'review').length)
+	const totalWords = computed((): number => {
+		let n = 0
+		for (const l of levels.value) n += l.word_count
+		return n
+	})
+	const pct = computed((): number => (levels.value.length > 0 ? Math.round((clearedCount.value / levels.value.length) * 100) : 0))
+	const mapSub = computed((): string => (levels.value.length > 0 ? (levels.value.length + ' 关 · 通关了 ' + clearedCount.value + ' 关') : ''))
+	/** 「先打哪一关」: 该复习的关优先,再是开着的那关(和后端排关的顺序一致) */
+	function pickTarget(list: Level[], except: number): Level | null {
+		for (const l of list) if (l.status == 'review' && l.level != except) return l
+		for (const l of list) if (l.status == 'unlocked' && l.level != except) return l
+		return null
+	}
+	const target = computed((): Level | null => pickTarget(levels.value, -1))
+	// 关卡多时(几十关)先列到第一道锁后面两关,其余收起来
+	const shownLevels = computed((): Level[] => {
+		if (showAll.value) return levels.value
+		let firstLocked = -1
+		for (let i = 0; i < levels.value.length; i++) {
+			if (levels.value[i].status == 'locked') { firstLocked = i; break }
+		}
+		const cut = firstLocked == -1 ? levels.value.length : Math.max(firstLocked + 2, 6)
+		return levels.value.slice(0, cut)
+	})
+	const hiddenCount = computed((): number => levels.value.length - shownLevels.value.length)
+
+	// ---- 答题 ----
+	const word = computed((): LvWord | null => (level.value != null && wordIndex.value < level.value!.words.length ? level.value!.words[wordIndex.value] : null))
+	const prompt = computed((): LvWord => (word.value != null ? word.value! : { word_id: 0, word: '', meaning: '', phonetic: '', pos: '', text: '' }))
+	const isLast = computed((): boolean => level.value != null && wordIndex.value >= level.value!.words.length - 1)
+	const playWhere = computed((): string => (level.value != null ? ('错题闯关 · 第 ' + level.value!.level + ' 关' + (level.value!.status == 'review' ? '(复习)' : '')) : '错题闯关'))
+	const exitText = computed((): string => (level.value != null ? ('第 ' + level.value!.level + ' 关打到第 ' + (wordIndex.value + 1) + ' 题,退出这次不算。错题都还在,下次从这关重新打。') : ''))
+	const results = computed((): any[] => {
+		const out: any[] = []
+		const n = level.value != null ? level.value!.words.length : 0
+		for (let i = 0; i < n; i++) out.push(i < history.value.length ? history.value[i].ok : null)
+		return out
+	})
+	const answeredSide = computed((): PrSideWord[] => {
+		const out: PrSideWord[] = []
+		for (let i = history.value.length - 1; i >= 0; i--) {
+			const h = history.value[i]
+			out.push({ key: 'h' + h.w.word_id, word: h.w.word, line: (h.ok ? '✓ ' : '✗ ') + h.w.text + (h.ok ? '' : (' · 你写成 ' + h.answer)), wordId: h.w.word_id, speakText: h.w.word })
+		}
+		return out
+	})
+	const inputClass = computed((): string => {
+		if (fb.value == null) return focusOn.value ? 'mg-in mg-in-on' : 'mg-in'
+		return fb.value!.ok ? 'mg-in mg-in-ok' : 'mg-in mg-in-no'
+	})
+	/** 写错时把正确拼写里和孩子写的不一样的那一段标出来(只是显示,不参与判分) */
+	const diff = computed((): Diff => {
+		const f = fb.value
+		if (f == null) return { pre: '', mid: '', post: '' }
+		const right = f.w.word
+		if (f.ok) return { pre: right, mid: '', post: '' }
+		const t = f.answer
+		let a = 0
+		while (a < t.length && a < right.length && t.charAt(a) == right.charAt(a)) a++
+		let b = 0
+		while (b < t.length - a && b < right.length - a && t.charAt(t.length - 1 - b) == right.charAt(right.length - 1 - b)) b++
+		return { pre: right.substring(0, a), mid: right.substring(a, right.length - b), post: right.substring(right.length - b) }
+	})
+	const caseOnly = computed((): boolean => fb.value != null && !fb.value!.ok && fb.value!.answer.toLowerCase() == fb.value!.w.word.toLowerCase())
+
+	// ---- 结算 ----
+	const resScore = computed((): number => (result.value != null && result.value!.total > 0 ? Math.round((result.value!.correct / result.value!.total) * 100) : 0))
+	const isPerfect = computed((): boolean => resScore.value == 100)
+	const resTone = computed((): string => (isPerfect.value ? 'great' : (resScore.value >= 80 ? 'good' : 'retry')))
+	const resTitle = computed((): string => {
+		const lv = level.value
+		const r = result.value
+		if (lv == null || r == null) return ''
+		if (isPerfect.value) return lv.status == 'review' ? ('第 ' + lv.level + ' 关全对,复习过了') : ('第 ' + lv.level + ' 关全对,通关了!')
+		if (resScore.value >= 80) return '差一点就通关了'
+		return '拼对了 ' + r.correct + ' 个,再来一次'
+	})
+	const resLine = computed((): string => {
+		const r = result.value
+		if (r == null) return ''
+		return isPerfect.value ? '这一关的词过几天会再考一次,再对一遍就记牢了' : ('还有 ' + (r.total - r.correct) + ' 个没拼对,一关全对才算通关')
+	})
+	const resFacts = computed((): PrFact[] => {
+		const r = result.value
+		if (r == null) return []
+		return [
+			{ v: '' + r.correct, k: '拼对', tone: 'green', small: '' },
+			{ v: '' + (r.total - r.correct), k: '拼错', tone: '', small: '' },
+			{ v: '' + resScore.value, k: '得分', tone: '', small: '' },
+		]
+	})
+	/** 没全对时写错的排前面(先看要再练的) */
+	const resList = computed((): Feedback[] => {
+		if (isPerfect.value) return history.value
+		const bad = history.value.filter((h: Feedback): boolean => !h.ok)
+		const good = history.value.filter((h: Feedback): boolean => h.ok)
+		return bad.concat(good)
+	})
+	const resWords = computed((): PrResultWord[] => resList.value.map((h: Feedback): PrResultWord => ({
+		key: 'r' + h.w.word_id,
+		head: h.w.word,
+		mark: '',
+		tail: '',
+		sentence: false,
+		line: (h.ok ? '✓ ' : '✗ ') + h.w.text + (h.ok ? '' : ' · 你写成 '),
+		strike: h.ok ? '' : h.answer,
+		suffix: '',
+		canSpeak: true,
+	})))
+	const resActions = computed((): PrAction[] => {
+		if (isPerfect.value) {
+			const n = nextLevel.value
+			if (n != null) return [{ label: (n.status == 'review' ? '复习第 ' : '挑战第 ') + n.level + ' 关', kind: 'green' }, { label: '回地图', kind: 'text' }]
+			return [{ label: '回地图', kind: 'green' }]
+		}
+		return [{ label: '再挑战一次', kind: 'primary' }, { label: '回地图', kind: 'text' }]
+	})
+	const featureWord = computed((): string => {
+		for (let i = history.value.length - 1; i >= 0; i--) if (history.value[i].ok) return history.value[i].w.word
+		return ''
+	})
+
+	// ---- 取关卡 ----
+	function strOf(v: any): string { return typeof v === 'string' ? (v as string) : '' }
+	function toLevel(raw: any): Level {
+		const ws: LvWord[] = []
+		const arr = Array.isArray(raw['words']) ? (raw['words'] as any[]) : []
+		for (const w of arr) {
+			const meaning = strOf(w['meaning'])
+			const parts = posMeaningParts({ part_of_speech: strOf(w['part_of_speech']), meaning: meaning })
+			ws.push({
+				word_id: Number(w['word_id'] ?? 0),
+				word: strOf(w['word']),
+				meaning: meaning,
+				phonetic: strOf(w['phonetic']),
+				pos: parts.pos,
+				text: parts.text != '' ? parts.text : meaning,
+			})
+		}
+		const count = Number(raw['word_count'] ?? ws.length)
+		const preview: string[] = []
+		for (let i = 0; i < ws.length && i < 4; i++) preview.push(ws[i].text)
+		preview.push(count > preview.length ? ('…共 ' + count + ' 个') : ('共 ' + count + ' 个'))
+		return { level: Number(raw['level'] ?? 0), status: strOf(raw['status']), words: ws, word_count: count, preview: preview }
+	}
+	async function loadLevels() {
+		const seq = ++loadSeq
+		loading.value = true
+		loadError.value = ''
+		if (slowTimer != 0) clearTimeout(slowTimer)
+		slowLoading.value = false
+		slowTimer = setTimeout(() => { slowTimer = 0; if (loading.value) slowLoading.value = true }, 4500)
+		try {
+			// 错题多的时候这条聚合查询会超过 10 秒
+			const d = await get<any>('/student/mistake-book/challenge-levels', { timeout: 20000 })
+			if (seq != loadSeq) return
+			const arr = Array.isArray(d['levels']) ? (d['levels'] as any[]) : []
+			levels.value = arr.map((x: any): Level => toLevel(x))
+		} catch (e: any) {
+			if (seq != loadSeq) return
+			loadError.value = errText(e, '关卡没加载出来,检查一下网络再试一次')
+		} finally {
+			if (seq == loadSeq) {
+				loading.value = false
+				slowLoading.value = false
+			}
+		}
+	}
+
+	// ---- 开一关 ----
+	function startLevel(lv: Level) {
+		if (lv.status == 'locked') return
+		level.value = lv
+		wordIndex.value = 0
+		answers.value = new Map<number, string>()
+		userInput.value = ''
+		typed.value = ''
+		fb.value = null
+		history.value = []
+		submitError.value = ''
+		asking.value = false
+		result.value = null
+		victory.value = false
+		phase.value = 'playing'
+		guard.mark()
+		armFocus()
+	}
+	function startTarget() {
+		if (target.value != null) startLevel(target.value!)
+	}
+	function tapLevel(lv: Level) { startLevel(lv) }
+
+	// ---- 发音 / 光标 ----
+	function say() {
+		const w = word.value
+		if (w != null) play(w.word, w.word_id > 0 ? w.word_id : null, 1)
+	}
+	function onSpeakSide(i: number) {
+		const s = answeredSide.value
+		if (i < s.length) play(s[i].word, s[i].wordId > 0 ? s[i].wordId : null, 1)
+	}
+	function onSpeakRes(i: number) {
+		const l = resList.value
+		if (i < l.length) play(l[i].w.word, l[i].w.word_id > 0 ? l[i].w.word_id : null, 1)
+	}
+	function guardInput() {
+		// #ifdef APP
+		noSuggest('mg-in')
+		// #endif
+	}
+	function focusNow() {
+		if (fb.value != null || submitting.value) return
+		focusOn.value = false
+		setTimeout(() => { guardInput(); focusOn.value = true }, 30)
+	}
+	function armFocus() {
+		if (readyTimer != 0) clearTimeout(readyTimer)
+		readyTimer = setTimeout(() => { readyTimer = 0; focusNow() }, 120)
+	}
+	function onInputFocus() { focusOn.value = true; guardInput() }
+	function onInput(e: UniInputEvent) {
+		onTouch()
+		if (fb.value != null) return
+		userInput.value = e.detail.value
+		typed.value = e.detail.value
+	}
+	function onConfirm() {
+		if (fb.value != null) goNext()
+		else check()
+	}
+
+	// ---- 判一题 / 换题 / 交卷 ----
+	function check() {
+		if (submitting.value || fb.value != null) return
+		if (userInput.value.trim() == '') { vibrateWrong(); focusNow(); return }
+		if (guard.accidental()) return
+		const w = word.value
+		if (w == null) return
+		const answer = userInput.value
+		const ok = answer == w.word
+		const m = new Map<number, string>()
+		answers.value.forEach((v: string, k: number) => { m.set(k, v) })
+		m.set(w.word_id, answer)
+		answers.value = m
+		const f: Feedback = { w: w, answer: answer, ok: ok }
+		fb.value = f
+		history.value = history.value.concat([f])
+		focusOn.value = false
+		if (!ok) vibrateWrong()
+		guard.mark()
+	}
+	function goNext() {
+		// 判完 350ms 内的那一下是「确认」那一下点穿过来的
+		if (guard.accidental()) return
+		const lv = level.value
+		if (lv == null) return
+		fb.value = null
+		userInput.value = ''
+		typed.value = ''
+		if (wordIndex.value < lv.words.length - 1) {
+			wordIndex.value = wordIndex.value + 1
+			guard.mark()
+			armFocus()
+		} else {
+			submitLevel()
+		}
+	}
+	async function submitLevel() {
+		const lv = level.value
+		if (lv == null || submitting.value) return
+		submitting.value = true
+		submitError.value = ''
+		try {
+			const list: UTSJSONObject[] = []
+			for (const w of lv.words) {
+				const a = answers.value.get(w.word_id)
+				list.push({ word_id: w.word_id, user_answer: a != null ? a : '' } as UTSJSONObject)
+			}
+			const r = await post<any>('/student/mistake-book/challenge-submit', { level: lv.level, answers: list } as UTSJSONObject)
+			const res: Result = { passed: r['passed'] == true, correct: Number(r['correct_count'] ?? 0), total: Number(r['total_count'] ?? lv.words.length) }
+			result.value = res
+			const perfect = res.total > 0 && res.correct == res.total
+			// 下一关只在结算页出来那一刻定下来,关卡还在刷新就不给(网页同一条)。通关了一定会刷新关卡
+			// (后端会把剩下的关重新编号: 第 2 关变成第 1 关),所以通关后只有「回地图」,不拿刷新前的关号去开下一关
+			nextLevel.value = perfect && !res.passed ? pickTarget(levels.value, lv.level) : null
+			victory.value = perfect
+			phase.value = 'result'
+			guard.mark()
+			flushTime()
+			if (res.passed) loadLevels()
+		} catch (e: any) {
+			submitError.value = errText(e, '成绩没交上去,检查一下网络')
+		} finally {
+			submitting.value = false
+		}
+	}
+	function resubmit() {
+		if (submitting.value) return
+		submitLevel()
+	}
+	function retryLevel() {
+		if (level.value != null) startLevel(level.value!)
+	}
+	function backToMap() {
+		asking.value = false
+		phase.value = 'map'
+		level.value = null
+		result.value = null
+		victory.value = false
+		fb.value = null
+		focusOn.value = false
+		stop()
+		loadLevels()
+	}
+	function onVictoryDone() {
+		victory.value = false
+		guard.mark()
+	}
+	function onResAction(i: number) {
+		if (isPerfect.value) {
+			const n = nextLevel.value
+			if (n != null && i == 0) { startLevel(n); return }
+			backToMap()
+			return
+		}
+		if (i == 0) retryLevel()
+		else backToMap()
+	}
+	function goBook() { go('/student/mistake-book') }
+
+	// ---- 发呆 / 切出 / 学习时长(网页 useStudyTimeReporter(phase === 'result'): 打完一关入账,退出时补尾巴) ----
+	const net = createNetTimer()
+	const life = createStageLife(net, () => ({ unitId: 0, unitName: '错题闯关', ready: phase.value == 'playing' }), false, true)
+	const nudge = life.nudge
+	const hidden = life.hidden
+	const backAt = life.backAt
+	const backMs = life.backMs
+	const netIdle = computed((): boolean => net.idle.value)
+	function onTouch() { life.touch() }
+	function flushTime() {
+		const d = net.takeDelta()
+		if (d > 0) reportStudyTime(d).catch(() => {})
+	}
+
+	watch(phase, () => { onTouch() })
+
+	onLoad(() => { loadLevels() })
+	onShow(() => { refreshScreen(); life.show() })
+	onHide(() => { life.hide() })
+	onReady(() => { refreshScreen(); life.ready() })
+	onResize(() => { refreshScreen(); guard.shift() })
+	onUnload(() => {
+		life.unload()
+		if (slowTimer != 0) clearTimeout(slowTimer)
+		if (readyTimer != 0) clearTimeout(readyTimer)
+		stop()
+	})
+	// 系统返回键 / iOS 侧滑: 答题时先问一句;结算页回地图
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (phase.value == 'playing') {
+			if (asking.value) { asking.value = false; return true }
+			asking.value = true
+			return true
+		}
+		if (phase.value == 'result') { backToMap(); return true }
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.mg-root { flex-direction: column; }
+	.mg-mt4 { margin-top: 4px; }
+	.mg-mt8 { margin-top: 8px; }
+	.mg-mt10 { margin-top: 10px; }
+	.mg-mt12 { margin-top: 12px; }
+	.mg-mt16 { margin-top: 16px; }
+	.mg-ml6 { margin-left: 6px; }
+	.mg-ml8 { margin-left: 8px; }
+	.mg-ml12 { margin-left: 12px; }
+	.mg-center { text-align: center; }
+	.mg-skel { background-color: #F3E7DA; }
+
+	.mg-state { margin-top: 12px; padding: 18px 16px 20px; }
+	.mg-state-acts { align-items: center; margin-top: 8px; }
+	.mg-state-btn { min-width: 200px; }
+	.mg-textbtn { align-items: center; justify-content: center; height: 44px; margin-top: 6px; }
+	.mg-textbtn-t { font-size: 15px; font-weight: 700; color: $orange-deep; }
+
+	.mg-refresh { margin-bottom: 12px; }
+	.mg-due { padding: 14px; border-radius: 22px; background-color: $yellow-soft; }
+	.mg-due-ico { background-color: $paper; }
+	.mg-due-em { font-size: 22px; }
+	.mg-due-p { color: $yellow-deep; margin-top: 2px; }
+
+	/* 关卡路: 圆点左边对齐,一条虚线从第一个点连到最后一个点 */
+	.mg-path { margin-top: 16px; padding-top: 4px; padding-bottom: 10px; }
+	.mg-pathline { position: absolute; left: 31px; top: 36px; bottom: 42px; width: 0px; border-left-width: 3px; border-left-style: dashed; border-left-color: $edge; }
+	.mg-lv { padding-top: 7px; padding-bottom: 7px; align-items: center; }
+	.mg-lv-down { opacity: 0.85; }
+	.mg-node { width: 64px; height: 64px; border-radius: 32px; align-items: center; justify-content: center; border-width: 4px; border-style: solid; border-color: $ground; margin-right: 14px; }
+	.mg-node-cleared { background-color: $green-btn; box-shadow: 0 4px 0 $green-edge; }
+	.mg-node-review { background-color: $yellow; box-shadow: 0 4px 0 #E0A800; }
+	.mg-node-unlocked { background-color: $orange-btn; box-shadow: 0 4px 0 $orange-edge; }
+	.mg-node-locked { background-color: $paper2; box-shadow: 0 3px 0 $edge; }
+	.mg-node-t { font-family: 'HQNum'; font-weight: 700; font-size: 24px; line-height: 29px; color: #FFFFFF; }
+	.mg-node-t-review { color: $yellow-deep; }
+	.mg-node-lock { font-size: 20px; line-height: 24px; }
+	/* #ifdef APP-ANDROID */
+	.mg-node-t { margin-top: 4px; }
+	/* #endif */
+	.mg-card { padding: 10px 12px; border-radius: 22px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; }
+	.mg-card-lock { background-color: $paper2; box-shadow: none; }
+	.mg-h3-lock { color: $ink2; }
+	.mg-go { height: 34px; padding: 0 12px; }
+	.mg-chip { flex-direction: row; align-items: center; height: 24px; padding: 0 9px; border-radius: 12px; margin-left: 6px; }
+	.mg-chip-yellow { background-color: $yellow-soft; }
+	.mg-chip-green { background-color: $green-soft; }
+	.mg-chip-t { font-size: 12px; font-weight: 700; }
+	.mg-chip-t-yellow { color: $yellow-deep; }
+	.mg-chip-t-green { color: $green-deep; }
+	.mg-zh { margin-top: 6px; }
+	.mg-zhchip { padding: 2px 8px; border-radius: 8px; background-color: $paper2; margin-right: 4px; margin-bottom: 4px; }
+	.mg-zhchip-lock { background-color: $paper; }
+	.mg-zhchip-t { font-size: 12px; line-height: 17px; font-weight: 600; color: $ink2; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+	.mg-more { align-items: center; justify-content: center; height: 44px; margin-top: 6px; }
+	.mg-more-t { font-size: 15px; font-weight: 700; color: $ink2; }
+
+	.mg-pad { padding: 16px; }
+	.mg-link { font-size: 13px; font-weight: 700; color: $ink; }
+	.mg-progrow { align-items: flex-end; }
+	.mg-prog-big { font-family: 'HQNum'; font-weight: 700; font-size: 34px; line-height: 41px; color: $ink; }
+	.mg-bar-fill { height: 8px; border-radius: 4px; background-color: $green-btn; }
+	.mg-how { margin-top: 10px; padding-left: 18px; }
+	.mg-prog-s { margin-bottom: 7px; }
+
+	/* 答题 */
+	.mg-ask { align-items: center; padding-top: 26px; padding-bottom: 22px; }
+		.mg-pos { font-weight: 700; color: $ink3; }
+	.mg-zhbig { font-weight: 700; color: $ink; text-align: center; }
+	.mg-say { justify-content: center; align-items: center; margin-top: 10px; }
+	.mg-ipa { margin-right: 10px; }
+	.mg-in { width: 100%; height: 64px; margin-top: 20px; border-radius: 16px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper;
+		text-align: center; font-family: 'BoardWord'; font-weight: 700; font-size: 26px; color: $ink; }
+	.mg-in-ok { border-color: $green-btn; background-color: $green-soft; color: $green-deep; }
+	.mg-in-no { border-color: $coral; background-color: $coral-soft; color: $coral-deep; }
+	.mg-in-on { border-color: $orange; box-shadow: 0 0 0 4px rgba(255, 107, 53, 0.16); }
+	.mg-in-ph { color: #A99886; font-size: 22px; font-weight: 700; text-align: center; }
+
+	.mg-fb { margin-top: 12px; border-radius: 22px; padding: 14px 16px; border-width: 2px; border-style: solid; }
+	.mg-fb-ok { background-color: $green-soft; border-color: #BFE8C6; }
+	.mg-fb-no { background-color: $coral-soft; border-color: #F6C2C2; }
+	.mg-fb-title { font-size: 17px; line-height: 24px; font-weight: 700; }
+	.mg-fb-title-ok { color: $green-deep; }
+	.mg-fb-title-no { color: $coral-deep; }
+	.mg-strike { font-family: 'BoardWord'; font-weight: 700; font-size: 14px; color: $ink2; text-decoration-line: line-through; }
+	.mg-fbline { align-items: center; margin-top: 6px; }
+	.mg-ansrow { margin-right: 8px; }
+	.mg-ans { font-family: 'BoardWord'; font-weight: 700; font-size: 24px; line-height: 32px; color: $ink; }
+	.mg-ans-mid { color: $coral-deep; }
+</style>

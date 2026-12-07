@@ -1,0 +1,403 @@
+<template>
+	<!-- 学生端「全部任务」(网页 pages/StudentHomework.tsx + styles/pages/homework.css)。
+	     单词作业和句子 / 音标 / 复习 / 跟读作业排进同一张清单(排法 common/ubModel.buildTasks),右边 / 下面是教材任务前几本。
+	     签到才能做作业: 没签到顶上一张签到卡,每件按钮写「签到并开始」;还没开放的看得见、点了提示哪天开放。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: (screen.topInset + 4) + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<!-- 页头 -->
+				<view class="eh-row hw-head">
+					<view class="hw-back" hover-class="eh-press" @click="back"><image class="hw-back-ico" src="/static/icons/back-ink.png" mode="aspectFit" /></view>
+					<image v-if="screen.width >= 700" class="hw-headart" :src="asset('/eh/art/pg-homework.webp')" mode="aspectFit" />
+					<view class="eh-grow hw-headmid">
+						<text class="eh-h1 hw-h1">全部任务</text>
+						<text v-if="headLine != ''" class="hw-sub">{{ headLine }}</text>
+					</view>
+				</view>
+
+				<!-- 没签到 -->
+				<view v-if="needCheckin" class="eh-card hw-checkin" :class="screen.width < 480 ? 'eh-wrap' : ''">
+					<image class="hw-checkin-art" :src="asset('/eh/art/checkin.webp')" mode="aspectFit" />
+					<view class="eh-grow hw-checkin-mid">
+						<text class="eh-h3">今天还没签到</text>
+						<text class="eh-t-sm hw-checkin-p">签到后才能做作业,老师也能看到你来了。下面点任何一件都会先帮你签到。</text>
+					</view>
+					<view :class="screen.width < 480 ? 'eh-btn eh-btn-sm eh-btn-primary hw-checkin-btn hw-checkin-btn-full' : 'eh-btn eh-btn-sm eh-btn-primary hw-checkin-btn'" :hover-class="checkinBusy ? 'none' : 'eh-btn-down'" @click="doCheckinTap"><text class="hw-checkin-btn-t">{{ checkinBusy ? '签到中…' : '签到' }}</text></view>
+				</view>
+
+				<!-- 两栏 -->
+				<view :class="wide ? 'eh-row-top hw-split' : 'hw-split'">
+					<view :style="{ width: leftW + 'px' }">
+						<!-- 分页 tab -->
+						<view class="eh-row hw-seg">
+							<view v-for="t in tabs" :key="t['key']" :class="activeTab == t['key'] ? 'hw-seg-btn hw-seg-on' : 'hw-seg-btn'" @click="switchTab(String(t['key']))">
+								<text :class="activeTab == t['key'] ? 'hw-seg-t hw-seg-t-on' : 'hw-seg-t'">{{ t['label'] }}</text>
+								<text v-if="listReady" class="hw-seg-n">{{ t['n'] }}</text>
+							</view>
+						</view>
+
+						<!-- 句子 / 音标那块没取到 -->
+						<view v-if="listReady && contentError" class="eh-row hw-warn">
+							<text class="eh-grow hw-warn-t">句子 / 音标 / 复习这类作业没加载出来,单词作业照常能做。</text>
+							<text class="hw-link" @click="loadContent">再试一次</text>
+						</view>
+
+						<!-- 清单本体 -->
+						<view class="hw-panel">
+							<!-- 加载中 -->
+							<view v-if="loading" class="hw-tasks">
+								<view class="hw-skel-card" />
+								<view class="hw-skel-card" />
+								<view class="hw-skel-card" />
+							</view>
+							<!-- 出错 -->
+							<view v-else-if="error != ''" class="eh-card hw-statecard">
+								<eh-state kind="error" title="任务清单没加载出来" :desc="'不是没有任务,是这一次没取到(' + error + ')。你做过的记录都在,再试一次。'">
+									<view class="eh-btn eh-btn-primary hw-statebtn" hover-class="eh-btn-down" @click="reloadAll"><text class="eh-btn-t">重新加载</text></view>
+								</eh-state>
+							</view>
+
+							<!-- 已完成 -->
+							<template v-else-if="activeTab == 'done'">
+								<view v-if="view.done.length == 0" class="eh-card hw-statecard">
+									<eh-state kind="empty" title="还没有做完的任务" desc="做完一件,它就会出现在这里。" />
+								</view>
+								<template v-else>
+									<view class="eh-row eh-between hw-grp"><text class="hw-grp-t">做完的</text><text class="eh-t-xs">最近的在上面</text></view>
+									<view class="eh-card hw-donelist">
+										<view v-for="(t, i) in shownDone" :key="t['key']" :class="i > 0 ? 'hw-done-line' : ''">
+											<ub-done :item="t" :expanded="isExpanded(t)" :box="boxFor(t)" @toggle="toggleAttempts" @retry="loadAttempts" />
+										</view>
+									</view>
+									<view v-if="view.done.length > DONE_PAGE" class="eh-btn eh-btn-ghost hw-moreblock" hover-class="eh-press" @click="showAllDone = !showAllDone"><text class="eh-btn-t-ink">{{ showAllDone ? '收起' : ('再看以前的 ' + (view.done.length - DONE_PAGE) + ' 件') }}</text></view>
+								</template>
+							</template>
+
+							<!-- 没做完的 -->
+							<template v-else-if="activeTab == 'missed'">
+								<view v-if="view.missed.length == 0" class="eh-card hw-statecard">
+									<eh-state kind="empty" art="/eh/art/result-good.webp" title="没有过期或没达标的任务" desc="每一件都按时做完了,真棒。" />
+								</view>
+								<template v-else>
+									<text class="hw-explain">放在这里的有两种: 过了截止时间的,和几次都没到目标分的。</text>
+									<view class="hw-tasks hw-tasks-explain">
+										<view v-for="(t, ti) in view.missed" :key="t['key']" :class="ti > 0 ? 'hw-gap' : ''">
+											<ub-task :item="t" :primary="false" :need-checkin="needCheckin" :starting="starting" :expanded="isExpanded(t)" :box="boxFor(t)" :review="null" :width="leftW"
+												@start="handleStartHomework" @content="goContent" @locked="lockedTip" @toggle="toggleAttempts" @retry="loadAttempts" />
+										</view>
+									</view>
+								</template>
+							</template>
+
+							<!-- 待完成 -->
+							<template v-else>
+								<view v-if="view.groups.length == 0" class="eh-card hw-statecard">
+									<eh-state kind="empty" :art="emptyArt" :title="emptyTitle" :desc="emptyDesc">
+										<view class="eh-btn eh-btn-primary hw-statebtn" hover-class="eh-btn-down" @click="goLearn"><text class="eh-btn-t">去学习</text></view>
+										<view v-if="view.done.length > 0" class="hw-textbtn" hover-class="eh-press" @click="switchTab('done')"><text class="hw-textbtn-t">看已经完成的 {{ view.done.length }} 件</text></view>
+									</eh-state>
+								</view>
+								<view v-for="g in view.groups" :key="g['key']">
+									<view class="eh-row hw-grp">
+										<text class="hw-grp-t">{{ GROUP_TITLE[String(g['key'])] }}</text>
+										<text v-if="g['key'] == 'today' && view.todayDeadline != null" class="hw-countdown">{{ leftText(view.todayDeadline, nowRef) }}</text>
+										<text class="eh-t-xs hw-grp-n">{{ groupItems(g).length }} 件</text>
+									</view>
+									<view class="hw-tasks">
+										<view v-for="(t, ti) in groupItems(g)" :key="t['key']" :class="ti > 0 ? 'hw-gap' : ''">
+											<ub-task :item="t" :primary="!needCheckin && t['key'] == firstTodoKey" :need-checkin="needCheckin" :starting="starting" :expanded="isExpanded(t)" :box="boxFor(t)" :review="dailyReview" :width="leftW"
+												@start="handleStartHomework" @content="goContent" @locked="lockedTip" @toggle="toggleAttempts" @retry="loadAttempts" />
+										</view>
+									</view>
+								</view>
+								<view v-if="view.locked.length > 0">
+									<view class="eh-row hw-grp"><text class="hw-grp-t">还没开放</text><text class="eh-t-xs hw-grp-n">{{ view.locked.length }} 件</text></view>
+									<view class="hw-tasks">
+										<view v-for="(t, ti) in view.locked" :key="t['key']" :class="ti > 0 ? 'hw-gap' : ''">
+											<ub-task :item="t" :primary="false" :need-checkin="needCheckin" :starting="starting" :expanded="isExpanded(t)" :box="boxFor(t)" :review="null" :width="leftW"
+												@start="handleStartHomework" @content="goContent" @locked="lockedTip" @toggle="toggleAttempts" @retry="loadAttempts" />
+										</view>
+									</view>
+								</view>
+							</template>
+						</view>
+					</view>
+
+					<!-- 教材任务 -->
+					<view :style="{ width: wide ? rightW + 'px' : contentW + 'px', marginLeft: wide ? '24px' : '0px', marginTop: wide ? '0px' : '8px' }">
+						<view class="eh-row eh-between hw-books-head">
+							<text class="eh-h2">教材任务</text>
+							<view v-if="books != null && books!.length > 0" class="eh-row hw-headlink" hover-class="eh-press" @click="goAssignments"><text class="hw-headlink-t">全部 {{ books!.length }} 本</text><image class="hw-headlink-ico" src="/static/icons/chevron-ink.png" mode="aspectFit" /></view>
+						</view>
+						<view v-if="booksError && books == null" class="eh-card eh-pad hw-inline-err">
+							<text class="hw-inline-t">教材任务没加载出来(网络慢或服务器忙)。</text>
+							<text class="hw-link" @click="loadBooks">再试一次</text>
+						</view>
+						<view v-else-if="books == null" class="eh-card hw-booklist">
+							<view class="hw-booksrow"><view class="hw-skel-book" /></view>
+							<view class="hw-booksrow hw-done-line"><view class="hw-skel-book" /></view>
+						</view>
+						<view v-else-if="books!.length == 0" class="eh-card eh-pad"><text class="eh-t-sm hw-muted">老师还没给你分配要学的书。书架上的书照样能自己学。</text></view>
+						<view v-else class="eh-card hw-booklist">
+							<view v-for="(a, i) in shownBooks" :key="a['id']" :class="i > 0 ? 'hw-done-line' : ''">
+								<ub-book-row :a="a" @open="openAssignment" />
+							</view>
+							<view v-if="shownBooks.length == 0" class="hw-booksrow"><text class="eh-t-sm hw-muted">分配给你的 {{ doneBooks }} 本都学完了</text></view>
+							<view v-if="restBooks > 0 || doneBooks > 0" :class="shownBooks.length > 0 ? 'eh-row hw-morerow hw-done-line' : 'eh-row hw-morerow'" hover-class="eh-press" @click="goAssignments">
+								<text class="eh-grow hw-morerow-t">{{ moreText }}</text>
+								<image class="hw-morerow-ico" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { go, back } from '@/common/nav'
+	import { startHomework, homeworkAttempts, myContentHomework, myAssignments, dailyReview as fetchDailyReview, homeworkRoute, contentRoute, isNeedCheckin, NEED_CHECKIN_TIP } from '@/common/ubApi'
+	import { myHomework, checkinToday, doCheckin } from '@/common/learnApi'
+	import { errText } from '@/common/http'
+	import { buildTasks, GROUP_TITLE, leftText, parseLocal, dayDiff, groupAssignments, assignmentPath } from '@/common/ubModel'
+
+	const DONE_PAGE = 8
+
+	const homeworks = ref<any[]>([])
+	const loading = ref(true)
+	const error = ref('')
+	const content = ref<any[] | null>(null)
+	const contentError = ref(false)
+	const books = ref<any[] | null>(null)
+	const booksError = ref(false)
+	const dailyReview = ref<any | null>(null)
+	const activeTab = ref('todo')
+	const showAllDone = ref(false)
+	const expandedHomework = ref(-1)
+	const starting = ref(-1)
+	const checkin = ref<any | null>(null)
+	const checkinBusy = ref(false)
+	// 尝试记录只需当前展开那一份(网页缓存全部,这里单槽)
+	const attBoxId = ref(-1)
+	const attBox = ref<any | null>(null)
+	const nowRef = ref(new Date())
+	let firstLoaded = false
+
+	const needCheckin = computed((): boolean => checkin.value != null && checkin.value!['checked_in'] != true)
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	const leftW = computed((): number => wide.value ? Math.round((contentW.value - 24) * 1.45 / 2.45) : contentW.value)
+	const rightW = computed((): number => wide.value ? (contentW.value - 24 - leftW.value) : contentW.value)
+
+	const view = computed((): any => buildTasks(homeworks.value, content.value, new Date()))
+	const listReady = computed((): boolean => !loading.value && error.value == '')
+	const firstTodoKey = computed((): string => {
+		const gs = view.value['groups'] as any[]
+		if (gs.length == 0) return ''
+		const items = gs[0]['items'] as any[]
+		return items.length > 0 ? String(items[0]['key']) : ''
+	})
+	const tabs = computed((): any[] => [
+		{ key: 'todo', label: '待完成', n: view.value['todoCount'] },
+		{ key: 'done', label: '已完成', n: (view.value['done'] as any[]).length },
+		{ key: 'missed', label: '没做完的', n: (view.value['missed'] as any[]).length },
+	])
+	const shownDone = computed((): any[] => { const d = view.value['done'] as any[]; return showAllDone.value ? d : d.slice(0, DONE_PAGE) })
+
+	const headLine = computed((): string => {
+		if (loading.value) return '正在取任务…'
+		if (error.value != '') return ''
+		const v = view.value
+		if (Number(v['todoCount']) == 0) return Number(v['doneToday']) > 0 ? '今天要做的都做完了' : '现在没有要做的任务'
+		let s = '还有 ' + v['todoCount'] + ' 件没做完'
+		if (Number(v['todayCount']) > 0) s += ',今天要做完 ' + v['todayCount'] + ' 件'
+		if (Number(v['oldCount']) > 0) s += ' · ' + v['oldCount'] + ' 件是之前布置的'
+		return s
+	})
+
+	// 待完成空状态文案
+	const emptyArt = computed((): string => {
+		const v = view.value
+		if (Number(v['doneToday']) > 0) return '/eh/art/result-great.webp'
+		if ((v['locked'] as any[]).length > 0) return '/eh/art/st-tomorrow.webp'
+		return '/eh/art/em-rest.webp'
+	})
+	const emptyTitle = computed((): string => Number(view.value['doneToday']) > 0 ? '今天要做的都做完啦' : '现在没有要做的任务')
+	const emptyDesc = computed((): string => {
+		const v = view.value
+		if ((v['locked'] as any[]).length > 0) return '下面 ' + (v['locked'] as any[]).length + ' 件还没开放,到那天再来。想多学一点,可以去「学习」接着背书里的词。'
+		if (Number(v['doneToday']) > 0) return '老师再布置会马上出现在这里。想多学一点,可以去「学习」接着背书里的词。'
+		return '老师布置了会马上出现在这里。想多学一点,可以去「学习」接着背书里的词。'
+	})
+
+	// ---- 教材任务 ----
+	const grouped = computed((): any => books.value != null ? groupAssignments(books.value!) : null)
+	const activeBooks = computed((): any[] => grouped.value != null ? ([] as any[]).concat(grouped.value!['priority'] as any[]).concat(grouped.value!['other'] as any[]) : [])
+	const shownBooks = computed((): any[] => activeBooks.value.slice(0, 3))
+	const restBooks = computed((): number => activeBooks.value.length - shownBooks.value.length)
+	const doneBooks = computed((): number => grouped.value != null ? (grouped.value!['completed'] as any[]).length : 0)
+	const moreText = computed((): string => {
+		const parts: string[] = []
+		if (restBooks.value > 0) parts.push('还有 ' + restBooks.value + ' 本不急的')
+		if (doneBooks.value > 0 && shownBooks.value.length > 0) parts.push('已经学完的 ' + doneBooks.value + ' 本')
+		return parts.length > 0 ? parts.join(',') : '看全部教材任务'
+	})
+
+	/** 一组里的任务(模板里不写 as 类型转换) */
+	function groupItems(g: any): any[] { const it = g['items']; return Array.isArray(it) ? (it as any[]) : [] }
+	function isExpanded(t: any): boolean { return t['type'] == 'word' && t['hw'] != null && expandedHomework.value == Number(t['hw']['id']) }
+	function boxFor(t: any): any | null { return (t['type'] == 'word' && t['hw'] != null && attBoxId.value == Number(t['hw']['id'])) ? attBox.value : null }
+
+	// ---- 加载 ----
+	async function loadHomeworks() {
+		try { loading.value = true; error.value = ''; homeworks.value = await myHomework() as any[] }
+		catch (e) { error.value = errText(e, '作业列表暂时没有加载出来') }
+		finally { loading.value = false }
+	}
+	function loadContent() {
+		contentError.value = false
+		myContentHomework().then((list: any): void => { content.value = list as any[] }).catch((): void => { if (content.value == null) content.value = []; contentError.value = true })
+	}
+	function loadBooks() {
+		booksError.value = false
+		myAssignments().then((list: any): void => { books.value = list as any[] }).catch((): void => { booksError.value = true })
+	}
+	function loadCheckin() { checkinToday().then((s: any): void => { checkin.value = s }).catch((): void => {}) }
+
+	async function doCheckinTap() { await doCheckinFn() }
+	async function doCheckinFn(): Promise<boolean> {
+		if (checkinBusy.value) return false
+		checkinBusy.value = true
+		try { const r = await doCheckin(); checkin.value = { checked_in: true, checkin_time: r['checkin_time'] }; return true }
+		catch (e) { uni.showToast({ title: '签到没成功,稍后再试', icon: 'none' }); return false }
+		finally { checkinBusy.value = false }
+	}
+
+	async function handleStartHomework(assignmentId: number) {
+		if (starting.value != -1) return
+		if (needCheckin.value) { const ok = await doCheckinFn(); if (!ok) return }
+		starting.value = assignmentId
+		try { const result = await startHomework(assignmentId); go(homeworkRoute(result, assignmentId)) }
+		catch (e) { if (isNeedCheckin(e)) { uni.showToast({ title: NEED_CHECKIN_TIP, icon: 'none' }); loadCheckin() } else uni.showToast({ title: errText(e, '开始作业失败'), icon: 'none' }) }
+		finally { starting.value = -1 }
+	}
+	async function goContent(h: any) {
+		if (needCheckin.value) { const ok = await doCheckinFn(); if (!ok) return }
+		go(contentRoute(h))
+	}
+	function lockedTip(openDay: string) { uni.showToast({ title: '这是' + openDay + '的任务,' + openDay + '才能开始做哦', icon: 'none' }) }
+
+	async function loadAttempts(assignmentId: number) {
+		const keep = (attBoxId.value == assignmentId && attBox.value != null) ? attBox.value!['list'] : null
+		attBoxId.value = assignmentId
+		attBox.value = { loading: true, error: false, list: keep }
+		try { const list = await homeworkAttempts(assignmentId); attBox.value = { loading: false, error: false, list: list } }
+		catch (e) { attBox.value = { loading: false, error: true, list: keep } }
+	}
+	function toggleAttempts(assignmentId: number) {
+		if (expandedHomework.value == assignmentId) { expandedHomework.value = -1; return }
+		expandedHomework.value = assignmentId
+		const needLoad = attBoxId.value != assignmentId || (attBox.value != null && attBox.value!['list'] == null && attBox.value!['loading'] != true)
+		if (attBoxId.value != assignmentId || needLoad) loadAttempts(assignmentId)
+	}
+
+	function switchTab(t: string) { activeTab.value = t; expandedHomework.value = -1; if (t != 'done') showAllDone.value = false }
+	function reloadAll() { loadHomeworks(); loadContent(); if (booksError.value) loadBooks() }
+	function goLearn() { go('/student/learn') }
+	function goAssignments() { go('/student/assignments') }
+	function openAssignment(a: any) { go(assignmentPath(a)) }
+
+	// 今天的「每日复习」作业没做完 → 取今天这一份做到第几个
+	watch(content, () => {
+		const list = content.value
+		if (list == null) return
+		const pending = list.some((c: any): boolean => {
+			if (c['kind'] != 'daily_review' || c['status'] != 'pending') return false
+			const from = parseLocal(c['available_from'])
+			return from != null && dayDiff(from, new Date()) == 0
+		})
+		if (pending) fetchDailyReview().then((d: any): void => { dailyReview.value = d }).catch((): void => { dailyReview.value = null })
+	})
+
+	onLoad(() => { loadHomeworks(); loadContent(); loadBooks(); loadCheckin() })
+	onShow(() => {
+		refreshScreen()
+		nowRef.value = new Date()
+		if (firstLoaded) { loadHomeworks(); loadContent(); loadCheckin() }
+		firstLoaded = true
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.hw-head { padding: 2px 0 12px 0; }
+	.hw-back { width: 44px; height: 44px; margin-left: -8px; align-items: center; justify-content: center; border-radius: 14px; }
+	.hw-back-ico { width: 22px; height: 22px; }
+	.hw-headart { width: 56px; height: 56px; margin-right: 2px; }
+	.hw-headmid { margin-left: 6px; }
+	.hw-h1 { font-size: 26px; line-height: 32px; }
+	.hw-sub { font-size: 13px; line-height: 18px; font-weight: 600; color: $ink2; margin-top: 2px; }
+
+	.hw-checkin { flex-direction: row; align-items: center; padding: 14px; margin-bottom: 12px; background-color: $orange-soft; border-color: $orange-soft; box-shadow: 0 2px 0 #F6CDB8; }
+	.hw-checkin-art { width: 64px; height: 64px; }
+	.hw-checkin-mid { margin-left: 12px; margin-right: 12px; min-width: 0; }
+	.hw-checkin-p { line-height: 19px; color: $ink2; margin-top: 2px; }
+	.hw-checkin-btn { }
+	.hw-checkin-btn-full { width: 100%; margin-top: 10px; }
+	.hw-checkin-btn-t { font-size: 14px; font-weight: 700; color: #FFFFFF; }
+
+	.hw-split { margin-top: 4px; }
+
+	.hw-seg { padding: 4px; background-color: $paper2; border-radius: 14px; max-width: 460px; align-items: stretch; }
+	.hw-seg-btn { flex: 1; min-height: 38px; flex-direction: row; align-items: center; justify-content: center; border-radius: 11px; }
+	.hw-seg-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.hw-seg-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.hw-seg-t-on { color: $ink; }
+	.hw-seg-n { font-size: 14px; font-family: 'HQNum'; font-weight: 700; color: $ink2; margin-left: 4px; }
+
+	.hw-warn { padding: 10px 12px; border-radius: 14px; background-color: $amber-soft; margin-top: 12px; align-items: center; }
+	.hw-warn-t { font-size: 13px; font-weight: 600; color: $ink; }
+	.hw-link { font-size: 13px; font-weight: 700; color: $orange-deep; text-decoration: underline; margin-left: 8px; }
+
+	.hw-panel { }
+	.hw-tasks { margin-top: 0; }
+	.hw-tasks-explain { margin-top: 10px; }
+	/* 任务卡之间空 10(App 没有 gap,靠包一层给 margin) */
+	.hw-gap { margin-top: 10px; }
+	.hw-skel-card { height: 168px; border-radius: 22px; background-color: #F3E9DE; margin-top: 12px; }
+	.hw-statecard { margin-top: 12px; }
+	.hw-statebtn { min-width: 200px; }
+	.hw-textbtn { height: 40px; align-items: center; justify-content: center; }
+	.hw-textbtn-t { font-size: 14px; font-weight: 700; color: $orange-deep; }
+
+	.hw-grp { margin: 18px 2px 8px 2px; align-items: flex-end; }
+	.hw-grp-t { font-size: 14px; line-height: 19px; font-weight: 700; color: $ink; }
+	.hw-countdown { font-size: 12px; color: $coral-deep; font-weight: 700; margin-left: 8px; }
+	.hw-grp-n { margin-left: auto; }
+	.hw-explain { margin: 14px 2px 0 2px; font-size: 13px; line-height: 19px; color: $ink2; }
+	.hw-moreblock { width: 100%; margin-top: 12px; }
+
+	.hw-donelist { overflow: hidden; }
+	.hw-done-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+
+	.hw-books-head { margin-bottom: 10px; }
+	.hw-headlink { }
+	.hw-headlink-t { font-size: 14px; font-weight: 700; color: $orange-deep; }
+	.hw-headlink-ico { width: 14px; height: 14px; margin-left: 2px; }
+	.hw-booklist { overflow: hidden; }
+	.hw-booksrow { padding: 12px 14px; }
+	.hw-skel-book { width: 100%; height: 66px; border-radius: 14px; background-color: #F3E9DE; }
+	.hw-muted { color: $ink2; }
+	.hw-inline-err { flex-direction: row; flex-wrap: wrap; align-items: center; }
+	.hw-inline-t { font-size: 13px; color: $ink2; }
+	.hw-morerow { padding: 12px 14px; min-height: 52px; align-items: center; }
+	.hw-morerow-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.hw-morerow-ico { width: 18px; height: 18px; opacity: 0.5; }
+</style>

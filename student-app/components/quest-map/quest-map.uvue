@@ -1,0 +1,301 @@
+<template>
+	<!-- 今天的闯关地图,照网页版 components/home/TodayQuest.tsx + todayQuest.css 一比一画(尺寸、颜色、位置都抄那边的数)。
+	     底图和格子坐标同一份(common/questModel 的 SLOTS_*,量自 map-m / map-w,换图要重量)。
+	     手机(< 700): 竖版地图装在一个能上下滑的窗口里(高 = min(46% 屏高, 400),至少 280),打开时停在现在这一格;
+	     平板(≥ 700): 横版地图整张露出来,标题写在天空上。 -->
+	<view class="qm-winbox">
+		<scroll-view v-if="!wide" class="qm-win" :style="{ width: width + 'px', height: winH + 'px' }" direction="vertical"
+			:scroll-top="scrollTop" :show-scrollbar="false" @scroll="onScroll">
+			<view class="qm-map" :style="{ width: width + 'px', height: mapH + 'px' }">
+				<image class="qm-bg" :style="{ width: width + 'px', height: mapH + 'px' }" :src="bgUrl" mode="scaleToFill" />
+				<view v-for="(n, i) in road" :key="n.key" class="qm-slot" :style="slotBox(i)" @click="pick(i)">
+					<view v-if="i === selected" class="qm-sel" :style="selRing(i)" />
+					<view :class="faceClass(n, i)" :style="faceBox(i)">
+						<view v-if="i === nowIndex && !n.done" class="qm-now-inner" :style="nowInner()">
+							<text class="qm-face-now">{{ n.icon }}</text>
+						</view>
+						<text v-else :class="n.done ? 'qm-face-mark' : 'qm-face'">{{ n.done ? (n.failed ? '✕' : '✓') : n.icon }}</text>
+					</view>
+					<view :class="labClass(n, i)" :style="{ marginTop: (i === nowIndex && !n.done ? 2 : 7) + 'px' }">
+						<text :class="labText(n, i)">{{ n.label }}</text>
+					</view>
+				</view>
+				<view v-if="chestShown" class="qm-chest" :style="chestBox()" @click="pick(-1)">
+					<view v-if="selected === -1" class="qm-chest-sel" />
+					<view class="qm-lab-gold" :style="goldTall()">
+						<text class="qm-lab-gold-t">{{ allDone ? '打开了!' : '宝箱' }}</text>
+					</view>
+				</view>
+				<view v-if="petPt != null" class="qm-pet" :style="petBox()">
+					<image class="qm-pet-img" :style="{ width: petSize + 'px', height: petSize + 'px' }" :src="petUrl" mode="aspectFit" />
+					<view :class="petRight ? 'qm-say qm-say-r' : 'qm-say'" :style="{ width: sayW + 'px' }">
+						<text class="qm-say-t">{{ say }}</text>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<view v-else class="qm-win qm-map" :style="{ width: width + 'px', height: mapH + 'px' }">
+			<image class="qm-bg" :style="{ width: width + 'px', height: mapH + 'px' }" :src="bgUrl" mode="scaleToFill" />
+			<view class="qm-sky" :style="{ right: (width * 0.3) + 'px', left: (width * 0.032) + 'px', top: (mapH * 0.04) + 'px' }">
+				<text class="qm-sky-h" :style="{ fontSize: skyFont + 'px', lineHeight: Math.round(skyFont * 1.25) + 'px' }">{{ title }}</text>
+				<view class="qm-sky-sub">
+					<text class="qm-sky-sub-t">{{ subtitle }}</text>
+				</view>
+			</view>
+			<view v-for="(n, i) in road" :key="n.key" class="qm-slot" :style="slotBox(i)" @click="pick(i)">
+				<view v-if="i === selected" class="qm-sel" :style="selRing(i)" />
+				<view :class="faceClass(n, i)" :style="faceBox(i)">
+					<view v-if="i === nowIndex && !n.done" class="qm-now-inner" :style="nowInner()">
+						<text class="qm-face-now">{{ n.icon }}</text>
+					</view>
+					<text v-else :class="n.done ? 'qm-face-mark' : 'qm-face'">{{ n.done ? (n.failed ? '✕' : '✓') : n.icon }}</text>
+				</view>
+				<view :class="labClass(n, i)" :style="{ marginTop: (i === nowIndex && !n.done ? 2 : 7) + 'px' }">
+					<text :class="labText(n, i)">{{ n.label }}</text>
+				</view>
+			</view>
+			<view v-if="chestShown" class="qm-chest" :style="chestBox()" @click="pick(-1)">
+				<view v-if="selected === -1" class="qm-chest-sel" />
+				<view class="qm-lab-gold qm-lab-gold-below">
+					<text class="qm-lab-gold-t">{{ allDone ? '打开了!' : '宝箱' }}</text>
+				</view>
+			</view>
+			<view v-if="petPt != null" class="qm-pet" :style="petBox()">
+				<image class="qm-pet-img" :style="{ width: petSize + 'px', height: petSize + 'px' }" :src="petUrl" mode="aspectFit" />
+				<view :class="petRight ? 'qm-say qm-say-r' : 'qm-say'" :style="{ width: sayW + 'px' }">
+					<text class="qm-say-t">{{ say }}</text>
+				</view>
+			</view>
+		</view>
+
+		<!-- 手机竖地图: 上面还有没露出来的格子时,窗口顶上挂一句(只露签到一格时孩子会以为今天就这一件) -->
+		<view v-if="!wide && (above > 0 || chestAbove)" class="qm-above">
+			<view class="qm-above-pill" hover-class="eh-press" @click="toTop">
+				<text class="qm-above-arrow">↑</text>
+				<text class="qm-above-t">{{ above > 0 ? '上面还有 ' + above + ' 格' + (chestAbove ? ' · 宝箱' : '') : '上面是宝箱' }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { layoutSlots, SLOTS_TALL, CHEST_TALL, SLOTS_WIDE, CHEST_WIDE, type QuestNode, type Pt } from '@/common/questModel'
+	import { asset } from '@/common/env'
+	import { screen } from '@/common/screen'
+
+	const props = defineProps<{
+		road: QuestNode[]
+		nowIndex: number
+		/** 选中的格子;-1 = 宝箱 */
+		selected: number
+		allDone: boolean
+		/** 今天有任务才有宝箱(没任务的日子路上只有签到 / 自己练的) */
+		chestShown: boolean
+		wide: boolean
+		width: number
+		petUrl: string
+		say: string
+		title: string
+		subtitle: string
+	}>()
+	const emit = defineEmits<{ (e: 'select', i: number): void }>()
+
+	const mapH = computed(() => (props.wide ? Math.round((props.width * 2) / 3) : Math.round(props.width * 1.5)))
+	const winH = computed(() => Math.min(mapH.value, Math.max(280, Math.min(Math.round(screen.height * 0.46), 400))))
+	const bgUrl = computed(() => asset(props.wide ? '/quest-map/map-w.webp' : '/quest-map/map-m.webp'))
+
+	// 网页版的尺寸: 普通格 52 / 现在这一格 62,≥ 700 宽 56 / 66,< 360 宽 46 / 54;宠物 76 / 92 / 64
+	const small = computed(() => screen.width < 360)
+	const big = computed(() => screen.width >= 700)
+	const nodeD = computed(() => (big.value ? 56 : small.value ? 46 : 52))
+	const nowD = computed(() => (big.value ? 66 : small.value ? 54 : 62))
+	const petSize = computed(() => (big.value ? 92 : small.value ? 64 : 76))
+	const RING = 5
+	const skyFont = computed(() => Math.max(22, Math.min(34, Math.round(screen.width * 0.026))))
+
+	const points = computed((): Pt[] => {
+		const aspect = props.width / mapH.value
+		return props.wide
+			? layoutSlots(props.road.length, SLOTS_WIDE, CHEST_WIDE, aspect)
+			: layoutSlots(props.road.length, SLOTS_TALL, CHEST_TALL, aspect)
+	})
+	const chestPt = computed((): Pt => (props.wide ? CHEST_WIDE : CHEST_TALL))
+
+	function px(p: Pt): number[] {
+		return [(p[0] / 100) * props.width, (p[1] / 100) * mapH.value]
+	}
+
+	/** 一格的外框: 圆心对准坐标,下面挂名字;外框宽 110 让名字不换行 */
+	const SLOT_W = 110
+	function outerD(i: number): number {
+		return i === props.nowIndex && !props.road[i].done ? nowD.value + RING * 2 : nodeD.value
+	}
+	function slotBox(i: number) {
+		const [x, y] = px(points.value[i])
+		const d = outerD(i)
+		return { left: x - SLOT_W / 2 + 'px', top: y - d / 2 + 'px', width: SLOT_W + 'px' }
+	}
+	function faceBox(i: number) {
+		const d = outerD(i)
+		return { width: d + 'px', height: d + 'px', borderRadius: d / 2 + 'px' }
+	}
+	function nowInner() {
+		const d = nowD.value
+		return { width: d + 'px', height: d + 'px', borderRadius: d / 2 + 'px' }
+	}
+	/** 选中: 格子本身(不算现在这一格的橙圈)外面 11px 套一圈白边(网页版 .sel::after inset -11px) */
+	function selRing(i: number) {
+		const inner = i === props.nowIndex && !props.road[i].done ? nowD.value : nodeD.value
+		const d = inner + 22
+		const o = outerD(i)
+		return { width: d + 'px', height: d + 'px', borderRadius: d / 2 + 'px', left: (SLOT_W - d) / 2 + 'px', top: (o - d) / 2 + 'px' }
+	}
+
+	function faceClass(n: QuestNode, i: number): string {
+		if (n.done) return n.failed ? 'qm-node qm-node-fail' : 'qm-node qm-node-done'
+		if (n.kind === 'wait') return 'qm-node qm-node-wait'
+		if (i === props.nowIndex) return 'qm-node qm-node-now'
+		return 'qm-node qm-node-todo'
+	}
+	function labClass(n: QuestNode, i: number): string {
+		if (!n.done && i === props.nowIndex) return 'qm-lab qm-lab-now'
+		return 'qm-lab'
+	}
+	function labText(n: QuestNode, i: number): string {
+		if (!n.done && i === props.nowIndex) return big.value ? 'qm-lab-t-now-big' : 'qm-lab-t-now'
+		if (n.done && !n.failed) return big.value ? 'qm-lab-t-done-big' : 'qm-lab-t-done'
+		return big.value ? 'qm-lab-t-big' : 'qm-lab-t'
+	}
+
+	/** 宝箱画在地图里,这里只盖一块能点的地方(78×62) */
+	function chestBox() {
+		const [x, y] = px(chestPt.value)
+		return { left: x - 39 + 'px', top: y - 31 + 'px' }
+	}
+	/** 竖地图上宝箱下面紧挨着最后一格,名字放到宝箱右边才不压格子 */
+	function goldTall() {
+		return { left: '80px', top: '19px' }
+	}
+
+	// 宠物站在现在这一格的左上方(格子在最左边时换到右上方)
+	const petPt = computed((): Pt | null => {
+		if (props.road.length === 0) return null
+		// 和网页版同一条: 有现在该做的就站那一格,没有就站宝箱(没宝箱站第一格)
+		if (props.nowIndex >= 0) return points.value[Math.min(props.nowIndex, points.value.length - 1)]
+		return props.chestShown ? chestPt.value : points.value[0]
+	})
+	/** 气泡宽度按字数算(App 上绝对定位的块会被宠物框的宽度夹住,字多了被截) */
+	const sayW = computed(() => props.say.length * 12.5 + 20)
+	const petRight = computed(() => petPt.value != null && petPt.value[0] < 22)
+	function petBox() {
+		const p = petPt.value
+		if (p == null) return {}
+		const [x, y] = px(p)
+		const s = petSize.value
+		const left = petRight.value ? x + s * 0.12 : x - s * 1.08
+		return { left: left + 'px', top: y - s * 0.84 + 'px', width: s + 'px', height: s + 'px' }
+	}
+
+	// ---- 手机竖地图的窗口: 打开时停在现在这一格,上面没露出来的数一数 ----
+	const scrollTop = ref(0)
+	const curTop = ref(0)
+	function centerOn(i: number) {
+		if (props.wide) return
+		const p = i >= 0 && i < points.value.length ? points.value[i] : chestPt.value
+		const y = (p[1] / 100) * mapH.value
+		const t = Math.max(0, Math.min(mapH.value - winH.value, y - winH.value / 2))
+		scrollTop.value = t
+		curTop.value = t
+	}
+	function onScroll(e: any) {
+		const d = e != null ? e.detail : null
+		if (d != null && typeof d.scrollTop === 'number') curTop.value = d.scrollTop
+	}
+	const above = computed(() => {
+		if (props.wide) return 0
+		// 只数还没做完的(做完的露不露出来无所谓),边线是窗口顶往下 26px
+		let n = 0
+		const edge = curTop.value + 26
+		for (let i = 0; i < props.road.length; i++) {
+			const p = points.value[i]
+			if (p != null && !props.road[i].done && (p[1] / 100) * mapH.value < edge) n++
+		}
+		return n
+	})
+	const chestAbove = computed(() => !props.wide && props.chestShown && (chestPt.value[1] / 100) * mapH.value < curTop.value + 26)
+	function toTop() {
+		scrollTop.value = scrollTop.value === 0 ? 0.1 : 0
+		curTop.value = 0
+	}
+
+	let centeredFor = ''
+	watch(() => [props.road.length, props.selected, props.width, props.wide] as any[], () => {
+		const key = props.road.length + ':' + props.selected + ':' + props.width + ':' + props.wide
+		if (key === centeredFor) return
+		centeredFor = key
+		centerOn(props.selected)
+	}, { immediate: true })
+
+	function pick(i: number) {
+		emit('select', i)
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.qm-winbox { position: relative; overflow: visible; }
+	.qm-win { position: relative; border-radius: 26px; overflow: hidden; background-color: #9bd36a; box-shadow: 0 3px 0 $edge; }
+	.qm-map { position: relative; }
+	.qm-bg { position: absolute; left: 0; top: 0; }
+
+	/* App 上 view 默认 overflow: hidden,伸出去的选中白圈、宠物的气泡会被裁掉 */
+	.qm-slot { position: absolute; align-items: center; overflow: visible; }
+	.qm-sel { position: absolute; border-width: 3px; border-style: solid; border-color: #FFFFFF; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.14); }
+	.qm-node { align-items: center; justify-content: center; overflow: visible; }
+	.qm-node-todo { background-color: #FFFFFF; box-shadow: 0 4px 0 #C9B48F; }
+	.qm-node-now { background-color: $orange; box-shadow: 0 5px 0 $orange-deep; }
+	.qm-now-inner { background-color: #FFFFFF; align-items: center; justify-content: center; }
+	.qm-node-done { background-color: $green-btn; box-shadow: 0 4px 0 $green-edge; }
+	.qm-node-fail { background-color: #EDE3D6; box-shadow: 0 4px 0 #CDBBA6; }
+	.qm-node-wait { background-color: rgba(255, 255, 255, 0.78); border-width: 2px; border-style: dashed; border-color: $orange; }
+	.qm-face { font-size: 22px; }
+	.qm-face-now { font-size: 27px; }
+	.qm-face-mark { font-size: 22px; font-weight: 700; color: #FFFFFF; }
+
+	.qm-lab { padding: 2px 8px; border-radius: 10px; background-color: rgba(255, 255, 255, 0.94); box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08); }
+	.qm-lab-now { background-color: $orange-btn; }
+	.qm-lab-t { font-size: 11px; font-weight: 700; color: $ink; }
+	.qm-lab-t-big { font-size: 12px; font-weight: 700; color: $ink; }
+	.qm-lab-t-now { font-size: 11px; font-weight: 700; color: #FFFFFF; }
+	.qm-lab-t-now-big { font-size: 12px; font-weight: 700; color: #FFFFFF; }
+	.qm-lab-t-done { font-size: 11px; font-weight: 700; color: $green-deep; }
+	.qm-lab-t-done-big { font-size: 12px; font-weight: 700; color: $green-deep; }
+
+	.qm-chest { position: absolute; width: 78px; height: 62px; border-radius: 20px; overflow: visible; }
+	.qm-chest-sel { position: absolute; left: -6px; top: -6px; width: 90px; height: 74px; border-radius: 22px; border-width: 3px;
+		border-style: solid; border-color: #FFFFFF; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.14); }
+	.qm-lab-gold { position: absolute; padding: 2px 8px; border-radius: 10px; background-color: $yellow; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08); }
+	.qm-lab-gold-below { left: 21px; top: 62px; }
+	.qm-lab-gold-t { font-size: 11px; font-weight: 700; color: $ink; }
+
+	.qm-pet { position: absolute; overflow: visible; }
+	.qm-pet-img { }
+	.qm-say { position: absolute; left: -4px; top: -19px; flex-direction: row; padding: 4px 9px; border-radius: 12px; border-bottom-left-radius: 4px;
+		background-color: #FFFFFF; box-shadow: 0 2px 0 $edge; }
+	.qm-say-r { left: auto; right: -4px; border-bottom-left-radius: 12px; border-bottom-right-radius: 4px; }
+	.qm-say-t { lines: 1; text-overflow: ellipsis; font-size: 12px; line-height: 16px; font-weight: 700; color: $ink; }
+
+	.qm-sky { position: absolute; }
+	.qm-sky-h { font-weight: 700; color: $ink; }
+	.qm-sky-sub { flex-direction: row; align-self: flex-start; margin-top: 8px; padding: 5px 12px; border-radius: 16px;
+		background-color: rgba(255, 255, 255, 0.86); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.06); }
+	.qm-sky-sub-t { font-size: 14px; font-weight: 700; color: $ink; }
+
+	.qm-above { position: absolute; top: 10px; left: 0; right: 0; align-items: center; }
+	.qm-above-pill { flex-direction: row; align-items: center; padding: 6px 14px; border-radius: 16px; background-color: rgba(255, 255, 255, 0.95);
+		box-shadow: 0 2px 0 rgba(0, 0, 0, 0.08); }
+	.qm-above-arrow { font-size: 15px; font-weight: 700; color: $orange-deep; margin-right: 6px; }
+	.qm-above-t { font-size: 13px; font-weight: 700; color: $ink; }
+</style>

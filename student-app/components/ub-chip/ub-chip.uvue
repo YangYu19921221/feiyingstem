@@ -1,0 +1,32 @@
+<template>
+	<!-- 小标签(网页 eh.css .eh-chip + 颜色 eh-orange / eh-sky …)。
+	     size: md = 网页默认 28 高;bk = 单元列表里的小号(book.css .eh-bk-chip 24 高 11 号字);
+	     wrap = 作业卡上的(homework.css .eh-hw-tags .eh-chip: 太长时折行,不撑出卡片,要传 max-w)。
+	     gap: 右边和上边留多少(网页是父元素的 gap,App 没有 gap)。 -->
+	<view :class="size == 'bk' ? 'uc-chip uc-bk' : (size == 'wrap' ? 'uc-chip uc-wrap' : 'uc-chip')"
+		:style="boxStyle">
+		<text :class="size == 'bk' ? 'uc-t uc-t-bk' : (size == 'wrap' ? 'uc-t uc-t-wrap' : 'uc-t')" :style="{ color: chipFg(tone) }">{{ text }}</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { chipBg, chipFg } from '@/common/ubModel'
+
+	const props = withDefaults(defineProps<{ text: string; tone?: string; size?: string; gap?: number; maxW?: number }>(), { tone: '', size: 'md', gap: 0, maxW: 0 })
+	const boxStyle = computed((): any => {
+		const s: any = { backgroundColor: chipBg(props.tone), marginRight: props.gap + 'px', marginTop: props.gap + 'px' }
+		if (props.maxW > 0) s['maxWidth'] = props.maxW + 'px'
+		return s
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.uc-chip { flex-direction: row; align-items: center; height: 28px; padding: 0 10px; border-radius: 14px; }
+	.uc-bk { height: 24px; padding: 0 8px; border-radius: 12px; }
+	/* 网页 min-height 28 含上下 padding 4;App 上 min-height 不含 padding */
+	.uc-wrap { height: auto; min-height: 20px; padding: 4px 10px; }
+	.uc-t { font-size: 12px; font-weight: 700; white-space: nowrap; }
+	.uc-t-bk { font-size: 11px; }
+	.uc-t-wrap { white-space: normal; line-height: 16px; }
+</style>

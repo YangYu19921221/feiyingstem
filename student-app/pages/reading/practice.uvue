@@ -1,0 +1,607 @@
+<template>
+	<!-- 阅读理解 · 读文章答题(网页 pages/StudentReadingPractice.tsx + styles/pages/reading.css「读文章答题」那段,2026-12「折纸课桌」)。
+	     学习舞台: 顶上 ✕ / 文章名 / 答了几题;手机上「读文章 | 答题」一键切换,电脑 / 大平板(≥ 900)左边文章右边题目,两边各自滚,右栏顶上一直摆着题号。
+	     逻辑照网页: 取文章、作答、交卷接口和参数、用时、学习时长上报都没动;没答完交卷和中途退出是底部弹层。「再做一次」照旧整篇重新打开(用时从头算)。
+	     没有的: 回车交卷 / Esc 退出(App 没键盘)、防复制(App 里本来就不能选字)。 -->
+	<view class="eh-screen rp-root" :style="{ height: screen.height + 'px' }" @touchstart="onTouch">
+		<view :style="{ height: screen.topInset + 'px' }" />
+		<!-- 顶栏 -->
+		<view class="rp-top" :style="{ paddingLeft: topPad + 'px', paddingRight: topPad + 'px' }">
+			<view class="eh-row rp-line1" :style="{ width: topW + 'px' }">
+				<view class="rp-ibtn" hover-class="eh-press" @click="onClose"><image class="rp-ibtn-ico" src="/static/icons/close-ink.png" mode="aspectFit" /></view>
+				<view class="eh-grow rp-where"><text class="rp-where-t">{{ passage != null ? '阅读理解 · ' + passage.title : '阅读理解' }}</text></view>
+				<text class="rp-count">{{ (passage != null && result == null) ? answeredCount + '/' + totalQ : '' }}</text>
+			</view>
+			<view v-if="passage != null && !wide" class="rp-seg" :style="{ width: Math.min(topW, 760) + 'px' }">
+				<view :class="pane == 'a' ? 'rp-tab rp-tab-on' : 'rp-tab'" @click="switchPane('a')"><text :class="pane == 'a' ? 'rp-tab-t rp-tab-t-on' : 'rp-tab-t'">读文章</text></view>
+				<view :class="pane == 'q' ? 'rp-tab rp-tab-on' : 'rp-tab'" @click="switchPane('q')"><text :class="pane == 'q' ? 'rp-tab-t rp-tab-t-on' : 'rp-tab-t'">{{ result != null ? '看成绩' : '答题 ' + answeredCount + '/' + totalQ }}</text></view>
+			</view>
+		</view>
+
+		<!-- 加载中 -->
+		<scroll-view v-if="loading" class="eh-grow" direction="vertical" :show-scrollbar="false">
+			<view :style="{ width: bodyW + 'px', alignSelf: 'center', paddingLeft: '14px', paddingRight: '14px', paddingTop: '8px' }">
+				<view class="rp-skel" :style="{ height: '420px' }" />
+				<text class="eh-t-sm rp-loadt">正在打开阅读文章…</text>
+			</view>
+		</scroll-view>
+
+		<scroll-view v-else-if="loadError != '' || passage == null" class="eh-grow" direction="vertical" :show-scrollbar="false">
+			<view :style="{ width: bodyW + 'px', alignSelf: 'center', paddingLeft: '16px', paddingRight: '16px', paddingTop: '8px' }">
+				<view class="eh-card">
+					<eh-state kind="error" title="阅读文章暂时没打开" :desc="(loadError != '' ? loadError : '没有找到这篇阅读文章。') + ' 已有答题记录不会受影响。'">
+						<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="loadPassage"><text class="eh-btn-t">再试一次</text></view>
+						<view class="eh-btn eh-btn-ghost rp-ml8" hover-class="eh-btn-down" @click="exitNow"><text class="eh-btn-t-ink">回阅读列表</text></view>
+					</eh-state>
+				</view>
+			</view>
+		</scroll-view>
+
+		<view v-else class="rp-cols" :style="{ width: bodyW + 'px', paddingLeft: (wide ? 24 : 14) + 'px', paddingRight: (wide ? 24 : 14) + 'px' }">
+			<!-- ===== 文章 ===== -->
+			<view v-show="wide || pane == 'a'" class="rp-pane" :style="{ width: artW + 'px' }">
+				<scroll-view class="rp-scroll" direction="vertical" :show-scrollbar="false">
+					<view class="rp-pad">
+						<view class="eh-card rp-artcard" :style="{ padding: (wide ? 24 : 18) + 'px ' + (wide ? 26 : 16) + 'px' }">
+							<view class="eh-row-top">
+								<view class="eh-grow">
+									<text class="rp-h1">{{ passage.title }}</text>
+									<text class="rp-meta">{{ metaText }}</text>
+								</view>
+								<view v-if="hasTranslation" :class="showTranslation ? 'rp-toggle rp-toggle-on' : 'rp-toggle'" hover-class="eh-press" @click="showTranslation = !showTranslation">
+									<view :class="showTranslation ? 'rl-sw rl-sw-on' : 'rl-sw'"><view class="rl-knob" :style="{ left: showTranslation ? '14px' : '2px' }" /></view>
+									<text class="rp-toggle-t">中文翻译</text>
+								</view>
+							</view>
+							<view v-for="(p, i) in parasView" :key="i">
+								<text class="rp-para" :style="{ fontSize: paraSize + 'px', lineHeight: Math.round(paraSize * 1.75) + 'px' }"><text v-for="(sg, k) in p" :key="k" :class="sg.hl ? 'rp-kw' : 'rp-pt'" :style="{ fontSize: paraSize + 'px' }">{{ sg.t }}</text></text>
+								<text v-if="interleave" class="rp-tr">{{ trParas[i] }}</text>
+							</view>
+							<view v-if="showTranslation && hasTranslation && !interleave" class="rp-trblock">
+								<text class="eh-h3 rp-trblock-h">中文翻译</text>
+								<text class="rp-trblock-p">{{ passage.content_translation }}</text>
+							</view>
+						</view>
+
+						<!-- 重点词汇 -->
+						<view v-if="passage.vocabularies.length > 0" class="eh-card rp-vocab">
+							<text class="eh-h3 rp-vocab-h">重点词汇</text>
+							<view v-for="(v, i) in passage.vocabularies" :key="v.id" :class="i > 0 ? 'eh-li eh-li-line rp-vli' : 'eh-li rp-vli'">
+								<view class="eh-grow">
+									<view class="eh-row eh-wrap">
+										<text class="rp-vw">{{ v.word }}</text>
+										<text v-if="v.phonetic != null && v.phonetic != ''" class="pr-ipa rp-vipa">{{ wrapIpa(v.phonetic) }}</text>
+									</view>
+									<text v-if="v.meaning != null && v.meaning != ''" class="rp-vm">{{ v.meaning }}</text>
+								</view>
+								<cl-speak :size="36" :disabled="false" :ring="false" @tap="speakWord(v.word)" />
+							</view>
+						</view>
+					</view>
+				</scroll-view>
+				<view v-if="result == null && !wide" class="rp-dock" :style="{ paddingBottom: (12 + screen.bottomInset) + 'px' }">
+					<view class="eh-btn eh-btn-primary sr-btn-lg" hover-class="eh-btn-down" @click="switchPane('q')"><text class="eh-btn-t">读完了,去答题</text></view>
+				</view>
+			</view>
+
+			<!-- ===== 题目 / 成绩 ===== -->
+			<view v-show="wide || pane == 'q'" class="rp-pane" :style="{ width: qW + 'px', marginLeft: wide ? '24px' : '0px' }">
+				<!-- 题号(电脑 / 大平板才有;手机上看顶栏的 答题 n/m) -->
+				<view v-if="wide && result == null" class="eh-card rp-qmap">
+					<view class="eh-row rp-qmap-h">
+						<text class="eh-h3 eh-grow">{{ '答了 ' + answeredCount + ' 题' }}</text>
+						<text class="rp-qmap-s">{{ '共 ' + totalQ + ' 题' }}</text>
+					</view>
+					<view class="eh-row eh-wrap">
+						<view v-for="(q, i) in passage.questions" :key="q.id" :class="'rp-cell rp-cell-' + cellState(q.id)" hover-class="eh-press" @click="jumpTo(q.id)">
+							<text :class="'rp-cell-t rp-cell-t-' + cellState(q.id)">{{ i + 1 }}</text>
+						</view>
+					</view>
+				</view>
+
+				<scroll-view class="rp-scroll" direction="vertical" :show-scrollbar="false" :scroll-into-view="qView" :scroll-with-animation="true">
+					<view class="rp-pad">
+						<!-- 答题 -->
+						<template v-if="result == null">
+							<view v-for="(q, qi) in passage.questions" :key="q.id" :id="'rq-' + q.id" :class="isMiss(q.id) ? 'eh-card rp-q rp-q-miss' : 'eh-card rp-q'">
+								<view class="eh-row rp-qh">
+									<text class="rp-qn">{{ qi + 1 }}</text>
+									<view class="sr-chip rp-qtype"><text class="sr-chip-t">{{ typeName(q.question_type) }}</text></view>
+									<view v-if="isMiss(q.id)" class="sr-chip sr-chip-yellow"><text class="sr-chip-t sr-chip-t-yellow">还没答</text></view>
+									<view class="eh-grow" />
+									<text class="rp-pts">{{ q.points + ' 分' }}</text>
+								</view>
+								<text class="rp-stem">{{ q.question_text }}</text>
+
+								<!-- 选择题 / 判断题 -->
+								<view v-if="q.question_type == 'multiple_choice' || q.question_type == 'true_false'" :class="q.question_type == 'true_false' ? 'eh-row rp-opts' : 'rp-opts'">
+									<view v-for="(o, oi) in q.options" :key="o.id" :class="optClass(q, o)" :style="optStyle(q, oi)" :hover-class="'rp-opt-down'" @click="pick(q.id, o.option_label)">
+										<view v-if="q.question_type == 'multiple_choice'" :class="isPicked(q.id, o.option_label) ? 'rp-letter rp-letter-on' : 'rp-letter'">
+											<text :class="isPicked(q.id, o.option_label) ? 'rp-letter-t rp-letter-t-on' : 'rp-letter-t'">{{ o.option_label }}</text>
+										</view>
+										<text :class="q.question_type == 'true_false' ? 'rp-opt-t rp-opt-t-c' : 'rp-opt-t eh-grow'">{{ o.option_text }}</text>
+									</view>
+								</view>
+
+								<!-- 填空题 -->
+								<view v-if="q.question_type == 'fill_blank'" class="rp-field">
+									<input :id="'rq-in-' + q.id" class="rp-input" type="text" :value="answerOf(q.id)" :maxlength="200" placeholder="填在这里…" placeholder-style="font-size: 16px; font-weight: 600; color: #B9A794;"
+										confirm-type="done" :adjust-position="true" @input="(e: UniInputEvent) => onText(q.id, e.detail.value)" @focus="onFocusFill(q.id)" />
+								</view>
+								<!-- 简答题 -->
+								<view v-if="q.question_type == 'short_answer'" class="rp-tafield">
+									<textarea class="rp-ta" :value="answerOf(q.id)" :maxlength="2000" placeholder="用英文写一两句就行" placeholder-style="font-size: 15px; color: #B9A794;"
+										:adjust-position="true" @input="(e: UniInputEvent) => onText(q.id, e.detail.value)" @focus="curQ = q.id" />
+								</view>
+							</view>
+						</template>
+
+						<template v-else>
+							<view class="eh-card rp-score" :style="{ padding: (wide ? 20 : 16) + 'px' }">
+								<image class="rp-score-img" :src="asset(result.is_passed ? '/eh/art/result-sentence-good.webp' : '/eh/art/result-sentence-retry.webp')" mode="aspectFit" :style="{ width: (wide ? 104 : 84) + 'px', height: (wide ? 104 : 84) + 'px' }" />
+								<view class="eh-grow rp-score-mid">
+									<view class="eh-row rp-big-row"><text class="rp-big">{{ result.score }}</text><text class="rp-big-s">{{ ' / ' + result.total_points + ' 分' }}</text></view>
+									<text class="eh-b rp-score-l1">{{ (result.is_passed ? '过关了' : '还差一点') + ' · ' + result.question_results.length + ' 题对了 ' + rightCount + ' 题' }}</text>
+									<text class="eh-t-sm">{{ '正确率 ' + result.percentage.toFixed(1) + '%' + (result.is_passed ? '' : ',对照下面的解析再读一遍') }}</text>
+								</view>
+							</view>
+							<!-- 题目详解 -->
+							<view v-for="(qr, qi) in result.question_results" :key="qr.question_id" class="eh-card rp-res">
+								<view class="eh-row-top">
+									<view :class="qr.is_correct ? 'rp-mark rp-mark-ok' : 'rp-mark rp-mark-no'"><text class="rp-mark-t">{{ qr.is_correct ? '✓' : '✗' }}</text></view>
+									<view class="eh-grow rp-res-mid">
+										<text class="rp-res-q">{{ (qi + 1) + ' · ' + questionText(qr.question_id, qi) }}</text>
+										<text v-if="qr.user_answer != ''" class="rp-kv"><text class="rp-kv-t">你的答案 </text><text :class="qr.is_correct ? 'rp-kv-b' : 'rp-kv-b rp-strike'">{{ optionText(qr.question_id, qr.user_answer) }}</text></text>
+										<text v-else class="rp-kv"><text class="rp-kv-t">你的答案 </text><text class="rp-kv-t rp-kv-mute">(没答)</text></text>
+										<text v-if="!qr.is_correct" class="rp-kv"><text class="rp-kv-t rp-kv-g">正确答案 </text><text class="rp-kv-b rp-kv-bg">{{ optionText(qr.question_id, qr.correct_answer) }}</text></text>
+										<text v-if="qr.explanation != null && qr.explanation != ''" class="rp-why"><text class="rp-why-b">为什么:</text><text class="rp-why-t">{{ qr.explanation }}</text></text>
+									</view>
+									<text class="rp-earn">{{ qr.earned_points + '/' + qr.points }}</text>
+								</view>
+							</view>
+						</template>
+					</view>
+				</scroll-view>
+
+				<view class="rp-dock" :style="{ paddingBottom: (12 + screen.bottomInset) + 'px' }">
+					<!-- 「交卷」和「再做一次」是同一个按钮换字: 分成两个 v-if 分支时,安卓上交完卷紧接着点「再做一次」会被吞掉 -->
+					<view :class="result == null && submitting ? 'eh-btn eh-btn-off sr-btn-lg' : 'eh-btn eh-btn-primary sr-btn-lg'" hover-class="eh-btn-down" @click="dockMain">
+						<text :class="result == null && submitting ? 'eh-btn-t-off' : 'eh-btn-t'">{{ result != null ? '再做一次' : (submitting ? '正在交卷…' : '交卷') }}</text>
+					</view>
+					<text v-if="result == null" class="rp-docknote">{{ unansweredList.length > 0 ? '还有 ' + unansweredList.length + ' 题没答' : '都答完了,可以交卷' }}</text>
+					<view v-else class="eh-btn eh-btn-ghost sr-dock-sp" hover-class="eh-btn-down" @click="exitNow"><text class="eh-btn-t-ink">回阅读列表</text></view>
+				</view>
+			</view>
+		</view>
+
+		<!-- 没答完交卷 -->
+		<eh-sheet v-if="confirmOpen" :title="'还有 ' + unansweredList.length + ' 题没答'" @close="backToAnswer">
+			<text class="eh-t-sm">{{ '第 ' + unansweredNums + ' 题还空着,空着交算错。' }}</text>
+			<view class="eh-btn eh-btn-primary sr-btn-lg rp-sheet-b" hover-class="eh-btn-down" @click="backToAnswer"><text class="eh-btn-t">回去答完</text></view>
+			<view class="rp-textbtn" hover-class="eh-press" @click="doSubmit"><text class="rp-textbtn-t">就这样交卷</text></view>
+		</eh-sheet>
+
+		<!-- 中途退出 -->
+		<eh-sheet v-if="exitOpen" title="先退出吗?" @close="exitOpen = false">
+			<text class="eh-t-sm">还没交卷,这次答的不会保存。</text>
+			<view class="eh-btn eh-btn-primary sr-btn-lg rp-sheet-b" hover-class="eh-btn-down" @click="exitOpen = false"><text class="eh-btn-t">接着做</text></view>
+			<view class="rp-textbtn" hover-class="eh-press" @click="exitNow"><text class="rp-textbtn-t">先退出</text></view>
+		</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { back, pageFor } from '@/common/nav'
+	import { errText } from '@/common/http'
+	import { play, stop } from '@/common/audio'
+	import { reportStudyTime } from '@/common/learnApi'
+	import { createNetTimer } from '@/common/netTime'
+	import { getPassageDetail, submitReadingAttempt } from '@/common/srApi'
+	import type { ReadingPassageDetail, ReadingQuestion, QuestionOption, ReadingAttemptResult } from '@/common/srApi'
+	import { TYPE_LABEL, DIFF_LABEL, splitParas, highlightSegs, wrapIpa } from '@/common/srReading'
+	import type { KwSeg } from '@/common/srReading'
+	// #ifdef APP
+	import { noSuggest } from '@/uni_modules/eh-no-suggest'
+	// #endif
+
+	const passageId = ref(0)
+	const passage = ref<ReadingPassageDetail | null>(null)
+	const loading = ref(true)
+	const loadError = ref('')
+	const showTranslation = ref(false)
+	/** 题号(字符串) → 答案 */
+	const answers = ref<any>({})
+	const submitting = ref(false)
+	const result = ref<ReadingAttemptResult | null>(null)
+	/** 手机上看文章还是看题目 */
+	const pane = ref('a')
+	const confirmOpen = ref(false)
+	const exitOpen = ref(false)
+	const showMiss = ref(false)
+	const curQ = ref(0)
+	const qView = ref('')
+	let startTime = Date.now()
+	let leaving = false
+
+	// 阅读理解此前一秒都不进学习日历(读 + 答十几分钟,教师端显示 0 分钟): 结果出来时结一次,退出时补尾巴
+	const net = createNetTimer()
+	function flushTime() {
+		const d = net.takeDelta()
+		if (d > 0) reportStudyTime(d).catch((): any => null)
+	}
+	function onTouch() { net.touch() }
+
+	// ---- 布局 ----
+	const wide = computed((): boolean => screen.width >= 900)
+	const bodyW = computed((): number => Math.min(1240, screen.width))
+	const topPad = computed((): number => (wide.value ? 24 : 10))
+	const topW = computed((): number => bodyW.value - topPad.value * 2)
+	/** 左右两栏的宽(网页 1.15fr / 1fr,中间 24;手机上一栏占满) */
+	const artW = computed((): number => {
+		if (!wide.value) return bodyW.value - 28
+		const inner = bodyW.value - 48 - 24
+		return Math.round(inner * 1.15 / 2.15)
+	})
+	const qW = computed((): number => (wide.value ? bodyW.value - 48 - 24 - artW.value : bodyW.value - 28))
+	const paraSize = computed((): number => (wide.value ? 18 : 17))
+
+	// ---- 文章 ----
+	const vocabWords = computed((): string[] => {
+		const p = passage.value
+		if (p == null) return []
+		return p.vocabularies.map((v: any): string => String(v['word']))
+	})
+	const paras = computed((): string[] => (passage.value != null ? splitParas(passage.value!.content) : []))
+	const trParas = computed((): string[] => {
+		const p = passage.value
+		return p != null && p.content_translation != null && p.content_translation != '' ? splitParas(p.content_translation) : []
+	})
+	const hasTranslation = computed((): boolean => passage.value != null && passage.value!.content_translation != null && passage.value!.content_translation != '')
+	const interleave = computed((): boolean => showTranslation.value && trParas.value.length > 1 && trParas.value.length == paras.value.length)
+	const parasView = computed((): KwSeg[][] => paras.value.map((p: string): KwSeg[] => highlightSegs(p, vocabWords.value)))
+	const metaText = computed((): string => {
+		const p = passage.value
+		if (p == null) return ''
+		const parts: string[] = []
+		if (p.topic != null && p.topic != '') parts.push(p.topic)
+		const d = DIFF_LABEL[p.difficulty]
+		if (d != null && d != '') parts.push(d)
+		if (p.grade_level != null && p.grade_level != '') parts.push(p.grade_level)
+		parts.push(p.word_count + ' 词')
+		return parts.join(' · ')
+	})
+
+	// ---- 作答 ----
+	const totalQ = computed((): number => (passage.value != null ? passage.value!.questions.length : 0))
+	function answerOf(qid: number): string {
+		const v = answers.value[String(qid)]
+		return v == null ? '' : String(v)
+	}
+	function isAnswered(qid: number): boolean { return answerOf(qid).trim() != '' }
+	function setAnswer(qid: number, val: string) {
+		const next = Object.assign({}, answers.value)
+		next[String(qid)] = val
+		answers.value = next
+		curQ.value = qid
+	}
+	const answeredCount = computed((): number => {
+		const p = passage.value
+		if (p == null) return 0
+		let n = 0
+		for (const q of p.questions) if (isAnswered(q.id)) n++
+		return n
+	})
+	const unansweredList = computed((): number[] => {
+		const p = passage.value
+		const out: number[] = []
+		if (p == null) return out
+		for (let i = 0; i < p.questions.length; i++) if (!isAnswered(p.questions[i].id)) out.push(i + 1)
+		return out
+	})
+	const unansweredNums = computed((): string => unansweredList.value.join('、'))
+	function isMiss(qid: number): boolean { return showMiss.value && !isAnswered(qid) }
+	function cellState(qid: number): string {
+		if (isAnswered(qid)) return 'a'
+		if (showMiss.value) return 'no'
+		return curQ.value == qid ? 'cur' : 'none'
+	}
+	function typeName(t: string): string { return TYPE_LABEL[t] ?? t }
+	function isPicked(qid: number, label: string): boolean { return answerOf(qid) == label }
+	function pick(qid: number, label: string) { setAnswer(qid, label) }
+	function optClass(q: ReadingQuestion, o: QuestionOption): string {
+		const base = q.question_type == 'true_false' ? 'rp-opt rp-opt-tf' : 'rp-opt'
+		return isPicked(q.id, o.option_label) ? base + ' rp-opt-pick' : base
+	}
+	function optStyle(q: ReadingQuestion, oi: number): any {
+		if (q.question_type == 'true_false') return { marginLeft: oi > 0 ? '10px' : '0px' }
+		return { marginTop: oi > 0 ? '10px' : '0px' }
+	}
+	// 打字也算「人在」: 键盘是另一个窗口,点键盘不会碰到页面,不报的话写一句长的会被当成发呆(弹「小眼睛回来啦」、停计时)
+	function onText(qid: number, val: string) { setAnswer(qid, val); onTouch() }
+	function onFocusFill(qid: number) {
+		curQ.value = qid
+		// #ifdef APP
+		noSuggest('rq-in-' + qid)
+		// #endif
+	}
+
+	// ---- 成绩 ----
+	const rightCount = computed((): number => {
+		const r = result.value
+		if (r == null) return 0
+		let n = 0
+		for (const x of r.question_results) if (x.is_correct) n++
+		return n
+	})
+	function findQuestion(qid: number): ReadingQuestion | null {
+		const p = passage.value
+		if (p == null) return null
+		for (const q of p.questions) if (q.id == qid) return q
+		return null
+	}
+	function questionText(qid: number, idx: number): string {
+		const q = findQuestion(qid)
+		return q != null ? q.question_text : '第 ' + (idx + 1) + ' 题'
+	}
+	/** 选择题 / 判断题的答案是选项字母,显示成「A. 选项文字」(判断题只写文字) */
+	function optionText(qid: number, ans: string): string {
+		const q = findQuestion(qid)
+		if (q == null || ans == '') return ans
+		if (q.question_type != 'multiple_choice' && q.question_type != 'true_false') return ans
+		for (const o of q.options) {
+			if (o.option_label == ans) return q.question_type == 'true_false' ? o.option_text : o.option_label + '. ' + o.option_text
+		}
+		return ans
+	}
+
+	// ---- 取文章 / 交卷 ----
+	async function loadPassage() {
+		loading.value = true
+		loadError.value = ''
+		if (passageId.value <= 0) {
+			passage.value = null
+			loadError.value = '没找到这篇阅读文章'
+			loading.value = false
+			return
+		}
+		try {
+			passage.value = await getPassageDetail(passageId.value)
+		} catch (e) {
+			passage.value = null
+			loadError.value = errText(e, '阅读文章暂时没有加载出来')
+		} finally {
+			loading.value = false
+		}
+	}
+
+	async function doSubmit() {
+		const p = passage.value
+		if (p == null) return
+		confirmOpen.value = false
+		submitting.value = true
+		try {
+			const subs: { question_id: number; answer: string }[] = p.questions.map((q: ReadingQuestion): { question_id: number; answer: string } => ({ question_id: q.id, answer: answerOf(q.id) }))
+			const timeSpent = Math.floor((Date.now() - startTime) / 1000)
+			const r = await submitReadingAttempt(p.id, subs, timeSpent)
+			result.value = r
+			pane.value = 'q'
+			flushTime()
+		} catch (e) {
+			uni.showToast({ title: errText(e, '提交失败'), icon: 'none' })
+		} finally {
+			submitting.value = false
+		}
+	}
+
+	function handleSubmit() {
+		if (passage.value == null || submitting.value) return
+		// 检查是否所有题目都已作答: 没答完先问一句
+		if (unansweredList.value.length > 0) {
+			showMiss.value = true
+			confirmOpen.value = true
+			return
+		}
+		doSubmit()
+	}
+
+	/** 滚到某一题(手机上先切到题目那一页) */
+	function jumpTo(qid: number) {
+		pane.value = 'q'
+		curQ.value = qid
+		qView.value = ''
+		setTimeout(() => { qView.value = 'rq-' + qid }, 60)
+	}
+	function backToAnswer() {
+		confirmOpen.value = false
+		const p = passage.value
+		if (p == null) return
+		for (const q of p.questions) {
+			if (!isAnswered(q.id)) { jumpTo(q.id); return }
+		}
+	}
+	function switchPane(p: string) { pane.value = p }
+
+	function dockMain() {
+		if (result.value != null) restart()
+		else handleSubmit()
+	}
+	function restart() {
+		flushTime()
+		answers.value = {}
+		result.value = null
+		pane.value = 'a'
+		showMiss.value = false
+		curQ.value = 0
+		showTranslation.value = false
+		startTime = Date.now()
+		loadPassage()
+	}
+
+	function speakWord(w: string) { play(w, null, 1) }
+
+	/** 回阅读列表(网页是 navigate('/student/reading')): 上一页就是列表直接返回,不是(从别处点进来的)就换成列表页 */
+	function exitNow() {
+		if (leaving) return
+		leaving = true
+		exitOpen.value = false
+		let prevIsList = false
+		try {
+			const pages = getCurrentPages()
+			if (pages.length > 1) prevIsList = String(pages[pages.length - 2].route).indexOf('pages/reading/list') >= 0
+		} catch (e) { prevIsList = true }
+		if (prevIsList) back()
+		else uni.redirectTo({ url: pageFor('/student/reading') })
+	}
+	function onClose() {
+		if (result.value != null || passage.value == null) exitNow()
+		else exitOpen.value = true
+	}
+
+	onLoad((q) => {
+		const raw = q['passageId']
+		passageId.value = typeof raw === 'string' && !isNaN(parseInt(raw as string)) ? parseInt(raw as string) : 0
+		startTime = Date.now()
+		loadPassage()
+	})
+	onShow(() => { refreshScreen(); net.show() })
+	onHide(() => { net.hide() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+	onUnload(() => {
+		flushTime()
+		net.stop()
+		stop()
+	})
+	// 系统返回键 / iOS 侧滑: 还没交卷先问一句
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving) return false
+		if (confirmOpen.value) { backToAnswer(); return true }
+		if (exitOpen.value) { exitOpen.value = false; return true }
+		if (passage.value != null && result.value == null) { exitOpen.value = true; return true }
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.rp-root { flex-direction: column; }
+	.rp-top { align-items: center; background-color: $ground; padding-top: 6px; padding-bottom: 6px; }
+	.rp-line1 { height: 48px; }
+	.rp-ibtn { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; }
+	.rp-ibtn-ico { width: 22px; height: 22px; }
+	.rp-where { justify-content: center; align-items: center; margin-left: 4px; margin-right: 4px; overflow: hidden; }
+	.rp-where-t { lines: 1; text-overflow: ellipsis; font-size: 13px; font-weight: 700; color: $ink2; text-align: center; }
+	.rp-count { min-width: 56px; text-align: right; font-size: 15px; line-height: 19px; font-weight: 700; color: $ink; padding-right: 6px; font-family: 'HQNum'; }
+	.rp-seg { flex-direction: row; background-color: $paper2; border-radius: 14px; padding: 4px; margin-top: 4px; }
+	.rp-tab { flex: 1; height: 38px; border-radius: 11px; align-items: center; justify-content: center; }
+	.rp-tab-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.rp-tab-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.rp-tab-t-on { color: $ink; }
+
+	.rp-skel { border-radius: 22px; background-color: #F3E9DE; }
+	.rp-loadt { text-align: center; margin-top: 10px; }
+	.rp-ml8 { margin-left: 8px; }
+
+	.rp-cols { flex: 1; flex-direction: row; align-self: center; padding-top: 8px; }
+	.rp-pane { flex-direction: column; }
+	.rp-scroll { flex: 1; }
+	.rp-pad { padding-bottom: 16px; }
+
+	/* 文章 */
+	.rp-artcard { margin-bottom: 12px; }
+	.rp-h1 { font-family: 'BoardWord'; font-size: 22px; line-height: 29px; font-weight: 700; color: $ink; }
+	.rp-meta { font-size: 12px; line-height: 17px; color: $ink2; margin-top: 4px; }
+	.rp-para { font-family: 'BoardWord'; font-weight: 500; color: $ink; margin-top: 14px; }
+	.rp-pt { font-family: 'BoardWord'; font-weight: 500; color: $ink; }
+	.rp-kw { font-family: 'BoardWord'; font-weight: 700; color: $orange-deep; }
+	.rp-tr { font-size: 14px; line-height: 24px; color: $ink2; background-color: $paper2; border-radius: 12px; padding: 8px 10px; margin-top: 6px; }
+	.rp-trblock { margin-top: 16px; padding: 12px 14px; border-radius: 14px; background-color: $paper2; }
+	.rp-trblock-h { margin-bottom: 6px; }
+	.rp-trblock-p { font-size: 14px; line-height: 24px; color: $ink2; }
+	.rp-toggle { flex-direction: row; align-items: center; height: 44px; padding: 0 12px; border-radius: 12px; background-color: $paper2; margin-left: 10px; }
+	.rp-toggle-t { font-size: 13px; font-weight: 700; color: $ink; }
+	.rl-sw { width: 30px; height: 18px; border-radius: 9px; background-color: $edge; margin-right: 8px; }
+	.rl-sw-on { background-color: $orange-btn; }
+	.rl-knob { position: absolute; top: 2px; width: 14px; height: 14px; border-radius: 7px; background-color: #FFFFFF; }
+	.rp-vocab { padding: 0; overflow: hidden; margin-bottom: 12px; }
+	.rp-vocab-h { padding: 12px 14px 4px; }
+	.rp-vli { min-height: 32px; padding-top: 8px; padding-bottom: 8px; }
+	.rp-vw { font-family: 'BoardWord'; font-weight: 700; font-size: 16px; line-height: 22px; color: $ink; margin-right: 8px; }
+	.rp-vipa { font-size: 14px; line-height: 22px; }
+	.rp-vm { font-size: 13px; line-height: 19px; color: $ink2; margin-top: 2px; }
+
+	/* 题目 */
+	.rp-q { padding: 16px; margin-bottom: 12px; border-width: 2px; border-color: rgba(0, 0, 0, 0); }
+	.rp-q-miss { border-color: $yellow-deep; }
+	.rp-qh { margin-bottom: 8px; flex-wrap: wrap; }
+	.rp-qn { font-family: 'HQNum'; font-weight: 700; font-size: 15px; line-height: 19px; color: $ink3; margin-right: 8px; }
+	.rp-qtype { margin-right: 6px; background-color: $paper2; }
+	.rp-pts { font-size: 12px; font-weight: 700; color: $ink3; }
+	.rp-stem { font-family: 'BoardWord'; font-weight: 700; font-size: 17px; line-height: 25px; color: $ink; }
+	.rp-opts { margin-top: 12px; }
+	.rp-opt { flex-direction: row; align-items: center; min-height: 38px; padding: 10px 14px; border-radius: 16px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 3px 0 $edge; }
+	.rp-opt-tf { flex: 1; justify-content: center; }
+	.rp-opt-pick { border-color: $orange; background-color: #FFF5EF; }
+	.rp-opt-down { transform: translateY(2px); box-shadow: 0 1px 0 $edge; }
+	.rp-letter { width: 30px; height: 30px; border-radius: 10px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 12px; }
+	.rp-letter-on { background-color: $orange-btn; }
+	.rp-letter-t { font-family: 'HQNum'; font-weight: 700; font-size: 15px; line-height: 19px; color: $ink2; }
+	.rp-letter-t-on { color: #FFFFFF; }
+	.rp-opt-t { font-family: 'BoardWord'; font-size: 16px; line-height: 23px; font-weight: 600; color: $ink; }
+	.rp-opt-t-c { text-align: center; font-weight: 700; }
+	.rp-field { height: 56px; margin-top: 12px; border-radius: 14px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper; padding: 0 16px; justify-content: center; }
+	.rp-input { height: 52px; font-family: 'BoardWord'; font-size: 17px; color: $ink; }
+	.rp-tafield { margin-top: 12px; border-radius: 14px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper; padding: 8px 12px; }
+	.rp-ta { width: 100%; height: 96px; font-family: 'BoardWord'; font-size: 16px; line-height: 25px; color: $ink; }
+
+	/* 底部按钮 */
+	.rp-dock { padding-top: 12px; background-color: $ground; }
+	.rp-docknote { text-align: center; font-size: 12px; color: $ink3; font-weight: 600; margin-top: 8px; }
+
+	/* 右栏题号 */
+	.rp-qmap { padding: 12px 14px 6px; margin-bottom: 12px; }
+	.rp-qmap-h { margin-bottom: 8px; }
+	.rp-qmap-s { font-size: 12px; font-weight: 700; color: $ink3; }
+	.rp-cell { width: 44px; height: 36px; border-radius: 10px; align-items: center; justify-content: center; background-color: $paper2; margin-right: 6px; margin-bottom: 6px; }
+	.rp-cell-t { font-family: 'HQNum'; font-weight: 700; font-size: 13px; line-height: 16px; color: $ink3; }
+	.rp-cell-a { background-color: $orange-soft; }
+	.rp-cell-t-a { color: $orange-deep; }
+	.rp-cell-no { background-color: $yellow-soft; }
+	.rp-cell-t-no { color: $yellow-deep; }
+	.rp-cell-cur { background-color: $paper; border-width: 2px; border-style: solid; border-color: $orange; }
+	.rp-cell-t-cur { color: $orange-deep; }
+
+	/* 成绩 */
+	.rp-score { flex-direction: row; align-items: center; margin-bottom: 12px; }
+	.rp-score-img { margin-right: 14px; }
+	.rp-score-mid { }
+	.rp-big-row { align-items: flex-end; }
+	.rp-big { font-family: 'HQNum'; font-weight: 700; font-size: 40px; line-height: 48px; color: $ink; }
+	.rp-big-s { font-family: 'HQNum'; font-weight: 700; font-size: 18px; line-height: 22px; color: $ink2; margin-bottom: 6px; }
+	.rp-score-l1 { font-size: 15px; line-height: 22px; color: $ink; margin-top: 4px; }
+	.rp-res { padding: 14px 16px; margin-bottom: 12px; }
+	.rp-mark { width: 30px; height: 30px; border-radius: 15px; align-items: center; justify-content: center; margin-right: 10px; }
+	.rp-mark-ok { background-color: $green-btn; }
+	.rp-mark-no { background-color: $coral; }
+	.rp-mark-t { font-size: 16px; font-weight: 700; color: #FFFFFF; }
+	.rp-res-mid { }
+	.rp-res-q { font-family: 'BoardWord'; font-weight: 700; font-size: 15px; line-height: 22px; color: $ink; }
+	.rp-kv { font-size: 14px; line-height: 21px; color: $ink2; margin-top: 6px; }
+	.rp-kv-t { font-size: 14px; color: $ink2; }
+	.rp-kv-b { font-family: 'BoardWord'; font-weight: 700; font-size: 14px; color: $ink; }
+	.rp-kv-bg { color: $green-deep; }
+	.rp-kv-g { color: $green-deep; }
+	.rp-kv-mute { color: $ink3; }
+	.rp-strike { color: $ink2; text-decoration-line: line-through; }
+	.rp-why { font-size: 13px; line-height: 20px; color: $ink2; background-color: $paper2; border-radius: 12px; padding: 8px 10px; margin-top: 8px; }
+	.rp-why-b { font-size: 13px; font-weight: 700; color: $ink2; }
+	.rp-why-t { font-size: 13px; color: $ink2; }
+	.rp-earn { font-size: 13px; color: $ink3; margin-left: 8px; padding-top: 4px; }
+
+	.rp-sheet-b { margin-top: 16px; }
+	.rp-textbtn { height: 48px; align-items: center; justify-content: center; margin-top: 6px; }
+	.rp-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+</style>

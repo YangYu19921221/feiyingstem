@@ -1,0 +1,68 @@
+<template>
+	<!-- 过关检测的「填关键词」题(网页 components/sentence/ExamStage.tsx 的 ClozeCard): 一句中文 + 英文句子挖掉一个关键词,写进去。每题只答一次。
+	     提交按钮放在卡片里(外面那层骨架的底部按钮是「下一题」);键盘上的「完成」也能交。 -->
+	<view :class="wide ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+		<text class="sr-zh">{{ sentence.chinese }}</text>
+		<text class="scl-en sr-mt8" :style="{ fontSize: (wide ? 30 : 24) + 'px', lineHeight: (wide ? 40 : 32) + 'px' }">
+			<text class="scl-en" :style="{ fontSize: (wide ? 30 : 24) + 'px' }">{{ cloze.before }}</text>
+			<text class="scl-blank" :style="{ fontSize: (wide ? 30 : 24) + 'px' }">{{ done ? cloze.answer : '______' }}</text>
+			<text class="scl-en" :style="{ fontSize: (wide ? 30 : 24) + 'px' }">{{ cloze.after }}</text>
+		</text>
+		<view :class="done ? 'sr-field sr-field-off scl-field' : 'sr-field scl-field'">
+			<input id="sr-cloze-in" class="sr-input" type="text" :value="input" :disabled="done" :focus="focusOn" :maxlength="60" confirm-type="done"
+				:placeholder="'填一个词(' + cloze.answer.length + ' 个字母,首字母 ' + cloze.answer.charAt(0) + ')'" placeholder-style="font-size: 15px; font-weight: 600; color: #B9A794;"
+				:adjust-position="true" :hold-keyboard="true" @input="onInput" @confirm="submit" @blur="focusOn = false" @focus="onFocus" />
+		</view>
+		<view v-if="!done" :class="input.trim() == '' ? 'eh-btn eh-btn-off sr-btn-lg sr-mt16' : 'eh-btn eh-btn-primary sr-btn-lg sr-mt16'" hover-class="eh-btn-down" @click="submit">
+			<text :class="input.trim() == '' ? 'eh-btn-t-off' : 'eh-btn-t'">交这一题</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { clozeIsCorrect, makeCloze } from '@/common/srCheck'
+	import type { LearnSentence } from '@/common/srApi'
+	// #ifdef APP
+	import { noSuggest } from '@/uni_modules/eh-no-suggest'
+	// #endif
+
+	const props = defineProps<{ sentence: LearnSentence }>()
+	/** (isCorrect, 孩子写的词) */
+	const emit = defineEmits(['finish', 'touch'])
+
+	const wide = computed((): boolean => screen.width >= 900)
+	// 出题时已经保证挖得出来(挖不出的题型换成默写了)
+	const cloze = makeCloze(props.sentence.english, props.sentence.key_word) ?? { before: props.sentence.english, after: '', answer: props.sentence.key_word ?? '' }
+	const input = ref('')
+	const done = ref(false)
+	const focusOn = ref(false)
+	let focusTimer = 0
+
+	function guardInput() {
+		// #ifdef APP
+		noSuggest('sr-cloze-in')
+		// #endif
+	}
+	function onFocus() { focusOn.value = true; guardInput() }
+	// 打字也算「人在」: 键盘是另一个窗口,点键盘不会碰到页面,不报的话写一句长的会被当成发呆(弹「小眼睛回来啦」、停计时)
+	function onInput(e: UniInputEvent) { input.value = e.detail.value; emit('touch') }
+	function submit() {
+		if (input.value.trim() == '' || done.value) return
+		done.value = true
+		emit('finish', clozeIsCorrect(input.value, cloze.answer), input.value)
+	}
+
+	onMounted(() => {
+		focusTimer = setTimeout(() => { focusTimer = 0; guardInput(); focusOn.value = true }, 250)
+	})
+	onUnmounted(() => { if (focusTimer != 0) clearTimeout(focusTimer) })
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.scl-en { font-family: 'BoardWord'; font-weight: 700; color: $ink; }
+	.scl-blank { font-family: 'BoardWord'; font-weight: 700; color: $orange-deep; text-decoration-line: underline; }
+	.scl-field { margin-top: 14px; }
+</style>

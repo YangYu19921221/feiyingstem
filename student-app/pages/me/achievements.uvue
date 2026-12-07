@@ -1,0 +1,429 @@
+<template>
+	<!-- 成就徽章(网页 pages/AchievementsPage.tsx + styles/pages/achievements.css)。
+	     拿到几个只写一次;没拿到的名字照常是黑字、只有图是灰的;能算出进度的两种(记住的词、连着学)写「还差多少」和进度条。
+	     进度用的就是解锁判定那两个数(/achievements/stats 的 total_words = 掌握度 ≥3 的词、consecutive_days),
+	     正确率 / 满分这两种后端没有进度数据,只写条件,不编数。点任意一个徽章弹详情(大图 150、怎么拿、去学)。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: (screen.topInset + 4) + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<!-- 页头: 学生身份放右边,家长拍照时一眼知道是谁、哪天的 -->
+				<view class="eh-row ac-head">
+					<view class="ac-back" hover-class="eh-press" @click="back"><image class="ac-back-ico" src="/static/icons/back-ink.png" mode="aspectFit" /></view>
+					<text class="eh-h1 eh-grow ac-h1">成就徽章</text>
+					<view class="eh-row ac-who" :style="{ maxWidth: Math.round(contentW * 0.45) + 'px' }">
+						<view class="ac-avatar"><text class="ac-avatar-t">{{ myName.substring(0, 1) }}</text></view>
+						<view class="ac-who-t">
+							<text class="ac-who-n">{{ myName }}</text>
+							<text class="ac-who-s">{{ whoSub }}</text>
+						</view>
+					</view>
+				</view>
+
+				<!-- 加载中 -->
+				<view v-if="loading" :class="wide ? 'eh-row-top' : ''">
+					<view :style="{ width: leftW + 'px' }">
+						<view class="ac-skel" :style="{ height: '168px', borderRadius: '22px' }" />
+						<view class="ac-skel ac-mt24" :style="{ height: '22px', width: '110px' }" />
+						<view class="eh-row ac-mt12">
+							<view v-for="i in 3" :key="i" class="ac-skel" :style="{ width: gotW + 'px', height: '176px', borderRadius: '22px', marginLeft: (i > 1 ? 10 : 0) + 'px' }" />
+						</view>
+					</view>
+					<view :style="{ width: rightW + 'px', marginLeft: (wide ? 24 : 0) + 'px' }">
+						<view class="ac-skel" :style="{ height: '22px', width: '110px', marginTop: (wide ? 0 : 26) + 'px' }" />
+						<view class="ac-skel ac-mt12" :style="{ height: '260px', borderRadius: '22px' }" />
+					</view>
+				</view>
+
+				<!-- 出错 -->
+				<view v-else-if="error != ''" class="eh-card">
+					<eh-state kind="error" title="成就册没打开" :desc="error + '。你拿到的徽章都在,再试一次。'">
+						<view class="eh-btn eh-btn-primary ac-wide" hover-class="eh-btn-down" @click="loadData"><text class="eh-btn-t">重新加载</text></view>
+					</eh-state>
+				</view>
+
+				<!-- 一个徽章都没有 -->
+				<view v-else-if="achievements.length == 0" class="eh-card">
+					<eh-state kind="empty" art="/eh/art/em-achieve.webp" title="这里还没有徽章" desc="徽章还没放进来,先去学今天的,有了新徽章会在这里点亮。">
+						<view class="eh-btn eh-btn-primary ac-wide" hover-class="eh-btn-down" @click="goToday"><text class="eh-btn-t">去学习</text></view>
+					</eh-state>
+				</view>
+
+				<view v-else :class="wide ? 'eh-row-top' : ''">
+					<!-- ===== 左栏 ===== -->
+					<view :style="{ width: leftW + 'px' }">
+						<!-- 成长概览: 拿到几个只写一次 -->
+						<view class="eh-card ac-sum">
+							<view class="eh-row eh-wrap ac-sum-top">
+								<text class="ac-big">{{ totalUnlocked }}</text>
+								<text class="ac-sum-t">个徽章拿到了</text>
+								<text class="eh-t-sm ac-sum-of">{{ '· 一共 ' + achievements.length + ' 个' }}</text>
+							</view>
+							<view class="ac-bar ac-mt8"><view class="ac-bar-fill" :style="{ width: progressPercentage + '%' }" /></view>
+							<view v-if="locked.length > 0" class="eh-row ac-next" hover-class="eh-press" @click="openNext">
+								<text class="ac-next-t">{{ nextLine }}</text>
+								<image class="ac-next-ico" src="/static/icons/chevron-orange.png" mode="aspectFit" />
+							</view>
+							<view class="eh-row ac-three">
+								<view class="eh-grow ac-cell"><text class="ac-v ac-v-yellow">{{ totalPoints }}</text><text class="ac-k">积分</text></view>
+								<view class="eh-grow ac-cell ac-cell-line"><text class="ac-v ac-v-green">{{ statWords }}</text><text class="ac-k">记住的词</text></view>
+								<view class="eh-grow ac-cell ac-cell-line">
+									<text class="ac-v"><text class="ac-v">{{ statDays }}</text><text class="ac-v-small">天</text></text>
+									<text class="ac-k">连着学</text>
+								</view>
+							</view>
+						</view>
+
+						<view class="eh-section">
+							<view class="eh-section-head"><text class="eh-h2">已经拿到</text></view>
+							<view v-if="unlocked.length > 0" class="eh-row eh-wrap">
+								<view v-for="(a, i) in unlocked" :key="a['id']" class="eh-card ac-bdg" hover-class="ac-bdg-down"
+									:style="{ width: gotW + 'px', marginLeft: (i % gotCols == 0 ? 0 : 10) + 'px' }" @click="detail = a">
+									<view class="ac-img">
+										<image v-if="isImg(a)" class="ac-img-i" :src="iconSrc(a)" mode="aspectFill" />
+										<text v-else class="ac-img-emo" :style="{ fontSize: '57px', lineHeight: '68px' }">{{ iconText(a) }}</text>
+									</view>
+									<text class="ac-n">{{ a['name'] }}</text>
+									<text class="ac-d">{{ condOrDesc(a) }}</text>
+									<text v-if="str(a['unlocked_at']) != ''" class="ac-d">{{ fmtDay(a['unlocked_at']) }}</text>
+									<view class="ac-p"><text class="ac-p-t">{{ '+' + num(a['reward_points']) + ' 积分' }}</text></view>
+								</view>
+							</view>
+							<view v-else class="eh-card eh-row ac-none">
+								<image class="ac-none-art" :src="asset('/eh/art/empty.webp')" mode="aspectFit" />
+								<view class="eh-grow ac-none-mid">
+									<text class="eh-h3">还没拿到徽章</text>
+									<text class="eh-t-sm ac-mt4">{{ (nearest != null ? '先拿「' + nearest!['name'] + '」:' + progressOf(nearest!)!.short + '。' : '') + '背词、连着学、考高分都能拿。' }}</text>
+									<view class="eh-btn eh-btn-primary eh-btn-sm ac-mt8 ac-self-start" hover-class="eh-btn-down" @click="goToday"><text class="eh-btn-t-sm">去学今天的</text></view>
+								</view>
+							</view>
+						</view>
+					</view>
+
+					<!-- ===== 右栏 ===== -->
+					<view :style="{ width: rightW + 'px', marginLeft: (wide ? 24 : 0) + 'px' }">
+						<view :class="wide ? '' : 'eh-section'">
+							<view class="eh-section-head">
+								<text class="eh-h2 eh-grow">还没拿到</text>
+								<text v-if="locked.length > 0" class="eh-t-xs">点开看怎么拿</text>
+							</view>
+							<view v-if="locked.length > 0" class="eh-card ac-locked">
+								<view v-for="(a, i) in locked" :key="a['id']" :class="i > 0 ? 'eh-row-top ac-li ac-li-line' : 'eh-row-top ac-li'" hover-class="ac-li-down" @click="detail = a">
+									<view class="ac-lb">
+										<view class="ac-lb-img">
+											<image v-if="isImg(a)" class="ac-lb-i" :src="iconSrc(a)" mode="aspectFill" />
+											<text v-else class="ac-img-emo" :style="{ fontSize: '45px', lineHeight: '54px' }">{{ iconText(a) }}</text>
+											<view class="ac-gray-fog" />
+										</view>
+										<view class="ac-lock"><text class="ac-lock-t">🔒</text></view>
+									</view>
+									<view class="eh-grow ac-li-t">
+										<text class="eh-h3">{{ a['name'] }}</text>
+										<text class="ac-meta">{{ (condText(a) != '' ? condText(a) + ' · ' : '') + '+' + num(a['reward_points']) + ' 积分' }}</text>
+										<view v-if="progressOf(a) != null" class="ac-bar ac-mt8"><view class="ac-bar-fill" :style="{ width: Math.max(4, Math.round(progressOf(a)!.ratio * 100)) + '%' }" /></view>
+										<text class="ac-gap">{{ progressOf(a) != null ? progressOf(a)!.gap : howToGet(a) }}</text>
+									</view>
+									<image class="ac-li-chev" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+								</view>
+							</view>
+							<view v-else class="eh-card eh-row ac-none">
+								<image class="ac-none-art" :src="asset('/eh/art/pg-achievements.webp')" mode="aspectFit" />
+								<view class="eh-grow ac-none-mid">
+									<text class="eh-h3">全部拿到了!</text>
+									<text class="eh-t-sm ac-mt4">{{ '一共 ' + achievements.length + ' 个徽章都点亮了,有新的会出现在这里。' }}</text>
+								</view>
+							</view>
+							<text v-if="hasWordBadge" class="eh-t-xs ac-note">「记住」是复习时答对、掌握度到 3 级的词,学过不等于记住。</text>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 徽章详情 -->
+		<eh-sheet :open="detail != null" @close="detail = null">
+			<view v-if="detail != null" class="ac-detail">
+				<view class="ac-sheet-img">
+					<image v-if="isImg(detail!)" class="ac-sheet-i" :src="iconSrc(detail!)" mode="aspectFill" />
+					<text v-else class="ac-img-emo" :style="{ fontSize: '112px', lineHeight: '134px' }">{{ iconText(detail!) }}</text>
+					<view v-if="detail!['unlocked'] != true" class="ac-gray-fog" />
+				</view>
+				<text class="eh-h1 eh-text-center ac-mt12">{{ detail!['name'] }}</text>
+				<text v-if="str(detail!['description']) != ''" class="eh-t-sm eh-text-center ac-p0">{{ detail!['description'] }}</text>
+				<view v-if="detail!['unlocked'] == true" class="eh-inset ac-mt16 ac-inset">
+					<view class="eh-row eh-between">
+						<view class="eh-chip eh-chip-green ac-chip0"><text class="eh-chip-t-green">已经拿到</text></view>
+						<text class="ac-sb">{{ (str(detail!['unlocked_at']) != '' ? fmtDay(detail!['unlocked_at']) + '拿到 · ' : '') + '+' + num(detail!['reward_points']) + ' 积分' }}</text>
+					</view>
+					<text v-if="condText(detail!) != ''" class="eh-t-xs ac-mt8">{{ '拿到的条件:' + condText(detail!) }}</text>
+				</view>
+				<view v-else>
+					<view class="eh-inset ac-mt16 ac-inset">
+						<text class="ac-how"><text class="ac-how ac-sbw">怎么拿:</text><text class="ac-how">{{ (condText(detail!) != '' ? condText(detail!) : str(detail!['description'])) + ',拿到 +' + num(detail!['reward_points']) + ' 积分' }}</text></text>
+						<template v-if="progressOf(detail!) != null">
+							<view class="eh-row eh-between ac-mt12">
+								<text class="ac-sb">你现在</text>
+								<text class="ac-have"><text class="ac-have">{{ progressOf(detail!)!.have }}</text><text class="ac-need">{{ ' / ' + progressOf(detail!)!.need }}</text></text>
+							</view>
+							<view class="eh-bar ac-mt8"><view class="eh-bar-fill" :style="{ width: Math.max(4, Math.round(progressOf(detail!)!.ratio * 100)) + '%' }" /></view>
+							<text class="ac-gap-o ac-mt8">{{ progressOf(detail!)!.gap }}</text>
+						</template>
+						<text v-else class="eh-t-xs ac-mt8">{{ howToGet(detail!) }}</text>
+					</view>
+					<view class="eh-btn eh-btn-primary ac-mt16" hover-class="eh-btn-down" @click="goFor(detail!)"><text class="eh-btn-t">{{ goLabel(detail!) }}</text></view>
+				</view>
+				<view class="ac-textbtn" hover-class="eh-press" @click="detail = null"><text class="ac-textbtn-t">关上</text></view>
+			</view>
+		</eh-sheet>
+		<!-- 悬浮宠物(网页 FloatingPetWidget): 宽 ≥ 900 才有,手机上网页这页有底部导航、不放 -->
+		<eh-petfloat :bottom="screen.bottomInset" :poke="petPoke" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { get, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { go, back } from '@/common/nav'
+	import { getUser } from '@/common/auth'
+	import { num, str, arr } from '@/common/mhText'
+
+	const petPoke = ref(0)
+	type Progress = { have: number; need: number; ratio: number; gap: string; short: string }
+
+	const achievements = ref<any[]>([])
+	const stats = ref<any | null>(null)
+	const loading = ref(true)
+	const error = ref('')
+	const totalUnlocked = ref(0)
+	const totalPoints = ref(0)
+	const detail = ref<any | null>(null)
+
+	const me = getUser()
+	const fullName = me != null && me.full_name != null ? String(me.full_name) : ''
+	const account = me != null ? String(me.username) : ''
+	const myName = fullName != '' ? fullName : (account != '' ? account : '同学')
+	const now = new Date()
+	const whoSub = (fullName != '' && account != '' ? '@' + account + ' · ' : '') + (now.getMonth() + 1) + ' 月 ' + now.getDate() + ' 日'
+
+	// ---- 布局 ----
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	const leftW = computed((): number => wide.value ? Math.round((contentW.value - 24) * 1.45 / 2.45) : contentW.value)
+	const rightW = computed((): number => wide.value ? (contentW.value - 24 - leftW.value) : contentW.value)
+	// 已经拿到: 手机 3 列,640 起 5 列,宽屏左栏里回到 3 列
+	const gotCols = computed((): number => (!wide.value && screen.width >= 640) ? 5 : 3)
+	const gotW = computed((): number => Math.floor((leftW.value - 10 * (gotCols.value - 1)) / gotCols.value))
+
+	// ---- 数据 ----
+	const unlocked = computed((): any[] => achievements.value.filter((a: any): boolean => a['unlocked'] == true))
+	const locked = computed((): any[] => achievements.value.filter((a: any): boolean => a['unlocked'] != true))
+	const progressPercentage = computed((): number => achievements.value.length > 0 ? Math.round(totalUnlocked.value / achievements.value.length * 100) : 0)
+	const statWords = computed((): number => stats.value != null ? num(stats.value!['total_words']) : 0)
+	const statDays = computed((): number => stats.value != null ? num(stats.value!['consecutive_days']) : 0)
+	// 离下一个最近: 能算进度的里面进度最高的;都算不了就取第一个没拿到的
+	const nearest = computed((): any | null => {
+		let best: any | null = null
+		let bestR = -1
+		for (const a of locked.value) {
+			const p = progressOf(a)
+			if (p != null && p.ratio > bestR) { best = a; bestR = p.ratio }
+		}
+		return best
+	})
+	const nextLine = computed((): string => {
+		const n = nearest.value
+		if (n != null) return '离下一个最近:' + str(n['name']) + ',' + progressOf(n)!.short
+		return locked.value.length > 0 ? '下一个:' + str(locked.value[0]['name']) : ''
+	})
+	const hasWordBadge = computed((): boolean => achievements.value.some((a: any): boolean => a['condition_type'] == 'total_words'))
+
+	/** 7 月 25 日(不是今年的带上年份)。后端给的是不带时区的时间串,直接取年月日 */
+	function fmtDay(iso: any): string {
+		const s = str(iso)
+		const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/)
+		if (m == null) return ''
+		const y = parseInt(m[1]!)
+		const md = parseInt(m[2]!) + ' 月 ' + parseInt(m[3]!) + ' 日'
+		return y == now.getFullYear() ? md : y + ' 年 ' + md
+	}
+	// 条件写成孩子看得懂的话。后端判定口径: total_words 是 word_mastery.mastery_level>=3(记住了),不是「学过」
+	function condText(a: any): string {
+		const type = str(a['condition_type'])
+		if (type == '' || a['condition_value'] == null) return ''
+		const v = num(a['condition_value'])
+		if (type == 'total_words') return '记住 ' + v + ' 个词'
+		if (type == 'consecutive_days') return '连着学 ' + v + ' 天'
+		if (type == 'accuracy_rate') return '一个单元正确率到 ' + v + '%'
+		if (type == 'perfect_score') return '一个单元全部答对'
+		return ''
+	}
+	function condOrDesc(a: any): string { const c = condText(a); return c != '' ? c : str(a['description']) }
+	/** 只给后端有数的两种算进度: 记住的词、连着学的天数 */
+	function progressOf(a: any): Progress | null {
+		const s = stats.value
+		const need = num(a['condition_value'])
+		if (s == null || need <= 0) return null
+		const type = str(a['condition_type'])
+		let have = 0
+		if (type == 'total_words') have = num(s['total_words'])
+		else if (type == 'consecutive_days') have = num(s['consecutive_days'])
+		else return null
+		const ratio = Math.max(0, Math.min(1, have / need))
+		const left = Math.max(0, need - have)
+		if (left == 0) return { have: have, need: need, ratio: 1, gap: '已经够了,学完下一段就会点亮', short: '学完下一段就点亮' } as Progress
+		if (type == 'total_words') {
+			return { have: have, need: need, ratio: ratio, gap: '已经记住 ' + have + ' 个,还差 ' + left + ' 个', short: '再记住 ' + left + ' 个词' } as Progress
+		}
+		return {
+			have: have, need: need, ratio: ratio,
+			gap: have == 0 ? '今天学一会儿就开始算,还差 ' + left + ' 天' : '已经连着学了 ' + have + ' 天,还差 ' + left + ' 天',
+			short: '再连着学 ' + left + ' 天',
+		} as Progress
+	}
+	/** 没进度可算的两种: 写清楚下次怎么做就能拿到 */
+	function howToGet(a: any): string {
+		const type = str(a['condition_type'])
+		if (type == 'accuracy_rate') return '下次练一个单元,正确率到 ' + num(a['condition_value']) + '% 就能拿到'
+		if (type == 'perfect_score') return '下次练一个单元全部答对就能拿到'
+		return str(a['description'])
+	}
+	function goLabel(a: any): string {
+		const type = str(a['condition_type'])
+		return type == 'accuracy_rate' || type == 'perfect_score' ? '去书架挑一个单元' : '去学今天的'
+	}
+	// 徽章图: /badges/*.jpeg 或 http 地址画图,否则当 emoji / 文字(网页 AchievementIcon)
+	function isImg(a: any): boolean {
+		const ic = str(a['icon'])
+		return ic.startsWith('/') || ic.startsWith('http')
+	}
+	function iconSrc(a: any): string { return asset(str(a['icon'])) }
+	function iconText(a: any): string { const ic = str(a['icon']); return ic != '' ? ic : '🏆' }
+
+	function openNext() {
+		const n = nearest.value
+		detail.value = n != null ? n : (locked.value.length > 0 ? locked.value[0] : null)
+	}
+	function goFor(a: any) {
+		detail.value = null
+		const type = str(a['condition_type'])
+		if (type == 'accuracy_rate' || type == 'perfect_score') go('/student/learn')
+		else go('/student/dashboard')
+	}
+	function goToday() { go('/student/dashboard') }
+
+	function loadData() {
+		loading.value = true
+		error.value = ''
+		Promise.all([get<any>('/achievements/my'), get<any>('/achievements/stats')]).then((res) => {
+			const a = res[0]
+			achievements.value = arr(a['achievements'])
+			totalUnlocked.value = num(a['total_unlocked'])
+			totalPoints.value = num(a['total_points'])
+			stats.value = res[1]
+		}).catch((e) => {
+			error.value = errText(e, '成就数据暂时没有加载出来')
+		}).finally(() => { loading.value = false })
+	}
+
+	onLoad(() => { loadData() })
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.ac-head { padding: 2px 0 12px 0; }
+	.ac-back { width: 44px; height: 44px; margin-left: -8px; align-items: center; justify-content: center; border-radius: 14px; }
+	.ac-back-ico { width: 22px; height: 22px; }
+	.ac-h1 { margin-left: 6px; }
+	.ac-who { margin-left: 8px; }
+	.ac-avatar { width: 32px; height: 32px; border-radius: 16px; background-color: $orange-soft; align-items: center; justify-content: center; }
+	.ac-avatar-t { font-size: 14px; font-weight: 700; color: $orange-deep; }
+	.ac-who-t { margin-left: 8px; flex-shrink: 1; }
+	.ac-who-n { font-size: 13px; line-height: 16px; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.ac-who-s { font-size: 12px; line-height: 15px; color: $ink2; lines: 1; text-overflow: ellipsis; }
+	.ac-wide { min-width: 200px; align-self: center; }
+	.ac-skel { background-color: #F3E7DA; border-radius: 8px; }
+	.ac-mt4 { margin-top: 4px; }
+	.ac-mt8 { margin-top: 8px; }
+	.ac-mt12 { margin-top: 12px; }
+	.ac-mt16 { margin-top: 16px; }
+	.ac-mt24 { margin-top: 24px; }
+	.ac-self-start { align-self: flex-start; }
+
+	/* 概览 */
+	.ac-sum { padding: 16px; }
+	.ac-sum-top { align-items: flex-end; }
+	.ac-big { font-family: 'HQNum'; font-size: 44px; line-height: 53px; color: $orange-deep; margin-right: 8px; }
+	.ac-sum-t { font-size: 15px; font-weight: 700; color: $ink; margin-right: 8px; margin-bottom: 10px; }
+	.ac-sum-of { margin-bottom: 10px; }
+	.ac-bar { height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; }
+	.ac-bar-fill { height: 6px; border-radius: 3px; background-color: $orange; }
+	.ac-next { margin-top: 12px; align-self: flex-start; background-color: $orange-soft; border-radius: 17px; padding: 6px 12px; min-height: 34px; }
+	.ac-next-t { flex-shrink: 1; font-size: 13px; line-height: 18px; font-weight: 700; color: $orange-deep; lines: 1; text-overflow: ellipsis; }
+	.ac-next-ico { width: 14px; height: 14px; margin-left: 4px; }
+	.ac-three { margin-top: 14px; border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.ac-cell { padding: 10px 4px 0 4px; align-items: center; }
+	.ac-cell-line { border-left-width: 1px; border-left-style: solid; border-left-color: $line; }
+	.ac-v { font-family: 'HQNum'; font-size: 20px; line-height: 24px; color: $ink; }
+	.ac-v-yellow { color: $yellow-deep; }
+	.ac-v-green { color: $green-deep; }
+	.ac-v-small { font-size: 13px; font-weight: 700; color: $ink; }
+	.ac-k { font-size: 12px; color: $ink2; }
+
+	/* 已经拿到 */
+	.ac-bdg { align-items: center; padding: 14px 6px 12px 6px; margin-bottom: 10px; }
+	.ac-bdg-down { transform: translateY(2px); }
+	.ac-img { width: 76px; height: 76px; border-radius: 38px; background-color: $paper2; box-shadow: 0 3px 0 $edge; overflow: hidden;
+		align-items: center; justify-content: center; }
+	.ac-img-i { width: 76px; height: 76px; }
+	.ac-img-emo { text-align: center; }
+	.ac-n { font-size: 14px; font-weight: 700; color: $ink; margin-top: 8px; text-align: center; }
+	.ac-d { font-size: 11px; line-height: 15px; color: $ink2; margin-top: 4px; text-align: center; }
+	.ac-p { background-color: $yellow-soft; border-radius: 10px; padding: 1px 8px; margin-top: 6px; }
+	.ac-p-t { font-size: 11px; font-weight: 700; color: $yellow-deep; }
+
+	.ac-none { padding: 16px; }
+	.ac-none-art { width: 96px; height: 96px; }
+	.ac-none-mid { margin-left: 14px; }
+
+	/* 还没拿到: 名字照常黑字,只有图是灰的 */
+	.ac-locked { overflow: hidden; }
+	.ac-li { padding: 12px 14px; }
+	.ac-li-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.ac-li-down { background-color: $paper2; }
+	.ac-lb { width: 60px; height: 60px; overflow: visible; }
+	.ac-lb-img { width: 60px; height: 60px; border-radius: 30px; overflow: hidden; opacity: 0.55; background-color: $paper2; align-items: center; justify-content: center; }
+	.ac-lb-i { width: 60px; height: 60px; }
+	/* App 没有 filter: grayscale,盖一层米白把颜色压下去,接近网页的灰 */
+	.ac-gray-fog { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(236, 228, 220, 0.62); }
+	.ac-lock { position: absolute; right: -2px; bottom: -2px; width: 24px; height: 24px; border-radius: 12px; background-color: $paper;
+		box-shadow: 0 1px 0 $edge; align-items: center; justify-content: center; }
+	.ac-lock-t { font-size: 12px; }
+	.ac-li-t { margin-left: 12px; margin-right: 8px; }
+	.ac-meta { font-size: 12px; line-height: 17px; color: $ink2; margin-top: 2px; }
+	.ac-gap { font-size: 13px; line-height: 18px; font-weight: 700; color: $orange-deep; margin-top: 6px; }
+	.ac-li-chev { width: 18px; height: 18px; align-self: center; opacity: 0.5; }
+	.ac-note { margin: 8px 2px 0 2px; }
+
+	/* 详情 */
+	.ac-detail { align-items: center; padding-bottom: 4px; }
+	.ac-sheet-img { width: 150px; height: 150px; margin-top: 4px; border-radius: 75px; overflow: hidden; background-color: $paper2;
+		box-shadow: 0 4px 0 $edge; align-items: center; justify-content: center; }
+	.ac-sheet-i { width: 150px; height: 150px; }
+	.ac-p0 { margin-top: 4px; max-width: 380px; }
+	.ac-inset { align-self: stretch; }
+	.ac-chip0 { margin-right: 0; margin-bottom: 0; }
+	.ac-sb { font-size: 13px; font-weight: 700; color: $ink; }
+	.ac-how { font-size: 13px; line-height: 19px; color: $ink2; }
+	.ac-sbw { font-weight: 700; color: $ink; }
+	.ac-have { font-family: 'HQNum'; font-size: 17px; line-height: 20px; color: $ink; }
+	.ac-need { font-size: 13px; color: $ink2; }
+	.ac-gap-o { font-size: 12px; font-weight: 700; color: $orange-deep; }
+	.ac-textbtn { height: 44px; margin-top: 4px; align-items: center; justify-content: center; align-self: stretch; }
+	.ac-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+</style>

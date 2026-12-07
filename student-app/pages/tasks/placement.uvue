@@ -1,0 +1,510 @@
+<template>
+	<!-- 入学摸底测评(网页 pages/StudentPlacement.tsx)。
+	     引导 → 选意思(看英文 4 选 1)/ 写单词(看中文写英文)→ 全部答完一次交 → 结果。答的时候不说对错。
+	     规矩和网页一样: 选了一个意思后 350ms 内的余点不算;写单词「不会写」交一个空答案;
+	     做到一半点 ✕ 先问一句(答案要全部做完才交,中途走了下次从第 1 题再答);
+	     交卷失败停在这一屏「再交一次」(答案还在,原样再交,不退回最后一题);
+	     「跳过,告诉老师年级」在底部弹层里点年级(交给后端的还是「三年级」「初一」这几个字)。
+	     结果页后端写的建议带「较薄弱」时显示成「还要多练」(给孩子的字里不出现「弱」)。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<pr-stage :where="where" :count="inQuiz ? ((cursor + 1) + ' / ' + questions.length) : ''" :steps="noSteps"
+			:bar="inQuiz ? progress : -1" :lift="kbH" :dock="true" :side="phase == 'intro' || inQuiz" @exit="leave">
+
+			<!-- 引导 -->
+			<view v-if="phase == 'intro'" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<view class="pl-center">
+					<image class="pl-art" :src="asset('/eh/art/exam.webp')" mode="aspectFit" />
+					<text class="eh-h1 eh-text-center pr-mt8">先摸摸底</text>
+					<view class="eh-row pl-chips pr-mt8">
+						<view class="pl-chip"><text class="pl-chip-t">12 道题</text></view>
+						<view class="pl-chip pr-ml8"><text class="pl-chip-t">约 3 分钟</text></view>
+					</view>
+					<text class="eh-t-md eh-c-muted eh-text-center pr-mt8">测出你已经会哪些词,以后就不用再背,只学你还不会的。</text>
+				</view>
+				<view class="eh-inset pr-mt16">
+					<view v-for="(b, bi) in bullets" :key="bi" :class="bi > 0 ? 'eh-row pl-bul pr-mt10' : 'eh-row pl-bul'">
+						<view class="pl-bn"><text class="pl-bn-t">{{ b[0] }}</text></view>
+						<view class="eh-grow pr-ml10">
+							<text class="eh-t-sm"><text class="pl-b">{{ b[1] }}</text>{{ b[2] }}</text>
+						</view>
+					</view>
+				</view>
+				<view v-if="loadErr != ''" class="pl-fb pl-fb-no pr-mt16">
+					<text class="pl-fb-title">题目没打开</text>
+					<text class="eh-t-sm pr-mt4">{{ loadErr }}</text>
+				</view>
+			</view>
+
+			<!-- 加载题目 / 分析中 -->
+			<view v-else-if="phase == 'submitting' || (phase == 'quiz' && q == null)" class="pr-qcard">
+				<eh-state kind="loading" :title="phase == 'submitting' ? '分析中…' : '加载题目…'" :desc="phase == 'submitting' ? '正在看你会哪些词,马上就好' : ''" />
+			</view>
+
+			<!-- 交卷失败 -->
+			<view v-else-if="phase == 'failed'" class="pr-qcard">
+				<eh-state kind="error" title="答案没交上" :desc="trimEnd(submitErr) + '。你答的 ' + answers.length + ' 题还在,点「再交一次」原样再交,不用重答。'" />
+			</view>
+
+			<!-- 结果 -->
+			<view v-else-if="phase == 'result' && result != null" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<view :class="wideRes ? 'eh-row pl-res-w' : ''">
+					<view :class="wideRes ? 'pl-res-l' : ''">
+						<view :class="wideRes ? 'pl-res-head-w' : 'eh-row pl-res-head'">
+							<image :class="wideRes ? 'pl-art-big' : 'pl-art-sm'" :src="asset('/eh/art/pg-placement.webp')" mode="aspectFit" />
+							<view :class="wideRes ? 'pr-mt12' : 'eh-grow pr-ml12'">
+								<text class="eh-t-sm eh-c-muted">测评完成,推荐起点</text>
+								<text :class="wideRes ? 'eh-h1 pl-h1-w' : 'eh-h1'">{{ str(result!['placement_label']) }}</text>
+								<view class="eh-row pr-mt4">
+									<text class="eh-t-sm pl-num">{{ num(result!['correct_count']) + ' / ' + num(result!['total_questions']) }}</text>
+									<text class="eh-t-sm eh-c-muted"> 题正确</text>
+								</view>
+							</view>
+						</view>
+						<view class="eh-row pr-mt16">
+							<view class="pl-stat">
+								<text :class="wideRes ? 'pl-stat-v pl-stat-v-w' : 'pl-stat-v'">{{ recPct + '%' }}</text>
+								<text class="pl-stat-k">识别准确率</text>
+							</view>
+							<view class="pl-stat pr-ml10">
+								<text :class="wideRes ? 'pl-stat-v pl-stat-v-w' : 'pl-stat-v'">{{ spPct >= 0 ? (spPct + '%') : '—' }}</text>
+								<text class="pl-stat-k">拼写准确率</text>
+							</view>
+						</view>
+					</view>
+					<view :class="wideRes ? 'pl-res-r' : 'pr-mt16'">
+						<text class="eh-h3">各难度表现</text>
+						<view v-for="(b, bi) in bands" :key="b.band" :class="bi > 0 ? 'eh-row pl-band pr-mt8' : 'eh-row pl-band pr-mt10'">
+							<view :class="'pl-bchip pl-bchip-w pl-tone-' + b.tone"><text :class="'pl-bchip-t pl-tone-t-' + b.tone">{{ b.label }}</text></view>
+							<view class="pl-bar eh-grow"><view class="pl-bar-fill" :style="{ width: b.pct + '%' }" /></view>
+							<text class="pl-band-pct pl-num">{{ b.pct + '%' }}</text>
+						</view>
+						<view class="eh-inset pr-mt16">
+							<text class="eh-h3">给你的建议</text>
+							<text class="eh-t-sm pl-rec pr-mt6">{{ recText }}</text>
+						</view>
+						<view v-if="weakWords.length > 0" class="pr-mt16">
+							<text class="eh-h3">{{ '要注意的词(' + weakWords.length + ' 个)' }}</text>
+							<view class="eh-row eh-wrap pr-mt10">
+								<view v-for="w in weakWords" :key="w.id" :class="'pl-wchip pl-tone-' + w.tone"><text :class="'pl-wchip-t pl-tone-t-' + w.tone">{{ w.word }}</text></view>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+
+			<!-- 做题 -->
+			<view v-else-if="q != null" :key="'q' + cursor" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<view class="eh-row pl-bandrow">
+					<view :class="'pl-bchip pl-tone-' + toneOf(num(q!['difficulty']))"><text :class="'pl-bchip-t pl-tone-t-' + toneOf(num(q!['difficulty']))">{{ bandLabel(num(q!['difficulty'])) }}</text></view>
+					<text class="eh-t-sm eh-c-muted pr-ml8">{{ isSpell ? '写出英文单词' : '选出正确意思' }}</text>
+				</view>
+				<template v-if="!isSpell">
+					<view class="pl-prompt">
+						<text class="pl-bigword" :style="{ fontSize: bigSize + 'px', lineHeight: Math.round(bigSize * 1.15) + 'px' }">{{ str(q!['word']) }}</text>
+						<text v-if="str(q!['phonetic']) != ''" class="pl-hint pr-mt8">{{ str(q!['phonetic']) }}</text>
+					</view>
+					<view class="eh-row eh-wrap pr-mt8">
+						<view v-for="(o, oi) in options" :key="cursor + '-' + oi" :class="optClass(oi)"
+							:style="{ width: optW + 'px', marginRight: (twoCol && oi % 2 == 0 ? 10 : 0) + 'px' }"
+							:hover-class="chosen >= 0 ? 'none' : 'eh-press'" @click="choose(oi)">
+							<view class="pl-letter"><text class="pl-letter-t">{{ String(oi + 1) }}</text></view>
+							<text class="pl-opt-t eh-grow">{{ o }}</text>
+						</view>
+					</view>
+				</template>
+				<template v-else>
+					<view class="pl-prompt">
+						<text class="pl-cn">{{ str(q!['prompt']) }}</text>
+					</view>
+					<input class="pl-input pr-mt8" type="text" value="" :focus="focusOn" confirm-type="done" placeholder="在这里写英文…"
+						placeholder-style="font-size: 18px; font-weight: 600; color: #B9A794; text-align: center;"
+						:adjust-position="false" @input="onInput" @confirm="submitSpell" @blur="focusOn = false" />
+				</template>
+			</view>
+
+			<template #dock>
+				<!-- 底部这一块一直在,按阶段换内容(安卓上拆掉带按压效果的按钮后,同一位置新出来的按钮会吞掉第一下) -->
+				<view v-show="phase == 'intro'">
+					<view class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="startQuiz"><text class="eh-btn-t">{{ loadErr != '' ? '再试一次' : '开始测评' }}</text></view>
+					<view class="pl-textbtn" hover-class="eh-press" @click="openSkip"><text class="pl-textbtn-t">跳过,直接告诉老师我的年级</text></view>
+				</view>
+				<view v-show="phase == 'submitting' || (phase == 'quiz' && q == null)" class="pl-countline"><text class="pl-countline-t">{{ phase == 'submitting' ? '别关页面,马上出结果' : ' ' }}</text></view>
+				<view v-show="phase == 'failed'" class="eh-row">
+					<view class="eh-btn eh-btn-ghost pr-lg pl-half" hover-class="eh-btn-down" @click="goHome"><text class="eh-btn-t eh-btn-t-ink">回今天</text></view>
+					<view class="eh-btn eh-btn-primary pr-lg pl-half pr-ml10" hover-class="eh-btn-down" @click="resubmit"><text class="eh-btn-t">再交一次</text></view>
+				</view>
+				<view v-show="phase == 'result'" class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="goHome"><text class="eh-btn-t">回今天,等老师分配学习内容</text></view>
+				<view v-show="inQuiz && !isSpell" class="pl-countline"><text class="pl-countline-t">选一个意思,选了就到下一题</text></view>
+				<view v-show="inQuiz && isSpell">
+					<view :class="typed.trim() == '' ? 'eh-btn eh-btn-off pr-lg' : 'eh-btn eh-btn-primary pr-lg'" :hover-class="typed.trim() == '' ? 'none' : 'eh-btn-down'" @click="submitSpell">
+						<text :class="typed.trim() == '' ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">写好了</text>
+					</view>
+					<view class="pl-textbtn" hover-class="eh-press" @click="cantSpell"><text class="pl-textbtn-t">不会写,下一题</text></view>
+				</view>
+			</template>
+
+			<template #side>
+				<view class="pl-side">
+					<view v-if="inQuiz" class="pl-sidecard">
+						<text class="pl-side-h">{{ '第 ' + (cursor + 1) + ' 题 · 共 ' + questions.length + ' 题' }}</text>
+						<text class="eh-t-sm eh-c-muted pr-mt6">每题答完就到下一题,不会马上告诉你对错;全部答完一起看结果。</text>
+					</view>
+					<view v-if="phase == 'intro'" class="pl-sidecard">
+						<text class="pl-side-h">测完会怎样</text>
+						<text v-for="(t, ti) in afterLines" :key="ti" class="pl-side-li">{{ t }}</text>
+					</view>
+				</view>
+			</template>
+		</pr-stage>
+
+		<!-- 跳过: 选年级 -->
+		<eh-sheet v-if="skipOpen" title="你现在几年级?" @close="closeSkip">
+			<text class="eh-t-sm eh-c-muted">不测也行,告诉老师你的年级,老师照这个给你分配学习内容。</text>
+			<view class="eh-row eh-wrap pr-mt12">
+				<view v-for="(g, gi) in grades" :key="g" :class="grade == g ? 'pl-grade pl-grade-on' : 'pl-grade'"
+					:style="{ width: gradeW + 'px', marginRight: (gi % 3 == 2 ? 0 : 8) + 'px' }" hover-class="eh-press" @click="grade = g">
+					<text :class="grade == g ? 'pl-grade-t pl-grade-t-on' : 'pl-grade-t'">{{ g }}</text>
+				</view>
+			</view>
+			<view :class="grade == '' || skipping ? 'eh-btn eh-btn-off pr-lg pr-mt8' : 'eh-btn eh-btn-primary pr-lg pr-mt8'" :hover-class="grade == '' || skipping ? 'none' : 'eh-btn-down'" @click="doSkip">
+				<text :class="grade == '' || skipping ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">{{ skipLabel }}</text>
+			</view>
+			<view class="pl-textbtn" hover-class="eh-press" @click="closeSkip"><text class="pl-textbtn-t">还是测一下吧</text></view>
+		</eh-sheet>
+
+		<!-- 做到一半先离开 -->
+		<eh-sheet v-if="exitOpen" title="还没测完,先离开?" @close="stay">
+			<view class="eh-row pl-sheetrow">
+				<image class="pl-sheet-art" :src="asset('/eh/art/exam.webp')" mode="aspectFit" />
+				<text class="eh-t-sm eh-c-muted eh-grow pr-ml12">{{ '答案要全部答完才一起交。现在离开,下次进来还是这 ' + questions.length + ' 道题,要从第 1 题再答。' }}</text>
+			</view>
+			<view class="eh-btn eh-btn-primary pr-lg pr-mt16" hover-class="eh-btn-down" @click="stay"><text class="eh-btn-t">接着测</text></view>
+			<view class="pl-textbtn" hover-class="eh-press" @click="goHome"><text class="pl-textbtn-t">先离开</text></view>
+		</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { post, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { back } from '@/common/nav'
+	import { num, str, arr } from '@/common/mhText'
+	import { createTapGuard } from '@/common/prGuard'
+	import { stageBodyW } from '@/common/prModel'
+
+	type Band = { band: string; label: string; tone: string; pct: number }
+	type WeakW = { id: number; word: string; tone: string }
+
+	const BAND_LABEL = ['', '小学低段', '小学高段', '初中入门', '初中进阶', '高中']
+	/** 难度档的颜色(只是区分档位,不分好坏) */
+	const BAND_TONE = ['', 'green', 'sky', 'navy', 'orange', 'coral']
+	const grades: string[] = ['一年级', '二年级', '三年级', '四年级', '五年级', '六年级', '初一', '初二', '初三', '高一', '高二', '高三']
+	const bullets: string[][] = [
+		['1', '选意思', ':看英文,选出中文意思(4 选 1)'],
+		['2', '写单词', ':看中文,写出英文单词'],
+		['!', '别乱猜', ' —— 猜对了反而测不准。不会写就点「不会写」'],
+	]
+	const afterLines: string[] = ['看到你从哪一段开始学合适', '已经会的词以后不用再背', '老师照这个给你分配学习内容']
+	const noSteps: string[] = []
+	const guard = createTapGuard(350)
+
+	/** intro → quiz → submitting → result;交卷失败停在 failed */
+	const phase = ref('intro')
+	const questions = ref<any[]>([])
+	const testId = ref(0)
+	const cursor = ref(0)
+	const answers = ref<UTSJSONObject[]>([])
+	const chosen = ref(-1)
+	const typed = ref('')
+	const focusOn = ref(false)
+	const result = ref<any | null>(null)
+	const loadErr = ref('')
+	const submitErr = ref('')
+	const skipOpen = ref(false)
+	const grade = ref('')
+	const skipping = ref(false)
+	const exitOpen = ref(false)
+	const kbH = ref(0)
+	let kbId = 0
+	let leaving = false
+
+	const q = computed((): any | null => (cursor.value < questions.value.length ? questions.value[cursor.value] : null))
+	const isSpell = computed((): boolean => q.value != null && str(q.value!['question_type']) == 'spelling')
+	const inQuiz = computed((): boolean => phase.value == 'quiz' && q.value != null)
+	const progress = computed((): number => (questions.value.length > 0 ? Math.round((cursor.value / questions.value.length) * 100) : 0))
+	const where = computed((): string => (inQuiz.value ? ('入学摸底 · ' + (isSpell.value ? '写单词' : '选意思')) : '入学摸底'))
+	const options = computed((): string[] => {
+		if (q.value == null) return []
+		return arr(q.value!['options']).map((x: any): string => str(x))
+	})
+	const twoCol = computed((): boolean => screen.width >= 640)
+	const cardInnerW = computed((): number => stageBodyW(screen.width, phase.value == 'intro' || inQuiz.value) - 2 - (screen.width >= 900 ? 64 : 36))
+	const optW = computed((): number => (twoCol.value ? Math.floor((cardInnerW.value - 10 - 2) / 2) : cardInnerW.value))
+	const bigSize = computed((): number => {
+		const long = (q.value != null ? str(q.value!['word']).length : 0) > 11
+		if (screen.width >= 900) return long ? 40 : 56
+		return long ? 34 : 46
+	})
+	const wideRes = computed((): boolean => screen.width >= 900)
+	const gradeW = computed((): number => Math.floor((Math.min(screen.width, screen.width >= 900 ? 480 : 560) - 36 - 16 - 2) / 3))
+	const skipLabel = computed((): string => {
+		if (skipping.value) return '正在告诉老师…'
+		if (grade.value == '') return '先选一个年级'
+		return '我在' + (grade.value.endsWith('年级') ? '' : '读') + grade.value + ',告诉老师'
+	})
+
+	// 结果
+	const recPct = computed((): number => (result.value != null ? Math.round(num(result.value!['recognition_accuracy']) * 100) : 0))
+	const spPct = computed((): number => {
+		if (result.value == null) return -1
+		const v = result.value!['spelling_accuracy']
+		return v == null ? -1 : Math.round(num(v) * 100)
+	})
+	/** 后端规则写的建议是给老师和孩子共用的,孩子这边不出现「弱」 */
+	const recText = computed((): string => (result.value != null ? str(result.value!['recommendation']).replace(/较?薄弱/g, '还要多练') : ''))
+	const bands = computed((): Band[] => {
+		const out: Band[] = []
+		if (result.value == null) return out
+		const bs = result.value!['band_scores'] as UTSJSONObject | null
+		if (bs == null) return out
+		for (let d = 1; d <= 9; d++) {
+			const v = bs[String(d)]
+			if (v == null) continue
+			out.push({ band: String(d), label: bandLabel(d), tone: toneOf(d), pct: Math.round(num(v) * 100) } as Band)
+		}
+		return out
+	})
+	const weakWords = computed((): WeakW[] => {
+		const out: WeakW[] = []
+		if (result.value == null) return out
+		for (const w of arr(result.value!['weak_words'])) out.push({ id: num(w['word_id']), word: str(w['word']), tone: toneOf(num(w['difficulty'])) } as WeakW)
+		return out
+	})
+
+	function bandLabel(d: number): string {
+		return d >= 1 && d < BAND_LABEL.length ? BAND_LABEL[d] : ('难度 ' + d)
+	}
+	function toneOf(d: number): string {
+		return d >= 1 && d < BAND_TONE.length ? BAND_TONE[d] : 'none'
+	}
+	function optClass(oi: number): string {
+		if (chosen.value < 0) return 'eh-row pl-opt'
+		return oi == chosen.value ? 'eh-row pl-opt pl-opt-pick' : 'eh-row pl-opt pl-opt-dim'
+	}
+	function trimEnd(s: string): string {
+		return s.replace(/[。.!!]+$/, '')
+	}
+
+	function enterQuestion() {
+		chosen.value = -1
+		typed.value = ''
+		focusOn.value = false
+		guard.mark()
+		if (isSpell.value) setTimeout(() => { focusOn.value = true }, 80)
+	}
+
+	function startQuiz() {
+		if (guard.accidental()) return
+		loadErr.value = ''
+		phase.value = 'quiz'
+		post<any>('/student/placement/start', {}).then((r: any) => {
+			testId.value = num(r['test_id'])
+			questions.value = arr(r['questions'])
+			cursor.value = 0
+			answers.value = []
+			enterQuestion()
+		}).catch((e: any) => {
+			loadErr.value = errText(e, '无法加载题目,请稍后重试')
+			phase.value = 'intro'
+		})
+	}
+
+	/** 答完一题(本机先记着,全部答完一起交) */
+	function recordAnswer(a: UTSJSONObject) {
+		const list = answers.value.slice(0)
+		list.push(a)
+		answers.value = list
+		if (cursor.value + 1 < questions.value.length) {
+			cursor.value = cursor.value + 1
+			enterQuestion()
+		} else {
+			phase.value = 'submitting'
+			submitAll()
+		}
+	}
+
+	function choose(oi: number) {
+		const cur = q.value
+		if (cur == null || chosen.value >= 0 || exitOpen.value || guard.accidental()) return
+		chosen.value = oi
+		const wid = num(cur['word_id'])
+		setTimeout(() => {
+			recordAnswer({ word_id: wid, question_type: 'recognition', chosen_index: oi } as UTSJSONObject)
+		}, 300)
+	}
+	function onInput(e: UniInputEvent) {
+		typed.value = e.detail.value
+	}
+	function submitSpell() {
+		const cur = q.value
+		if (cur == null || typed.value.trim() == '' || guard.accidental()) return
+		recordAnswer({ word_id: num(cur['word_id']), question_type: 'spelling', typed_answer: typed.value.trim() } as UTSJSONObject)
+	}
+	/** 不会写: 交一个空答案(后端判错),到下一题 */
+	function cantSpell() {
+		const cur = q.value
+		if (cur == null || guard.accidental()) return
+		recordAnswer({ word_id: num(cur['word_id']), question_type: 'spelling', typed_answer: '' } as UTSJSONObject)
+	}
+
+	function submitAll() {
+		if (testId.value == 0 || answers.value.length == 0) return
+		post<any>('/student/placement/submit', { test_id: testId.value, answers: answers.value } as UTSJSONObject).then((r: any) => {
+			result.value = r
+			phase.value = 'result'
+			guard.mark()
+		}).catch((e: any) => {
+			const msg = errText(e, '提交失败,请重试')
+			uni.showToast({ title: msg, icon: 'none' })
+			submitErr.value = msg
+			phase.value = 'failed'   // 答案还留着,点「再交一次」原样再交
+		})
+	}
+	function resubmit() {
+		if (guard.accidental()) return
+		phase.value = 'submitting'
+		submitAll()
+	}
+
+	function openSkip() {
+		if (guard.accidental()) return
+		skipOpen.value = true
+	}
+	function closeSkip() {
+		if (skipping.value) return
+		skipOpen.value = false
+		guard.mark()
+	}
+	function doSkip() {
+		if (grade.value == '' || skipping.value) return
+		skipping.value = true
+		post<any>('/student/placement/skip', { self_reported_level: grade.value } as UTSJSONObject).then(() => {
+			skipOpen.value = false
+			leaving = true
+			back()
+		}).catch((e: any) => {
+			uni.showToast({ title: errText(e, '跳过失败,请重试'), icon: 'none' })
+		}).finally(() => { skipping.value = false })
+	}
+
+	function leave() {
+		if (inQuiz.value) exitOpen.value = true
+		else goHome()
+	}
+	function stay() {
+		exitOpen.value = false
+		guard.mark()
+	}
+	function goHome() {
+		exitOpen.value = false
+		leaving = true
+		back()
+	}
+
+	onLoad(() => {
+		kbId = uni.onKeyboardHeightChange((r: OnKeyboardHeightChangeCallbackResult) => { kbH.value = r.height })
+	})
+	onUnload(() => { uni.offKeyboardHeightChange(kbId) })
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving) return false
+		if (skipOpen.value) { closeSkip(); return true }
+		if (exitOpen.value) { stay(); return true }
+		if (inQuiz.value) { exitOpen.value = true; return true }
+		return false
+	})
+	onReady(() => { refreshScreen() })
+	onShow(() => { refreshScreen() })
+	onResize(() => { refreshScreen(); guard.shift() })
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.pl-center { align-items: center; }
+	.pl-art { width: 132px; height: 132px; }
+	.pl-art-sm { width: 88px; height: 88px; }
+	.pl-art-big { width: 150px; height: 150px; }
+	.pl-chips { justify-content: center; }
+	.pl-chip { height: 32px; padding: 0 12px; border-radius: 16px; background-color: $paper2; align-items: center; justify-content: center; }
+	.pl-chip-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.pl-bul { align-items: flex-start; }
+	.pl-bn { width: 24px; height: 24px; border-radius: 8px; background-color: $orange-soft; align-items: center; justify-content: center; }
+	.pl-bn-t { font-family: 'HQNum'; font-weight: 700; font-size: 13px; color: $orange-deep; }
+	.pl-b { font-weight: 700; }
+	.pl-fb { border-radius: 22px; padding: 14px 16px; border-width: 2px; border-style: solid; }
+	.pl-fb-no { background-color: $coral-soft; border-color: #F6C2C2; }
+	.pl-fb-title { font-size: 17px; line-height: 24px; font-weight: 700; color: $coral-deep; }
+	.pl-half { flex-grow: 1; flex-basis: 0px; }
+	.pl-textbtn { height: 44px; align-items: center; justify-content: center; margin-top: 4px; }
+	.pl-textbtn-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.pl-countline { height: 58px; align-items: center; justify-content: center; }
+	.pl-countline-t { font-size: 13px; color: $ink2; text-align: center; }
+	.pl-bandrow { justify-content: center; align-items: center; }
+	.pl-bchip { height: 26px; padding: 0 10px; border-radius: 13px; align-items: center; justify-content: center; }
+	.pl-bchip-t { font-size: 12px; font-weight: 700; }
+	.pl-tone-none { background-color: $paper2; }
+	.pl-tone-t-none { color: $ink2; }
+	.pl-tone-green { background-color: $green-soft; }
+	.pl-tone-t-green { color: $green-deep; }
+	.pl-tone-sky { background-color: $sky-soft; }
+	.pl-tone-t-sky { color: $sky-deep; }
+	.pl-tone-navy { background-color: $navy-soft; }
+	.pl-tone-t-navy { color: $navy-deep; }
+	.pl-tone-orange { background-color: $orange-soft; }
+	.pl-tone-t-orange { color: $orange-deep; }
+	.pl-tone-coral { background-color: $coral-soft; }
+	.pl-tone-t-coral { color: $coral-deep; }
+	.pl-prompt { padding: 14px 0 6px; align-items: center; }
+	.pl-bigword { font-family: 'BoardWord'; font-weight: 700; color: $ink; text-align: center; }
+	.pl-hint { font-size: 14px; color: $ink2; text-align: center; }
+	.pl-cn { font-size: 28px; line-height: 35px; font-weight: 700; color: $ink; text-align: center; }
+	/* 不写 min-height: 换行排列里安卓把它当成不含内边距的高度,选项之间会多出一截空 */
+	.pl-opt { align-items: center; padding: 9px 14px; margin-bottom: 10px; border-radius: 16px; background-color: $paper;
+		border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 3px 0 $edge; }
+	.pl-opt-pick { border-color: $orange; background-color: #FFF5EF; }
+	.pl-opt-dim { opacity: 0.5; }
+	.pl-letter { width: 30px; height: 30px; border-radius: 10px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 12px; }
+	.pl-letter-t { font-family: 'HQNum'; font-weight: 700; font-size: 15px; color: $ink2; }
+	.pl-opt-t { font-size: 16px; line-height: 22px; font-weight: 600; color: $ink; }
+	.pl-input { height: 58px; border-radius: 16px; border-width: 2px; border-style: solid; border-color: $line; background-color: $paper;
+		font-family: 'BoardWord'; font-size: 24px; font-weight: 700; color: $ink; text-align: center; padding: 0 12px; }
+	.pl-res-w { align-items: stretch; padding: 2px 0; }
+	.pl-res-l { flex-grow: 0.85; flex-basis: 0px; padding-right: 28px; border-right-width: 1px; border-right-style: solid; border-right-color: $line; justify-content: center; }
+	.pl-res-r { flex-grow: 1.15; flex-basis: 0px; padding-left: 28px; }
+	.pl-res-head { align-items: center; }
+	.pl-res-head-w { align-items: flex-start; }
+	.pl-h1-w { font-size: 34px; line-height: 42px; }
+	.pl-num { font-family: 'HQNum'; font-weight: 700; }
+	.pl-stat { flex-grow: 1; flex-basis: 0px; background-color: $paper; border-radius: 16px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 10px 8px; align-items: center; }
+	.pl-stat-v { font-family: 'HQNum'; font-weight: 700; font-size: 24px; line-height: 29px; color: $ink; }
+	.pl-stat-v-w { font-size: 40px; line-height: 48px; }
+	.pl-stat-k { font-size: 12px; font-weight: 600; color: $ink2; }
+	.pl-band { align-items: center; }
+	.pl-bchip-w { width: 76px; }
+	.pl-bar { height: 10px; border-radius: 5px; background-color: #F2E6D9; overflow: hidden; margin-left: 10px; margin-right: 10px; }
+	.pl-bar-fill { height: 10px; border-radius: 5px; background-color: $orange; }
+	.pl-band-pct { width: 42px; font-size: 13px; text-align: right; color: $ink; }
+	.pl-rec { line-height: 22px; }
+	.pl-wchip { height: 34px; padding: 0 12px; border-radius: 17px; align-items: center; justify-content: center; margin-right: 8px; margin-bottom: 8px; }
+	.pl-wchip-t { font-family: 'BoardWord'; font-weight: 700; font-size: 15px; }
+	.pl-grade { height: 48px; border-radius: 14px; background-color: $paper2; border-width: 2px; border-style: solid; border-color: transparent; align-items: center; justify-content: center; margin-bottom: 8px; }
+	.pl-grade-on { background-color: $orange-soft; border-color: $orange; }
+	.pl-grade-t { font-size: 15px; font-weight: 700; color: $ink; }
+	.pl-grade-t-on { color: $orange-deep; }
+	.pl-sheetrow { align-items: center; }
+	.pl-sheet-art { width: 76px; height: 76px; }
+	.pl-side { width: 316px; }
+	.pl-sidecard { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 16px; margin-bottom: 14px; }
+	.pl-side-h { font-size: 15px; font-weight: 700; color: $ink; }
+	.pl-side-li { font-size: 13px; line-height: 19px; font-weight: 600; color: $ink2; margin-top: 8px; }
+</style>

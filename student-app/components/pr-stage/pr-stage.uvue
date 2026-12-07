@@ -1,0 +1,163 @@
+<template>
+	<!-- 单词练习共用的学习舞台外壳(网页 components/practice/PracticeStage + PracticeHeader + eh.css .eh-stage*):
+	     顶栏(✕ / 在哪 + 小字 / 右边小东西 + 第几题)+ 每题一段的进度 + 可选一行作业信息,
+	     中间一块能滚的内容(默认 slot),底部主按钮(dock slot),大平板(≥ 1100)右边多一列 316 宽的侧栏(side slot)。
+	     点 ✕: exit-text 不为空 → 发 ask,页面把 asking 设成 true 弹「先退出吗?」;为空直接发 exit。
+	     页面自己处理 onBackPress(系统返回键 / iOS 侧滑也走同一个 asking)。键盘快捷键 App 里没有,不做。 -->
+	<view class="ps-root" :style="{ height: screen.height + 'px' }" @touchstart="emit('touch')">
+		<view :style="{ height: screen.topInset + 'px' }" />
+		<view class="ps-top" :style="{ paddingLeft: topPadX + 'px', paddingRight: topPadX + 'px', paddingTop: (screen.width >= 900 ? 10 : 6) + 'px', paddingBottom: (screen.width >= 900 ? 10 : 8) + 'px' }">
+			<view class="eh-row ps-line1" :style="{ width: topW + 'px' }">
+				<view class="ps-ibtn" hover-class="eh-press" @click="onClose">
+					<image class="ps-ibtn-ico" src="/static/icons/close-ink.png" mode="aspectFit" />
+				</view>
+				<image v-if="avatar != ''" class="ps-avatar" :src="asset(avatar)" mode="aspectFill" />
+				<view :class="avatar != '' ? 'eh-grow ps-where ps-where-l' : 'eh-grow ps-where'">
+					<text :class="avatar != '' ? 'ps-where-t ps-where-t-l' : 'ps-where-t'">{{ where }}</text>
+					<text v-if="sub != ''" :class="avatar != '' ? 'ps-where-s ps-where-t-l' : 'ps-where-s'">{{ sub }}</text>
+				</view>
+				<view class="eh-row ps-right">
+					<slot name="right"></slot>
+					<text :class="countTone == 'green' ? 'ps-count ps-count-green' : 'ps-count'">{{ count }}</text>
+				</view>
+			</view>
+			<view v-if="steps.length > 0" :style="{ width: topW + 'px' }"><pr-dots :cells="steps" /></view>
+			<!-- 只有一段、下面带一行字的进度(网页 .eh-steps 里只放一个 .eh-s.eh-now,今日小卷用) -->
+			<view v-if="bar >= 0" class="ps-onebar" :style="{ width: topW + 'px' }">
+				<view class="ps-onebar-track"><view class="ps-onebar-fill" :style="{ width: Math.max(0, Math.min(100, bar)) + '%' }" /></view>
+				<text v-if="barText != ''" class="ps-onebar-t">{{ barText }}</text>
+			</view>
+			<view v-if="task != ''" class="eh-row ps-task" :style="{ width: (topW - 12) + 'px' }">
+				<text class="ps-task-ico">📌</text>
+				<text class="ps-task-t eh-grow">{{ task }}</text>
+			</view>
+		</view>
+
+		<view v-if="bare" class="ps-bare"><slot></slot></view>
+		<view v-else class="ps-area">
+			<view class="ps-main" :style="{ width: mainW + 'px' }">
+				<scroll-view class="ps-scroll" direction="vertical" :show-scrollbar="false">
+					<view :style="{ paddingLeft: bodyPadX + 'px', paddingRight: bodyPadX + 'px', paddingTop: (wideSide ? 18 : 8) + 'px', paddingBottom: '16px' }">
+						<slot></slot>
+					</view>
+				</scroll-view>
+				<view v-if="dock" class="ps-dock" :style="{ paddingBottom: dockPadB + 'px' }">
+					<slot name="dock"></slot>
+				</view>
+			</view>
+			<scroll-view v-if="wideSide" class="ps-side" direction="vertical" :show-scrollbar="false" :style="{ marginLeft: '28px' }">
+				<view class="ps-sidein">
+					<slot name="side"></slot>
+				</view>
+			</scroll-view>
+		</view>
+
+		<!-- 退出确认(网页 PracticeStage 里那个 EhSheet) -->
+		<eh-sheet v-if="asking" title="先退出吗?" @close="emit('stay')">
+			<view class="eh-row ps-exit">
+				<image class="ps-exitart" :src="asset('/eh/art/result-retry.webp')" mode="aspectFit" />
+				<text class="eh-t-sm eh-grow">{{ exitText }}</text>
+			</view>
+			<view class="eh-btn eh-btn-primary ps-lg" hover-class="eh-btn-down" @click="emit('stay')">
+				<text class="eh-btn-t">接着做</text>
+			</view>
+			<view class="ps-textbtn" hover-class="eh-press" @click="emit('exit')"><text class="ps-textbtn-t">先退出</text></view>
+		</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { asset } from '@/common/env'
+
+	const props = withDefaults(defineProps<{
+		where: string
+		sub?: string
+		count?: string
+		/** 题号的颜色: 空串 = 墨色,green = 绿(选词填空判完写「5/6 对」) */
+		countTone?: string
+		/** 退出前问一句写的话;空串 = 点 ✕ 直接退(加载中、出错、结果页) */
+		exitText?: string
+		/** 页面管的「先退出吗?」弹层开没开 */
+		asking?: boolean
+		/** 每题一段的进度,每项 done / miss / now / fill / skip / todo;空数组 = 不画 */
+		steps: string[]
+		/** 顶栏下面那行作业信息(「老师布置的作业 · 做完这 10 题就自动交卷」),空串 = 没有 */
+		task?: string
+		/** 有没有底部主按钮(dock slot) */
+		dock?: boolean
+		/** 大平板(≥ 1100)右边放不放侧栏(side slot);手机和小平板不画,内容在别处都有 */
+		side?: boolean
+		/** 内容自己管滚动和布局(听写的 cl-dict): 默认 slot 直接铺满顶栏下面那一块,不再包滚动条和内边距;大平板顶栏跟着加宽到 1064 */
+		bare?: boolean
+		/** 只有一段的进度条(0–100);-1 = 不画。barText 是条下面那行小字 */
+		bar?: number
+		barText?: string
+		/** 键盘弹起来时的高度(页面自己 onKeyboardHeightChange 拿): 底部按钮托到键盘上面,不被盖住;0 = 没有键盘 */
+		lift?: number
+		/** 标题左边的小头像(网页摸底页的小鹰老师头像,web public 路径);有头像时标题靠左 */
+		avatar?: string
+	}>(), { sub: '', count: '', countTone: '', exitText: '', asking: false, task: '', dock: false, side: false, bare: false, bar: -1, barText: '', lift: 0, avatar: '' })
+	const emit = defineEmits(['ask', 'stay', 'exit', 'touch'])
+
+	const wideSide = computed((): boolean => props.side && screen.width >= 1100)
+	const topPadX = computed((): number => (screen.width >= 900 ? 24 : 10))
+	const topW = computed((): number => {
+		const max = (wideSide.value || (props.bare && screen.width >= 1100)) ? 1064 : (screen.width >= 900 ? 760 : 100000)
+		return Math.min(max, screen.width - topPadX.value * 2)
+	})
+	/** 中间那一列的宽(网页 .eh-stage-body max-width 760;有侧栏时三栏布局中间列 720) */
+	const mainW = computed((): number => (wideSide.value ? 720 : Math.min(760, screen.width)))
+	const bodyPadX = computed((): number => (wideSide.value ? 0 : 16))
+	/** 安卓报的键盘高度不含底下的导航条,要加上;iOS 报的已经含了 Home 条那一截(同 pages/exam/exam) */
+	let kbExtra = 0
+	// #ifdef APP-ANDROID
+	kbExtra = 1
+	// #endif
+	const dockPadB = computed((): number => (props.lift > 0 ? props.lift + 10 + (kbExtra == 1 ? screen.bottomInset : 0) : 14 + screen.bottomInset))
+
+	function onClose() {
+		if (props.exitText != '') emit('ask')
+		else emit('exit')
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.ps-root { flex-direction: column; background-color: $ground; }
+	.ps-top { align-items: center; background-color: $ground; }
+	.ps-line1 { height: 48px; }
+	.ps-ibtn { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; }
+	.ps-ibtn-ico { width: 22px; height: 22px; }
+	.ps-where { justify-content: center; align-items: center; margin-left: 4px; margin-right: 4px; overflow: hidden; }
+	.ps-where-t { lines: 1; text-overflow: ellipsis; font-size: 13px; font-weight: 700; color: $ink2; text-align: center; }
+	.ps-avatar { width: 28px; height: 28px; border-radius: 14px; margin-left: 2px; }
+	.ps-where-l { align-items: flex-start; margin-left: 8px; }
+	.ps-where-t-l { text-align: left; }
+	.ps-where-s { lines: 1; text-overflow: ellipsis; font-size: 11px; font-weight: 600; color: $ink3; text-align: center; }
+	.ps-right { flex-shrink: 0; justify-content: flex-end; min-width: 44px; }
+	.ps-count { min-width: 44px; text-align: right; font-size: 15px; font-weight: 700; color: $ink; padding-right: 6px; font-family: 'HQNum'; }
+	.ps-count-green { color: $green-deep; }
+	.ps-task { margin-top: 8px; padding: 8px 12px; border-radius: 12px; background-color: $yellow-soft; }
+	.ps-task-ico { font-size: 12px; margin-right: 8px; }
+	.ps-task-t { font-size: 12px; line-height: 18px; font-weight: 600; color: $yellow-deep; }
+
+	.ps-bare { flex: 1; }
+	.ps-area { flex: 1; flex-direction: row; justify-content: center; }
+	.ps-main { flex-direction: column; }
+	.ps-scroll { flex: 1; }
+	.ps-dock { padding: 18px 16px 14px; background-color: $ground; }
+	.ps-side { width: 316px; }
+	.ps-sidein { padding-top: 18px; padding-bottom: 16px; }
+
+	.ps-exit { margin-bottom: 4px; }
+	.ps-exitart { width: 76px; height: 76px; margin-right: 12px; }
+	.ps-lg { height: 58px; margin-top: 16px; }
+	.ps-textbtn { height: 48px; align-items: center; justify-content: center; margin-top: 6px; }
+	.ps-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+	.ps-onebar { padding-left: 6px; padding-right: 6px; }
+	.ps-onebar-track { height: 6px; border-radius: 9px; background-color: #EFE2D4; overflow: hidden; }
+	.ps-onebar-fill { height: 6px; border-radius: 9px; background-color: #FF6B35; transition-property: width; transition-duration: 300ms; }
+	.ps-onebar-t { margin-top: 5px; font-size: 11px; font-weight: 700; color: #C2410C; text-align: center; }
+</style>

@@ -1,0 +1,93 @@
+<template>
+	<!-- 单词竞赛的实时排行(网页 components/LiveLeaderboard.tsx): 今日 / 本周 / 总榜,只写名次和分,不写谁落后。
+	     数据由页面的 WebSocket 推进来(board),换标签发 tab 事件,页面去要那一种榜。 -->
+	<view class="cb-card">
+		<view class="eh-row cb-head">
+			<text class="eh-grow cb-title">实时排行</text>
+			<view :class="online ? 'eh-row cb-live' : 'eh-row cb-live cb-live-off'"><view :class="online ? 'cb-dot' : 'cb-dot cb-dot-off'" /><text :class="online ? 'cb-live-t' : 'cb-live-t cb-live-t-off'">{{ online ? '在线' : '连接中' }}</text></view>
+		</view>
+		<template v-if="board == null">
+			<view v-for="i in SKEL3" :key="i" class="pr-skel cb-skel" />
+			<text class="eh-t-sm eh-c-muted pr-mt8">正在加载排行榜…</text>
+		</template>
+		<template v-else>
+			<view class="eh-row cb-tabs">
+				<view v-for="t in TABS" :key="t.key" :class="tab == t.key ? 'eh-grow cb-tab cb-tab-on' : 'eh-grow cb-tab'" @click="emit('tab', t.key)">
+					<text :class="tab == t.key ? 'cb-tab-t cb-tab-t-on' : 'cb-tab-t'">{{ t.label }}</text>
+				</view>
+			</view>
+			<view v-if="num(board!['my_rank']) > 0" class="eh-row cb-mine">
+				<text class="eh-grow cb-mine-t">{{ '我:第 ' + num(board!['my_rank']) + ' 名' }}</text>
+				<text class="cb-mine-t">{{ num(board!['my_score']) + ' 分' }}</text>
+			</view>
+			<template v-if="rows.length > 0">
+				<view v-for="it in rows" :key="num(it['user_id'])" :class="it['is_me'] === true ? 'eh-row cb-row cb-row-me' : 'eh-row cb-row'">
+					<text :class="num(it['rank']) <= 3 ? 'cb-rk cb-medal' : 'cb-rk'">{{ num(it['rank']) <= 3 ? MEDAL[num(it['rank']) - 1] : String(num(it['rank'])) }}</text>
+					<view class="cb-av"><text class="cb-av-t">{{ firstChar(str(it['nickname'])) }}</text></view>
+					<view class="eh-grow cb-mid">
+						<view class="eh-row cb-nmrow">
+							<text class="cb-nm">{{ str(it['nickname']) }}</text>
+							<view v-if="it['is_me'] === true" class="cb-me"><text class="cb-me-t">我</text></view>
+						</view>
+						<text class="cb-sub">{{ '正确率 ' + Math.round(num(it['accuracy_rate'])) + '%' + (num(it['max_combo']) > 0 ? (' · 最高连击 ' + num(it['max_combo'])) : '') }}</text>
+					</view>
+					<text class="cb-sc">{{ String(num(it['score'])) }}</text>
+				</view>
+			</template>
+			<text v-else class="cb-empty">还没有同学上榜,答对第一题就会出现排名。</text>
+			<text class="cb-foot">{{ num(board!['total_participants']) + ' 人参与 · ' + num(board!['online_users']) + ' 人在线 · ' + ago + ' 秒前更新' }}</text>
+		</template>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { num, str, arr } from '@/common/mhText'
+
+	type Tab = { key: string; label: string }
+	const TABS: Tab[] = [{ key: 'daily', label: '今日' } as Tab, { key: 'weekly', label: '本周' } as Tab, { key: 'overall', label: '总榜' } as Tab]
+	const MEDAL: string[] = ['🥇', '🥈', '🥉']
+	const SKEL3: number[] = [0, 1, 2]
+
+	const props = withDefaults(defineProps<{ board: any | null; tab: string; online: boolean; updatedAt: number; nowMs: number }>(), { board: null, tab: 'daily', online: false, updatedAt: 0, nowMs: 0 })
+	const emit = defineEmits(['tab'])
+
+	const rows = computed((): any[] => (props.board != null ? arr(props.board!['rankings']) : []))
+	const ago = computed((): number => Math.max(0, Math.floor((props.nowMs - props.updatedAt) / 1000)))
+	function firstChar(s: string): string { return s == '' ? '?' : s.substring(0, 1) }
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.cb-card { padding: 14px; border-radius: 18px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; }
+	.cb-head { align-items: center; margin-bottom: 8px; }
+	.cb-title { font-size: 16px; font-weight: 700; color: $ink; }
+	.cb-live { align-items: center; padding: 3px 8px; border-radius: 10px; background-color: $green-soft; }
+	.cb-live-off { background-color: $paper2; }
+	.cb-dot { width: 7px; height: 7px; border-radius: 4px; background-color: $green-btn; margin-right: 4px; }
+	.cb-dot-off { background-color: $ink3; }
+	.cb-live-t { font-size: 11px; font-weight: 700; color: $green-deep; }
+	.cb-live-t-off { color: $ink3; }
+	.cb-skel { height: 40px; border-radius: 10px; margin-top: 8px; }
+	.cb-tabs { padding: 3px; border-radius: 12px; background-color: $paper2; }
+	.cb-tab { height: 32px; border-radius: 9px; align-items: center; justify-content: center; }
+	.cb-tab-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.cb-tab-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.cb-tab-t-on { color: $orange-deep; }
+	.cb-mine { margin-top: 10px; padding: 8px 10px; border-radius: 12px; background-color: $orange-soft; }
+	.cb-mine-t { font-size: 13px; font-weight: 700; color: $orange-deep; }
+	.cb-row { align-items: center; padding: 8px 6px; margin-top: 4px; border-radius: 12px; }
+	.cb-row-me { background-color: $orange-soft; }
+	.cb-rk { width: 28px; text-align: center; font-size: 14px; font-weight: 700; color: $ink2; font-family: 'HQNum'; }
+	.cb-medal { font-size: 18px; }
+	.cb-av { width: 30px; height: 30px; border-radius: 15px; background-color: $sky-soft; align-items: center; justify-content: center; margin-left: 4px; }
+	.cb-av-t { font-size: 13px; font-weight: 700; color: $sky-deep; }
+	.cb-mid { margin-left: 8px; }
+	.cb-nmrow { align-items: center; }
+	.cb-nm { font-size: 14px; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.cb-me { padding: 0 5px; border-radius: 6px; background-color: $orange; margin-left: 4px; }
+	.cb-me-t { font-size: 10px; font-weight: 700; color: #FFFFFF; }
+	.cb-sub { font-size: 11px; color: $ink3; margin-top: 1px; }
+	.cb-sc { font-size: 16px; font-weight: 700; color: $ink; font-family: 'HQNum'; margin-left: 6px; }
+	.cb-empty { font-size: 13px; color: $ink3; margin-top: 12px; text-align: center; }
+	.cb-foot { font-size: 11px; color: $ink3; margin-top: 10px; }
+</style>

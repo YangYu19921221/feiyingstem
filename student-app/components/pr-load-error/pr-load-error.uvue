@@ -1,0 +1,20 @@
+<template>
+	<!-- 题目没取到(网页 components/practice/PracticeLoadError): 照样是学习舞台的样子(顶栏 ✕),写原因 + 再试一次;
+	     后端说的是「今天还没有签到」就换成签到那一屏,签上了发 retry 让页面重取。 -->
+	<pr-status v-if="needCheckin" kind="checkin" :where="where" @retry="emit('retry')" />
+	<pr-status v-else kind="error" :where="where" :title="title" :message="reason" @retry="emit('retry')" />
+</template>
+
+<script setup lang="ts">
+	import { looksLikeNeedCheckin, plainReason } from '@/common/prModel'
+
+	const props = withDefaults(defineProps<{
+		message: string
+		title?: string
+		where?: string
+	}>(), { title: '题目暂时没准备好', where: '练习' })
+	const emit = defineEmits(['retry'])
+
+	const needCheckin = computed((): boolean => looksLikeNeedCheckin(props.message))
+	const reason = computed((): string => plainReason(props.message))
+</script>

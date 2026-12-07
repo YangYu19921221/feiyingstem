@@ -1,0 +1,381 @@
+<template>
+	<!-- 恢复训练(网页 pages/PetHealingPage.tsx,宠物受伤后答题回体力)。
+	     规矩照网页: 题由服务器出、服务器判,答案不下发,一道题只能交一次(别的页面答过的回 409,提示换下一题);
+	     体力 / 还要几题一律用服务器返回的值(已经包含本次回血,不再叠加);答完一行写清对错,按「下一题」继续
+	     (换题 350ms 内的余点不算);恢复好了停在这里给「回去对战 / 回宠物页」,不自己跳走。
+	     网页那个按体力变灰的宠物图 App 里没有滤镜,换成按体力变淡。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<pr-status v-if="mode == 'loading'" kind="loading" where="恢复训练" loading-text="正在准备恢复训练…" back-text="回宠物页" />
+		<pr-status v-else-if="mode == 'error'" kind="error" where="恢复训练" title="恢复训练暂时没准备好" :message="loadErr" back-text="回宠物页" @retry="load" />
+		<pr-status v-else-if="mode == 'empty'" kind="empty" where="恢复训练" title="暂时没有恢复题目" :message="'稍后再来试试,' + petName + '的状态不会因此变差。'" back-text="回宠物页" />
+
+		<!-- 恢复好了 / 本来就健康 -->
+		<pr-stage v-else-if="mode == 'done'" :where="healedHere ? ('恢复训练 · ' + petName) : '恢复训练'" :steps="noSteps" :dock="true" @exit="goPet">
+			<view :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w hl-done' : 'pr-qcard hl-done'">
+				<image class="hl-bighp" :src="asset(petImg)" mode="aspectFit" />
+				<template v-if="healedHere">
+					<text class="eh-h1 eh-text-center pr-mt12">{{ petName + '恢复好了!' }}</text>
+					<view class="hl-hpbar hl-healbar pr-mt12"><view class="hl-hpfill hl-full" :style="{ width: '100%' }" /></view>
+					<text class="eh-t-sm eh-c-muted eh-text-center pr-mt8">{{ doneLine }}</text>
+					<view class="eh-row pr-mt12 hl-note">
+						<image class="hl-note-art" :src="asset('/eh/art/pl-pet-healed.webp')" mode="aspectFit" />
+						<text class="eh-t-sm eh-c-muted pr-ml8">现在可以接着对战了。</text>
+					</view>
+				</template>
+				<template v-else>
+					<text class="eh-h1 eh-text-center pr-mt12">伙伴状态很好</text>
+					<text class="eh-t-md eh-c-muted eh-text-center pr-mt8">今天不需要恢复训练,接着完成学习任务就好。</text>
+				</template>
+			</view>
+			<template #dock>
+				<view v-if="healedHere">
+					<view class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="goHall"><text class="eh-btn-t">回去对战</text></view>
+					<view class="pr-textbtn pr-mt8" hover-class="eh-press" @click="goPet"><text class="pr-textbtn-t">回宠物页</text></view>
+				</view>
+				<view v-else class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="goPet"><text class="eh-btn-t">回宠物页</text></view>
+			</template>
+		</pr-stage>
+
+		<!-- 答题 -->
+		<pr-stage v-else :where="'恢复训练 · ' + petName" :count="healedTotal > 0 ? ('+' + healedTotal) : ''" count-tone="green" :steps="noSteps" :dock="true" :side="true" @exit="goPet">
+			<!-- 体力(网页放在顶栏的进度那一行) -->
+			<view class="hl-hpwrap">
+				<view class="eh-row eh-between">
+					<text class="hl-hp-k">体力</text>
+					<text class="hl-hp-v">{{ curHp + ' / ' + maxHp }}</text>
+				</view>
+				<view class="hl-hpbar"><view :class="'hl-hpfill ' + hpCls" :style="{ width: pct + '%' }" /></view>
+				<view class="eh-row eh-wrap pr-mt4">
+					<text class="eh-t-xs eh-c-muted">还要答对约 </text>
+					<text class="hl-need-n">{{ needed }}</text>
+					<text class="eh-t-xs eh-c-muted">{{ ' 题恢复健康' + (selfHeal > 0 ? (' · 不答也没关系,休息约 ' + selfHeal + ' 小时它会自己好') : '') }}</text>
+				</view>
+			</view>
+
+			<view class="eh-card eh-row hl-petbox">
+				<image :src="asset(petImg)" mode="aspectFit" :style="{ width: petBoxImg + 'px', height: petBoxImg + 'px', opacity: 1 - grayScale * 0.45 }" />
+				<view class="eh-grow pr-ml10">
+					<text class="eh-h3">{{ petName + (grayScale > 0.5 ? '在休息…' : '状态越来越好了') }}</text>
+					<text class="eh-t-sm eh-c-muted">{{ '每答对 1 题回 ' + perQ + ' 体力,越答它越精神' }}</text>
+				</view>
+			</view>
+
+			<view v-if="word != null" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w pr-mt12' : 'pr-qcard pr-mt12'">
+				<text class="hl-ask">{{ '第 ' + answeredNo + ' 题 · 选出意思' }}</text>
+				<view class="eh-row hl-wordrow">
+					<text class="pr-word hl-word" :style="{ fontSize: (screen.width >= 900 ? 48 : 40) + 'px', lineHeight: (screen.width >= 900 ? 58 : 48) + 'px' }">{{ str(word!['word']) }}</text>
+					<view class="hl-speak" hover-class="eh-press" @click="speak"><image class="hl-speak-ico" src="/static/icons/speaker-orange.png" mode="aspectFit" /></view>
+				</view>
+				<text v-if="str(word!['phonetic']) != ''" class="pr-ipa eh-text-center">{{ str(word!['phonetic']) }}</text>
+
+				<view class="eh-row eh-wrap pr-mt12">
+					<view v-for="(o, oi) in options" :key="qid + '-' + oi" :class="optClass(o)"
+						:style="{ width: optW + 'px', marginRight: (twoCol && oi % 2 == 0 ? 10 : 0) + 'px' }"
+						:hover-class="locked ? 'none' : 'eh-press'" @click="answer(o)">
+						<view :class="letterClass(o)"><text :class="isRight(o) || isWrongPick(o) ? 'hl-letter-t hl-letter-t-w' : 'hl-letter-t'">{{ oi + 1 }}</text></view>
+						<text class="hl-opt-t eh-grow">{{ o }}</text>
+						<text v-if="isRight(o)" class="hl-tail hl-tail-ok">✓</text>
+						<text v-else-if="isWrongPick(o)" class="hl-tail hl-tail-no">你选的</text>
+					</view>
+				</view>
+
+				<view v-if="result != null" :class="resultOk ? 'hl-one hl-one-ok' : 'hl-one hl-one-no'">
+					<text :class="resultOk ? 'hl-one-t hl-c-green' : 'hl-one-t hl-c-coral'">{{ resultLine }}</text>
+				</view>
+				<view v-if="submitErr != ''" class="hl-fb">
+					<text class="hl-fb-h">{{ alreadyAnswered ? '这道题已经答过了' : '刚才这题没交上去' }}</text>
+					<text class="hl-fb-t">{{ alreadyAnswered ? '它已经在别的页面交过了,换下一题吧。' : (submitErr + '。这题不会跳过,点「重新交」再交一次。') }}</text>
+				</view>
+			</view>
+
+			<template #dock>
+				<!-- 底部固定位置只放这一个按钮(换字不拆,安卓上拆掉按钮后同位置新按钮会吞第一下) -->
+				<view v-if="result != null || submitErr != ''" class="eh-row">
+					<view v-if="submitErr != '' && !alreadyAnswered" class="eh-btn eh-btn-ghost pr-lg hl-dock-l" hover-class="eh-btn-down" @click="next"><text class="eh-btn-t eh-btn-t-ink">换下一题</text></view>
+					<view :class="fetching || submitting ? 'eh-btn eh-btn-off pr-lg eh-grow' : 'eh-btn eh-btn-primary pr-lg eh-grow'"
+						:hover-class="fetching || submitting ? 'none' : 'eh-btn-down'" @click="dockMain">
+						<text :class="fetching || submitting ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">{{ dockText }}</text>
+					</view>
+				</view>
+				<text v-else class="hl-docknote">{{ submitting ? '正在交…' : '点一个意思就交了' }}</text>
+			</template>
+
+			<template #side>
+				<view class="eh-card eh-pad">
+					<view class="eh-row eh-between">
+						<text class="eh-h3">{{ petName + '的体力' }}</text>
+						<text class="eh-t-xs eh-c-muted">{{ curHp + ' / ' + maxHp }}</text>
+					</view>
+					<view class="hl-hpbar"><view :class="'hl-hpfill ' + hpCls" :style="{ width: pct + '%' }" /></view>
+					<view class="eh-row pr-mt12">
+						<text class="hl-bignum">{{ needed }}</text>
+						<text class="eh-t-sm eh-c-muted eh-grow pr-ml10">{{ '题还要答对,答对 1 题回 ' + perQ + ' 体力,答错不扣' }}</text>
+					</view>
+					<view v-if="selfHeal > 0" class="eh-inset pr-mt12"><text class="eh-t-sm">{{ '不想答也没关系,休息约 ' + selfHeal + ' 小时它会自己好。' }}</text></view>
+				</view>
+				<pr-side v-if="answers.length > 0" :cells="cells" map-title="这次" :map-small="'答了 ' + answers.length + ' 题'" :legend="legend" class="pr-mt16" />
+			</template>
+		</pr-stage>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { get, post, errText, errStatus } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { num, str, arr } from '@/common/mhText'
+	import { play, stop } from '@/common/audio'
+	import { createTapGuard } from '@/common/prGuard'
+	import { cellsFromResults, stageBodyW } from '@/common/prModel'
+	import type { PrLegend } from '@/common/prModel'
+	import { getPetImage } from '@/common/petSpecies'
+
+	const noSteps: string[] = []
+	const legend: PrLegend[] = [
+		{ swatch: '#E4F8E4', text: '答对' } as PrLegend,
+		{ swatch: '#FFE6E6', text: '答错' } as PrLegend,
+		{ swatch: 'cur', text: '现在' } as PrLegend,
+	]
+	const guard = createTapGuard(350)
+
+	const loading = ref(true)
+	const loadErr = ref('')
+	const status = ref<any | null>(null)
+	const pet = ref<any | null>(null)
+	const words = ref<any[]>([])
+	const idx = ref(0)
+	const picked = ref('')
+	const result = ref<any | null>(null)
+	const submitting = ref(false)
+	const submitErr = ref('')
+	const alreadyAnswered = ref(false)
+	const fetching = ref(false)
+	const healedTotal = ref(0)
+	const answers = ref<boolean[]>([])
+	const healedHere = ref(false)
+
+	const injured = computed(() => status.value != null && status.value!['is_injured'] === true)
+	const mode = computed((): string => {
+		if (loading.value) return 'loading'
+		if (loadErr.value != '' || status.value == null || pet.value == null) return 'error'
+		if (healedHere.value || !injured.value) return 'done'
+		if (words.value.length == 0) return 'empty'
+		return 'quiz'
+	})
+
+	const petName = computed(() => (pet.value != null ? str(pet.value!['name']) : ''))
+	const petImg = computed(() => (pet.value != null ? getPetImage(str(pet.value!['species']), num(pet.value!['evolution_stage'])) : ''))
+	const curHp = computed(() => (status.value != null ? num(status.value!['current_hp']) : 0))
+	const maxHp = computed(() => (status.value != null ? num(status.value!['max_hp']) : 0))
+	const pct = computed(() => (status.value != null ? Math.max(0, Math.min(100, num(status.value!['hp_percent']))) : 0))
+	const needed = computed(() => (status.value != null ? Math.max(0, num(status.value!['questions_needed'])) : 0))
+	const perQ = computed(() => (status.value != null ? num(status.value!['heal_per_question']) : 0))
+	const selfHeal = computed(() => (status.value != null ? num(status.value!['hours_to_self_heal']) : 0))
+	const grayScale = computed(() => Math.max(0, 1 - pct.value / 80))
+	const hpCls = computed(() => (pct.value >= 80 ? 'hl-full' : (pct.value >= 35 ? 'hl-mid' : '')))
+	const correctCount = computed(() => answers.value.filter((a: boolean): boolean => a).length)
+	const doneLine = computed((): string => {
+		let s = '体力 ' + curHp.value + ' / ' + maxHp.value
+		if (answers.value.length > 0) s += ' · 这次答对 ' + correctCount.value + ' 题'
+		if (healedTotal.value > 0) s += ' · 回了 ' + healedTotal.value + ' 体力'
+		return s
+	})
+
+	const word = computed((): any | null => (idx.value < words.value.length ? words.value[idx.value] : null))
+	const qid = computed(() => (word.value != null ? num(word.value!['question_id']) : 0))
+	const options = computed((): string[] => (word.value != null ? arr(word.value!['options']).map((o: any): string => str(o)) : []))
+	const locked = computed(() => result.value != null || submitting.value || submitErr.value != '')
+	const answeredNo = computed(() => answers.value.length + (result.value != null ? 0 : 1))
+	const resultOk = computed(() => result.value != null && result.value!['is_correct'] === true)
+	const resultLine = computed((): string => {
+		const r = result.value
+		if (r == null) return ''
+		if (resultOk.value) return '答对了,' + petName.value + '回了 ' + (num(r['healed']) > 0 ? num(r['healed']) : perQ.value) + ' 体力'
+		return str(word.value != null ? word.value!['word'] : '') + ' 是「' + str(r['correct_answer']) + '」,不扣体力,下一题再来'
+	})
+	const dockText = computed((): string => {
+		if (fetching.value) return '正在出新的一批题…'
+		if (result.value != null) return '下一题'
+		if (alreadyAnswered.value) return '换下一题'
+		return submitting.value ? '正在交…' : '重新交'
+	})
+	const cells = computed((): string[] => {
+		const list: any[] = []
+		for (const a of answers.value) list.push(a)
+		if (result.value == null) list.push(null)
+		return cellsFromResults(list, answers.value.length, list.length)
+	})
+
+	const twoCol = computed(() => screen.width >= 640)
+	const cardInnerW = computed(() => stageBodyW(screen.width, true) - 2 - (screen.width >= 900 ? 64 : 36))
+	const optW = computed(() => (twoCol.value ? Math.floor((cardInnerW.value - 10) / 2) : cardInnerW.value))
+	const petBoxImg = computed(() => (screen.width >= 900 ? 120 : (screen.width < 400 ? 60 : 96)))
+
+	function isRight(o: string): boolean {
+		return result.value != null && o == str(result.value!['correct_answer'])
+	}
+	function isWrongPick(o: string): boolean {
+		return result.value != null && o == picked.value && !isRight(o)
+	}
+	function optClass(o: string): string {
+		if (result.value != null) return isRight(o) ? 'eh-row hl-opt hl-opt-right' : (isWrongPick(o) ? 'eh-row hl-opt hl-opt-wrong' : 'eh-row hl-opt hl-opt-dim')
+		if (o == picked.value) return 'eh-row hl-opt hl-opt-pick'
+		return 'eh-row hl-opt'
+	}
+	function letterClass(o: string): string {
+		if (isRight(o)) return 'hl-letter hl-letter-right'
+		if (isWrongPick(o)) return 'hl-letter hl-letter-wrong'
+		return 'hl-letter'
+	}
+
+	function loadWords() {
+		fetching.value = true
+		get<any[]>('/student/pet/healing-words?limit=20').then((r) => {
+			words.value = r
+			idx.value = 0
+			fetching.value = false
+			guard.mark()
+		}).catch((e: any) => {
+			fetching.value = false
+			if (words.value.length == 0) loadErr.value = errText(e, '网络好像不太顺')
+			else submitErr.value = errText(e, '新的一批题没出来')
+		})
+	}
+	function load() {
+		loading.value = true
+		loadErr.value = ''
+		const pS = get<any>('/student/pet/healing-status').then((s) => { status.value = s }).catch((e: any) => { loadErr.value = errText(e, '网络好像不太顺') })
+		const pP = get<any>('/student/pet').then((p) => { pet.value = p }).catch((e: any) => {
+			loadErr.value = errStatus(e) == 404 ? '还没有领养伙伴' : errText(e, '网络好像不太顺')
+		})
+		Promise.all([pS, pP]).then(() => {
+			// 健康的时候后端拉题会回 400「宠物不需要治疗」,那是正常状态,不拉
+			if (loadErr.value == '' && injured.value) {
+				get<any[]>('/student/pet/healing-words?limit=20').then((r) => {
+					words.value = r
+					idx.value = 0
+					loading.value = false
+					guard.mark()
+				}).catch((e: any) => {
+					loadErr.value = errText(e, '网络好像不太顺')
+					loading.value = false
+				})
+			} else {
+				loading.value = false
+			}
+		})
+	}
+
+	function submit(o: string) {
+		if (word.value == null) return
+		submitting.value = true
+		submitErr.value = ''
+		alreadyAnswered.value = false
+		post<any>('/student/pet/heal', { question_id: qid.value, answer: o }).then((r) => {
+			submitting.value = false
+			result.value = r
+			const ok = r['is_correct'] === true
+			answers.value = answers.value.concat([ok])
+			if (num(r['healed']) > 0) healedTotal.value += num(r['healed'])
+			if (r['is_healthy'] === true) healedHere.value = true
+			guard.mark()
+			// 体力用服务器给的(已经含这次回血);受伤状态重新取一份
+			get<any>('/student/pet/healing-status').then((s) => { status.value = s }).catch(() => {})
+		}).catch((e: any) => {
+			submitting.value = false
+			alreadyAnswered.value = errStatus(e) == 409
+			submitErr.value = errText(e, '网络断了一下')
+			guard.mark()
+		})
+	}
+
+	function answer(o: string) {
+		if (locked.value || guard.accidental()) return
+		picked.value = o
+		submit(o)
+	}
+	function retrySubmit() {
+		if (picked.value == '' || submitting.value) return
+		submit(picked.value)
+	}
+	function next() {
+		if (guard.accidental() || fetching.value) return
+		picked.value = ''
+		result.value = null
+		submitErr.value = ''
+		alreadyAnswered.value = false
+		guard.mark()
+		if (idx.value < words.value.length - 1) idx.value++
+		else loadWords() // 一批题做完还没恢复: 服务器再出一批(每题只能用一次)
+	}
+	function dockMain() {
+		if (fetching.value || submitting.value) return
+		if (result.value != null || alreadyAnswered.value) next()
+		else retrySubmit()
+	}
+	function speak() {
+		if (word.value == null) return
+		play(str(word.value!['word']), num(word.value!['id']))
+	}
+
+	function backTo(page: string) {
+		const pages = getCurrentPages()
+		if (pages.length > 1 && ('/' + String(pages[pages.length - 2].route)) == page) { uni.navigateBack({}); return }
+		uni.redirectTo({ url: page })
+	}
+	function goPet() { backTo('/pages/pet/pet') }
+	function goHall() { backTo('/pages/pet/hall') }
+
+	onLoad(() => { load() })
+	onReady(() => { refreshScreen() })
+	onUnload(() => { stop() })
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.hl-done { align-items: center; padding-top: 26px; padding-bottom: 26px; }
+	.hl-bighp { width: 160px; height: 160px; }
+	.hl-healbar { width: 280px; }
+	.hl-note { justify-content: center; }
+	.hl-note-art { width: 40px; height: 40px; }
+	.hl-hpwrap { margin: 0 6px 12px 6px; }
+	.hl-hp-k { font-size: 12px; font-weight: 700; color: $ink2; }
+	.hl-hp-v { font-family: 'HQNum'; font-size: 12px; font-weight: 700; color: $ink2; padding-top: 2px; }
+	.hl-hpbar { height: 12px; border-radius: 9px; background-color: #F2E6D9; overflow: hidden; margin-top: 4px; }
+	.hl-hpfill { height: 12px; border-radius: 9px; background-color: $coral; transition-property: width; transition-duration: 500ms; }
+	.hl-mid { background-color: $yellow; }
+	.hl-full { background-color: $green-btn; }
+	.hl-need-n { font-family: 'HQNum'; font-size: 13px; font-weight: 700; color: $orange; padding-top: 2px; }
+	.hl-petbox { padding: 12px 14px; }
+	.hl-ask { font-size: 13px; font-weight: 700; color: $ink3; text-align: center; }
+	.hl-wordrow { justify-content: center; margin-top: 6px; }
+	.hl-word { text-align: center; }
+	.hl-speak { width: 44px; height: 44px; border-radius: 22px; background-color: $orange-soft; align-items: center; justify-content: center; margin-left: 12px; }
+	.hl-speak-ico { width: 22px; height: 22px; }
+	.hl-opt { min-height: 50px; padding: 10px 14px; margin-bottom: 10px; border-radius: 16px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 3px 0 $edge; }
+	.hl-opt-pick { border-color: $orange; background-color: $orange-soft; }
+	.hl-opt-right { border-color: $green-btn; background-color: $green-soft; box-shadow: 0 3px 0 #BFE8C6; }
+	.hl-opt-wrong { border-color: $coral; background-color: $coral-soft; box-shadow: 0 3px 0 #F6C2C2; }
+	.hl-opt-dim { opacity: 0.5; }
+	.hl-letter { width: 30px; height: 30px; border-radius: 10px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 12px; }
+	.hl-letter-right { background-color: $green-btn; }
+	.hl-letter-wrong { background-color: $coral; }
+	.hl-letter-t { font-family: 'HQNum'; font-weight: 700; font-size: 15px; color: $ink2; padding-top: 2px; }
+	.hl-letter-t-w { color: #FFFFFF; }
+	.hl-opt-t { font-size: 16px; font-weight: 700; color: $ink; line-height: 22px; }
+	.hl-tail { margin-left: 8px; font-size: 13px; font-weight: 700; }
+	.hl-tail-ok { color: $green-deep; }
+	.hl-tail-no { color: $coral-deep; }
+	.hl-one { margin-top: 4px; border-radius: 16px; padding: 10px 14px; }
+	.hl-one-ok { background-color: $green-soft; }
+	.hl-one-no { background-color: $coral-soft; }
+	.hl-one-t { font-size: 15px; font-weight: 700; text-align: center; line-height: 21px; }
+	.hl-c-green { color: $green-deep; }
+	.hl-c-coral { color: $coral-deep; }
+	.hl-fb { margin-top: 8px; border-radius: 14px; background-color: $coral-soft; padding: 10px 14px; }
+	.hl-fb-h { font-size: 15px; font-weight: 700; color: $coral-deep; }
+	.hl-fb-t { margin-top: 2px; font-size: 13px; color: $coral-deep; line-height: 19px; }
+	.hl-docknote { text-align: center; font-size: 12px; color: $ink3; padding: 6px 0; }
+	.hl-dock-l { width: 120px; margin-right: 10px; }
+	.hl-bignum { font-family: 'HQNum'; font-size: 34px; font-weight: 700; color: $ink; padding-top: 4px; line-height: 40px; }
+</style>

@@ -1,0 +1,41 @@
+<template>
+	<!-- 一句英文,带 # 标记的高频词换成橙色加粗(网页 components/sentence/MarkedText.tsx + .eh-sn-en / .eh-sn-hl mark)。
+	     没标记就是一段字;有标记按段嵌套 text(嵌套的 text 不继承父级样式,每段自己写字体 / 字号 / 颜色;行高只认最外层)。
+	     tone: 空串墨色 / green 绿(说完了那张绿卡里的原句)。 -->
+	<text class="sm-root" :style="{ fontSize: size + 'px', lineHeight: lh + 'px', textAlign: center ? 'center' : 'left' }">
+		<text v-for="(p, i) in parts" :key="i" :class="segClass(p.hl)" :style="{ fontSize: size + 'px' }">{{ p.t }}</text>
+	</text>
+</template>
+
+<script setup lang="ts">
+	import { markParts } from '@/common/srModel'
+	import type { MarkPart } from '@/common/srModel'
+
+	const props = withDefaults(defineProps<{
+		text: string
+		/** 带 # 的原文,没标记传空串 */
+		marked?: string
+		size?: number
+		center?: boolean
+		tone?: string
+		/** 对话破折号要不要去掉(显示时都去掉) */
+		stripDash?: boolean
+	}>(), { marked: '', size: 24, center: false, tone: '', stripDash: true })
+
+	const parts = computed((): MarkPart[] => markParts(props.text, props.marked, props.stripDash))
+	const lh = computed((): number => Math.round(props.size * 1.35))
+
+	function segClass(hl: boolean): string {
+		if (hl) return 'sm-t sm-hl'
+		return props.tone == 'green' ? 'sm-t sm-g' : 'sm-t'
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.sm-root { font-family: 'BoardWord'; font-weight: 700; color: $ink; }
+	.sm-t { font-family: 'BoardWord'; font-weight: 700; color: $ink; }
+	.sm-g { color: $green-deep; }
+	.sm-hl { color: $orange-deep; font-weight: 700; }
+</style>

@@ -1,0 +1,27 @@
+{
+  "id": "eh-face",
+  "displayName": "看画面里有没有人脸",
+  "version": "1.0.0",
+  "description": "学习页摄像头看孩子在不在(家长同意后才开): 给一帧画面,数里面有几张人脸。只在手机上算,不上传、不保存、不认人",
+  "keywords": ["eh-face"],
+  "repository": "",
+  "engines": { "HBuilderX": "^4.61" },
+  "dcloudext": {
+    "type": "uts",
+    "sale": { "regular": { "price": "0.00" }, "sourcecode": { "price": "0.00" } },
+    "contact": { "qq": "" },
+    "declaration": { "ads": "", "data": "", "permissions": "" },
+    "npmurl": ""
+  },
+  "uni_modules": {
+    "dependencies": [],
+    "encrypt": [],
+    "platforms": {
+      "cloud": { "tcb": "u", "aliyun": "u", "alipay": "u" },
+      "client": {
+        "Vue": { "vue2": "u", "vue3": "u" },
+        "App": { "app-android": "y", "app-ios": "y" }
+      }
+    }
+  }
+}

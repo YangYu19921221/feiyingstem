@@ -1,0 +1,65 @@
+<template>
+	<!-- 一组过关 / 没过 / 单元背完的结果块(网页 SentenceLearning 的 .eh-result-hero.eh-sn-hero + .eh-stat3):
+	     上面按结果换色的一块(满分绿 great / 过关橙 good / 没过蓝 retry,没过不用红)+ 小鹰 + 大字 + 一行说明,下面三个数。
+	     big: 大字(「85」「背完了」);small: 大字后面的小字(「分」);confetti: 过关才撒彩纸点。 -->
+	<view>
+		<view :class="'sres-hero sres-' + tone">
+			<view v-if="confetti" class="sres-dot" :style="{ left: '12%', top: '20px', width: '10px', height: '10px', backgroundColor: '#FFD23F' }" />
+			<view v-if="confetti" class="sres-dot" :style="{ right: '14%', top: '16px', width: '8px', height: '8px', backgroundColor: '#FFFFFF' }" />
+			<view v-if="confetti" class="sres-dot" :style="{ right: '8%', top: '150px', width: '10px', height: '10px', backgroundColor: '#FFFFFF' }" />
+			<view v-if="confetti" class="sres-dot" :style="{ left: '8%', top: '170px', width: '8px', height: '8px', backgroundColor: '#FFD23F' }" />
+			<view class="sres-art"><image class="sres-art-img" :src="asset(art)" mode="aspectFit" /></view>
+			<view class="eh-row sres-scorerow">
+				<text class="sres-score" :style="{ fontSize: bigSize + 'px', lineHeight: Math.round(bigSize * 1.15) + 'px' }">{{ big }}</text>
+				<text v-if="small != ''" class="sres-score-s">{{ small }}</text>
+			</view>
+			<text class="sres-title">{{ title }}</text>
+		</view>
+		<view class="eh-row sres-stats">
+			<view v-for="(f, i) in stats" :key="i" class="sres-stat" :style="{ marginLeft: i > 0 ? '8px' : '0px' }">
+				<text :class="'sres-v sres-v-' + f.tone">{{ f.v }}</text>
+				<text class="sres-k">{{ f.k }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { asset } from '@/common/env'
+	import type { SrStat } from '@/common/srModel'
+
+	const props = withDefaults(defineProps<{
+		/** great / good / retry */
+		tone: string
+		big: string
+		small?: string
+		bigSize?: number
+		title: string
+		confetti?: boolean
+		/** 小鹰那张图(/eh/art/result-sentence-great.webp 这种) */
+		art: string
+		stats: SrStat[]
+	}>(), { small: '', bigSize: 56, confetti: false })
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.sres-hero { border-radius: 26px; padding: 18px 18px 24px; align-items: center; overflow: hidden; }
+	.sres-great { background-color: #2FA84F; }
+	.sres-good { background-color: #FF6B35; }
+	.sres-retry { background-color: #1FA2E0; }
+	.sres-dot { position: absolute; border-radius: 6px; opacity: 0.55; }
+	.sres-art { width: 150px; height: 150px; margin-top: 4px; border-radius: 75px; background-color: #FFFFFF; overflow: hidden; box-shadow: 0 6px 0 rgba(0, 0, 0, 0.12); align-items: center; justify-content: center; }
+	.sres-art-img { width: 100%; height: 100%; }
+	.sres-scorerow { margin-top: 14px; justify-content: center; align-items: flex-end; }
+	.sres-score { font-family: 'HQNum'; font-weight: 700; color: #FFFFFF; }
+	.sres-score-s { font-family: 'HQNum'; font-weight: 700; font-size: 24px; color: rgba(255, 255, 255, 0.85); margin-left: 2px; margin-bottom: 4px; }
+	.sres-title { font-size: 17px; line-height: 24px; font-weight: 700; color: #FFFFFF; margin-top: 8px; text-align: center; }
+	.sres-stats { margin-top: 12px; align-items: stretch; }
+	.sres-stat { flex: 1; background-color: $paper; border-radius: 16px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 10px 8px; align-items: center; }
+	.sres-v { font-family: 'HQNum'; font-weight: 700; font-size: 24px; line-height: 29px; color: $ink; }
+	.sres-v-green { color: $green-deep; }
+	.sres-v-orange { color: $orange-deep; }
+	.sres-k { font-size: 12px; font-weight: 600; color: $ink2; text-align: center; }
+</style>

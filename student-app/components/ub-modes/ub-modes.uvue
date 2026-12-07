@@ -1,0 +1,138 @@
+<template>
+	<!-- 点一个单元弹出来的「选练法」(网页 UnitSelector.tsx 选练法那段 + book.css .eh-bk-sheet / .eh-bk-big / .eh-bk-modes / .eh-bk-mt):
+	     分类记忆最大,其余按 基础巩固 / 进阶挑战 / 纸笔 分组。没有例句的单元「填句」「跟读」置灰并写明原因。
+	     点了发 start(练法 key),由页面去判锁、跳页。 -->
+	<view class="um-root">
+		<text class="um-meta">{{ metaText }}</text>
+		<view class="eh-row um-bar-row">
+			<view class="um-bar"><view class="um-bar-i" :style="{ width: upct + '%' }" /></view>
+			<text class="um-bar-n">{{ upct }}%</text>
+		</view>
+
+		<view class="eh-row um-big">
+			<view class="um-big-ico"><text class="um-big-e">🧠</text></view>
+			<view class="eh-grow um-big-mid">
+				<text class="um-big-t">分类记忆</text>
+				<text class="um-big-d"><text class="um-big-d">先分熟悉 / 夹生 / 陌生,再听写、过关。</text><text v-if="resume" class="um-big-d">上次学到第 </text><text v-if="resume" class="um-big-d um-big-b">{{ resumeNo }}</text><text v-if="resume" class="um-big-d"> 个词{{ lastAt }}</text><text v-if="unit['is_completed'] == true" class="um-big-d">这个单元学完了,可以再复习一遍。</text></text>
+			</view>
+		</view>
+		<view :class="locked ? 'eh-btn eh-btn-off um-start' : 'eh-btn eh-btn-primary um-start'" :hover-class="locked ? 'none' : 'eh-btn-down'" @click="onStart('classify')">
+			<text :class="locked ? 'eh-btn-t-off' : 'eh-btn-t'">{{ startText }}</text>
+		</view>
+
+		<view v-for="g in MODE_GROUPS" :key="g.title">
+			<view class="eh-row um-gtitle">
+				<text class="um-gtitle-t">{{ g.title }}</text>
+				<text class="um-gtitle-h">{{ g.hint }}</text>
+			</view>
+			<view class="eh-row eh-wrap um-modes">
+				<view v-for="(m, i) in g.modes" :key="m.key" :class="offOf(m.key) ? (colsOf(g.cols) >= 3 ? 'um-mt um-mt-col um-mt-off' : 'um-mt um-mt-off') : (colsOf(g.cols) >= 3 ? 'um-mt um-mt-col' : 'um-mt')"
+					:style="tileBox(g.cols, i)" :hover-class="offOf(m.key) ? 'none' : 'um-mt-down'" @click="onMode(m.key)">
+					<text :class="offOf(m.key) ? 'um-mt-e um-mt-e-off' : 'um-mt-e'">{{ MODE_EMOJI[m.key] }}</text>
+					<view :class="colsOf(g.cols) >= 3 ? 'um-mt-txt' : 'eh-grow um-mt-txt um-mt-txt-row'">
+						<text :class="offOf(m.key) ? 'um-mt-n um-mt-n-off' : 'um-mt-n'">{{ m.name }}</text>
+						<text class="um-mt-d">{{ noExamples(m.key) ? '这个单元还没有例句' : m.desc }}</text>
+					</view>
+				</view>
+			</view>
+		</view>
+		<text v-if="remaining > 0" class="um-foot">按每天 {{ DAILY_GOAL }} 个新词,这个单元还要 {{ Math.ceil(remaining / DAILY_GOAL) }} 天</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { MODE_GROUPS, MODE_EMOJI, DAILY_GOAL, formatStudySeconds, fixed0, parseLocal, monthDayTime } from '@/common/ubModel'
+
+	const props = defineProps<{ unit: any; locked: boolean; width: number }>()
+	const emit = defineEmits(['start'])
+
+	const wc = computed((): number => Number(props.unit['word_count'] ?? 0))
+	const cw = computed((): number => Number(props.unit['completed_words'] ?? 0))
+	const remaining = computed((): number => wc.value - cw.value)
+	const upct = computed((): number => (wc.value > 0 ? Math.round((cw.value / wc.value) * 100) : 0))
+	const resume = computed((): boolean => props.unit['has_progress'] == true && props.unit['is_completed'] != true)
+	const metaText = computed((): string => {
+		const u = props.unit
+		let s = wc.value + ' 个词 · 学过 ' + cw.value + ' 个'
+		if (u['has_progress'] == true && u['best_accuracy'] != null) s += ' · 最好 ' + fixed0(u['best_accuracy']) + '%'
+		const st = Number(u['total_study_time'] ?? 0)
+		if (u['has_progress'] == true && st > 0) s += ' · 学了 ' + formatStudySeconds(st)
+		return s
+	})
+	const lastAt = computed((): string => {
+		const d = parseLocal(props.unit['last_studied_at'])
+		return d != null ? ('(' + monthDayTime(d) + ')') : ''
+	})
+	/** 上次学到第几个词(从 1 数) */
+	const resumeNo = computed((): number => Number(props.unit['current_word_index'] ?? 0) + 1)
+	const startText = computed((): string => {
+		if (resume.value) return '从第 ' + resumeNo.value + ' 个词接着学'
+		if (props.unit['is_completed'] == true) return '再复习一遍'
+		return '开始学这个单元'
+	})
+
+	/** 网页: 基础巩固手机两列、≥ 640 四列;进阶挑战三列;纸笔两列。三列 / 四列时图标在上竖着排 */
+	function colsOf(c: number): number {
+		if (c == 4) return screen.width >= 640 ? 4 : 2
+		return c
+	}
+	function tileBox(c: number, i: number): any {
+		const n = colsOf(c)
+		const w = (props.width - 8 * (n - 1)) / n
+		return { width: w + 'px', marginLeft: (i % n == 0 ? 0 : 8) + 'px', marginTop: (i < n ? 0 : 8) + 'px' }
+	}
+	/** 没有例句的单元出不了句子填空 / 跟读(老接口不返回 has_examples 时当有) */
+	function noExamples(key: string): boolean {
+		return (key == 'sentencefill' || key == 'read-aloud') && props.unit['has_examples'] === false
+	}
+	function offOf(key: string): boolean {
+		return props.locked || noExamples(key)
+	}
+	function onStart(mode: string) {
+		if (props.locked) return
+		emit('start', mode)
+	}
+	function onMode(key: string) {
+		if (offOf(key)) return
+		emit('start', key)
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.um-root { padding-bottom: 2px; }
+	.um-meta { font-size: 13px; line-height: 19px; color: $ink2; }
+	.um-bar-row { margin-top: 8px; }
+	.um-bar { flex: 1; height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; }
+	.um-bar-i { height: 6px; border-radius: 3px; background-color: $orange; }
+	.um-bar-n { margin-left: 8px; font-size: 12px; font-family: 'HQNum'; font-weight: 700; color: $ink2; }
+
+	.um-big { padding: 14px; margin-top: 14px; border-radius: 22px; background-color: $orange-soft; }
+	.um-big-ico { width: 52px; height: 52px; border-radius: 14px; background-color: $paper; align-items: center; justify-content: center; }
+	.um-big-e { font-size: 26px; }
+	.um-big-mid { margin-left: 12px; }
+	.um-big-t { font-size: 17px; line-height: 23px; font-weight: 700; color: $ink; }
+	.um-big-d { font-size: 13px; line-height: 19px; color: $ink2; }
+	.um-big-b { color: $ink; font-family: 'HQNum'; font-weight: 700; }
+	.um-start { margin-top: 12px; }
+
+	.um-gtitle { margin: 18px 2px 8px 2px; align-items: flex-end; }
+	.um-gtitle-t { font-size: 14px; line-height: 19px; font-weight: 700; color: $ink; }
+	.um-gtitle-h { margin-left: 8px; font-size: 12px; line-height: 17px; color: $ink2; }
+	.um-modes { align-items: stretch; }
+	/* 网页 min-height 62 含上下 padding 10;App 上 min-height 不含 padding */
+	.um-mt { flex-direction: row; align-items: center; padding: 10px 12px; min-height: 42px; border-radius: 16px; background-color: $paper;
+		border-width: 1.5px; border-style: solid; border-color: $edge; box-shadow: 0 3px 0 $edge; }
+	.um-mt-col { flex-direction: column; align-items: flex-start; padding: 10px; }
+	.um-mt-down { transform: translateY(3px); box-shadow: 0 0 0 $edge; }
+	.um-mt-off { background-color: $paper2; box-shadow: 0 0 0 rgba(0, 0, 0, 0); border-style: dashed; }
+	.um-mt-e { width: 28px; font-size: 22px; line-height: 26px; text-align: center; }
+	.um-mt-e-off { opacity: 0.45; }
+	.um-mt-txt { margin-top: 4px; }
+	.um-mt-txt-row { margin-top: 0; margin-left: 10px; }
+	.um-mt-n { font-size: 15px; line-height: 20px; font-weight: 700; color: $ink; }
+	.um-mt-n-off { color: $ink3; }
+	.um-mt-d { font-size: 11px; line-height: 15px; color: $ink2; }
+	.um-foot { margin-top: 16px; font-size: 12px; line-height: 17px; color: $ink2; text-align: center; }
+</style>

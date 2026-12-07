@@ -1,0 +1,521 @@
+<template>
+	<!-- 看单词写音标 · 卡片版(网页 pages/PhoneticFlashCards.tsx + styles/pages/phonetic-practice.css eh-pp-*)。
+	     一组 9 张卡,三列三行,点哪张往哪张里填;填满点「看看对不对」只判这一张,判完这张翻过来露出答案 + 读一遍,光标自动跳到下一张没做的;
+	     9 张都做完点「下一组」。一节 20 个词分 3 组(9 + 9 + 2)。
+	     两遍机制: 第一遍全空;错了第二遍只挖元音格,辅音由服务端回填 —— 元音是拼读教学点,辅音送分。
+	     ⚠️ 答案不在前端: 判分走 POST /check(一次一张),完整答案只在「这张卡已结束」时由服务端下发(做对了、或第二遍判完)。第一遍做错不给。
+	     「看答案」= 直接按第二遍交,记一次做错的作答。 -->
+	<view class="pc-root">
+		<pr-status v-if="phase == 'loading'" kind="loading" :where="whereBase" loading-text="正在取这一节…" />
+		<pr-status v-else-if="phase == 'empty'" kind="empty" :where="whereBase" title="这一节还没有题目" message="老师还没往这一节放词,先回目录练别的节。" back-text="回目录" />
+		<pr-status v-else-if="phase == 'error'" kind="error" :where="whereBase" title="这一页没打开" :message="error" back-text="返回" @retry="load" />
+
+		<ph-sum v-else-if="phase == 'summary'" :where="whereBase" :tone="sumTone" :right="sumRight" :total="outcomes.length" :title="sumTitle" :sub="sumSub" :actions="sumActions"
+			@close="leave" @action="onSumAction" @touch="net.touch()">
+			<view v-if="wrongOutcomes.length > 0" class="eh-card eh-pad">
+				<text class="eh-h3">{{ '这 ' + wrongOutcomes.length + ' 个还要再写' }}</text>
+				<view class="eh-row eh-wrap pc-redo">
+					<view v-for="o in wrongOutcomes" :key="o.item.id" class="eh-row pc-redo-i">
+						<text class="pc-redo-w">{{ o.item.word }}</text>
+						<view v-if="o.answer != null || o.display != null" class="pc-redo-ipa"><ph-ipa :tokens="o.answer" :text="o.display" :size="16" /></view>
+						<view class="pc-redo-sp" hover-class="eh-press" @click="say(o.item.word, o.tts)"><image class="pc-redo-sp-ico" src="/static/icons/speaker-sky.png" mode="aspectFit" /></view>
+					</view>
+				</view>
+			</view>
+			<text v-else class="eh-t-md pc-allok">每个词都写对了。想更熟就整节再写一遍,不然回目录练下一节。</text>
+		</ph-sum>
+
+		<pr-stage v-else :where="stageWhere" :count="outcomes.length + '/' + deck.length" exit-text="判过的卡都记下了。退出以后再进来,要从第 1 组重新写。" :asking="asking"
+			:steps="steps" :dock="true" :side="true" @ask="asking = true" @stay="asking = false" @exit="leave" @touch="net.touch()">
+			<!-- 9 张卡: 三列三行。手机矮屏放不下时只有这块滚,键盘和主按钮一直在 -->
+			<view class="eh-row eh-wrap pc-cards">
+				<view v-for="(c, i) in cards" :key="page + '-' + c.item.id" :class="cardClass(c, i)" :style="cardStyle(i)" @click="selectCard(i)">
+					<text class="pc-no">{{ cardNo(i) }}</text>
+					<template v-if="c.status == 'done'">
+						<view class="pc-replay" hover-class="eh-press" @click.stop="say(c.item.word, ttsOf(c))"><image class="pc-replay-ico" src="/static/icons/speaker-sky.png" mode="aspectFit" /></view>
+						<text class="pc-w" :style="wordStyle(c.item.word)">{{ c.item.word }}</text>
+						<text :class="doneRight(c) ? 'pc-lab pc-lab-ok' : 'pc-lab pc-lab-ans'">{{ doneLabel(c) }}</text>
+						<view class="pc-plate"><ph-ipa :tokens="tokensOf(c)" :text="displayOf(c)" :size="plateSize" /></view>
+					</template>
+					<template v-else>
+						<!-- 「错几个音」「只填元音」挂在右上角: 不占一行,判完这一排卡片不会忽高忽低 -->
+						<text v-if="c.status == 'judged'" class="pc-corner pc-corner-bad">{{ '错 ' + wrongCount(c) + ' 个音' }}</text>
+						<text v-else-if="c.pass == 2" class="pc-corner pc-p2">只填元音</text>
+						<text class="pc-w" :style="wordStyle(c.item.word)">{{ c.item.word }}</text>
+						<text v-if="c.item.meaning != null && c.item.meaning != ''" class="pc-m">{{ c.item.meaning }}</text>
+						<view class="pc-slots">
+							<ph-slots :slots="c.slots" :editable="c.editable" :cursor="(i == active && c.status == 'todo') ? c.cursor : -1" :correct="perSlot(c)" :size="slotSize(c.slots.length)" @slot="(s: number) => onSlot(i, s)" />
+						</view>
+					</template>
+				</view>
+			</view>
+			<!-- 「看答案」和主按钮隔开: 以前挨着主按钮,手一快就点错 -->
+			<view class="pc-giveup" :style="{ opacity: giveupOff ? 0.5 : 1 }" hover-class="eh-press" @click="submit(true)"><text class="pc-giveup-t">这张不会?看答案(算没写对)</text></view>
+
+			<template #dock>
+				<ph-keys :highlight="highlight" :full="card == null || card.cursor < 0" :disabled="card == null || card.status != 'todo'" :dense="true"
+					@key="handleKey" @backspace="handleBackspace" @clear="noop" @help="showHowTo = true">
+					<template #action>
+						<view :class="primaryClass" :style="{ height: (screen.width >= 900 ? 58 : 50) + 'px' }" :hover-class="primaryOff ? 'none' : 'eh-btn-down'" @click="advance">
+							<text :class="primaryOff ? 'eh-btn-t-off' : 'eh-btn-t'">{{ primaryText }}</text>
+						</view>
+					</template>
+				</ph-keys>
+			</template>
+
+			<!-- 大平板(≥ 1100)右边: 这一节每张卡对错的格子 -->
+			<template #side>
+				<view class="eh-card pc-side">
+					<view class="eh-row eh-between pc-side-h">
+						<text class="eh-h3">{{ round > 1 ? ('这一轮 ' + deck.length + ' 张') : ('这一节 ' + deck.length + ' 张') }}</text>
+						<text class="eh-t-xs">{{ '这一组第 ' + (page * PAGE_SIZE + 1) + '—' + (page * PAGE_SIZE + cards.length) + ' 张' }}</text>
+					</view>
+					<view class="eh-row eh-wrap pc-map">
+						<view v-for="(it, k) in deck" :key="it.id" :class="'pc-tile pc-tile-' + mapTone(k)"><text :class="mapTone(k) == 'cur' ? 'pc-tile-t pc-tile-t-cur' : 'pc-tile-t'">{{ k + 1 }}</text></view>
+					</view>
+					<view class="pc-legend">
+						<view class="eh-row pc-lg"><view class="pc-sw pc-sw-ok" /><text class="eh-t-xs">一遍对</text></view>
+						<view class="eh-row pc-lg"><view class="pc-sw pc-sw-mid" /><text class="eh-t-xs">第二遍对</text></view>
+						<view class="eh-row pc-lg"><view class="pc-sw pc-sw-no" /><text class="eh-t-xs">看了答案 / 还不对</text></view>
+						<view class="eh-row pc-lg"><view class="pc-sw pc-sw-cur" /><text class="eh-t-xs">现在</text></view>
+					</view>
+				</view>
+			</template>
+		</pr-stage>
+
+		<ph-howto v-if="showHowTo" @close="closeHowTo" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { back } from '@/common/nav'
+	import { errText } from '@/common/http'
+	import { fetchLesson, checkItem, type PhLesson, type PhItem, type PhCheck } from '@/common/phApi'
+	import { initialSlots, useHowTo } from '@/common/phIpa'
+	import { playWordSound, playRawSound, stopSound } from '@/common/phSound'
+	import { createTapGuard } from '@/common/prGuard'
+	import { createNetTimer } from '@/common/netTime'
+	import { reportStudyTime } from '@/common/learnApi'
+	import type { PrAction } from '@/common/prModel'
+
+	/** 一组几张卡(三列三行,手机 390×844 上卡片区 + 键盘 + 交卷键要在一屏里) */
+	const PAGE_SIZE = 9
+
+	type CardState = {
+		item: PhItem
+		pass: number
+		slots: (string | null)[]
+		editable: number[]
+		cursor: number
+		result: PhCheck | null
+		/** todo 在填(第一遍或第二遍)/ judged 第一遍错了等「只填元音再来」/ done 结束 */
+		status: string
+		startTs: number
+	}
+	/** 一张卡的最终结果。firstTry 用来算「一遍就对」的比例,是这页真正的学习指标 */
+	type CardOutcome = {
+		item: PhItem
+		firstTry: boolean
+		correct: boolean
+		/** 小结页「还要再写」旁边印答案、能点着听。都是这张卡结束时服务端已经给过的,不是另外下发 */
+		answer: string[] | null
+		display: string | null
+		tts: string | null
+	}
+
+	const lessonId = ref(0)
+	const lesson = ref<PhLesson | null>(null)
+	/** loading / empty / error / play / summary */
+	const phase = ref('loading')
+	const error = ref('')
+	/** 本轮要过的词(第二轮只放上一轮错的),不洗牌: 同韵词相邻本身就是教学设计 */
+	const deck = ref<PhItem[]>([])
+	const page = ref(0)
+	const round = ref(1)
+	const outcomes = ref<CardOutcome[]>([])
+	const cards = ref<CardState[]>([])
+	const active = ref(0)
+	const checking = ref(false)
+	const asking = ref(false)
+
+	const net = createNetTimer()
+	const guard = createTapGuard(350)
+	const { showHowTo, checkFirst, closeHowTo } = useHowTo()
+	let leaving = false
+
+	// ---------------- 取数 ----------------
+	function newCard(it: PhItem): CardState {
+		// 重音格印好、不可编辑,光标从第一个要填的格开始
+		const init = initialSlots(it.slot_count, it.stress_at)
+		return { item: it, pass: 1, slots: init.slots, editable: init.editable, cursor: init.editable.length > 0 ? init.editable[0] : -1, result: null, status: 'todo', startTs: Date.now() }
+	}
+	function mountPage(items: PhItem[], p: number) {
+		page.value = p
+		cards.value = items.slice(p * PAGE_SIZE, (p + 1) * PAGE_SIZE).map((x: PhItem): CardState => newCard(x))
+		active.value = 0
+		guard.mark()
+		phase.value = 'play'
+	}
+	function load() {
+		if (lessonId.value <= 0) { error.value = '没有找到这一节,请返回重新进入。'; phase.value = 'error'; return }
+		phase.value = 'loading'
+		fetchLesson(lessonId.value).then((d: PhLesson) => {
+			if (d.items == null || d.items.length == 0) { phase.value = 'empty'; return }
+			lesson.value = d
+			deck.value = d.items
+			outcomes.value = []
+			round.value = 1
+			mountPage(d.items, 0)
+			// 键盘第一次出现时自动放一遍「怎么打」
+			checkFirst()
+		}).catch((e: any) => {
+			error.value = errText(e, '题目加载失败,请检查网络后重试。')
+			phase.value = 'error'
+		})
+	}
+
+	// ---------------- 布局 ----------------
+	const wideSide = computed((): boolean => screen.width >= 1100)
+	const gap = computed((): number => (screen.width >= 900 ? 12 : 8))
+	const contentW = computed((): number => (wideSide.value ? 720 : Math.min(760, screen.width) - 32))
+	const cw = computed((): number => Math.floor((contentW.value - gap.value * 2) / 3))
+	const ch = computed((): number => (screen.width >= 900 ? 160 : 106))
+	const plateSize = computed((): number => (screen.width >= 900 ? 21 : 16))
+	function cardStyle(i: number): any {
+		return { width: cw.value + 'px', height: ch.value + 'px', marginRight: (i % 3 == 2 ? 0 : gap.value) + 'px', marginBottom: gap.value + 'px' }
+	}
+	function wordStyle(w: string): any {
+		const base = screen.width >= 900 ? 26 : 19
+		const fs = w.length > 9 ? Math.round(base * 0.8) : base
+		return { fontSize: fs + 'px', lineHeight: Math.round(fs * 1.2) + 'px' }
+	}
+	/** 答案格档位: 三列时一张卡手机上约 115px 宽,4 个音以上要小一档才不出横向滚动 */
+	function slotSize(n: number): string { return n <= 3 ? 'xs' : 'xxs' }
+
+	// ---------------- 状态 ----------------
+	const pages = computed((): number => Math.max(1, Math.ceil(deck.value.length / PAGE_SIZE)))
+	const card = computed((): CardState | null => (active.value < cards.value.length ? cards.value[active.value] : null))
+	const remaining = computed((): number => {
+		const c = card.value
+		if (c == null) return 0
+		let n = 0
+		for (const i of c.editable) { if (c.slots[i] == null) n++ }
+		return n
+	})
+	const allDone = computed((): boolean => cards.value.length > 0 && cards.value.every((c: CardState): boolean => c.status == 'done'))
+	const highlight = computed((): string[] => (lesson.value != null && lesson.value.highlight != null ? lesson.value.highlight : []))
+	const whereBase = computed((): string => (lesson.value != null ? lesson.value.title : '音标') + ' · 卡片写音标')
+	const stageWhere = computed((): string => whereBase.value + ' · 第 ' + (page.value + 1) + ' 组' + (round.value > 1 ? ' · 第 ' + round.value + ' 轮' : ''))
+	const doneHere = computed((): number => cards.value.filter((c: CardState): boolean => c.status == 'done').length)
+	/** 进度条每段 = 一组: 前面的 done、这一组 now、后面 todo(pr-stage 的进度条不画一段里的百分比) */
+	const steps = computed((): string[] => {
+		const out: string[] = []
+		for (let i = 0; i < pages.value; i++) out.push(i < page.value ? 'done' : (i == page.value ? 'now' : 'todo'))
+		return out
+	})
+	const giveupOff = computed((): boolean => card.value == null || card.value!.status != 'todo' || checking.value)
+
+	function cardNo(i: number): number { return page.value * PAGE_SIZE + i + 1 }
+	function cardClass(c: CardState, i: number): string {
+		let st = 'n'
+		if (c.status == 'judged') st = 'bad'
+		else if (c.status == 'done') st = doneRight(c) ? 'ok' : 'ans'
+		return 'pc-card pc-s-' + st + (i == active.value ? ' pc-cur' : '')
+	}
+	function doneRight(c: CardState): boolean { return c.result != null && c.result!.all_correct == true }
+	function doneLabel(c: CardState): string { return doneRight(c) ? (c.pass == 1 ? '一遍对' : '第二遍对') : '答案' }
+	function perSlot(c: CardState): (boolean | null)[] { return c.result != null && c.result!.per_slot != null ? c.result!.per_slot : [] }
+	function tokensOf(c: CardState): string[] | null { return c.result != null && c.result!.answer_tokens != null ? c.result!.answer_tokens : null }
+	function displayOf(c: CardState): string | null { return c.result != null && c.result!.answer_display != null ? c.result!.answer_display : null }
+	function ttsOf(c: CardState): string | null { return c.result != null && c.result!.tts_text != null ? c.result!.tts_text : null }
+	function wrongCount(c: CardState): number { return c.result != null && c.result!.wrong_indexes != null ? c.result!.wrong_indexes.length : 0 }
+
+	function updateCard(i: number, patch: any) {
+		cards.value = cards.value.map((c: CardState, j: number): CardState => {
+			if (j != i) return c
+			return {
+				item: c.item,
+				pass: patch['pass'] != null ? (patch['pass'] as number) : c.pass,
+				slots: patch['slots'] != null ? (patch['slots'] as (string | null)[]) : c.slots,
+				editable: patch['editable'] != null ? (patch['editable'] as number[]) : c.editable,
+				cursor: patch['cursor'] != null ? (patch['cursor'] as number) : c.cursor,
+				result: 'result' in patch ? (patch['result'] as PhCheck | null) : c.result,
+				status: patch['status'] != null ? (patch['status'] as string) : c.status,
+				startTs: patch['startTs'] != null ? (patch['startTs'] as number) : c.startTs,
+			}
+		})
+	}
+
+	// ---------------- 键盘输入(都打进当前这张卡) ----------------
+	function handleKey(p: string) {
+		const c = card.value
+		if (c == null || c.status != 'todo' || c.cursor < 0) return
+		const next: (string | null)[] = c.slots.map((v: string | null, i: number): string | null => (i == c.cursor ? p : v))
+		// 下一个空格: 往后找,没有就从头找,都满了光标收起(-1)
+		let nx = -1
+		for (const i of c.editable) { if (i > c.cursor && next[i] == null) { nx = i; break } }
+		if (nx < 0) { for (const i of c.editable) { if (next[i] == null) { nx = i; break } } }
+		updateCard(active.value, { slots: next, cursor: nx })
+	}
+	function handleBackspace() {
+		const c = card.value
+		if (c == null || c.status != 'todo') return
+		// 光标停在已填的格上就删它,否则删前一个已填的格(填满后退格的常见预期)
+		let target = -1
+		if (c.cursor >= 0 && c.slots[c.cursor] != null) target = c.cursor
+		else {
+			for (let k = c.editable.length - 1; k >= 0; k--) {
+				if (c.slots[c.editable[k]] != null) { target = c.editable[k]; break }
+			}
+		}
+		if (target < 0) return
+		updateCard(active.value, { slots: c.slots.map((v: string | null, i: number): string | null => (i == target ? null : v)), cursor: target })
+	}
+	function noop() {}
+	function onSlot(i: number, s: number) {
+		selectCard(i)
+		const c = cards.value[i]
+		if (c.status == 'todo') updateCard(i, { cursor: s })
+	}
+	function selectCard(i: number) { if (i != active.value) active.value = i }
+
+	// ---------------- 判分 / 揭示 / 换卡 ----------------
+	/** 老师给这个词指定了发音(cede 读 seed)就逐字读它,否则按单词读。发音只在卡片结束后随判分结果下发 */
+	function say(w: string, tts: string | null) {
+		if (tts != null && tts != '') playRawSound(tts)
+		else playWordSound(w, null)
+	}
+	/** 下一张还没做完的卡(从 from 往后找,找不到从头找);都做完了返回 -1 */
+	function nextOpen(list: CardState[], from: number): number {
+		for (let k = 1; k <= list.length; k++) {
+			const j = (from + k) % list.length
+			if (list[j].status != 'done') return j
+		}
+		return -1
+	}
+
+	async function submit(giveUp: boolean) {
+		const c = card.value
+		if (c == null || checking.value || c.status != 'todo') return
+		if (!giveUp && remaining.value > 0) return
+		if (guard.accidental()) return
+		const idx = active.value
+		checking.value = true
+		try {
+			// 「看答案」= 直接按第二遍交(服务端在 pass>=2 时下发完整答案),记一次做错的作答
+			const asPass = giveUp ? 2 : c.pass
+			const res = await checkItem(c.item.id, asPass, c.slots, Date.now() - c.startTs)
+			guard.mark()
+			if (giveUp || res.all_correct || asPass >= 2) {
+				const correct = giveUp ? false : res.all_correct
+				if (giveUp) res.all_correct = false
+				const finished: CardState = { item: c.item, pass: c.pass, slots: c.slots, editable: c.editable, cursor: -1, result: res, status: 'done', startTs: c.startTs }
+				const list: CardState[] = cards.value.map((x: CardState, j: number): CardState => (j == idx ? finished : x))
+				cards.value = list
+				const o: CardOutcome = { item: c.item, firstTry: asPass == 1 && correct, correct: correct, answer: res.answer_tokens, display: res.answer_display, tts: res.tts_text }
+				outcomes.value = outcomes.value.concat([o])
+				say(c.item.word, res.tts_text)
+				// 这张翻过来答案留在原地看得见,光标跳到下一张没做的
+				const nx = nextOpen(list, idx)
+				if (nx >= 0) active.value = nx
+			} else {
+				// 第一遍错: 先把红格给学生看,按钮变成「只填元音再来一遍」
+				updateCard(idx, { status: 'judged', result: res, cursor: -1 })
+			}
+		} catch (e: any) {
+			error.value = errText(e, '判分失败,请检查网络后重试。')
+			phase.value = 'error'
+		}
+		checking.value = false
+	}
+
+	/** 第二遍: 辅音已由服务端回填,只补元音格 */
+	function retry() {
+		const c = card.value
+		if (c == null || c.status != 'judged' || c.result == null || c.result!.prefill == null || guard.accidental()) return
+		const blanks: number[] = c.result!.next_blanks
+		updateCard(active.value, { slots: c.result!.prefill!.slice(), editable: blanks, cursor: blanks.length > 0 ? blanks[0] : -1, result: null, pass: 2, status: 'todo', startTs: Date.now() })
+		guard.mark()
+	}
+	function nextPage() {
+		if (guard.accidental()) return
+		if (page.value + 1 < pages.value) mountPage(deck.value, page.value + 1)
+		else { guard.mark(); phase.value = 'summary' }
+	}
+	/** 当前卡已做完、本组还有没做的: 跳过去 */
+	function goNextOpen() {
+		if (guard.accidental()) return
+		const nx = nextOpen(cards.value, active.value)
+		if (nx >= 0) { active.value = nx; guard.mark() }
+	}
+	/** 开新一轮: 传 items 就只练这些词(错词重练) */
+	function startRound(items: PhItem[]) {
+		// 小结页的按钮落在「看结果」原处,余点会直接把孩子甩进新一轮
+		if (guard.accidental()) return
+		deck.value = items
+		outcomes.value = []
+		round.value = round.value + 1
+		mountPage(items, 0)
+	}
+
+	/** 底部主按钮这一下该做什么 */
+	function advance() {
+		const c = card.value
+		if (allDone.value) nextPage()
+		else if (c != null && c.status == 'judged') retry()
+		else if (c != null && c.status == 'done') goNextOpen()
+		else if (c != null && c.status == 'todo' && remaining.value == 0) submit(false)
+	}
+	/** 主按钮放在键盘最后一行(省出一整条底栏的高度给卡片)。换字不换位置,350ms 防误跳在 submit / retry / nextPage 里 */
+	const primaryText = computed((): string => {
+		const c = card.value
+		if (allDone.value) return page.value + 1 < pages.value ? '下一组 ›' : '看结果 ›'
+		if (c != null && c.status == 'judged') return '只填元音再来一遍'
+		if (c != null && c.status == 'done') return '下一个'
+		if (checking.value) return '在看…'
+		return remaining.value > 0 ? '还有 ' + remaining.value + ' 格' : '看看对不对'
+	})
+	const primaryOff = computed((): boolean => {
+		const c = card.value
+		if (allDone.value) return false
+		if (c != null && (c.status == 'judged' || c.status == 'done')) return false
+		return remaining.value > 0 || checking.value
+	})
+	const primaryClass = computed((): string => {
+		if (primaryOff.value) return 'eh-btn eh-btn-off'
+		return allDone.value ? 'eh-btn eh-btn-green' : 'eh-btn eh-btn-primary'
+	})
+
+	// ---------------- 右边「这一节」格子(大平板) ----------------
+	function mapTone(k: number): string {
+		const onPage = Math.floor(k / PAGE_SIZE) == page.value
+		const local = k - page.value * PAGE_SIZE
+		if (onPage && local == active.value) return 'cur'
+		if (onPage && local < cards.value.length && cards.value[local].status == 'judged') return 'no'
+		let o: CardOutcome | null = null
+		for (const x of outcomes.value) { if (x.item.id == deck.value[k].id) { o = x; break } }
+		if (o == null) return 'n'
+		return o.firstTry ? 'ok' : (o.correct ? 'mid' : 'no')
+	}
+
+	// ---------------- 小结页 ----------------
+	const wrongOutcomes = computed((): CardOutcome[] => outcomes.value.filter((o: CardOutcome): boolean => !o.correct))
+	const wrongItems = computed((): PhItem[] => wrongOutcomes.value.map((o: CardOutcome): PhItem => o.item))
+	const sumRight = computed((): number => outcomes.value.filter((o: CardOutcome): boolean => o.correct).length)
+	const firstTryCount = computed((): number => outcomes.value.filter((o: CardOutcome): boolean => o.firstTry).length)
+	/** 结算统一样子: 全对绿、过了六成橙、再少蓝。没过不用红 */
+	const sumTone = computed((): string => (wrongItems.value.length == 0 ? 'great' : (sumRight.value >= outcomes.value.length * 0.6 ? 'good' : 'retry')))
+	const sumTitle = computed((): string => (wrongItems.value.length == 0 ? '这一节全写对了' : '还有 ' + wrongItems.value.length + ' 个要再写'))
+	const sumSub = computed((): string => '一遍就写对 ' + firstTryCount.value + ' 个' + (round.value > 1 ? ' · 第 ' + round.value + ' 轮' : ''))
+	const sumActions = computed((): PrAction[] => {
+		if (wrongItems.value.length > 0) {
+			return [
+				{ label: '只练错的 ' + wrongItems.value.length + ' 个', kind: 'primary' },
+				{ label: '整节再来一遍', kind: 'ghost' },
+				{ label: '完成', kind: 'ghost' },
+			]
+		}
+		return [{ label: '完成', kind: 'green' }, { label: '整节再来一遍', kind: 'ghost' }]
+	})
+	function onSumAction(i: number) {
+		const wrong = wrongItems.value.length > 0
+		if (wrong) {
+			if (i == 0) startRound(wrongItems.value)
+			else if (i == 1) { if (lesson.value != null) startRound(lesson.value!.items) }
+			else leave()
+		} else {
+			if (i == 0) leave()
+			else if (lesson.value != null) startRound(lesson.value!.items)
+		}
+	}
+
+	// ---------------- 学习时长 / 退出 ----------------
+	function flushTime() {
+		const d = net.takeDelta()
+		if (d > 0) reportStudyTime(d).catch((_: any) => {})
+	}
+	function leave() {
+		if (leaving) return
+		leaving = true
+		asking.value = false
+		stopSound()
+		back()
+	}
+	watch(phase, (v: string) => { if (v == 'summary') flushTime() })
+
+	onLoad((q: any) => {
+		const n = parseInt(String(q['lessonId'] ?? '0'))
+		lessonId.value = isNaN(n) ? 0 : n
+		load()
+	})
+	onShow(() => { refreshScreen(); net.show() })
+	onHide(() => { net.hide(); flushTime() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen(); guard.shift() })
+	onUnload(() => { flushTime(); net.stop(); stopSound() })
+	// 系统返回键 / iOS 侧滑: 做题中先问一句
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving || phase.value != 'play') return false
+		if (showHowTo.value) { closeHowTo(); return true }
+		if (asking.value) { asking.value = false; return true }
+		asking.value = true
+		return true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.pc-root { flex: 1; }
+	.pc-cards { align-items: flex-start; }
+	.pc-card { align-items: center; justify-content: center; padding: 18px 4px 6px; border-radius: 16px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; }
+	.pc-s-n { background-color: $paper; border-color: $line; }
+	.pc-s-bad { background-color: #FFF8F8; border-color: $coral; }
+	.pc-s-ok { background-color: $green-soft; border-color: #A8DDB6; }
+	.pc-s-ans { background-color: $orange-soft; border-color: #F6C3A6; }
+	.pc-cur { border-color: $orange; }
+	.pc-no { position: absolute; left: 7px; top: 5px; font-size: 11px; line-height: 13px; color: $ink3; font-family: 'HQNum'; font-weight: 700; }
+	.pc-corner { position: absolute; right: 6px; top: 4px; font-size: 11px; line-height: 16px; font-weight: 800; lines: 1; }
+	.pc-corner-bad { color: $coral-deep; }
+	.pc-p2 { font-size: 10px; line-height: 15px; font-weight: 800; color: $yellow-deep; background-color: $yellow-soft; border-radius: 6px; padding: 0 5px; }
+	.pc-w { font-family: 'BoardWord'; font-weight: 700; color: $ink; text-align: center; lines: 1; max-width: 100%; }
+	.pc-m { max-width: 100%; font-size: 11px; line-height: 14px; color: $ink2; lines: 1; text-overflow: ellipsis; padding: 0 2px; text-align: center; }
+	.pc-slots { margin-top: 4px; max-width: 100%; align-items: center; }
+	.pc-lab { font-size: 11px; line-height: 14px; font-weight: 800; margin-top: 2px; }
+	.pc-lab-ok { color: $green-deep; }
+	.pc-lab-ans { color: $orange-deep; }
+	.pc-plate { margin-top: 4px; max-width: 100%; padding: 2px 8px; border-radius: 10px; background-color: $paper; align-items: center; box-shadow: 0 1px 0 rgba(110, 62, 18, 0.12); }
+	.pc-replay { position: absolute; right: 3px; top: 3px; width: 28px; height: 28px; border-radius: 14px; background-color: rgba(255, 255, 255, 0.9); align-items: center; justify-content: center; }
+	.pc-replay-ico { width: 16px; height: 16px; }
+	.pc-giveup { height: 44px; align-items: center; justify-content: center; margin-top: 2px; }
+	.pc-giveup-t { font-size: 14px; font-weight: 700; color: $ink2; }
+
+	/* 小结 */
+	.pc-redo { margin-top: 10px; }
+	.pc-redo-i { padding: 4px 5px 4px 12px; border-radius: 14px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; margin-right: 8px; margin-bottom: 8px; }
+	.pc-redo-w { font-family: 'BoardWord'; font-size: 17px; font-weight: 700; color: $ink; }
+	.pc-redo-ipa { margin-left: 8px; }
+	.pc-redo-sp { width: 36px; height: 36px; border-radius: 18px; align-items: center; justify-content: center; margin-left: 4px; }
+	.pc-redo-sp-ico { width: 18px; height: 18px; }
+	.pc-allok { text-align: center; color: $ink2; }
+
+	/* 大平板右栏 */
+	.pc-side { padding: 16px; }
+	.pc-side-h { flex-wrap: wrap; }
+	.pc-map { margin-top: 10px; }
+	.pc-tile { width: 26px; height: 26px; border-radius: 8px; align-items: center; justify-content: center; margin-right: 4px; margin-bottom: 4px; background-color: $paper2; border-width: 1.5px; border-style: solid; border-color: rgba(0, 0, 0, 0); }
+	.pc-tile-ok { background-color: $green-soft; }
+	.pc-tile-mid { background-color: $yellow-soft; }
+	.pc-tile-no { background-color: $coral-soft; }
+	.pc-tile-cur { border-color: $orange; background-color: $paper; }
+	.pc-tile-t { font-size: 12px; line-height: 15px; font-weight: 700; color: $ink2; }
+	.pc-tile-t-cur { color: $orange-deep; }
+	.pc-legend { margin-top: 8px; }
+	.pc-lg { margin-top: 4px; }
+	.pc-sw { width: 12px; height: 12px; border-radius: 4px; margin-right: 6px; }
+	.pc-sw-ok { background-color: $green-soft; }
+	.pc-sw-mid { background-color: $yellow-soft; }
+	.pc-sw-no { background-color: $coral-soft; }
+	.pc-sw-cur { border-width: 2px; border-style: solid; border-color: $orange; }
+</style>

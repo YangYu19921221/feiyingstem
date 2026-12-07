@@ -1,0 +1,26 @@
+<template>
+	<!-- 「给家长的建议」(网页 canvasKit drawTips): 浅黄卡 + 黄边,每条前面一个橙色序号圈,每条最多 3 行。尺寸按 750 宽写、乘 k -->
+	<view :style="{ paddingLeft: px(40), paddingRight: px(40) }">
+		<view class="rp-card" :style="{ borderRadius: px(24), borderWidth: px(2), paddingTop: px(26), paddingBottom: px(26 - 16), paddingLeft: px(26), paddingRight: px(26) }">
+			<view v-for="(t, i) in tips" :key="i" class="eh-row-top" :style="{ marginBottom: px(16) }">
+				<view class="rp-no" :style="{ width: px(34), height: px(34), borderRadius: px(17), marginTop: px(1), marginLeft: px(-1) }">
+					<text class="rp-no-t" :style="{ fontSize: px(22), lineHeight: px(28) }">{{ i + 1 }}</text>
+				</view>
+				<text class="rp-t eh-grow" :style="{ fontSize: px(26), lineHeight: px(40), marginLeft: px(15) }">{{ t }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	const props = defineProps<{ k: number; tips: string[] }>()
+	function px(v: number): string { return (v * props.k) + 'px' }
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.rp-card { background-color: $yellow-soft; border-style: solid; border-color: #E0A800; }
+	.rp-no { background-color: $orange-btn; align-items: center; justify-content: center; }
+	.rp-no-t { font-family: 'HQNum'; font-weight: 700; color: #FFFFFF; }
+	.rp-t { color: $ink; lines: 3; text-overflow: ellipsis; }
+</style>

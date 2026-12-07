@@ -1,0 +1,106 @@
+<template>
+	<!-- 音标练习的小结页(网页 PhoneticFlashCards / PhoneticFillBlank / PhoneticListening 的 eh-result-hero + eh-body + eh-stage-dock):
+	     上面一块按结果换色(全对绿 great / 过了六成橙 good / 再少蓝 retry,没过不用红)+ 小鹰 + 「写对 / 共几个」大数字,
+	     中间放要再写的词(默认 slot),底部按钮(actions)。和 pr-result 的区别: 这里的大数字是「几个 / 几个」,不是分数。
+	     出现 350ms 内点底部按钮不算(「看结果」那一下的余点会直接把孩子甩进新一轮)。点 ✕ 发 close;点第几个按钮发 action(从 0 数)。 -->
+	<view class="phm-root" :style="{ height: screen.height + 'px' }" @touchstart="emit('touch')">
+		<scroll-view class="phm-scroll" direction="vertical" :show-scrollbar="false">
+			<view :class="'phm-hero phm-' + tone" :style="{ paddingTop: (screen.topInset + 12) + 'px' }">
+				<view class="eh-row phm-topline">
+					<view class="phm-close" hover-class="eh-press" @click="emit('close')"><image class="phm-close-ico" src="/static/icons/close-white.png" mode="aspectFit" /></view>
+					<text class="phm-where eh-grow">{{ where }}</text>
+				</view>
+				<view class="phm-art"><image class="phm-art-img" :src="asset(artPath)" mode="aspectFit" /></view>
+				<view class="eh-row phm-scorerow">
+					<text class="phm-score">{{ shown }}</text>
+					<text class="phm-score-s">{{ ' / ' + total }}</text>
+				</view>
+				<text class="phm-h1">{{ title }}</text>
+				<text v-if="sub != ''" class="phm-sub">{{ sub }}</text>
+			</view>
+			<view class="phm-inner" :style="{ width: innerW + 'px' }">
+				<view class="phm-body">
+					<slot></slot>
+				</view>
+				<view class="phm-dock" :style="{ paddingBottom: (14 + screen.bottomInset) + 'px' }">
+					<view v-for="(a, i) in actions" :key="i" :class="btnClass(a.kind)" :style="{ marginTop: i > 0 ? '8px' : '0px' }" hover-class="eh-btn-down" @click="onAction(i)">
+						<text :class="a.kind == 'ghost' ? 'eh-btn-t-ink' : 'eh-btn-t'">{{ a.label }}</text>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { resultArt } from '@/common/ehArt'
+	import { createTapGuard } from '@/common/prGuard'
+	import type { PrAction } from '@/common/prModel'
+
+	const props = withDefaults(defineProps<{
+		where: string
+		/** great 全对绿 / good 过了六成橙 / retry 蓝 */
+		tone: string
+		right: number
+		total: number
+		title: string
+		sub?: string
+		actions: PrAction[]
+	}>(), { sub: '' })
+	const emit = defineEmits(['close', 'action', 'touch'])
+
+	const guard = createTapGuard(350)
+	guard.mark()
+	const shown = ref(0)
+	let timer = 0
+
+	const artPath = computed((): string => resultArt(props.tone as any, 'phonetic'))
+	const innerW = computed((): number => Math.min(screen.width, 760))
+	function btnClass(kind: string): string {
+		return kind == 'ghost' ? 'eh-btn eh-btn-ghost phm-lg' : (kind == 'green' ? 'eh-btn eh-btn-green phm-lg' : 'eh-btn eh-btn-primary phm-lg')
+	}
+	function onAction(i: number) {
+		if (guard.accidental()) return
+		emit('action', i)
+	}
+	function countUp() {
+		const target = props.right
+		if (target <= 0) { shown.value = 0; return }
+		const t0 = Date.now()
+		timer = setInterval(() => {
+			const p = Math.min(1, (Date.now() - t0) / 700)
+			shown.value = Math.round(target * (1 - Math.pow(1 - p, 3)))
+			if (p >= 1 && timer != 0) { clearInterval(timer); timer = 0 }
+		}, 30)
+	}
+	onMounted(() => { guard.mark(); countUp() })
+	onUnmounted(() => { if (timer != 0) clearInterval(timer) })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.phm-root { background-color: $ground; }
+	.phm-scroll { flex: 1; }
+	.phm-hero { padding: 12px 18px 24px; align-items: center; overflow: hidden; }
+	.phm-great { background-color: #2FA84F; }
+	.phm-good { background-color: #FF6B35; }
+	.phm-retry { background-color: #1FA2E0; }
+	.phm-topline { width: 100%; min-height: 44px; }
+	.phm-close { width: 44px; height: 44px; border-radius: 14px; background-color: rgba(0, 0, 0, 0.14); align-items: center; justify-content: center; margin-right: 8px; }
+	.phm-close-ico { width: 22px; height: 22px; }
+	.phm-where { font-size: 13px; font-weight: 700; color: #FFFFFF; lines: 1; text-overflow: ellipsis; }
+	.phm-art { width: 190px; height: 190px; margin-top: 4px; border-radius: 95px; background-color: #FFFFFF; overflow: hidden; box-shadow: 0 6px 0 rgba(0, 0, 0, 0.12); align-items: center; justify-content: center; }
+	.phm-art-img { width: 150px; height: 150px; }
+	.phm-scorerow { margin-top: 14px; align-items: flex-end; justify-content: center; }
+	.phm-score { font-family: 'HQNum'; font-weight: 700; font-size: 64px; line-height: 77px; color: #FFFFFF; }
+	.phm-score-s { font-family: 'HQNum'; font-weight: 700; font-size: 24px; line-height: 29px; color: rgba(255, 255, 255, 0.85); margin-bottom: 8px; }
+	.phm-h1 { font-size: 22px; line-height: 28px; font-weight: 700; color: #FFFFFF; margin-top: 8px; text-align: center; }
+	.phm-sub { font-size: 14px; font-weight: 700; color: rgba(255, 255, 255, 0.94); margin-top: 6px; text-align: center; }
+	.phm-inner { align-self: center; }
+	.phm-body { padding: 16px 16px 0px; }
+	.phm-dock { padding: 18px 16px 14px; }
+	.phm-lg { height: 58px; }
+</style>

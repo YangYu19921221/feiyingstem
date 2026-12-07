@@ -1,0 +1,568 @@
+<template>
+	<!-- 伙伴图鉴 / 我的队伍(网页 pages/PetPage.tsx 的 CatalogView,地址 /student/pet?view=catalog)。
+	     传说和普通两套名额分开算,口径和后端 adopt_pet 一致(前端放行、后端 400 会让孩子白点一下)。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top title="伙伴图鉴" :sub="PET_SPECIES.length + ' 个家族 · 5 个阶段'" lined>
+			<template #right>
+				<view v-if="pet != null" class="eh-row pc-food">
+					<text class="pc-food-k">粮</text>
+					<text class="pc-food-v">{{ num(pet!['food_balance']) }}</text>
+				</view>
+			</template>
+		</eh-top>
+
+		<scroll-view direction="vertical" class="eh-grow" :show-scrollbar="false">
+			<view :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: pageTop() + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<view v-if="loading && collection == null" :class="split ? 'eh-row-top' : ''">
+					<view class="pc-skel" :style="{ width: mainW + 'px', height: '320px' }" />
+					<view class="pc-skel" :style="{ width: sideW + 'px', height: '220px', marginLeft: split ? '24px' : '0px', marginTop: split ? '0px' : '16px' }" />
+				</view>
+
+				<view v-else-if="pet == null || collection == null" class="eh-card eh-pad-lg">
+					<eh-state kind="error" title="队伍和图鉴没取到" :desc="loadErr != '' ? (loadErr + '。你的伙伴都还在,再试一次就好。') : '再试一次就好。'">
+						<view class="eh-btn eh-btn-primary eh-btn-sm" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t-sm">再试一次</text></view>
+					</eh-state>
+				</view>
+
+				<!-- 手机上「我的队伍」先看,再挑家族 -->
+				<view v-else :style="{ flexDirection: split ? 'row' : 'column-reverse', alignItems: 'flex-start' }">
+					<view :style="{ width: mainW + 'px', marginTop: split ? '0px' : '16px' }">
+						<scroll-view direction="horizontal" class="pc-pills" :show-scrollbar="false">
+							<view class="eh-row" :style="{ minWidth: (mainW - 8) + 'px' }">
+								<view v-for="f in ADOPT_FILTERS" :key="f.id" :class="filter == f.id ? 'pc-pill pc-pill-on' : 'pc-pill'" @click="filter = f.id">
+									<text :class="filter == f.id ? 'pc-pill-t pc-pill-t-on' : 'pc-pill-t'">{{ f.label }}</text>
+								</view>
+							</view>
+						</scroll-view>
+						<view class="eh-row pc-search pc-mt12">
+							<text class="pc-search-ico">🔍</text>
+							<input class="pc-search-in eh-grow" :value="qBind" placeholder="搜索家族或形态" placeholder-class="pc-ph" confirm-type="search"
+								@input="(e: UniInputEvent) => { query = e.detail.value }" />
+							<view v-if="query != ''" class="pc-clear" hover-class="eh-press" @click="clearQ"><image class="pc-clear-ico" src="/static/icons/close-ink.png" mode="aspectFit" /></view>
+						</view>
+						<view class="eh-row eh-between pc-mt12">
+							<view class="eh-row">
+								<text class="eh-t-sm">找到 </text><text class="pc-num13">{{ visible.length }}</text><text class="eh-t-sm"> 个家族</text>
+							</view>
+							<text class="eh-t-sm pc-ell pc-ml8">{{ '当前伙伴: ' + getPetDefinition(pet!['species'] as string).label }}</text>
+						</view>
+
+						<view v-if="visible.length == 0" class="pc-nomatch pc-mt12">
+							<view class="eh-row">
+								<text class="pc-nomatch-t">没有找到匹配的伙伴</text>
+								<text class="pc-link" @click="showAll">看全部</text>
+							</view>
+						</view>
+
+						<view v-if="legends.length > 0">
+							<view class="eh-row eh-between pc-mt20">
+								<text class="eh-h2">传说伙伴</text>
+								<view class="eh-row"><text class="pc-num13">{{ legendCount }}</text><text class="eh-t-sm"> 只</text></view>
+							</view>
+							<text class="eh-t-sm pc-mt8 pc-lh">{{ legendIntro }}</text>
+							<view class="eh-row eh-wrap pc-mt12" :style="{ width: (mainW + 10) + 'px' }">
+								<view v-for="d in legends" :key="d.id" :class="cardClass(d)" :style="{ width: cellW + 'px' }" @click="openSpecies(d.id)">
+									<pe-art :image="d.stages[1].image ?? ''" :size="cellW - 16" :fade="isDim(d) ? 0.45 : 1" :variant="isDim(d) ? 'gray' : ''" />
+									<text class="pc-sp-n" :style="{ width: (cellW - 16) + 'px' }">{{ d.label }}</text>
+									<text v-if="ownedOf(d.id) != null" class="pc-gap pc-gap-ok" :style="{ width: (cellW - 16) + 'px' }">{{ '已收服 · Lv.' + num(ownedOf(d.id)!['level']) }}</text>
+									<text v-else-if="meets(d)" :class="canAdoptLegend ? 'pc-gap pc-gap-ok' : 'pc-gap pc-gap-full'" :style="{ width: (cellW - 16) + 'px' }">{{ canAdoptLegend ? '门槛达成,可以收服' : '门槛达成,传说格满了' }}</text>
+									<view v-else class="pc-gapbox" :style="{ width: (cellW - 16) + 'px' }">
+										<text class="pc-gap">{{ '还差 ' + thousands(Math.max(0, wordsFor(d) - learned)) + ' 词' }}</text>
+										<view class="eh-bar pc-bar6 pc-mt4" :style="{ width: Math.round((cellW - 16) * 0.86) + 'px' }"><view class="pc-fill" :style="{ width: Math.min(100, (learned / Math.max(1, wordsFor(d))) * 100) + '%' }" /></view>
+									</view>
+									<view v-if="badgeOf(d.id) != ''" :class="badgeOf(d.id) == '当前' ? 'pc-badge' : 'pc-badge pc-badge-have'"><text class="pc-badge-t">{{ badgeOf(d.id) }}</text></view>
+								</view>
+							</view>
+						</view>
+
+						<view v-if="normals.length > 0">
+							<text v-if="legends.length > 0" class="eh-h2 pc-mt12">伙伴家族</text>
+							<view class="eh-row eh-wrap pc-mt12" :style="{ width: (mainW + 10) + 'px' }">
+								<view v-for="d in normals" :key="d.id" :class="cardClass(d)" :style="{ width: cellW + 'px' }" @click="openSpecies(d.id)">
+									<pe-art :image="d.stages[1].image ?? ''" :size="cellW - 16" />
+									<text class="pc-sp-n" :style="{ width: (cellW - 16) + 'px' }">{{ d.label }}</text>
+									<text class="pc-sp-e" :style="{ width: (cellW - 16) + 'px' }">{{ typeName(d.element) + ' · ' + d.stages[4].name }}</text>
+									<view v-if="badgeOf(d.id) != ''" :class="badgeOf(d.id) == '当前' ? 'pc-badge' : 'pc-badge pc-badge-have'"><text class="pc-badge-t">{{ badgeOf(d.id) }}</text></view>
+								</view>
+							</view>
+						</view>
+					</view>
+
+					<view :style="{ width: sideW + 'px', marginLeft: split ? '24px' : '0px' }">
+						<view class="eh-card eh-pad">
+							<view class="eh-row eh-between">
+								<text class="eh-h3">我的队伍</text>
+								<view class="eh-row">
+									<text class="pc-num13">{{ num(collection!['used_slots']) }}</text><text class="eh-t-sm"> 只 · 开了 </text>
+									<text class="pc-num13">{{ num(collection!['unlocked_slots']) }}</text><text class="eh-t-sm"> 格</text>
+								</view>
+							</view>
+							<view class="eh-row pc-mt12 pc-slotrow">
+								<view v-for="i in normalSlotIdx" :key="i" :class="slotClass(i)" :style="{ width: slotW + 'px', height: slotW + 'px', marginLeft: i > 0 ? '8px' : '0px' }"
+									:hover-class="normalPets.length > i ? 'eh-press' : 'none'" @click="tapSlot(i)">
+									<view v-if="normalPets.length > i" class="pc-slot-in">
+										<pe-art :image="stageImg(normalPets[i])" :gem="stageGem(normalPets[i])" :size="Math.round(slotW * 0.8)" />
+										<view class="pc-slot-lv"><text class="pc-slot-lv-t">{{ 'Lv' + num(normalPets[i]['level']) }}</text></view>
+									</view>
+									<text v-else-if="i < num(collection!['unlocked_slots'])" class="pc-slot-plus">+</text>
+									<text v-else class="pc-slot-need">{{ i > 0 ? (num(collection!['words_per_slot']) * i + '\n词') : '🔒' }}</text>
+									<view v-if="normalPets.length > i && normalPets[i]['is_active'] === true" class="pc-slot-cur"><text class="pc-slot-cur-t">当前</text></view>
+								</view>
+							</view>
+							<view v-if="collection!['next_slot_words'] != null && num(collection!['next_slot_words']) > 0">
+								<view class="eh-row eh-wrap pc-mt12">
+									<text class="eh-t-sm">已学 </text><text class="pc-num13">{{ thousands(learned) }}</text><text class="eh-t-sm"> 个不同单词 · 再学 </text>
+									<text class="pc-num13">{{ thousands(Math.max(0, num(collection!['next_slot_words']) - learned)) }}</text><text class="eh-t-sm"> 个开下一格</text>
+								</view>
+								<view class="eh-bar pc-bar6 pc-mt4"><view class="pc-fill" :style="{ width: slotPct + '%' }" /></view>
+							</view>
+							<text v-else class="eh-t-sm eh-c-green pc-mt12">{{ num(collection!['max_slots']) + ' 个普通格都开了' }}</text>
+						</view>
+
+						<!-- 传说专属格: 和上面 5 格完全分开,学词到门槛才开 -->
+						<view class="eh-card eh-pad pc-mt16">
+							<view class="eh-row eh-between">
+								<text class="eh-h3">传说专属格</text>
+								<text class="pc-num13">{{ num(collection!['legend_used_slots']) + '/' + num(collection!['legend_max_slots']) }}</text>
+							</view>
+							<view class="eh-row pc-mt12">
+								<view v-for="i in legendSlotIdx" :key="i" :class="legendPets.length > i ? 'pc-lslot' : (i < num(collection!['legend_unlocked_slots']) ? 'pc-lslot pc-lslot-empty' : 'pc-lslot')"
+									:style="{ width: lslotW + 'px', marginLeft: i > 0 ? '8px' : '0px' }" :hover-class="legendPets.length > i ? 'eh-press' : 'none'" @click="tapLegendSlot(i)">
+									<view v-if="legendPets.length > i" class="pc-slot-in">
+										<pe-art :image="stageImg(legendPets[i])" :gem="stageGem(legendPets[i])" :size="64" />
+										<view class="pc-slot-lv"><text class="pc-slot-lv-t">{{ 'Lv' + num(legendPets[i]['level']) }}</text></view>
+									</view>
+									<text v-else-if="i < num(collection!['legend_unlocked_slots'])" class="pc-lslot-t">开了,去挑一只传说</text>
+									<text v-else class="pc-lslot-t">{{ thousands(i == 0 ? semiWords : legendWords) + ' 词开\n还差 ' + thousands(Math.max(0, (i == 0 ? semiWords : legendWords) - learned)) }}</text>
+								</view>
+							</view>
+							<view v-if="collection!['next_legend_slot_words'] != null && num(collection!['next_legend_slot_words']) > 0">
+								<text class="eh-t-xs pc-mt8">{{ '还差 ' + thousands(Math.max(0, num(collection!['next_legend_slot_words']) - learned)) + ' 词开启' + (num(collection!['next_legend_slot_words']) <= semiWords ? '准传说' : '顶级传说') + ' · 不占上面的普通格' }}</text>
+								<view class="eh-bar pc-bar6 pc-mt4"><view class="pc-fill" :style="{ width: legendPct + '%' }" /></view>
+							</view>
+							<text v-else class="eh-t-xs eh-c-green pc-mt8">传说格都开了,去挑一只吧</text>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<eh-sheet v-if="sel != null" :title="sel!.label" @close="closeSheet">
+			<view class="pc-sheet">
+				<view class="eh-row pc-mt4">
+					<view v-for="(form, fi) in sel!.stages" :key="form.name + fi" class="pc-st" :style="{ width: chainW + 'px', marginLeft: fi > 0 ? '6px' : '0px' }">
+						<view :class="form.isGem === true ? 'pc-pic pc-pic-gem' : 'pc-pic'" :style="{ width: chainW + 'px', height: chainW + 'px' }">
+							<pe-art :image="form.image ?? ''" :gem="form.isGem === true" :size="Math.round(chainW * 0.86)" />
+						</view>
+						<text :class="form.isGem === true ? 'pc-st-n pc-st-n-gem' : 'pc-st-n'" :style="{ width: chainW + 'px' }">{{ form.name }}</text>
+						<text class="pc-st-l">{{ 'Lv.' + form.unlockLevel }}</text>
+					</view>
+				</view>
+				<view class="eh-row eh-wrap pc-mt12 pc-center">
+					<text class="eh-h2 pc-mr8">{{ sel!.label }}</text>
+					<view v-if="sel!.tier != 'normal'" :class="sel!.tier == 'legend' ? 'pc-tier pc-tier-top' : 'pc-tier pc-tier-semi'">
+						<text :class="sel!.tier == 'legend' ? 'pc-tier-t pc-tier-t-top' : 'pc-tier-t pc-tier-t-semi'">{{ (sel!.tier == 'legend' ? '★ ' : '☆ ') + TIER_LABEL[sel!.tier] }}</text>
+					</view>
+					<view class="pc-type"><text class="pc-type-t">{{ typeIcon(sel!.element) + ' ' + typeName(sel!.element) }}</text></view>
+				</view>
+				<text class="eh-t-sm eh-text-center pc-mt4 pc-lh">{{ sel!.description }}</text>
+				<view class="eh-inset pc-mt12">
+					<text class="pc-fact">{{ '必杀技: ' + sel!.ultimate.emoji + ' ' + sel!.ultimate.name }}</text>
+					<text class="pc-fact pc-mt4">{{ 'Lv.45 ' + (sel!.tier == 'normal' ? '晶耀进化' : '神话形态') }}</text>
+					<text v-if="sel!.tier != 'normal'" class="pc-fact pc-mt4">{{ '伤害 +' + tierPowerBonus(sel!.id).damage + ' · 大招 +' + tierPowerBonus(sel!.id).ultimate + ' · 体力 +' + tierPowerBonus(sel!.id).hp }}</text>
+				</view>
+				<text v-if="sel!.tier != 'normal'" class="eh-t-sm pc-mt12 pc-lh">
+					<text class="pc-b13">{{ '收服条件: 累计学会 ' + thousands(wordsFor(sel!)) + ' 个不同单词。' }}</text><text class="eh-t-sm">{{ meets(sel!) ? '你已经达成门槛,它占传说专属格,不挤占普通名额。' : ('你已学 ' + thousands(learned) + ' 词,还差 ' + thousands(wordsFor(sel!) - learned) + ' 词。传说伙伴只认真正背下来的单词量。') }}</text>
+				</text>
+
+				<view v-if="sel!.id == pet!['species']" class="pc-one pc-mt12"><text class="pc-one-t">这是你当前的伙伴</text></view>
+				<view v-else-if="ownedSel != null" class="pc-mt12">
+					<text class="eh-t-sm eh-text-center">{{ '已培养到 Lv.' + num(ownedSel!['level']) + ' · ' + (ownedSel!['evolution_stage_name'] ?? '') + ',换过去不会丢进度' }}</text>
+					<text v-if="actErr != ''" class="pc-err pc-mt8">{{ '没换成: ' + actErr }}</text>
+					<view :class="busy ? 'eh-btn eh-btn-off pc-lg pc-mt12' : 'eh-btn eh-btn-primary pc-lg pc-mt12'" hover-class="eh-btn-down" @click="switchTo">
+						<text :class="busy ? 'eh-btn-t-off' : 'eh-btn-t'">{{ busy ? '正在换…' : '换成当前伙伴' }}</text>
+					</view>
+				</view>
+				<view v-else-if="!canAdopt(sel!)" class="eh-inset pc-mt12 pc-center"><text class="pc-lock-t">{{ '🔒 ' + lockNote }}</text></view>
+				<view v-else-if="confirming" class="pc-mt12">
+					<text class="eh-t-sm">{{ '新伙伴从 Lv.1 ' + sel!.stages[0].name + '开始养;别的伙伴的等级、进化都会留着。' }}</text>
+					<text class="pc-label pc-mt12">新伙伴的名字</text>
+					<view :class="nameFocus ? 'pc-fieldwrap pc-fieldwrap-on pc-mt8' : 'pc-fieldwrap pc-mt8'">
+						<input class="pc-field-in" :value="nameBind" :maxlength="50" :focus="true" confirm-type="done"
+							@focus="nameFocus = true" @blur="nameFocus = false" @input="(e: UniInputEvent) => { newName = e.detail.value }" @confirm="adoptSel" />
+					</view>
+					<text v-if="actErr != ''" class="pc-err pc-mt8">{{ '没领养成: ' + actErr }}</text>
+					<view class="eh-row pc-mt12">
+						<view class="eh-btn eh-btn-ghost eh-grow" hover-class="eh-press" @click="cancelConfirm"><text class="eh-btn-t-ink">先不领</text></view>
+						<view :class="newName.trim() == '' || busy ? 'eh-btn eh-btn-off eh-grow pc-ml8' : 'eh-btn eh-btn-primary eh-grow pc-ml8'" hover-class="eh-btn-down" @click="adoptSel">
+							<text :class="newName.trim() == '' || busy ? 'pc-btn15 pc-btn15-off' : 'pc-btn15'">{{ busy ? '正在领养…' : '确认领养' }}</text>
+						</view>
+					</view>
+				</view>
+				<view v-else class="eh-btn eh-btn-primary pc-lg pc-mt12" hover-class="eh-btn-down" @click="confirming = true"><text class="eh-btn-t">领养到我的队伍</text></view>
+			</view>
+		</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad, pageTop } from '@/common/screen'
+	import { get, post, errText, errStatus } from '@/common/http'
+	import { back } from '@/common/nav'
+	import { thousands, num } from '@/common/mhText'
+	import {
+		PET_SPECIES, TIER_LABEL, getPetDefinition, getPetStage, isLegendary, tierPowerBonus, PetSpeciesDefinition,
+	} from '@/common/petSpecies'
+	import { ADOPT_FILTERS, typeName, typeIcon, matchesSpecies } from '@/common/peModel'
+
+	const loading = ref(true)
+	const loadErr = ref('')
+	const pet = ref<any | null>(null)
+	const collection = ref<any | null>(null)
+	const query = ref('')
+	const qBind = ref('')
+	const filter = ref('all')
+	const selId = ref('')
+	const confirming = ref(false)
+	const newName = ref('')
+	const nameBind = ref('')
+	const nameFocus = ref(false)
+	const busy = ref(false)
+	const actErr = ref('')
+
+	// ---- 排版 ----
+	const pad = computed(() => pagePad())
+	const side = computed(() => pad.value + Math.max(0, (screen.width - 1180) / 2))
+	const inner = computed(() => Math.min(1180, screen.width) - pad.value * 2)
+	const split = computed(() => screen.width >= 900)
+	const mainW = computed(() => (split.value ? Math.floor(((inner.value - 24) * 1.45) / 2.45) : inner.value))
+	const sideW = computed(() => (split.value ? Math.floor((inner.value - 24) / 2.45) : inner.value))
+	const cols = computed(() => (screen.width < 640 ? 3 : screen.width < 900 ? 4 : screen.width < 1280 ? 5 : 6))
+	const cellW = computed(() => Math.floor((mainW.value - (cols.value - 1) * 10) / cols.value))
+	const slotW = computed(() => Math.floor((sideW.value - 32 - 4 * 8 - 2) / 5))
+	const lslotW = computed(() => Math.floor((sideW.value - 32 - 8 - 2) / 2))
+	const chainW = computed(() => Math.floor((Math.min(screen.width, screen.width >= 900 ? 480 : 560) - 36 - 24) / 5))
+
+	// ---- 名额 ----
+	const learned = computed(() => (collection.value != null ? num(collection.value!['learned_words']) : 0))
+	const semiWords = computed(() => (collection.value != null ? num(collection.value!['semi_legend_words']) : 0))
+	const legendWords = computed(() => (collection.value != null ? num(collection.value!['legend_words']) : 0))
+	const allPets = computed((): any[] => (collection.value != null ? ((collection.value!['pets'] ?? []) as any[]) : []))
+	// 两个格子区分别只画自己那一池(pets 是混装的,按下标直取会把传说画进普通格)
+	const normalPets = computed((): any[] => allPets.value.filter((p: any) => !isLegendary(p['species'] as string)))
+	const legendPets = computed((): any[] => allPets.value.filter((p: any) => isLegendary(p['species'] as string)))
+	const canAdoptNormal = computed(() => {
+		const c = collection.value
+		if (c == null) return false
+		return num(c['used_slots']) < num(c['unlocked_slots']) && num(c['used_slots']) < num(c['max_slots'])
+	})
+	const canAdoptLegend = computed(() => {
+		const c = collection.value
+		if (c == null) return false
+		return num(c['legend_used_slots']) < num(c['legend_unlocked_slots']) && num(c['legend_used_slots']) < num(c['legend_max_slots'])
+	})
+	const normalSlotIdx = computed((): number[] => {
+		const out: number[] = []
+		const n = collection.value != null ? num(collection.value!['max_slots']) : 0
+		for (let i = 0; i < n; i++) out.push(i)
+		return out
+	})
+	const legendSlotIdx = computed((): number[] => {
+		const out: number[] = []
+		const n = collection.value != null ? num(collection.value!['legend_max_slots']) : 0
+		for (let i = 0; i < n; i++) out.push(i)
+		return out
+	})
+	const slotPct = computed(() => {
+		const c = collection.value
+		if (c == null || c['next_slot_words'] == null) return 100
+		const next = num(c['next_slot_words'])
+		const per = Math.max(1, num(c['words_per_slot']))
+		return Math.min(100, Math.max(0, ((learned.value - (next - per)) / per) * 100))
+	})
+	// 传说格进度从「本档起点」算: 刚满 5000 时第 2 格才刚开始攒,直除阈值会显示已走六成
+	const legendPct = computed(() => {
+		const c = collection.value
+		if (c == null || c['next_legend_slot_words'] == null) return 100
+		const goal = num(c['next_legend_slot_words'])
+		const base = goal <= semiWords.value ? 0 : semiWords.value
+		const span = Math.max(1, goal - base)
+		return Math.min(100, Math.max(0, ((learned.value - base) / span) * 100))
+	})
+
+	function wordsFor(d: PetSpeciesDefinition): number {
+		return d.tier == 'legend' ? legendWords.value : semiWords.value
+	}
+	/** 这只传说的学词门槛达成没有(够门槛但没格子是另一回事,分开提示) */
+	function meets(d: PetSpeciesDefinition): boolean {
+		return learned.value >= wordsFor(d)
+	}
+	function canAdopt(d: PetSpeciesDefinition): boolean {
+		return isLegendary(d.id) ? (meets(d) && canAdoptLegend.value) : canAdoptNormal.value
+	}
+	function ownedOf(species: string): any | null {
+		for (const p of allPets.value) {
+			if (p['species'] == species) return p
+		}
+		return null
+	}
+	function badgeOf(species: string): string {
+		if (pet.value != null && pet.value!['species'] == species) return '当前'
+		return ownedOf(species) != null ? '已有' : ''
+	}
+	function isDim(d: PetSpeciesDefinition): boolean {
+		return d.tier != 'normal' && !meets(d) && ownedOf(d.id) == null
+	}
+	function cardClass(d: PetSpeciesDefinition): string {
+		let c = 'pc-sp'
+		const cur = pet.value != null && pet.value!['species'] == d.id
+		if (d.tier != 'normal') c += ' pc-sp-legend'
+		if (cur) c += ' pc-sp-on'
+		else if (ownedOf(d.id) != null) c += ' pc-sp-owned'
+		return c
+	}
+	function stageImg(p: any): string {
+		const st = getPetStage(p['species'] as string, num(p['evolution_stage']))
+		return st.image ?? ''
+	}
+	function stageGem(p: any): boolean {
+		return getPetStage(p['species'] as string, num(p['evolution_stage'])).isGem === true
+	}
+	function slotClass(i: number): string {
+		const c = collection.value
+		if (normalPets.value.length > i) return normalPets.value[i]['is_active'] === true ? 'pc-slot pc-slot-cur-b' : 'pc-slot'
+		if (c != null && i < num(c['unlocked_slots'])) return 'pc-slot pc-slot-empty'
+		return 'pc-slot pc-slot-lock'
+	}
+
+	const visible = computed(() => PET_SPECIES.filter((d) => matchesSpecies(d, filter.value, query.value, true)))
+	// 一百多张卡一次画出来安卓上要等好几秒(整页空白): 先画一屏,再一批批补上
+	const limit = ref(18)
+	let growTimer = 0
+	function growCards() {
+		if (growTimer > 0) clearTimeout(growTimer)
+		growTimer = setTimeout(() => {
+			growTimer = 0
+			if (limit.value >= visible.value.length) return
+			limit.value += 18
+			growCards()
+		}, 80)
+	}
+	function resetCards() {
+		limit.value = 18
+		growCards()
+	}
+	watch(() => filter.value + '|' + query.value, () => { resetCards() })
+	const ordered = computed(() => visible.value.filter((d) => d.tier != 'normal').concat(visible.value.filter((d) => d.tier == 'normal')))
+	const shownList = computed(() => ordered.value.slice(0, limit.value))
+	// 传说单独成区放在普通家族前面: 它是「努力学词才能得到」的目标,藏在一百多张卡里没人看见
+	const legends = computed(() => shownList.value.filter((d) => d.tier != 'normal'))
+	const normals = computed(() => shownList.value.filter((d) => d.tier == 'normal'))
+	const legendCount = computed(() => visible.value.filter((d) => d.tier != 'normal').length)
+	const legendIntro = computed(() => '传说伙伴不是喂食就能得到的,只认一件事: 你一共学会了多少个单词。累计 ' + thousands(semiWords.value) + ' 个现身准传说,'
+		+ thousands(legendWords.value) + ' 个才能收服顶级传说。它们走专属队伍格,不占普通名额;伤害、大招、体力都多一点,但答题连对仍然比种族更有用。你已学 '
+		+ thousands(learned.value) + ' 词。')
+
+	// ---- 弹层 ----
+	const sel = computed((): PetSpeciesDefinition | null => (selId.value != '' ? getPetDefinition(selId.value) : null))
+	const ownedSel = computed((): any | null => (sel.value != null ? ownedOf(sel.value!.id) : null))
+	const lockNote = computed(() => {
+		const d = sel.value
+		const c = collection.value
+		if (d == null || c == null) return ''
+		if (d.tier != 'normal') {
+			if (!meets(d)) return '再学 ' + thousands(wordsFor(d) - learned.value) + ' 个不同单词,它就会现身'
+			if (num(c['legend_used_slots']) >= num(c['legend_max_slots'])) return '传说队伍已满,最多可以有 ' + num(c['legend_max_slots']) + ' 只传说伙伴'
+			return '下一个传说格要累计学 ' + thousands(num(c['next_legend_slot_words'])) + ' 个不同单词'
+		}
+		if (num(c['used_slots']) >= num(c['max_slots'])) return '普通队伍已满,最多可以有 ' + num(c['max_slots']) + ' 只'
+		return '下一个格子要累计学 ' + thousands(num(c['next_slot_words'])) + ' 个不同单词'
+	})
+
+	function openSpecies(species: string) {
+		const d = getPetDefinition(species)
+		selId.value = species
+		newName.value = d.stages[1].name
+		nameBind.value = newName.value
+		confirming.value = false
+		actErr.value = ''
+	}
+	function cancelConfirm() {
+		confirming.value = false
+		actErr.value = ''
+	}
+	function closeSheet() {
+		if (busy.value) return
+		selId.value = ''
+	}
+	function tapSlot(i: number) {
+		if (normalPets.value.length > i) openSpecies(normalPets.value[i]['species'] as string)
+	}
+	function tapLegendSlot(i: number) {
+		if (legendPets.value.length > i) openSpecies(legendPets.value[i]['species'] as string)
+	}
+	function clearQ() {
+		query.value = ''
+		qBind.value = ' '
+		setTimeout(() => { qBind.value = '' }, 0)
+	}
+	function showAll() {
+		clearQ()
+		filter.value = 'all'
+	}
+
+	function afterChange() {
+		busy.value = false
+		selId.value = ''
+		confirming.value = false
+		// 换了 / 领了伙伴回养成页(网页 onSwitched → 回到养成页)
+		back()
+	}
+	function switchTo() {
+		const o = ownedSel.value
+		if (o == null || busy.value) return
+		busy.value = true
+		actErr.value = ''
+		post<any>('/student/pet/switch', { pet_id: num(o['id']) }).then(() => { afterChange() }).catch((e: any) => {
+			busy.value = false
+			actErr.value = errText(e, '再试一次')
+		})
+	}
+	function adoptSel() {
+		const d = sel.value
+		if (d == null || busy.value || newName.value.trim() == '') return
+		busy.value = true
+		actErr.value = ''
+		post<any>('/student/pet', { species: d.id, name: newName.value.trim() }).then(() => { afterChange() }).catch((e: any) => {
+			busy.value = false
+			actErr.value = errText(e, '再试一次')
+		})
+	}
+
+	function load() {
+		loading.value = true
+		loadErr.value = ''
+		const pPet = get<any>('/student/pet').then((p) => { pet.value = p }).catch((e: any) => {
+			if (errStatus(e) == 404) {
+				// 还没有伙伴: 回宠物页(那里是领养)
+				uni.redirectTo({ url: '/pages/pet/pet' })
+				return
+			}
+			loadErr.value = errText(e, '没连上服务器')
+		})
+		const pCol = get<any>('/student/pet/collection').then((c) => { collection.value = c }).catch((e: any) => {
+			if (loadErr.value == '') loadErr.value = errText(e, '没连上服务器')
+		})
+		Promise.all([pPet, pCol]).then(() => { loading.value = false; resetCards() })
+	}
+
+	onLoad(() => { load() })
+	onUnload(() => { if (growTimer > 0) clearTimeout(growTimer) })
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+	onBackPress((): boolean => {
+		if (selId.value != '') { closeSheet(); return true }
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pc-mt4 { margin-top: 4px; }
+	.pc-mt8 { margin-top: 8px; }
+	.pc-mt12 { margin-top: 12px; }
+	.pc-mt16 { margin-top: 16px; }
+	.pc-mt20 { margin-top: 20px; }
+	.pc-ml8 { margin-left: 8px; }
+	.pc-mr8 { margin-right: 8px; }
+	.pc-lh { line-height: 21px; }
+	.pc-center { justify-content: center; align-items: center; }
+	.pc-ell { lines: 1; text-overflow: ellipsis; }
+	.pc-lg { height: 56px; }
+	.pc-skel { border-radius: 14px; background-color: #F3E9DE; }
+	.pc-b13 { font-size: 13px; font-weight: 700; color: $ink; }
+	.pc-num13 { font-family: 'HQNum'; font-size: 14px; line-height: 19px; font-weight: 700; color: $ink; }
+	.pc-btn15 { font-size: 15px; font-weight: 700; color: #FFFFFF; }
+	.pc-btn15-off { color: #9C8B7B; }
+
+	.pc-food { height: 36px; padding: 0 12px; border-radius: 18px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line;
+		box-shadow: 0 2px 0 $edge; }
+	.pc-food-k { font-size: 13px; font-weight: 700; color: $orange-deep; margin-right: 6px; }
+	.pc-food-v { font-family: 'HQNum'; font-size: 15px; line-height: 19px; font-weight: 700; color: $ink; padding-top: 3px; }
+
+	.pc-pills { border-radius: 14px; background-color: $paper2; padding: 4px; }
+	.pc-pill { flex-grow: 1; height: 38px; padding: 0 14px; border-radius: 11px; align-items: center; justify-content: center; margin-right: 6px; }
+	.pc-pill-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.pc-pill-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.pc-pill-t-on { color: $ink; }
+	.pc-search { height: 46px; border-radius: 14px; border-width: 1.5px; border-style: solid; border-color: $edge; background-color: $paper; padding-left: 14px; }
+	.pc-search-ico { font-size: 15px; opacity: 0.55; margin-right: 10px; }
+	.pc-search-in { height: 44px; font-size: 16px; color: $ink; }
+	.pc-ph { color: #A8988A; }
+	.pc-clear { width: 44px; height: 44px; align-items: center; justify-content: center; }
+	.pc-clear-ico { width: 18px; height: 18px; }
+	.pc-nomatch { padding: 22px 12px; border-radius: 16px; border-width: 1.5px; border-style: dashed; border-color: $line; align-items: center; }
+	.pc-nomatch-t { font-size: 14px; color: $ink2; }
+	.pc-link { font-size: 14px; font-weight: 700; color: $orange-deep; margin-left: 6px; }
+
+	.pc-sp { position: relative; border-radius: 18px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge;
+		padding: 8px 6px 10px; align-items: center; margin-right: 10px; margin-bottom: 10px; }
+	.pc-sp-on { border-color: $orange; background-color: #FFF5EF; box-shadow: 0 3px 0 $orange-edge; }
+	.pc-sp-owned { border-color: #BFE8C6; }
+	.pc-sp-legend { background-color: $navy-soft; }
+	.pc-sp-n { font-size: 13px; font-weight: 700; color: $ink; text-align: center; lines: 1; text-overflow: ellipsis; }
+	.pc-sp-e { font-size: 11px; color: $ink2; text-align: center; lines: 1; text-overflow: ellipsis; }
+	.pc-gap { font-size: 11px; font-weight: 700; color: $navy-deep; line-height: 15px; text-align: center; }
+	.pc-gap-ok { color: $green-deep; }
+	.pc-gap-full { color: $yellow-deep; }
+	.pc-gapbox { align-items: center; }
+	.pc-bar6 { height: 6px; border-radius: 3px; }
+	.pc-fill { height: 100%; border-radius: 3px; background-color: $orange; }
+	.pc-badge { position: absolute; top: 6px; right: 6px; height: 18px; padding: 0 7px; border-radius: 9px; background-color: $orange-btn; justify-content: center; }
+	.pc-badge-have { background-color: $green-btn; }
+	.pc-badge-t { font-size: 10px; font-weight: 700; color: #FFFFFF; }
+
+	.pc-slotrow { overflow: visible; }
+	.pc-slot { position: relative; border-radius: 16px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line;
+		align-items: center; justify-content: center; overflow: visible; }
+	.pc-slot-cur-b { border-color: $orange; }
+	.pc-slot-empty { border-style: dashed; }
+	.pc-slot-lock { background-color: $paper2; }
+	.pc-slot-in { align-items: center; justify-content: center; }
+	.pc-slot-lv { position: absolute; left: 2px; bottom: 1px; border-radius: 6px; padding: 0 4px; background-color: rgba(255, 255, 255, 0.9); }
+	.pc-slot-lv-t { font-family: 'HQNum'; font-size: 11px; line-height: 16px; font-weight: 700; color: $ink; }
+	.pc-slot-plus { font-size: 22px; color: $orange-deep; }
+	.pc-slot-need { font-size: 11px; font-weight: 700; color: $ink3; text-align: center; line-height: 14px; }
+	.pc-slot-cur { position: absolute; top: -9px; right: -6px; height: 16px; padding: 0 6px; border-radius: 8px; background-color: $orange-btn; justify-content: center; }
+	.pc-slot-cur-t { font-size: 10px; font-weight: 700; color: #FFFFFF; }
+	.pc-lslot { position: relative; min-height: 68px; padding: 8px; border-radius: 16px; background-color: $navy-soft; border-width: 2px; border-style: solid; border-color: $line;
+		align-items: center; justify-content: center; }
+	.pc-lslot-empty { border-style: dashed; border-color: $navy; background-color: $paper; }
+	.pc-lslot-t { font-size: 11px; font-weight: 700; color: $navy-deep; text-align: center; line-height: 15px; }
+
+	.pc-sheet { padding-bottom: 6px; }
+	.pc-st { align-items: center; }
+	.pc-pic { border-radius: 14px; background-color: $paper2; align-items: center; justify-content: center; margin-bottom: 4px; overflow: hidden; }
+	.pc-pic-gem { background-color: $sky-soft; }
+	.pc-st-n { font-size: 11px; font-weight: 700; color: $ink2; text-align: center; lines: 1; text-overflow: ellipsis; }
+	.pc-st-n-gem { color: $sky-deep; }
+	.pc-st-l { font-family: 'HQNum'; font-size: 10px; line-height: 13px; color: $ink3; }
+	.pc-tier { height: 24px; padding: 0 8px; border-radius: 12px; justify-content: center; margin-right: 6px; }
+	.pc-tier-semi { background-color: $amber-soft; }
+	.pc-tier-top { background-color: $navy; }
+	.pc-tier-t { font-size: 12px; font-weight: 700; }
+	.pc-tier-t-semi { color: $yellow-deep; }
+	.pc-tier-t-top { color: #FFFFFF; }
+	.pc-type { height: 24px; padding: 0 8px; border-radius: 12px; background-color: $paper2; justify-content: center; }
+	.pc-type-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.pc-fact { font-size: 13px; font-weight: 700; color: $ink2; line-height: 19px; }
+	.pc-one { padding: 10px 14px; border-radius: 16px; background-color: $green-soft; align-items: center; }
+	.pc-one-t { font-size: 15px; font-weight: 700; color: $green-deep; }
+	.pc-lock-t { font-size: 13px; font-weight: 700; color: $ink2; text-align: center; line-height: 19px; }
+	.pc-label { font-size: 13px; font-weight: 700; color: $ink; }
+	.pc-fieldwrap { height: 52px; border-radius: 14px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper; padding: 0 16px; justify-content: center; }
+	.pc-fieldwrap-on { border-color: $orange; }
+	.pc-field-in { height: 48px; font-size: 16px; color: $ink; }
+	.pc-err { font-size: 13px; font-weight: 700; color: $coral-deep; }
+</style>

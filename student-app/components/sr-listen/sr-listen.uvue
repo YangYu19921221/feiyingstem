@@ -1,0 +1,102 @@
+<template>
+	<!-- 第 1 步 听读(网页 components/sentence/ListenStage.tsx): 句子循环播放,中英文都显示。
+	     「会读了」进下一句;「再听听」放到本轮最后再来一遍。不打分、不上报。
+	     对话行(同组相邻的一问一答)连着显示上一句,孩子知道这句是在回答什么。 -->
+	<sr-frame :dock="cur != null">
+		<view v-if="cur != null" :key="'l' + cur.id + '-' + q.round.value + '-' + q.pos.value" :class="wide ? 'pr-qcard pr-qcard-w sr-ctr' : 'pr-qcard sr-ctr'">
+			<sr-lead hint="跟着读几遍,会读了再往下" :round="q.round.value" :center="true" />
+			<view v-if="prev != null" class="sli-prev sr-mt12">
+				<sr-marked :text="prev.english" :marked="prev.marked ?? ''" :size="15" />
+				<text class="sli-prev-zh">{{ prev.chinese }}</text>
+			</view>
+			<view class="sr-mt12">
+				<view :class="srSound.playing ? 'sli-loop sli-loop-on' : 'sli-loop'">
+					<image class="sli-loop-ico" src="/static/icons/speaker-sky.png" mode="aspectFit" />
+					<text class="sli-loop-t">{{ srSound.playing ? '正在放,认真听' : '轮到你,跟着读一遍' }}</text>
+				</view>
+			</view>
+			<view class="sr-mt16 sli-en">
+				<sr-marked :text="cur.english" :marked="cur.marked ?? ''" :size="wide ? 30 : 24" :center="true" />
+			</view>
+			<text class="sr-zh sr-c sr-mt8">{{ cur.chinese }}</text>
+			<view class="sli-spk"><cl-speak :size="76" :disabled="false" :ring="false" @tap="again" /></view>
+			<text class="sr-faint sr-mt8">点喇叭再放一遍</text>
+		</view>
+		<template #dock>
+			<view class="eh-row">
+				<view class="eh-btn eh-btn-ghost sr-btn-lg sli-b1" hover-class="eh-btn-down" @click="go(false)"><text class="eh-btn-t-ink">再听听</text></view>
+				<view class="eh-btn eh-btn-primary sr-btn-lg sli-b2" hover-class="eh-btn-down" @click="go(true)"><text class="eh-btn-t">会读了</text></view>
+			</view>
+		</template>
+	</sr-frame>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { srLoop, srPlayOnce, srStop, srSound } from '@/common/srAudio'
+	import { createRoundQueue, sentenceText } from '@/common/srModel'
+	import { createTapGuard } from '@/common/prGuard'
+	import type { LearnSentence } from '@/common/srApi'
+
+	const props = defineProps<{ items: LearnSentence[] }>()
+	const emit = defineEmits(['done', 'meter'])
+
+	const q = createRoundQueue(props.items)
+	const guard = createTapGuard(350)
+	const wide = computed((): boolean => screen.width >= 900)
+	const cur = computed((): LearnSentence | null => q.current.value)
+
+	// 对话: 上一句(同组里紧挨着、也是对话行)给个上下文
+	const prev = computed((): LearnSentence | null => {
+		const c = cur.value
+		if (c == null || !c.is_dialogue) return null
+		const list = props.items
+		for (let i = 1; i < list.length; i++) {
+			if (list[i].id == c.id) return list[i - 1].is_dialogue ? list[i - 1] : null
+		}
+		return null
+	})
+
+	function meter() { emit('meter', q.pos.value, q.total.value) }
+
+	/** 循环放 3 遍,每遍之间 1.2 秒留给孩子跟着念 */
+	function startLoop() {
+		const c = cur.value
+		if (c == null) return
+		guard.mark()
+		srLoop(sentenceText(c), 3, 1200)
+	}
+	function again() {
+		const c = cur.value
+		if (c != null) srPlayOnce(sentenceText(c))
+	}
+	function go(ok: boolean) {
+		if (guard.accidental()) return
+		srStop()
+		q.answer(ok, '')
+	}
+
+	watch([q.pos, q.round], () => { meter(); startLoop() })
+	watch(q.done, (v: boolean) => { if (v) emit('done') })
+	onMounted(() => {
+		meter()
+		if (q.done.value) { emit('done'); return }
+		startLoop()
+	})
+	onUnmounted(() => { srStop() })
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.sli-prev { width: 100%; padding: 10px 12px; border-radius: 14px; background-color: $paper2; }
+	.sli-prev-zh { font-size: 13px; line-height: 19px; color: $ink2; margin-top: 2px; }
+	.sli-loop { flex-direction: row; align-items: center; background-color: $sky-soft; border-radius: 14px; padding: 4px 10px; }
+	.sli-loop-on { background-color: #CFEAF8; }
+	.sli-loop-ico { width: 15px; height: 15px; margin-right: 6px; }
+	.sli-loop-t { font-size: 12px; line-height: 17px; font-weight: 700; color: $sky-deep; }
+	.sli-en { width: 100%; align-items: center; }
+	.sli-spk { margin-top: 16px; }
+	.sli-b1 { flex: 1; margin-right: 4px; }
+	.sli-b2 { flex: 1; margin-left: 4px; }
+</style>

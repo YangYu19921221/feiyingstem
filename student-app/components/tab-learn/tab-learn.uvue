@@ -1,0 +1,456 @@
+<template>
+	<!-- 「学习」这一格,照网页版 pages/StudentLearnHub.tsx + styles/pages/hubs.css 画:
+	     学习 + 找书 → 接着学 → 我的书架(按版本筛 / 调整顺序 / 没开通的书)→ 今日复习 + 错题本 → 按「想练什么」分组的专项练习。
+	     书架: < 900 宽一排横着滑、底下一块木板;≥ 900 按每本至少 124 宽排成几排。学校没开的模块整行不出现。 -->
+	<view class="ln-root" :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: topPad + 'px' }">
+		<view class="eh-row ln-head">
+			<text class="eh-h1">学习</text>
+			<view v-if="sorted.length > 3 && !ordering" class="eh-row ln-search" :style="{ width: searchW + 'px' }">
+				<text class="ln-search-ico">🔍</text>
+				<input class="ln-search-field" v-model="query" placeholder="找书" confirm-type="search" />
+				<view v-if="query !== ''" class="ln-search-clear" @click="query = ''">
+					<image class="ln-clear-ico" src="/static/icons/close-ink.png" mode="aspectFit" />
+				</view>
+			</view>
+		</view>
+
+		<view v-if="resume != null && !ordering" class="eh-card eh-row ln-cont" hover-class="eh-press" @click="open(resume)">
+			<eh-jacket :book="resume" :width="72" :progress="resume['progress_percentage'] ?? 0" :reading="true" />
+			<view class="eh-grow ln-cont-mid">
+				<text class="eh-h3 ln-cont-t">接着学 · {{ resume['name'] }}</text>
+				<text class="eh-t-sm">整本学了 {{ Math.round(resume['progress_percentage'] ?? 0) }}%</text>
+				<view class="ln-bar">
+					<view class="ln-bar-i" :style="{ width: (resume['progress_percentage'] ?? 0) + '%' }" />
+				</view>
+			</view>
+			<view class="eh-btn eh-btn-primary eh-btn-sm">
+				<text class="eh-btn-t-sm">继续</text>
+			</view>
+		</view>
+
+		<!-- 我的书架 -->
+		<view class="ln-section">
+			<view class="eh-row ln-section-head">
+				<text class="eh-h2 eh-grow">我的书架</text>
+				<view v-if="sorted.length > 1" class="ln-link" hover-class="eh-press" @click="ordering = !ordering">
+					<text class="ln-link-t">{{ ordering ? '排好了' : '调整顺序' }}</text>
+				</view>
+				<view v-if="showRedeem" class="ln-link" hover-class="eh-press" @click="goPath('/subscription/redeem')">
+					<text class="ln-link-t">输入兑换码</text>
+				</view>
+			</view>
+
+			<view v-if="!ordering && seriesOptions.length >= 2" class="eh-row ln-tabs" :style="{ width: Math.min(560, inner) + 'px' }">
+				<view :class="series === '' ? 'ln-tab ln-tab-on' : 'ln-tab'" @click="series = ''">
+					<text :class="series === '' ? 'ln-tab-t ln-tab-t-on' : 'ln-tab-t'">全部</text>
+				</view>
+				<view v-for="s in seriesOptions" :key="s" :class="series === s ? 'ln-tab ln-tab-on' : 'ln-tab'" @click="series = series === s ? '' : s">
+					<text :class="series === s ? 'ln-tab-t ln-tab-t-on' : 'ln-tab-t'">{{ s }}</text>
+				</view>
+			</view>
+
+			<view v-if="booksError" class="ln-state">
+				<image class="ln-state-art" :src="asset('/eh/art/st-busy.webp')" mode="aspectFit" />
+				<text class="eh-h3 eh-text-center">书架没取到</text>
+				<text class="eh-t-sm eh-text-center">网络慢或服务器忙,再试一次。</text>
+				<view class="eh-btn eh-btn-primary eh-btn-sm ln-state-btn" hover-class="eh-btn-down" @click="loadBooks">
+					<text class="eh-btn-t-sm">再试一次</text>
+				</view>
+			</view>
+			<view v-else-if="books == null" class="eh-row">
+				<view v-for="i in 3" :key="i" class="ln-skel" :style="{ width: '118px', height: (118 * 350 / 248) + 'px', marginRight: '14px' }" />
+			</view>
+			<view v-else-if="owned.length === 0" class="ln-state">
+				<image class="ln-state-art" :src="asset('/eh/art/em-shelf.webp')" mode="aspectFit" />
+				<text class="eh-h3 eh-text-center">书架上还没有书</text>
+				<text class="eh-t-sm eh-text-center">{{ showRedeem ? '老师给你开了书就会出现在这里;有兑换码的话,输入就能开通。' : '老师给你开了书就会出现在这里。' }}</text>
+				<view class="eh-row ln-state-btn">
+					<view v-if="showRedeem" class="eh-btn eh-btn-primary eh-btn-sm" hover-class="eh-btn-down" @click="goPath('/subscription/redeem')">
+						<text class="eh-btn-t-sm">输入兑换码</text>
+					</view>
+					<view class="eh-btn eh-btn-ghost eh-btn-sm ln-ml8" hover-class="eh-press" @click="goPath('/student/join-class')">
+						<text class="eh-btn-t-ink">加入班级</text>
+					</view>
+				</view>
+			</view>
+
+			<!-- 调整顺序: 网页是拖着排,这里每本右边上下两个按钮(手指拖动在长列表里容易和上下滑打架) -->
+			<view v-else-if="ordering" class="eh-card ln-order">
+				<view v-for="(b, i) in sorted" :key="b['id']" :class="i > 0 ? 'eh-row ln-order-li eh-li-line' : 'eh-row ln-order-li'">
+					<eh-jacket :book="b" :width="36" />
+					<text class="eh-h3 eh-grow ln-order-name">{{ b['name'] }}</text>
+					<view :class="i === 0 ? 'ln-move ln-move-off' : 'ln-move'" @click="move(i, -1)">
+						<text class="ln-move-t">↑</text>
+					</view>
+					<view :class="i === sorted.length - 1 ? 'ln-move ln-move-off' : 'ln-move'" @click="move(i, 1)">
+						<text class="ln-move-t">↓</text>
+					</view>
+				</view>
+			</view>
+
+			<view v-else-if="filtered.length === 0" class="ln-state">
+				<text class="eh-h3 eh-text-center">没找到这本书</text>
+				<text class="eh-t-sm eh-text-center">换个字试试,或者看看全部的书。</text>
+				<view class="eh-btn eh-btn-ghost eh-btn-sm ln-state-btn" hover-class="eh-press" @click="query = ''; series = ''">
+					<text class="eh-btn-t-ink">看全部</text>
+				</view>
+			</view>
+
+			<template v-else>
+				<!-- 手机 / 平板竖放: 一排横着滑,底下木板 -->
+				<scroll-view v-if="!grid" class="ln-shelf-h" direction="horizontal" :show-scrollbar="false">
+					<view class="eh-row-top ln-shelf-row">
+						<view v-for="(b, i) in shown" :key="b['id']" class="ln-bk" :style="{ width: '118px', marginLeft: (i === 0 ? 2 : 14) + 'px' }"
+							hover-class="eh-press" @click="open(b)">
+							<eh-jacket :book="b" :width="118" :progress="b['progress_percentage'] ?? 0" :reading="resume != null && resume['id'] === b['id']" />
+							<text class="ln-bk-t">{{ b['name'] }}</text>
+							<text class="ln-bk-m">{{ bookMeta(b) }}</text>
+						</view>
+						<view class="ln-shelf-end" />
+					</view>
+				</scroll-view>
+				<view v-if="!grid" class="ln-plank" />
+				<!-- ≥ 900: 排成几排 -->
+				<view v-else class="eh-row eh-wrap ln-shelf-grid">
+					<view v-for="(b, i) in shown" :key="b['id']" class="ln-bk" :style="gridBox(i)" hover-class="eh-press" @click="open(b)">
+						<eh-jacket :book="b" :width="gridW" :progress="b['progress_percentage'] ?? 0" :reading="resume != null && resume['id'] === b['id']" />
+						<text class="ln-bk-t">{{ b['name'] }}</text>
+						<text class="ln-bk-m">{{ bookMeta(b) }}</text>
+					</view>
+				</view>
+				<view v-if="!filtering && filtered.length > SHELF_PREVIEW" class="eh-btn eh-btn-ghost ln-more-btn" hover-class="eh-press" @click="showAll = !showAll">
+					<text class="eh-btn-t-ink">{{ showAll ? '收起' : '看全部 ' + filtered.length + ' 本' }}</text>
+				</view>
+			</template>
+
+			<template v-if="!ordering && unowned.length > 0">
+				<view class="ln-unowned-sum" @click="unownedOpen = !unownedOpen">
+					<text class="ln-unowned-t">还没开通的书({{ unowned.length }} 本) {{ unownedOpen ? '‹' : '›' }}</text>
+				</view>
+				<scroll-view v-if="unownedOpen" class="ln-shelf-h ln-mt12" direction="horizontal" :show-scrollbar="false">
+					<view class="eh-row-top ln-shelf-row">
+						<view v-for="(b, i) in unowned" :key="b['id']" class="ln-bk" :style="{ width: '118px', marginLeft: (i === 0 ? 2 : 14) + 'px' }"
+							hover-class="eh-press" @click="openLocked">
+							<eh-jacket :book="b" :width="118" :locked="true" />
+							<text class="ln-bk-t">{{ b['name'] }}</text>
+							<text class="ln-bk-m ln-bk-m-lock">{{ showRedeem ? '输入兑换码 ›' : '找老师开通' }}</text>
+						</view>
+						<view class="ln-shelf-end" />
+					</view>
+				</scroll-view>
+			</template>
+		</view>
+
+		<!-- 今日复习 + 错题本 -->
+		<view class="ln-section ln-duo-row">
+			<view class="eh-card ln-duo" :style="{ minHeight: duoH + 'px' }" hover-class="eh-press" @click="goPath('/student/memory-curve')">
+				<text class="eh-h3">今日复习</text>
+				<view v-if="review != null && (review['total'] ?? 0) > 0 && review['completed'] === true">
+					<text class="ln-big eh-c-green">做完了</text>
+				</view>
+				<view v-else class="eh-row ln-bigrow">
+					<text class="ln-big eh-c-green">{{ review != null && (review['total'] ?? 0) > 0 ? review['remaining'] : 0 }}</text>
+					<text class="ln-big-s"> 个词</text>
+				</view>
+				<text class="eh-t-sm ln-duo-d">{{ reviewDesc }}</text>
+				<image class="ln-duo-art" :style="{ width: duoArt + 'px', height: duoArt + 'px' }" :src="asset('/eh/art/review.webp')" mode="aspectFit" />
+			</view>
+			<view class="eh-card ln-duo ln-ml12" :style="{ minHeight: duoH + 'px' }" hover-class="eh-press" @click="goPath('/student/mistake-book')">
+				<text class="eh-h3">错题本</text>
+				<view class="eh-row ln-bigrow">
+					<text class="ln-big ln-c-coral">{{ mistakes != null ? mistakes : '—' }}</text>
+					<text class="ln-big-s"> 个</text>
+				</view>
+				<text class="eh-t-sm ln-duo-d">{{ mistakes != null && mistakes > 0 ? '一次攻克几个' : '没有要攻克的' }}</text>
+				<image class="ln-duo-art" :style="{ width: duoArt + 'px', height: duoArt + 'px' }" :src="asset('/eh/art/mistakes.webp')" mode="aspectFit" />
+			</view>
+		</view>
+
+		<!-- 专项练习 -->
+		<view class="ln-section">
+			<text class="eh-h2">专项练习</text>
+			<view v-for="g in groups" :key="g.title">
+				<text class="ln-group">{{ g.title }}</text>
+				<view class="eh-row eh-wrap">
+					<view v-for="(m, i) in g.mods" :key="m.key" class="eh-card eh-row ln-mod" :style="modBox(i)" hover-class="eh-press" @click="goPath(m.route)">
+						<view class="ln-thumb" :style="{ backgroundColor: m.contain ? (m.tone ?? '#FFF3E6') : '#FFF3E6' }">
+							<image class="ln-thumb-img" :src="asset(m.thumb)" :mode="m.contain ? 'aspectFit' : 'aspectFill'" />
+						</view>
+						<view class="eh-grow ln-mod-mid">
+							<text class="eh-h3">{{ m.title }}</text>
+							<text class="eh-t-sm">{{ m.desc }}</text>
+							<text v-if="m.note != null && m.note !== ''" class="ln-mod-n" :style="{ color: m.noteTone ?? '#C2410C' }">{{ m.note }}</text>
+						</view>
+						<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, contentWidth, pagePad } from '@/common/screen'
+	import { get } from '@/common/http'
+	import { asset, isIosApp } from '@/common/env'
+	import { go } from '@/common/nav'
+
+	type Mod = { key: string; title: string; desc: string; route: string; thumb: string; contain?: boolean; tone?: string; note?: string; noteTone?: string }
+
+	const props = defineProps<{ tick: number }>()
+
+	const ORDER_KEY = 'bookshelf_order'
+	const SHELF_PREVIEW = 12
+	const showRedeem = !isIosApp()
+
+	const books = ref<any[] | null>(null)
+	const booksError = ref(false)
+	const review = ref<any | null>(null)
+	const mistakes = ref<number | null>(null)
+	const tutor = ref<any | null>(null)
+	const quiz = ref<any | null>(null)
+	const exams = ref<{ n: number; todo: number } | null>(null)
+	const online = ref<number | null>(null)
+	const query = ref('')
+	const series = ref('')
+	const showAll = ref(false)
+	const ordering = ref(false)
+	const unownedOpen = ref(false)
+	const order = ref<number[]>(readOrder())
+
+	function readOrder(): number[] {
+		try {
+			const raw = uni.getStorageSync(ORDER_KEY)
+			if (typeof raw === 'string' && raw !== '') return JSON.parse(raw) as number[]
+		} catch (e) { /* 读不出来就按原顺序 */ }
+		return []
+	}
+
+	// ---- 排版 ----
+	const pad = computed(() => pagePad())
+	const side = computed(() => pad.value + Math.max(0, (contentWidth() - 1180) / 2))
+	const inner = computed(() => Math.min(1180, contentWidth()) - pad.value * 2)
+	const topPad = computed(() => (screen.width >= 900 ? 28 : 14) - 4)
+	const grid = computed(() => screen.width >= 900)
+	const searchW = computed(() => Math.max(180, Math.min(360, inner.value - 70)))
+	/** ≥ 900 的书架: 每本至少 124 宽,间距 14,一排能放几本放几本(网页 auto-fill minmax(124px, 1fr)) */
+	const gridCols = computed(() => Math.max(1, Math.floor((inner.value + 14) / (124 + 14))))
+	const gridW = computed(() => (inner.value - 14 * (gridCols.value - 1)) / gridCols.value)
+	const modCols = computed(() => (screen.width >= 900 ? 2 : 1))
+	const modW = computed(() => (inner.value - 10 * (modCols.value - 1)) / modCols.value)
+	/** 网页 min-height 132 / 150 含上下 padding 14;App 上 min-height 不含 padding */
+	const duoH = computed(() => (screen.width >= 900 ? 150 : 132) - 28)
+	const duoArt = computed(() => (screen.width >= 900 ? 120 : 74))
+
+	function gridBox(i: number) {
+		const c = gridCols.value
+		return { width: gridW.value + 'px', marginLeft: (i % c === 0 ? 0 : 14) + 'px', marginTop: (i < c ? 4 : 20) + 'px' }
+	}
+	function modBox(i: number) {
+		const c = modCols.value
+		return { width: modW.value + 'px', marginLeft: (i % c === 0 ? 0 : 10) + 'px', marginTop: (i < c ? 0 : 10) + 'px' }
+	}
+
+	// ---- 书架 ----
+	const owned = computed((): any[] => (books.value ?? []).filter((b: any) => b['owned'] === true))
+	const unowned = computed((): any[] => (books.value ?? []).filter((b: any) => b['owned'] !== true))
+	const sorted = computed((): any[] => {
+		const o = order.value
+		if (o.length === 0) return owned.value
+		const rank = (id: number): number => { const k = o.indexOf(id); return k < 0 ? 1e9 : k }
+		return owned.value.slice().sort((x: any, y: any) => rank(x['id']) - rank(y['id']))
+	})
+	const seriesOptions = computed((): string[] => {
+		const out: string[] = []
+		for (const b of sorted.value) {
+			const s = b['series']
+			if (typeof s === 'string' && s !== '' && out.indexOf(s) < 0) out.push(s)
+		}
+		return out
+	})
+	const filtered = computed((): any[] => {
+		const q = query.value.trim().toLowerCase()
+		return sorted.value.filter((b: any) => (series.value === '' || b['series'] === series.value)
+			&& (q === '' || String(b['name'] ?? '').toLowerCase().indexOf(q) >= 0))
+	})
+	const filtering = computed(() => query.value.trim() !== '' || series.value !== '')
+	const shown = computed((): any[] => (filtering.value || showAll.value ? filtered.value : filtered.value.slice(0, SHELF_PREVIEW)))
+	const resume = computed((): any | null => {
+		for (const b of sorted.value) {
+			const p = b['progress_percentage'] ?? 0
+			if (p > 0 && p < 100) return b
+		}
+		return null
+	})
+
+	function bookMeta(b: any): string {
+		const p = b['progress_percentage'] ?? 0
+		if (p >= 100) return '学完了 🎉'
+		if (p > 0) return b['unit_count'] + ' 单元 · 学了 ' + Math.round(p) + '%'
+		return b['unit_count'] + ' 单元 · 还没开始'
+	}
+
+	function move(i: number, d: number) {
+		const list = sorted.value.map((b: any): number => b['id'] as number)
+		const j = i + d
+		if (j < 0 || j >= list.length) return
+		const t = list[i]
+		list[i] = list[j]
+		list[j] = t
+		order.value = list
+		try { uni.setStorageSync(ORDER_KEY, JSON.stringify(list)) } catch (e) { /* 存不了就只在这次排 */ }
+	}
+
+	function open(b: any) {
+		go('/student/books/' + b['id'] + '/units')
+	}
+	function openLocked() {
+		if (showRedeem) go('/subscription/redeem')
+		else uni.showToast({ title: '这本书还没开通,找老师给你开', icon: 'none' })
+	}
+	function goPath(route: string) {
+		go(route)
+	}
+
+	const reviewDesc = computed(() => {
+		const r = review.value
+		if (r != null && r['completed'] === true) return '今天这一份做完了'
+		if (r != null && (r['total'] ?? 0) > 0) return '每天一份,做完就够'
+		return '今天没有要复习的'
+	})
+
+	// ---- 专项练习(和网页同一份清单;学校没开的不出现) ----
+	const groups = computed((): { title: string; mods: Mod[] }[] => {
+		const q = quiz.value
+		const e = exams.value
+		const exam: Mod[] = [
+			{ key: 'competition', title: '单词竞赛', desc: '和全校同学比答题,攒段位积分', route: '/student/competition', thumb: '/tools/competition.jpg',
+				note: online.value != null && online.value > 0 ? '● 现在 ' + online.value + ' 人在线' : undefined, noteTone: '#1B7A34' },
+		]
+		if (q != null && q['enabled'] === true) {
+			const t = q['today']
+			let note: string | undefined = undefined
+			if (t != null) note = t['status'] === 'done' ? '今天的做完了,对 ' + t['right'] + '/' + t['total'] : '做到 ' + t['answered'] + '/' + t['total'] + ',接着做'
+			exam.push({ key: 'quiz', title: '今日小卷', route: '/student/paper-quiz', thumb: '/eh/art/exam.webp', contain: true, tone: '#E6EEFA',
+				desc: '每天 10 题,专练你容易错的', note: note, noteTone: '#C2410C' })
+		}
+		if (e != null && e.n > 0) {
+			exam.push({ key: 'school', title: '学校考卷', desc: '拍学校发回来的卷子,看丢分在哪', route: '/student/school-exams', thumb: '/eh/art/camera.webp', contain: true, tone: '#E2F4FD',
+				note: e.todo > 0 ? '有 ' + e.todo + ' 次考试的卷子还没传' : undefined, noteTone: '#C2410C' })
+		}
+		if (tutor.value != null && tutor.value['enabled'] === true) {
+			exam.push({ key: 'hwcheck', title: '作业批改', desc: '做完的英语作业拍一页,逐题判', route: '/student/homework-check', thumb: '/eh/art/camera.webp', contain: true, tone: '#FFE8DC' })
+		}
+		return [
+			{ title: '练耳朵和嘴', mods: [
+				{ key: 'phonetics', title: '音标', desc: '看视频 · 读音标 · 写音标 · 听力', route: '/student/phonetics', thumb: '/eh/art/hub-phonetics.jpg' },
+				{ key: 'sentences', title: '句子背诵', desc: '听读 → 排句子 → 开口背 → 默写', route: '/student/sentences', thumb: '/eh/art/hub-sentence.jpg' },
+			] },
+			{ title: '练读和写', mods: [
+				{ key: 'reading', title: '阅读理解', desc: '读一篇小短文,答几道题', route: '/student/reading', thumb: '/eh/art/hub-reading.jpg' },
+				{ key: 'handwriting', title: '纸笔听写', desc: '纸上写、拍照,小鹰老师来批', route: '/student/handwriting', thumb: '/eh/art/exam.webp', contain: true, tone: '#FFF1D6' },
+			] },
+			{ title: '考一考', mods: exam },
+			{ title: '跟老师上课', mods: [
+				{ key: 'live', title: '线上课堂', desc: '看老师直播 · 看课件', route: '/student/live', thumb: '/eh/art/hub-live.jpg' },
+			] },
+		]
+	})
+
+	// ---- 取数据 ----
+	function loadBooks() {
+		booksError.value = false
+		get<any[]>('/student/books').then((r) => { books.value = r }).catch(() => { booksError.value = true })
+	}
+	function load() {
+		loadBooks()
+		get<any>('/student/daily-review').then((r) => { review.value = r }).catch(() => { review.value = null })
+		get<any>('/student/mistake-book/stats').then((r) => { mistakes.value = r['unresolved_mistakes'] ?? 0 }).catch(() => { mistakes.value = null })
+		get<any>('/student/tutor/status').then((r) => { tutor.value = r }).catch(() => { tutor.value = null })
+		get<any>('/student/paper-quiz/status').then((r) => { quiz.value = r }).catch(() => { quiz.value = null })
+		get<any>('/student/school-exams').then((r) => {
+			if (r['enabled'] !== true) { exams.value = null; return }
+			const items = (r['items'] ?? []) as any[]
+			exams.value = { n: items.length, todo: items.filter((x: any) => x['can_upload'] === true && x['sheet'] == null).length }
+		}).catch(() => { exams.value = null })
+		get<any>('/competition/online-users', { query: { season_id: 1 } }).then((r) => { online.value = r['online_users'] ?? null }).catch(() => { online.value = null })
+	}
+
+	watch(() => props.tick, () => { load() }, { immediate: true })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.ln-root { padding-bottom: 28px; }
+	.ln-head { padding-top: 6px; padding-bottom: 12px; }
+	.ln-search { margin-left: 12px; height: 46px; border-radius: 14px; border-width: 1.5px; border-style: solid; border-color: $edge; background-color: $paper; }
+	.ln-search-ico { margin-left: 14px; font-size: 15px; opacity: 0.55; }
+	.ln-search-field { flex: 1; height: 44px; margin-left: 10px; font-size: 16px; color: $ink; }
+	.ln-search-clear { width: 40px; height: 40px; align-items: center; justify-content: center; }
+	.ln-clear-ico { width: 16px; height: 16px; }
+
+	.ln-cont { padding: 14px; }
+	.ln-cont-mid { margin-left: 14px; margin-right: 14px; }
+	.ln-cont-t { lines: 2; text-overflow: ellipsis; font-size: 16px; }
+	.ln-bar { height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; margin-top: 8px; }
+	.ln-bar-i { height: 6px; border-radius: 3px; background-color: $orange; }
+
+	.ln-section { margin-top: 26px; }
+	.ln-section-head { margin-bottom: 10px; }
+	.ln-link { height: 40px; padding: 0 10px; justify-content: center; margin-left: 6px; }
+	.ln-link-t { font-size: 14px; font-weight: 700; color: $orange-deep; }
+	.ln-tabs { padding: 4px; border-radius: 14px; background-color: $paper2; margin-bottom: 12px; }
+	.ln-tab { flex: 1; height: 38px; border-radius: 11px; align-items: center; justify-content: center; padding: 0 14px; margin-right: 6px; }
+	.ln-tab-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.ln-tab-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.ln-tab-t-on { color: $ink; }
+
+	/* 书架: 横着滑的一排 + 底下木板(网页是 .eh-lh-shelf 背景渐变画的那条) */
+	/* App 上横着滑: scroll-view 自己要排成一行,里面那一排不能被压到和屏幕一样宽(压窄了就滑不动,只看得到前 3 本) */
+	.ln-shelf-h { width: 100%; flex-direction: row; }
+	.ln-shelf-row { padding-top: 4px; padding-bottom: 22px; flex-shrink: 0; }
+	.ln-shelf-end { width: 2px; }
+	.ln-plank { height: 10px; margin-top: -14px; margin-bottom: 4px; background-image: linear-gradient(to bottom, #E8C9A6, #D9B48B); }
+	.ln-shelf-grid { padding-bottom: 6px; }
+	.ln-bk { }
+	.ln-bk-t { lines: 2; text-overflow: ellipsis; margin-top: 8px; font-size: 12px; font-weight: 700; line-height: 16px; color: $ink; }
+	.ln-bk-m { lines: 1; text-overflow: ellipsis; margin-top: 2px; font-size: 11px; color: $ink2; }
+	.ln-bk-m-lock { lines: 1; text-overflow: ellipsis; color: $orange-deep; font-weight: 700; }
+	.ln-skel { border-top-left-radius: 6px; border-bottom-left-radius: 6px; border-top-right-radius: 12px; border-bottom-right-radius: 12px; background-color: $paper2; }
+	.ln-more-btn { margin-top: 12px; }
+	.ln-unowned-sum { margin-top: 14px; padding: 8px 2px; }
+	.ln-unowned-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.ln-mt12 { margin-top: 12px; }
+	.ln-order { }
+	.ln-order-li { padding: 10px 14px; }
+	.ln-order-name { lines: 1; text-overflow: ellipsis; margin-left: 12px; margin-right: 8px; }
+	.ln-move { width: 40px; height: 40px; border-radius: 12px; align-items: center; justify-content: center; background-color: $paper2; margin-left: 6px; }
+	.ln-move-off { opacity: 0.35; }
+	.ln-move-t { font-size: 18px; font-weight: 700; color: $ink; }
+
+	.ln-state { align-items: center; padding: 18px 12px; }
+	.ln-state-art { width: 120px; height: 120px; margin-bottom: 8px; }
+	.ln-state-btn { margin-top: 12px; }
+	.ln-ml8 { margin-left: 8px; }
+
+	/* 今日复习 / 错题本 */
+	/* 两张卡一样高(网页是 grid 拉齐);eh-row 是居中对齐,矮的那张会往下掉 */
+	.ln-duo-row { flex-direction: row; align-items: stretch; }
+	.ln-duo { flex: 1; position: relative; padding: 14px; overflow: hidden; }
+	.ln-ml12 { margin-left: 12px; }
+	.ln-bigrow { align-items: flex-end; margin-top: 2px; }
+	.ln-big { font-size: 30px; line-height: 33px; font-weight: 700; font-family: 'HQNum'; }
+	.ln-big-s { font-size: 13px; font-weight: 700; color: $ink2; margin-bottom: 4px; }
+	.ln-c-coral { color: $coral-deep; }
+	.ln-duo-d { margin-top: 2px; width: 64%; }
+	.ln-duo-art { position: absolute; right: -8px; bottom: -8px; }
+
+	/* 专项练习 */
+	.ln-group { margin: 20px 2px 8px 2px; font-size: 13px; font-weight: 700; color: $ink2; }
+	.ln-mod { padding: 10px; }
+	.ln-thumb { width: 104px; height: 72px; border-radius: 14px; overflow: hidden; }
+	.ln-thumb-img { width: 104px; height: 72px; }
+	.ln-mod-mid { margin-left: 12px; margin-right: 12px; }
+	.ln-mod-n { margin-top: 4px; font-size: 12px; font-weight: 700; }
+</style>

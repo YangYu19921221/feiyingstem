@@ -1,0 +1,143 @@
+<template>
+	<!-- 句子背诵 · 选书(网页 pages/StudentSentenceBooks.tsx + styles/pages/sentences.css 的「选书」那段,2026-12「折纸课桌」)。
+	     网页里这是学习 tab 下第一层列表页(带全局底部导航、不画返回),App 的子页面没有底部导航,所以场景图左上角多一个返回钮(和音标学习页一样)。
+	     一个单元分几组、每组五步(听读 → 连词成句 → 开口背 → 默写 → 过关),介绍照实写这五步。
+	     加载失败另有一屏,写明是网络的问题,不显示成「老师还没有上传」。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
+		<!-- 返回放在场景图上面一条: 放进场景图左上角会压住白纸签上的标题(网页白纸签上下居中、斜一点) -->
+		<eh-top title="" />
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: '2px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<!-- 页头场景图: 左边白纸签写标题 + 五步流程 -->
+				<view class="sb-scene" :style="{ minHeight: sceneH + 'px', padding: wide ? '24px 28px' : '14px' }">
+					<image class="sb-scene-img" :src="asset('/eh/art/hub-sentence.jpg')" mode="aspectFill" :style="{ width: contentW + 'px' }" />
+					<view class="sb-tag" :style="{ maxWidth: Math.round((contentW - (wide ? 56 : 28)) * (wide ? 0.46 : 0.64)) + 'px', padding: wide ? '18px 20px' : '14px' }">
+						<text class="eh-h1">句子背诵</text>
+						<text class="sb-tag-p">一组几句话,一步一步背下来。</text>
+						<sr-flow />
+					</view>
+				</view>
+
+				<!-- 加载中 -->
+				<view v-if="loading">
+					<view class="eh-section-head sb-head"><text class="eh-h2">选一本书</text></view>
+					<view v-for="(k, i) in skels" :key="k" class="sb-skel" :style="{ height: (wide ? 156 : 112) + 'px', marginTop: i > 0 ? '10px' : '0px' }" />
+					<text class="eh-t-sm sb-loadt">正在取句子书…</text>
+				</view>
+
+				<view v-else-if="error != ''" class="eh-card sb-state">
+					<eh-state kind="error" title="句子列表没打开" :desc="error + '。不是没有内容,背过的进度都记着。'">
+						<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t">再试一次</text></view>
+					</eh-state>
+				</view>
+
+				<view v-else-if="books.length == 0" class="eh-card sb-state">
+					<eh-state kind="empty" title="老师还没有上传句子" desc="老师在后台传好以后,这里就会出现。先去背今天的单词吧。">
+						<view class="eh-btn eh-btn-ghost" hover-class="eh-btn-down" @click="toLearn"><text class="eh-btn-t-ink">回到学习</text></view>
+					</eh-state>
+				</view>
+
+				<view v-else>
+					<view class="eh-section-head sb-head">
+						<text class="eh-h2">选一本书</text>
+						<text class="eh-t-xs">{{ '共 ' + books.length + ' 本' }}</text>
+					</view>
+					<view class="eh-row-top eh-wrap">
+						<view v-for="(b, i) in books" :key="b.id" class="eh-card sb-bk" hover-class="eh-press"
+							:style="{ width: cardW + 'px', marginRight: (i % cols != cols - 1 ? gap : 0) + 'px', marginBottom: gap + 'px', padding: (wide ? 16 : 12) + 'px' }" @click="openBook(b)">
+							<eh-jacket :book="b" :width="wide ? 88 : 64" />
+							<view class="eh-grow sb-bk-mid" :style="{ marginLeft: (wide ? 16 : 12) + 'px' }">
+								<text class="sb-bk-t" :style="{ fontSize: (wide ? 16 : 15) + 'px' }">{{ b.name }}</text>
+								<text class="sb-bk-m">{{ metaOf(b) }}</text>
+								<text v-if="b.description != null && b.description != ''" class="sb-bk-d">{{ b.description }}</text>
+							</view>
+							<image class="sb-chev" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+		<!-- 悬浮宠物(网页 FloatingPetWidget): 宽 ≥ 900 才有,手机上网页这页有底部导航、不放 -->
+		<eh-petfloat :bottom="screen.bottomInset" :poke="petPoke" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { errText } from '@/common/http'
+	import { listSentenceBooks } from '@/common/srApi'
+	import type { SrBook } from '@/common/srApi'
+
+	const petPoke = ref(0)
+	const skels: number[] = [0, 1, 2]
+	const books = ref<SrBook[]>([])
+	const loading = ref(true)
+	const error = ref('')
+
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	/** 网页 .eh-scene: 最矮 176(≥ 900 是 230),白纸签高了就跟着变高 */
+	const sceneH = computed((): number => (wide.value ? 230 : 176))
+	/** 一排几本(网页: 手机 1、≥ 640 两本、≥ 900 三本) */
+	const cols = computed((): number => (screen.width >= 900 ? 3 : (screen.width >= 640 ? 2 : 1)))
+	const gap = computed((): number => (cols.value == 3 ? 14 : 10))
+	const cardW = computed((): number => Math.floor((contentW.value - gap.value * (cols.value - 1)) / cols.value))
+
+	/** 「七年级 · 上册 · 3 单元 · 28 句」 */
+	function metaOf(b: SrBook): string {
+		const parts: string[] = []
+		if (b.grade_level != null && b.grade_level != '') parts.push(b.grade_level!)
+		if (b.volume != null && b.volume != '') parts.push(b.volume!)
+		parts.push(b.unit_count + ' 单元')
+		parts.push(b.sentence_count + ' 句')
+		return parts.join(' · ')
+	}
+
+	async function load() {
+		loading.value = true
+		error.value = ''
+		try {
+			books.value = await listSentenceBooks()
+		} catch (e) {
+			error.value = errText(e, '加载失败')
+		} finally {
+			loading.value = false
+		}
+	}
+
+	/** 书名 / 封面带给选单元页(网页走 navigate state;App 写进本机,选单元页读一次就删) */
+	function openBook(b: SrBook) {
+		try { uni.setStorageSync('sr_book', JSON.stringify(b)) } catch (e) { /* 存不下就只写「选单元」 */ }
+		go('/student/sentences/' + b.id)
+	}
+	function toLearn() { go('/student/learn') }
+
+	onLoad(() => { load() })
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.sb-scene { border-radius: 22px; overflow: hidden; background-color: #CFEAF8; justify-content: center; }
+	.sb-scene-img { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+	/* 网页 .eh-scene .eh-tag: 白纸签斜 1.2 度 */
+	.sb-tag { align-self: flex-start; border-radius: 18px; background-color: rgba(255, 255, 255, 0.96); transform: rotate(-1.2deg); }
+	.sb-tag-p { font-size: 13px; line-height: 19px; color: $ink2; margin-top: 4px; }
+	.sb-head { margin-top: 20px; }
+	.sb-skel { border-radius: 22px; background-color: #F3E9DE; }
+	.sb-loadt { text-align: center; margin-top: 12px; }
+	.sb-state { margin-top: 16px; }
+	.sb-bk { flex-direction: row; align-items: center; }
+	.sb-bk-mid { flex-shrink: 1; }
+	.sb-bk-t { font-weight: 700; line-height: 21px; color: $ink; }
+	.sb-bk-m { font-size: 12px; line-height: 17px; color: $ink2; margin-top: 2px; }
+	.sb-bk-d { font-size: 12px; line-height: 17px; color: $ink3; margin-top: 4px; lines: 2; text-overflow: ellipsis; }
+	.sb-chev { width: 18px; height: 18px; margin-left: 8px; }
+</style>

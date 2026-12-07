@@ -1,0 +1,85 @@
+<template>
+	<!-- 「教材任务」整页的一张(网页 components/studentTasks/BookTask.tsx 的 BookTaskCard)。 -->
+	<view class="eh-row-top eh-card ubc-card" :style="{ width: width + 'px' }">
+		<view class="ubc-jacket" :style="{ width: jacketW + 'px' }"><eh-jacket :book="jacketBook(a)" :width="jacketW" :progress="pct" :reading="pct > 0 && a['is_completed'] != true" /></view>
+		<view class="eh-grow ubc-body">
+			<view class="eh-row-top eh-between">
+				<text class="eh-h3 eh-grow ubc-title">{{ a['book_name'] }}</text>
+				<ub-chip :text="status['label']" :tone="status['tone']" size="md" :gap="0" />
+			</view>
+			<text class="ubc-meta">{{ scopeText(a) }}</text>
+			<view class="eh-row eh-wrap ubc-tags">
+				<ub-chip :text="assignerText(a)" tone="" size="wrap" :gap="6" :max-w="chipMaxW" />
+				<ub-chip v-if="dl != null" :text="dl['text']" :tone="dlTone" size="wrap" :gap="6" :max-w="chipMaxW" />
+				<ub-chip v-else :text="'分配于 ' + formatDate(a['assigned_at'])" tone="" size="wrap" :gap="6" :max-w="chipMaxW" />
+				<ub-chip v-if="grant != null" :text="grant['text']" :tone="grantTone" size="wrap" :gap="6" :max-w="chipMaxW" />
+			</view>
+			<text v-if="desc != ''" class="ubc-desc">{{ desc }}</text>
+			<view class="eh-row eh-between ubc-prog">
+				<text class="ubc-prog-t">{{ countText }}</text>
+				<text class="ubc-prog-n">{{ pct }}%</text>
+			</view>
+			<view class="ubc-bar"><view class="ubc-bar-i" :style="{ width: pct + '%', backgroundColor: a['is_completed'] == true ? '#2FA84F' : '#FF6B35' }" /></view>
+			<view class="eh-row eh-between ubc-foot">
+				<view />
+				<view :class="btnClass" :hover-class="a['is_completed'] == true ? 'none' : (primary ? 'eh-btn-down' : 'eh-press')" @click="onOpen">
+					<text :class="a['is_completed'] == true ? 'ubc-btn-t-off' : (primary ? 'ubc-btn-t-white' : 'ubc-btn-t-ink')">{{ buttonText(a, false) }}</text>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { jacketBook, pctOf, scopeText, assignerText, bookDeadlineChip, grantChip, formatDate, buttonText } from '@/common/ubModel'
+
+	const props = withDefaults(defineProps<{ a: any; primary?: boolean; width: number }>(), { primary: false })
+	const emit = defineEmits(['open'])
+	const a = computed((): any => props.a)
+	const pct = computed((): number => pctOf(props.a))
+	const dl = computed((): any => bookDeadlineChip(props.a))
+	const grant = computed((): any => grantChip(props.a))
+	const dlTone = computed((): string => dl.value != null ? String(dl.value['tone'] ?? '') : '')
+	const grantTone = computed((): string => grant.value != null ? String(grant.value['tone'] ?? '') : '')
+	const desc = computed((): string => String(props.a['book_description'] ?? ''))
+	const jacketW = computed((): number => (screen.width >= 640 ? 76 : 64))
+	const chipMaxW = computed((): number => Math.max(80, props.width - 28 - jacketW.value - 14))
+
+	const status = computed((): any => {
+		if (props.a['is_completed'] == true) return { label: '学完了', tone: 'green' }
+		if (Number(props.a['progress_percentage'] ?? 0) > 0) return { label: '在学', tone: 'orange' }
+		return { label: '还没开始', tone: '' }
+	})
+	const countText = computed((): string => {
+		const st = String(props.a['scope_type'] ?? '')
+		if (st == 'unit' || st == 'group') return props.a['word_count'] + ' 个单词'
+		return props.a['unit_count'] + ' 个单元 · ' + props.a['word_count'] + ' 个单词'
+	})
+	const btnClass = computed((): string => {
+		if (props.a['is_completed'] == true) return 'eh-btn eh-btn-sm eh-btn-off ubc-btn'
+		return props.primary ? 'eh-btn eh-btn-sm eh-btn-primary ubc-btn' : 'eh-btn eh-btn-sm eh-btn-ghost ubc-btn'
+	})
+	function onOpen() { if (props.a['is_completed'] != true) emit('open', props.a) }
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.ubc-card { padding: 14px; align-items: stretch; }
+	.ubc-jacket { align-self: flex-start; }
+	.ubc-body { margin-left: 14px; min-width: 0; }
+	.ubc-title { padding-top: 2px; margin-right: 8px; }
+	.ubc-meta { font-size: 12px; line-height: 17px; color: $ink2; margin-top: 2px; }
+	.ubc-tags { margin-top: 8px; }
+	.ubc-desc { font-size: 12px; line-height: 17px; color: $ink3; margin-top: 6px; lines: 1; text-overflow: ellipsis; }
+	.ubc-prog { margin-top: 12px; margin-bottom: 6px; }
+	.ubc-prog-t { font-size: 12px; color: $ink2; }
+	.ubc-prog-n { font-size: 15px; font-family: 'HQNum'; font-weight: 700; color: $ink; }
+	.ubc-bar { height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; }
+	.ubc-bar-i { height: 6px; border-radius: 3px; }
+	.ubc-foot { margin-top: 12px; }
+	.ubc-btn { }
+	.ubc-btn-t-white { font-size: 14px; font-weight: 700; color: #FFFFFF; }
+	.ubc-btn-t-ink { font-size: 14px; font-weight: 700; color: $ink; }
+	.ubc-btn-t-off { font-size: 14px; font-weight: 700; color: #9C8B7B; }
+</style>

@@ -1,0 +1,31 @@
+<template>
+	<!-- 彩色音标一串(网页 PpIpa):元音橙、辅音天蓝(全站同一口径),重音符和括号灰。
+	     tokens 有就按音素上色;只有一串字就按位置切段。bracket = 前后印方括号(纸书写法 [bæd])。 -->
+	<view class="phi-row" :style="{ justifyContent: center ? 'center' : 'flex-start' }">
+		<text v-if="bracket" class="phi-t phi-t-other" :style="{ fontSize: size + 'px', lineHeight: (size + 6) + 'px' }">[</text>
+		<text v-for="(s, i) in segs" :key="i" :class="'phi-t phi-t-' + s.kind" :style="{ fontSize: size + 'px', lineHeight: (size + 6) + 'px' }">{{ s.text }}</text>
+		<text v-if="bracket" class="phi-t phi-t-other" :style="{ fontSize: size + 'px', lineHeight: (size + 6) + 'px' }">]</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { ipaSegs } from '@/common/phIpa'
+
+	const props = withDefaults(defineProps<{
+		tokens?: string[] | null
+		text?: string | null
+		size?: number
+		center?: boolean
+		bracket?: boolean
+	}>(), { tokens: null, text: null, size: 16, center: false, bracket: false })
+	const segs = computed(() => ipaSegs(props.tokens, props.text))
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.phi-row { flex-direction: row; align-items: center; }
+	.phi-t { font-weight: 700; }
+	.phi-t-vowel { color: $orange-deep; }
+	.phi-t-consonant { color: $sky-deep; }
+	.phi-t-other { color: $ink3; }
+</style>

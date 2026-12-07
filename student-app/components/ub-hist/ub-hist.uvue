@@ -1,0 +1,86 @@
+<template>
+	<!-- 一份单词作业的尝试记录(网页 StudentHomework.tsx 的 history():虚线分隔,每次一行,下面一句说明)。
+	     待完成卡展开时、已完成行展开时共用。取记录中 / 没取到 / 列表 / 还没有记录 四种。 -->
+	<view class="uh-wrap">
+		<view v-if="listEmpty && (box == null || box['loading'] == true)" class="eh-row uh-msg">
+			<view class="uh-skelline" />
+			<text class="uh-msg-t">正在取记录…</text>
+		</view>
+		<view v-else-if="listEmpty && box != null && box['error'] == true" class="eh-row eh-wrap uh-msg">
+			<text class="uh-msg-t">记录没取到(网络慢或服务器忙)。</text>
+			<text class="uh-link" @click="emit('retry')">再试一次</text>
+		</view>
+		<template v-else-if="!listEmpty">
+			<view v-for="(a, i) in list" :key="a['id']" :class="i > 0 ? 'eh-row uh-hr uh-hr-line' : 'eh-row uh-hr'">
+				<text class="uh-hr-no">第 {{ a['attempt_number'] }} 次</text>
+				<text class="eh-grow uh-hr-text">{{ attemptLine(a) }}</text>
+				<text :class="scoreClass(a)">{{ a['score'] }}</text>
+			</view>
+		</template>
+		<view v-else class="uh-msg"><text class="uh-msg-t">还没有记录</text></view>
+		<text v-if="noteText != ''" class="uh-note">{{ noteText }}</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { parseUtc, whenText, timeText } from '@/common/ubModel'
+
+	const props = defineProps<{ hw: any; tutor: boolean; box: any }>()
+	const emit = defineEmits(['retry'])
+
+	const list = computed((): any[] => {
+		if (props.box == null) return []
+		const l = props.box['list']
+		return Array.isArray(l) ? (l as any[]) : []
+	})
+	const listEmpty = computed((): boolean => list.value.length == 0)
+	const target = computed((): number => Number(props.hw['target_score'] ?? 0))
+
+	function scoreClass(a: any): string {
+		return Number(a['score'] ?? 0) >= target.value ? 'uh-hr-sc uh-sc-green' : 'uh-hr-sc uh-sc-orange'
+	}
+
+	function attemptLine(a: any): string {
+		const parts: string[] = [
+			whenText(parseUtc(a['completed_at']), new Date()),
+			'对 ' + a['correct_count'] + ' 错 ' + a['wrong_count'],
+			'共 ' + a['total_words'] + ' 题',
+			timeText(Number(a['time_spent'] ?? 0)),
+		]
+		return parts.join(' · ')
+	}
+
+	const noteText = computed((): string => {
+		const h = props.hw
+		const status = String(h['status'] ?? '')
+		const line = props.tutor ? '过关线' : '目标分'
+		if (status == 'completed' || status == 'graded') {
+			return '用了 ' + h['attempts_count'] + '/' + h['max_attempts'] + ' 次,最好 ' + h['best_score'] + ' 分。'
+		}
+		if (status == 'pending' || status == 'in_progress') {
+			const left = Math.max(0, Number(h['max_attempts'] ?? 0) - Number(h['attempts_count'] ?? 0))
+			const head = left > 0 ? ('还能做 ' + left + ' 次。') : '次数用完了。'
+			const tail = Number(h['max_attempts'] ?? 0) > 1 ? (',' + h['max_attempts'] + ' 次都没到会算「没达标」') : ''
+			return head + '到' + line + ' ' + target.value + ' 分就算完成' + tail + '。'
+		}
+		return ''
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	/* 网页 .eh-hw-hist: 上面一条虚线 */
+	.uh-wrap { margin-top: 10px; border-top-width: 1px; border-top-style: dashed; border-top-color: $line; padding-top: 4px; }
+	.uh-msg { padding: 10px 2px; }
+	.uh-msg-t { font-size: 13px; line-height: 19px; color: $ink2; }
+	.uh-skelline { width: 64px; height: 12px; border-radius: 6px; background-color: #F3E9DE; margin-right: 8px; }
+	.uh-link { font-size: 13px; font-weight: 700; color: $orange-deep; text-decoration: underline; margin-left: 8px; }
+	.uh-hr { padding: 8px 2px; align-items: flex-start; }
+	.uh-hr-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.uh-hr-no { width: 56px; font-size: 13px; font-weight: 700; color: $ink; }
+	.uh-hr-text { font-size: 12px; line-height: 18px; color: $ink2; margin-left: 8px; }
+	.uh-hr-sc { min-width: 32px; font-size: 18px; font-family: 'HQNum'; font-weight: 700; text-align: right; margin-left: 8px; }
+	.uh-sc-green { color: $green-deep; }
+	.uh-sc-orange { color: $orange-deep; }
+	.uh-note { margin: 6px 2px 2px 2px; font-size: 12px; line-height: 17px; color: $ink2; }
+</style>

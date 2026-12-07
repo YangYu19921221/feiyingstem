@@ -1,0 +1,296 @@
+<template>
+	<!-- 音标教材目录(网页 pages/PhoneticLessons.tsx + styles/pages/phonetics.css eh-pn-lay / eh-pn-les*):48 节,每节两种练法 ——「读音标」练发音、「写音标」练拼读(卡片版是主入口,整页版是同一件事的考核版式)。
+	     电脑 / 大平板(≥ 900)左边「继续上次 + 每一节」、右边「我的音标学习 + 音标听力」;手机从上往下: 继续上次 → 我的音标学习 + 音标听力 → 每一节。
+	     「继续上次」的判据: 跨教材取 last_practiced_at 最近的一节(48 节在手机上是 9.7 屏,学到第 30 节的孩子每次进来都要划 6 屏)。
+	     出错写明原因并能就地再试一次;写过、读过的记录都还在。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
+		<eh-top title="音标练习" sub="先读音标练发音,再写音标练拼读" :lined="true" />
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingTop: '4px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<!-- 出错 -->
+				<view v-if="error != ''" class="eh-card phl-state">
+					<eh-state kind="error" title="目录没打开" :desc="error + ' 写过、读过的记录都还在。'">
+						<view class="eh-btn eh-btn-primary phl-sbtn" hover-class="eh-btn-down" @click="retry"><text class="eh-btn-t">再试一次</text></view>
+						<view class="phl-textbtn" hover-class="eh-press" @click="toHub"><text class="phl-textbtn-t">返回音标学习</text></view>
+					</eh-state>
+				</view>
+
+				<!-- 加载中 -->
+				<view v-else-if="books == null">
+					<view class="phl-skel" :style="{ height: '86px' }" />
+					<view class="phl-skel" :style="{ height: '180px', marginTop: '14px' }" />
+					<view class="phl-skel" :style="{ height: '190px', marginTop: '14px' }" />
+					<text class="eh-t-sm phl-loadt">正在取目录…</text>
+				</view>
+
+				<!-- 一本教材都没有 -->
+				<view v-else-if="books.length == 0" class="eh-card phl-state">
+					<eh-state kind="empty" title="还没有音标教材" desc="老师导入教材后,这里会出现每一节的练习。先去看看音标视频。">
+						<view class="eh-btn eh-btn-primary phl-sbtn" hover-class="eh-btn-down" @click="toHub"><text class="eh-btn-t">去看音标视频</text></view>
+					</eh-state>
+				</view>
+
+				<view v-else :class="wide ? 'eh-row-top' : ''">
+					<!-- ===== 左栏(手机上顺序: 继续上次 → 右栏 → 每一节) ===== -->
+					<view :style="{ width: leftW + 'px' }">
+						<!-- 继续上次 -->
+						<view v-if="resume != null" class="eh-card phl-cont" hover-class="eh-press" @click="openCards(resume.id)">
+							<view class="phl-code"><text class="phl-code-t">{{ resume.code }}</text></view>
+							<view class="eh-grow phl-cont-mid">
+								<text class="phl-cont-h">{{ '接着练 ' + resume.code + ' · 卡片写音标' }}</text>
+								<text v-if="resume.mastered_count > 0" class="eh-t-sm">{{ '写对 ' + resume.mastered_count + ' / ' + resume.item_count }}</text>
+								<text v-else class="eh-t-sm">上次练过,还没写对</text>
+								<view v-if="resume.item_count > 0 && resume.mastered_count > 0" class="phl-bar phl-bar-top"><view class="phl-bar-fill phl-bar-green" :style="{ width: barPct(resume) + '%' }" /></view>
+							</view>
+							<view class="eh-btn eh-btn-sm eh-btn-primary phl-cont-go"><text class="eh-btn-t-sm">继续</text></view>
+						</view>
+
+						<!-- 手机: 右栏内容接在继续上次后面 -->
+						<view v-if="!wide" class="phl-m-side">
+							<ph-report :width="leftW" />
+							<view v-if="hasListening" class="eh-card eh-pad phl-listen">
+								<view class="eh-row eh-wrap phl-listen-head">
+									<text class="eh-h2">🎧 音标听力</text>
+									<text class="eh-t-xs phl-listen-sub">听一个词,写出单词和音标</text>
+								</view>
+								<view v-for="g in listening" :key="g.id">
+									<text v-if="listening.length > 1" class="phl-lgname">{{ g.name }}</text>
+									<view class="eh-row eh-wrap phl-lsets">
+										<view v-for="(st, si) in g.sets" :key="st.id" class="phl-lset" :style="{ width: lsetW + 'px', marginRight: (si % 2 == 0 ? 8 : 0) + 'px' }" hover-class="eh-press" @click="openListening(st.id)">
+											<text class="phl-lset-h">{{ st.title }}</text>
+											<text class="eh-t-xs">{{ st.done_count > 0 ? ('做了 ' + st.done_count + '/' + st.item_count + ' · 对 ' + st.right_count) : (st.item_count + ' 题') }}</text>
+										</view>
+									</view>
+								</view>
+							</view>
+						</view>
+
+						<!-- 每一本、每一节 -->
+						<view v-for="(b, bi) in books" :key="b.id" :style="{ marginTop: (bi > 0 ? 22 : (resume != null || !wide ? 14 : 0)) + 'px' }">
+							<view class="eh-section-head phl-bookhead">
+								<view class="eh-row">
+									<text class="eh-h2">{{ b.name }}</text>
+									<text class="phl-count">{{ b.lessons.length + ' 节' }}</text>
+								</view>
+								<text v-if="hasVideo(b)" class="eh-t-xs">有视频的节标了 🎬</text>
+							</view>
+							<view class="eh-row eh-wrap phl-lessons">
+								<view v-for="(ls, li) in b.lessons" :key="ls.id" :class="resume != null && resume.id == ls.id ? 'eh-card phl-les phl-les-now' : 'eh-card phl-les'"
+									:style="{ width: lessonW + 'px', marginRight: (lessonCols == 2 && li % 2 == 0 ? 10 : 0) + 'px' }">
+									<view class="eh-row eh-wrap phl-les-top">
+										<text class="phl-cd">{{ ls.code }}</text>
+										<view class="eh-chip"><text class="eh-chip-t">{{ ls.item_count + ' 词' }}</text></view>
+										<!-- 剔过敏感词的节要标出来,免得老师照纸书上课以为系统漏词 -->
+										<view v-if="ls.removed_count > 0" class="eh-chip phl-chip-y"><text class="eh-chip-t phl-chip-y-t">{{ '已剔 ' + ls.removed_count }}</text></view>
+										<view v-if="ls.has_video" class="eh-chip eh-chip-orange"><text class="eh-chip-t-orange">🎬 有视频</text></view>
+										<view v-if="resume != null && resume.id == ls.id" class="eh-chip phl-chip-s"><text class="eh-chip-t phl-chip-s-t">上次在这</text></view>
+									</view>
+
+									<!-- 这节教的音素(元音橙、辅音蓝): 48 张卡只有编号和词数时长得一模一样 -->
+									<view v-if="ls.highlight != null && ls.highlight.length > 0" class="eh-row eh-wrap phl-phs">
+										<view v-for="(h, hi) in ls.highlight" :key="hi" class="eh-row phl-ph">
+											<text v-for="(sg, si2) in segsOf(h)" :key="si2" :class="'phl-ipa phl-ipa-' + sg.kind">{{ sg.text }}</text>
+										</view>
+									</view>
+
+									<!-- 「练过没有」的判据是 last_practiced_at 而不是写对数: 全点了「看答案」的节写对数是 0,最该回去练 -->
+									<view v-if="ls.last_practiced_at != null && ls.item_count > 0" class="phl-prog">
+										<view class="eh-row eh-between phl-prog-k">
+											<text class="phl-prog-t">写音标</text>
+											<text :class="ls.mastered_count > 0 ? 'phl-prog-t phl-prog-ok' : 'phl-prog-t'">{{ ls.mastered_count > 0 ? ('写对 ' + ls.mastered_count + '/' + ls.item_count) : '练过 · 还没写对' }}</text>
+										</view>
+										<view class="phl-bar"><view :class="ls.mastered_count > 0 ? 'phl-bar-fill phl-bar-green' : 'phl-bar-fill phl-bar-none'" :style="{ width: barPct(ls) + '%' }" /></view>
+									</view>
+
+									<!-- 三种练法: 前两个是主入口(学 → 练),整页版放第二排 -->
+									<view class="eh-row phl-btns">
+										<view class="eh-btn eh-btn-ghost phl-btn phl-btn-l" hover-class="eh-btn-down" @click="openRead(ls.id)">
+											<image class="phl-btn-ico" src="/static/icons/speaker-ink.png" mode="aspectFit" />
+											<text class="eh-btn-t-ink">读音标</text>
+										</view>
+										<view :class="resume != null && resume.id == ls.id ? 'eh-btn eh-btn-primary phl-btn' : 'eh-btn eh-btn-ghost phl-btn'" hover-class="eh-btn-down" @click="openCards(ls.id)">
+											<text :class="resume != null && resume.id == ls.id ? 'eh-btn-t phl-btn-t' : 'eh-btn-t-ink'">卡片写音标</text>
+										</view>
+									</view>
+									<view class="phl-whole" hover-class="eh-press" @click="openFill(ls.id)"><text class="phl-whole-t">{{ '整页版 · ' + ls.item_count + ' 词一次交卷' }}</text></view>
+								</view>
+							</view>
+						</view>
+					</view>
+
+					<!-- ===== 右栏(只有宽屏) ===== -->
+					<view v-if="wide" :style="{ width: rightW + 'px', marginLeft: '24px' }">
+						<ph-report :width="rightW" />
+						<view v-if="hasListening" class="eh-card eh-pad phl-listen">
+							<view class="eh-row eh-wrap phl-listen-head">
+								<text class="eh-h2">🎧 音标听力</text>
+								<text class="eh-t-xs phl-listen-sub">听一个词,写出单词和音标</text>
+							</view>
+							<view v-for="g in listening" :key="g.id">
+								<text v-if="listening.length > 1" class="phl-lgname">{{ g.name }}</text>
+								<view class="eh-row eh-wrap phl-lsets">
+									<view v-for="(st, si) in g.sets" :key="st.id" class="phl-lset" :style="{ width: lsetWR + 'px', marginRight: (si % 2 == 0 ? 8 : 0) + 'px' }" hover-class="eh-press" @click="openListening(st.id)">
+										<text class="phl-lset-h">{{ st.title }}</text>
+										<text class="eh-t-xs">{{ st.done_count > 0 ? ('做了 ' + st.done_count + '/' + st.item_count + ' · 对 ' + st.right_count) : (st.item_count + ' 题') }}</text>
+									</view>
+								</view>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+		<!-- 悬浮宠物(网页 FloatingPetWidget): 宽 ≥ 900 才有,手机上网页这页有底部导航、不放 -->
+		<eh-petfloat :bottom="screen.bottomInset" :poke="petPoke" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad, contentWidth } from '@/common/screen'
+	import { go } from '@/common/nav'
+	import { errText } from '@/common/http'
+	import { listBooks, listListeningSets, type PhBook, type PhLessonBrief, type PhListenGroup } from '@/common/phApi'
+	import { segmentIpa } from '@/common/ipaPhonemes'
+
+	const petPoke = ref(0)
+	const books = ref<PhBook[] | null>(null)
+	const error = ref('')
+	const listening = ref<PhListenGroup[]>([])
+	let loadedOnce = false
+
+	// ---- 布局 ----
+	const wide = computed((): boolean => screen.width >= 900)
+	const side = computed((): number => pagePad() + Math.max(0, (contentWidth() - 1180) / 2))
+	const innerW = computed((): number => screen.width - side.value * 2)
+	/** 网页 .eh-pn-lay: ≥ 900 两列 1.45fr : 1fr,列间距 24 */
+	const leftW = computed((): number => (wide.value ? Math.round((innerW.value - 24) * 1.45 / 2.45) : innerW.value))
+	const rightW = computed((): number => innerW.value - 24 - leftW.value)
+	const lessonCols = computed((): number => (screen.width >= 640 ? 2 : 1))
+	const lessonW = computed((): number => (lessonCols.value == 2 ? Math.floor((leftW.value - 10) / 2) : leftW.value))
+	const lsetW = computed((): number => Math.floor((leftW.value - 36 - 8) / 2))
+	const lsetWR = computed((): number => Math.floor((rightW.value - 36 - 8) / 2))
+
+	// ---- 数据 ----
+	const resume = computed((): PhLessonBrief | null => {
+		if (books.value == null) return null
+		let best: PhLessonBrief | null = null
+		for (const b of books.value!) {
+			for (const l of b.lessons) {
+				if (l.last_practiced_at == null || l.last_practiced_at == '') continue
+				if (best == null || (l.last_practiced_at as string) > (best!.last_practiced_at as string)) best = l
+			}
+		}
+		return best
+	})
+	const hasListening = computed((): boolean => {
+		for (const g of listening.value) { if (g.sets.length > 0) return true }
+		return false
+	})
+
+	function load(silent: boolean) {
+		if (!silent) { error.value = ''; books.value = null }
+		listBooks().then((d: PhBook[]) => {
+			books.value = d
+			error.value = ''
+			loadedOnce = true
+		}).catch((e: any) => {
+			// 静默刷新失败不盖掉已经有的目录
+			if (silent && books.value != null) return
+			error.value = errText(e, '目录加载失败,请检查网络后重试。')
+		})
+		// 音标听力(老师建的): 拉不到不影响目录,当没有
+		listListeningSets().then((d: PhListenGroup[]) => { listening.value = d }).catch((_: any) => {})
+	}
+	function retry() { load(false) }
+
+	function barPct(l: PhLessonBrief): number {
+		const m = l.mastered_count
+		const pctv = Math.min(100, m / Math.max(1, l.item_count) * 100)
+		// 0 对也留一小截,示意「练过」
+		return Math.max(m > 0 ? 0 : 4, pctv)
+	}
+	function hasVideo(b: PhBook): boolean {
+		for (const l of b.lessons) { if (l.has_video) return true }
+		return false
+	}
+	function segsOf(h: string): any[] { return segmentIpa(h) }
+
+	function toHub() { go('/student/phonetics') }
+	function openCards(id: number) { go('/student/phonetics/textbook/' + id + '/cards') }
+	function openRead(id: number) { go('/student/phonetics/textbook/' + id + '/read') }
+	function openFill(id: number) { go('/student/phonetics/textbook/' + id + '/fill') }
+	function openListening(id: number) { go('/student/phonetics/listening/' + id) }
+
+	onLoad(() => { load(false) })
+	onShow(() => {
+		refreshScreen()
+		// 练完回来目录上的进度要刷新(网页是每次进来重新取)
+		if (loadedOnce) load(true)
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.phl-state { margin-top: 16px; }
+	.phl-sbtn { margin-right: 8px; }
+	.phl-textbtn { height: 48px; padding: 0 14px; align-items: center; justify-content: center; }
+	.phl-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+	.phl-skel { border-radius: 14px; background-color: #F3E9DE; }
+	.phl-loadt { text-align: center; margin-top: 12px; }
+	.phl-m-side { margin-top: 14px; }
+
+	/* 继续上次 */
+	.phl-cont { flex-direction: row; align-items: center; padding: 14px; }
+	.phl-code { width: 58px; height: 58px; border-radius: 16px; background-color: $orange-soft; align-items: center; justify-content: center; margin-right: 12px; }
+	.phl-code-t { font-size: 17px; line-height: 21px; font-weight: 800; color: $orange-deep; font-family: 'HQNum'; }
+	.phl-cont-mid { min-width: 0; }
+	.phl-cont-h { font-size: 16px; line-height: 22px; font-weight: 700; color: $ink; }
+	.phl-cont-go { margin-left: 10px; }
+	.phl-bar { height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; }
+	.phl-bar-top { margin-top: 8px; }
+	.phl-bar-fill { height: 6px; border-radius: 3px; background-color: $orange; }
+	.phl-bar-green { background-color: $green-btn; }
+	.phl-bar-none { background-color: $ink3; }
+
+	/* 音标听力 */
+	.phl-listen { margin-top: 14px; }
+	.phl-listen-head { justify-content: space-between; }
+	.phl-listen-sub { margin-left: 6px; }
+	.phl-lgname { margin-top: 12px; margin-left: 2px; font-size: 12px; font-weight: 800; color: $ink2; }
+	.phl-lsets { margin-top: 10px; }
+	.phl-lset { padding: 10px 12px; border-radius: 14px; background-color: $sky-soft; justify-content: center; margin-bottom: 8px; }
+	.phl-lset-h { font-size: 15px; line-height: 21px; font-weight: 700; color: $sky-deep; lines: 1; text-overflow: ellipsis; }
+
+	/* 每一节 */
+	.phl-bookhead { flex-wrap: wrap; }
+	.phl-count { margin-left: 8px; font-size: 13px; font-weight: 600; color: $ink2; }
+	.phl-lessons { align-items: flex-start; }
+	.phl-les { padding: 14px; margin-bottom: 10px; }
+	.phl-les-now { border-color: $orange; }
+	.phl-les-top { }
+	.phl-cd { margin-right: 6px; margin-bottom: 6px; font-size: 20px; line-height: 24px; font-weight: 800; color: $ink; font-family: 'HQNum'; }
+	.phl-chip-y { background-color: $yellow-soft; }
+	.phl-chip-y-t { color: $yellow-deep; }
+	.phl-chip-s { background-color: $sky-soft; }
+	.phl-chip-s-t { color: $sky-deep; }
+	.phl-phs { margin-top: 4px; }
+	.phl-ph { margin-right: 10px; margin-bottom: 2px; }
+	.phl-ipa { font-size: 20px; line-height: 26px; font-weight: 700; color: $ink3; }
+	.phl-ipa-vowel { color: $orange-deep; }
+	.phl-ipa-consonant { color: $sky-deep; }
+	.phl-ipa-other { color: $ink3; }
+	.phl-prog { margin-top: 10px; }
+	.phl-prog-k { margin-bottom: 4px; }
+	.phl-prog-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.phl-prog-ok { color: $green-deep; }
+	.phl-btns { margin-top: 10px; }
+	.phl-btn { flex: 1; height: 46px; padding: 0 8px; }
+	.phl-btn-l { margin-right: 8px; }
+	.phl-btn-ico { width: 18px; height: 18px; margin-right: 6px; }
+	.phl-btn-t { font-size: 15px; }
+	.phl-whole { height: 40px; align-items: center; justify-content: center; margin-top: 6px; }
+	.phl-whole-t { font-size: 13px; font-weight: 700; color: $ink2; }
+</style>

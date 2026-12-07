@@ -1,0 +1,55 @@
+<template>
+	<!-- 「还要多练」(网页 canvasKit drawWeakRows): 一张白卡里一行一个词 —— 正确拼写 + 中文 + 孩子当时写成什么(划掉)。
+	     一个都没有时是一条浅绿的「✓ …」。尺寸按 750 宽写、乘 k -->
+	<view :style="{ paddingLeft: px(40), paddingRight: px(40) }">
+		<view v-if="words.length == 0" class="eh-row rw-empty" :style="{ height: px(84), borderRadius: px(22), paddingLeft: px(24), paddingRight: px(24) }">
+			<text class="rw-empty-t" :style="{ fontSize: px(26), lineHeight: px(34) }">{{ '✓ ' + emptyText }}</text>
+		</view>
+		<view v-else class="rw-card" :style="cardStyle">
+			<view v-for="(w, i) in words" :key="i" class="eh-row rw-row" :style="{ height: px(84), paddingLeft: px(26), paddingRight: px(26) }">
+				<view v-if="i > 0" class="rw-line" :style="{ left: px(24), right: px(24) }" />
+				<view class="eh-row eh-grow rw-left">
+					<text class="rw-word" :style="{ fontSize: px(32), lineHeight: px(42) }">{{ w['word'] }}</text>
+					<text v-if="w['meaning'] != null" class="rw-mean eh-grow" :style="{ fontSize: px(22), lineHeight: px(30), marginLeft: px(14) }">{{ w['meaning'] }}</text>
+				</view>
+				<view v-if="w['wrote'] != null" class="eh-row rw-right" :style="{ marginLeft: px(24) }">
+					<text class="rw-say" :style="{ fontSize: px(20), lineHeight: px(28), marginRight: px(10) }">写成</text>
+					<view class="rw-wrote">
+						<text class="rw-wrote-t" :style="{ fontSize: px(26), lineHeight: px(34), maxWidth: px(200) }">{{ w['wrote'] }}</text>
+						<!-- 删除线: 珊瑚色,字本身是灰的 -->
+						<view class="rw-strike" :style="{ height: px(3), top: px(18) }" />
+					</view>
+				</view>
+			</view>
+		</view>
+		<text v-if="more > 0" class="rw-more" :style="{ fontSize: px(22), lineHeight: px(30), marginTop: px(12), marginLeft: px(6) }">{{ moreText }}</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	// words: [{ word, meaning, wrote }](meaning / wrote 没有就是 null)
+	const props = defineProps<{ k: number; words: any[]; more: number; emptyText: string; moreText: string }>()
+	function px(v: number): string { return (v * props.k) + 'px' }
+	const cardStyle = computed((): any => ({
+		borderRadius: px(24), paddingTop: px(8), paddingBottom: px(8), borderWidth: px(1.5),
+		boxShadow: '0 ' + px(4) + ' 0 #E9D6C2',
+	}))
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.rw-empty { background-color: $green-soft; }
+	.rw-empty-t { font-weight: 700; color: $green-deep; lines: 1; text-overflow: ellipsis; }
+	.rw-card { background-color: $paper; border-style: solid; border-color: $line; }
+	.rw-row { position: relative; }
+	.rw-line { position: absolute; top: 0; height: 1.5px; background-color: $line; }
+	.rw-left { align-items: center; }
+	.rw-word { font-family: 'BoardWord'; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; flex-shrink: 1; }
+	.rw-mean { font-weight: 400; color: $ink2; lines: 1; text-overflow: ellipsis; }
+	.rw-right { align-items: center; }
+	.rw-say { font-weight: 700; color: $ink3; }
+	.rw-wrote { position: relative; }
+	.rw-wrote-t { font-family: 'BoardWord'; font-weight: 700; color: $ink2; lines: 1; text-overflow: ellipsis; }
+	.rw-strike { position: absolute; left: -2px; right: -2px; background-color: $coral; }
+	.rw-more { font-weight: 700; color: $ink3; }
+</style>

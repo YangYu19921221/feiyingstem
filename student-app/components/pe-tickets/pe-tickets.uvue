@@ -1,0 +1,99 @@
+<template>
+	<!-- 今天还能打几场对战(网页 components/pet/BattleTicketsCard)。规则真源 backend/app/services/battle_tickets.py:
+	     每一句说明、每一项「怎么再拿」都是接口给的,这里不另写。
+	     宠物页放 compact(一行 + 点开看怎么再拿),对战大厅放完整版。平台关了这条规则(enabled=false)整块不显示。 -->
+	<view v-if="tickets != null && tickets['enabled'] === true" class="eh-card eh-pad">
+		<view class="eh-row">
+			<view v-if="left > 0" class="eh-tile-ico eh-bg-orange"><image class="eh-tile-img" :src="asset('/eh/ico/ticket.webp')" mode="aspectFit" /></view>
+			<image v-else class="ptk-outart" :src="asset('/eh/art/st-tickets-out.webp')" mode="aspectFit" />
+			<view class="eh-grow ptk-ml12">
+				<text class="eh-h3">{{ headline }}</text>
+				<text class="eh-t-sm">{{ sub }}</text>
+			</view>
+			<view v-if="compact" class="eh-btn eh-btn-ghost eh-btn-sm ptk-ml8" hover-class="eh-press" @click="open = !open">
+				<text class="ptk-more-t">{{ open ? '收起' : '怎么再拿' }}</text>
+			</view>
+		</view>
+
+		<view class="eh-row eh-wrap ptk-pips">
+			<view v-for="i in pipIdx" :key="i" :class="pipClass(i)" />
+		</view>
+
+		<view v-if="open">
+			<view class="ptk-mt8">
+				<view v-for="(s, si) in sources" :key="s['key']" :class="si > 0 ? 'eh-row ptk-src ptk-src-line' : 'eh-row ptk-src'"
+					:hover-class="s['route'] != null ? 'eh-press' : 'none'" @click="openSource(s)">
+					<view class="eh-grow">
+						<text class="eh-h3">{{ s['label'] }}</text>
+						<text class="eh-t-xs">{{ s['detail'] }}</text>
+					</view>
+					<text :class="num(s['got']) > 0 ? 'ptk-got ptk-got-on' : 'ptk-got'">{{ num(s['got']) > 0 ? ('已拿 ' + num(s['got']) + ' 场') : '还没拿' }}</text>
+					<image v-if="s['route'] != null" class="eh-chevron ptk-ml4" src="/static/icons/chevron-orange.png" mode="aspectFit" />
+				</view>
+			</view>
+			<view class="ptk-lines">
+				<text v-for="l in lines" :key="l" class="ptk-line">{{ '· ' + l }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { asset } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { num } from '@/common/mhText'
+
+	const props = withDefaults(defineProps<{ tickets: any | null; compact?: boolean }>(), { compact: false })
+	const open = ref(!props.compact)
+
+	const left = computed(() => (props.tickets != null ? num(props.tickets!['left']) : 0))
+	const cap = computed(() => (props.tickets != null ? num(props.tickets!['cap']) : 0))
+	const used = computed(() => (props.tickets != null ? num(props.tickets!['used']) : 0))
+	const earned = computed(() => (props.tickets != null ? num(props.tickets!['earned']) : 0))
+	const capped = computed(() => props.tickets != null && props.tickets!['capped'] === true)
+	const headline = computed(() => (left.value > 0 ? ('今天还能打 ' + left.value + ' 场') : (capped.value ? '今天的场数打完了' : '今天的场数用完了')))
+	const sub = computed(() => {
+		if (capped.value && left.value == 0) return '一天最多 ' + cap.value + ' 场,明天再来'
+		if (left.value > 0) return '已经打了 ' + used.value + ' 场 · 一天最多 ' + cap.value + ' 场'
+		return '做下面任意一项就能再打'
+	})
+	const pipIdx = computed((): number[] => {
+		const out: number[] = []
+		for (let i = 0; i < cap.value; i++) out.push(i)
+		return out
+	})
+	const sources = computed((): any[] => (props.tickets != null ? ((props.tickets!['sources'] ?? []) as any[]) : []))
+	const lines = computed((): string[] => (props.tickets != null ? ((props.tickets!['lines'] ?? []) as string[]) : []))
+
+	function pipClass(i: number): string {
+		if (i < used.value) return 'ptk-pip ptk-pip-used'
+		if (i < earned.value) return 'ptk-pip ptk-pip-ready'
+		return 'ptk-pip ptk-pip-locked'
+	}
+	function openSource(s: any) {
+		const r = s['route']
+		if (r == null || r == '') return
+		go(r as string)
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.ptk-outart { width: 64px; height: 64px; margin-top: -10px; margin-bottom: -10px; margin-left: -6px; margin-right: -4px; }
+	.ptk-ml12 { margin-left: 12px; }
+	.ptk-ml8 { margin-left: 8px; }
+	.ptk-ml4 { margin-left: 4px; }
+	.ptk-mt8 { margin-top: 8px; }
+	.ptk-more-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.ptk-pips { margin-top: 12px; }
+	.ptk-pip { height: 10px; width: 28px; border-radius: 5px; margin-right: 6px; margin-bottom: 6px; }
+	.ptk-pip-ready { background-color: $orange; }
+	.ptk-pip-used { background-color: #F6C9B3; }
+	.ptk-pip-locked { border-width: 1.5px; border-style: dashed; border-color: $edge; }
+	.ptk-src { padding: 10px 0; min-height: 36px; }
+	.ptk-src-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.ptk-got { font-size: 13px; font-weight: 700; color: $ink3; margin-left: 10px; }
+	.ptk-got-on { color: $green-deep; }
+	.ptk-lines { margin-top: 10px; }
+	.ptk-line { font-size: 12px; color: $ink2; line-height: 18px; margin-bottom: 3px; }
+</style>

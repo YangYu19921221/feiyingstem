@@ -1,0 +1,194 @@
+<template>
+	<!-- 摄像头看孩子在不在(网页 components/CameraPresence.tsx;规则真源 backend services/focus_watch.py 文件头第 2 条)。
+	     家长同意了才有(common/camPresence.cameraAllowed),挂在 eh-focus 里,所以有专注力提醒的学习页都带着它。
+	     - 每 2 秒从前置摄像头取一帧,交给系统的人脸检测(uni_modules/eh-face)数有没有人脸:不上传、不保存、不认人
+	     - 连续 10 秒看不到人 → 顶上提醒「看不到你啦」;人回来时把这次离开了多久报给服务器(满 10 秒才报)
+	     - 切出 App / 去了别的页面不看(那段归切屏),切走那一刻把正在算的离开结束掉
+	     - 一直露着小画面 + 红点,孩子知道它开着;点一下说清是怎么回事
+	     - 开不起来(孩子没允许 / 没有摄像头 / 这台手机算不了)只报一次原因给家长,不挡学习
+	     小画面放在屏幕左边中间、一半贴着边: 网页放左下角,App 的学习页底部都是大按钮,放那儿会挡住。 -->
+	<view v-if="allowed && state != 'off'" class="cm-root">
+		<view class="cm-cam" :style="{ top: camTop + 'px' }" @click="explain">
+			<camera id="eh-cam" class="cm-view" device-position="front" flash="off" resolution="low" frame-size="small"
+				@initdone="onInit" @error="onError" @stop="onStop" />
+			<view class="cm-dot" />
+		</view>
+		<view v-if="noFace && !hidden" class="cm-tip" :style="{ top: tipTop + 'px', left: tipLeft + 'px', width: tipW + 'px' }">
+			<text class="cm-tip-t">📷 看不到你啦,回到屏幕前接着学</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { post } from '@/common/http'
+	import { screen } from '@/common/screen'
+	import { cameraAllowed, setCamState } from '@/common/camPresence'
+	import { faceCount } from '@/uni_modules/eh-face'
+
+	/** hidden: 页面切到后台 / 去了别的页面;tipTop: 提醒贴在哪(和专注力轻提醒同一个位置);page: 报离开时带上是哪一页 */
+	const props = withDefaults(defineProps<{ hidden?: boolean; tipTop?: number; page?: string }>(), { hidden: false, tipTop: 100, page: '' })
+
+	const CHECK_EVERY = 2000
+	const NO_FACE_MS = 10000
+	const allowed = ref(false)
+	const state = ref('starting')   // starting / on / off
+	const noFace = ref(false)
+
+	let ctx: CameraContext | null = null
+	let listener: CameraContextCameraFrameListener | null = null
+	let timer = 0
+	let busy = false
+	let alive = true
+	let reported = false
+	let fails = 0
+	/** 这次「看不到人」从什么时候开始(0 = 看得到人 / 没在看) */
+	let missingSince = 0
+
+	const camTop = computed((): number => Math.round(screen.height * 0.5) - 26)
+	const tipW = computed((): number => Math.min(300, screen.width - 32))
+	const tipLeft = computed((): number => Math.round((screen.width - tipW.value) / 2))
+
+	function reportStatus(st: string) {
+		if (reported) return
+		reported = true
+		post<any>('/student/presence/camera-status', { status: st }).catch(() => {})
+	}
+	/** 结束这次离开: 满 10 秒才报 */
+	function closeEpisode(endAt: number) {
+		if (missingSince > 0 && endAt - missingSince >= NO_FACE_MS) {
+			const body: any = { kind: 'no_face', away_ms: Math.round(endAt - missingSince) }
+			if (props.page != '') body['page'] = props.page.substring(0, 80)
+			post<any>('/student/presence/focus-event', body).catch(() => {})
+		}
+		missingSince = 0
+		if (noFace.value) noFace.value = false
+		setCamState(state.value == 'on', false)
+	}
+	function stopLoop() {
+		if (timer != 0) { clearInterval(timer); timer = 0 }
+		if (listener != null) { try { listener!.stop({}) } catch (e) { /* 没开着 */ } }
+		busy = false
+	}
+	function turnOff(st: string) {
+		reportStatus(st)
+		stopLoop()
+		closeEpisode(Date.now())
+		state.value = 'off'
+		setCamState(false, false)
+	}
+
+	function onFrame(f: CameraContextOnCameraFrame) {
+		if (!busy) return
+		// 只要一帧: 拿到就停,两秒后再要(一直开着每秒要传几十帧给页面)
+		if (listener != null) { try { listener!.stop({}) } catch (e) { /* 已经停了 */ } }
+		const data = f.data
+		const w = f.width ?? 0
+		const h = f.height ?? 0
+		let n = -1
+		if (data != null && w > 0 && h > 0) {
+			try { n = faceCount(data!, w, h) } catch (e) { n = -1 }
+		}
+		busy = false
+		if (!alive || props.hidden) return
+		if (n < 0) {
+			// 一帧算不了偶尔有;连着 5 次算不了 = 这台手机做不了,关掉、告诉家长
+			fails++
+			if (fails >= 5) turnOff('error')
+			return
+		}
+		fails = 0
+		const now = Date.now()
+		if (n > 0) {
+			closeEpisode(now)
+		} else {
+			if (missingSince == 0) missingSince = now
+			if (now - missingSince >= NO_FACE_MS && !noFace.value) {
+				noFace.value = true
+				setCamState(true, true)
+			}
+		}
+	}
+
+	function tick() {
+		if (busy || !alive || props.hidden || state.value != 'on' || listener == null) return
+		busy = true
+		try {
+			listener!.start({})
+		} catch (e) {
+			busy = false
+		}
+		// 一直没回帧(相机卡住)就别一直占着,下一轮再要
+		setTimeout(() => { busy = false }, 1500)
+	}
+
+	function onInit(_: any) {
+		if (!alive || state.value == 'off') return
+		ctx = uni.createCameraContext()
+		if (ctx == null) { turnOff('error'); return }
+		listener = ctx!.onCameraFrame((f: CameraContextOnCameraFrame) => { onFrame(f) })
+		if (listener == null) { turnOff('error'); return }
+		state.value = 'on'
+		reportStatus('on')
+		setCamState(true, false)
+		if (timer == 0) timer = setInterval(() => { tick() }, CHECK_EVERY)
+	}
+	function onError(_: any) { turnOff('denied') }
+	/** 系统把摄像头停了(切到后台、被别的 App 占了): 正在算的离开到这里结束,回来后等下一帧再算 */
+	function onStop(_: any) { closeEpisode(Date.now()) }
+
+	/** 第一次用系统会先问「允许用相机吗」,孩子点之前别算超时: 每秒看一眼授权,
+	 *  点了允许再等 8 秒,还没开起来(模拟器、没有前置摄像头的平板)就算开不了。
+	 *  安卓上还没问过也显示 denied,真被拒绝由 camera 组件的 error 事件报。 */
+	function waitPermission(n: number) {
+		if (!alive || state.value != 'starting') return
+		const st = uni.getAppAuthorizeSetting().cameraAuthorized
+		if (st == 'authorized') {
+			setTimeout(() => { if (alive && state.value == 'starting') turnOff('unavailable') }, 8000)
+			return
+		}
+		if (st == 'config error') { turnOff('error'); return }
+		// #ifdef APP-IOS
+		if (st == 'denied') { turnOff('denied'); return }
+		// #endif
+		if (n < 120) setTimeout(() => { waitPermission(n + 1) }, 1000)
+	}
+
+	function explain() {
+		uni.showModal({
+			title: '摄像头开着',
+			content: '家长同意了用摄像头看你在不在座位前。画面只在这台设备上看,不上传、不保存,也不认是谁。',
+			showCancel: false,
+			confirmText: '知道了',
+		})
+	}
+
+	watch((): boolean => props.hidden, (h: boolean) => {
+		if (h) closeEpisode(Date.now())
+	})
+
+	onMounted(() => {
+		cameraAllowed().then((ok: boolean) => {
+			if (!alive) return
+			allowed.value = ok
+			if (ok) waitPermission(0)
+		})
+	})
+	onUnmounted(() => {
+		alive = false
+		stopLoop()
+		closeEpisode(Date.now())
+		setCamState(false, false)
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.cm-root { }
+	.cm-cam { position: fixed; left: -6px; width: 46px; height: 52px; border-radius: 14px; overflow: hidden; z-index: 58;
+		background-color: #e5e7eb; border-width: 2px; border-style: solid; border-color: #ffffff; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18); }
+	.cm-view { width: 46px; height: 52px; }
+	.cm-dot { position: absolute; right: 4px; top: 4px; width: 8px; height: 8px; border-radius: 4px; background-color: #ef4444; }
+	.cm-tip { position: fixed; z-index: 70; padding: 10px 16px; border-radius: 16px; background-color: #fffbeb;
+		border-width: 1px; border-style: solid; border-color: #fcd34d; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12); align-items: center; }
+	.cm-tip-t { font-size: 14px; font-weight: 600; color: #92400e; text-align: center; }
+</style>

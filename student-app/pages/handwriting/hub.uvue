@@ -1,0 +1,326 @@
+<template>
+	<!-- 纸笔听写入口(网页 pages/HandwritingHub.tsx): 选书 → 选单元 → 手写听写 / 打印默写纸。
+	     只列分到自己名下的书(owned),口径和首页书架一致;超过 6 本给搜索、先放 6 本;单元超过 12 个给搜索、先放 12 个。
+	     没开的单元写原因(没分配 / 只能从作业进),不放按钮。书本 / 单元没取到单独一屏写原因 + 再试一次,不显示成「还没有分配单词本」。
+	     大平板(≥ 900)左边一列书(换书不用退回去)、右边单元;手机上顶上一行「换一本」。返回键在选了书时先回到选书。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
+		<eh-top title="纸笔听写" sub="在纸上写,拍照批改" :lined="true" :custom-back="true" @back="onBack" />
+		<scroll-view direction="vertical" class="eh-grow" :scroll-top="scrollTop">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: '14px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<view class="eh-card eh-row hh-hero">
+					<image class="hh-hero-img" :src="asset('/eh/art/camera.webp')" mode="aspectFit" />
+					<view class="eh-grow pr-ml12">
+						<text class="eh-h3">听 App 报词,在纸上写,拍一张照片自动批改</text>
+						<view class="eh-row eh-wrap hh-steps3">
+							<view class="eh-chip hh-chip"><text class="eh-chip-t">① 听词写在纸上</text></view>
+							<view class="eh-chip hh-chip"><text class="eh-chip-t">② 拍照</text></view>
+							<view class="eh-chip hh-chip"><text class="eh-chip-t">③ 看批改再保存</text></view>
+						</view>
+					</view>
+				</view>
+
+				<!-- 取书中 -->
+				<view v-if="loading" class="eh-section">
+					<view class="eh-section-head"><text class="eh-h2">选一本书</text></view>
+					<view class="eh-row eh-wrap">
+						<view v-for="i in SKEL6" :key="i" class="pr-skel" :style="{ width: bookW + 'px', height: Math.round(bookW * 1.36) + 'px', marginRight: ((i + 1) % cols == 0 ? 0 : gap) + 'px', marginBottom: '14px' }" />
+					</view>
+				</view>
+
+				<view v-else-if="error != ''" class="eh-card eh-section">
+					<eh-state kind="error" title="书本没加载出来" :desc="error + '。你的书都还在,再试一次就好。'" />
+					<view class="eh-row hh-acts-c">
+						<view class="eh-btn eh-btn-ghost hh-sm" hover-class="eh-btn-down" @click="onBack"><text class="eh-btn-t eh-btn-t-ink hh-sm-t">返回</text></view>
+						<view class="eh-btn eh-btn-primary hh-sm pr-ml8" hover-class="eh-btn-down" @click="loadBooks"><text class="eh-btn-t hh-sm-t">再试一次</text></view>
+					</view>
+				</view>
+
+				<view v-else-if="ownedBooks.length == 0" class="eh-card eh-section">
+					<eh-state kind="empty" title="还没有可以听写的书" desc="老师给你分配单词本以后,这里就能选单元听写了。" />
+					<view class="eh-row hh-acts-c">
+						<view class="eh-btn eh-btn-primary hh-sm" hover-class="eh-btn-down" @click="goHome"><text class="eh-btn-t hh-sm-t">回首页</text></view>
+					</view>
+				</view>
+
+				<!-- 选书 -->
+				<view v-else-if="book == null" class="eh-section">
+					<view class="eh-section-head">
+						<text class="eh-h2">选一本书</text>
+						<text class="eh-t-sm eh-c-muted">{{ ownedBooks.length + ' 本' }}</text>
+					</view>
+					<view v-if="ownedBooks.length > BOOK_LIMIT" class="eh-row hh-search">
+						<input class="eh-grow hh-search-in" :value="bookSearch" placeholder="找书名,比如 七上" confirm-type="search" @input="onBookSearch" />
+						<view v-if="bookSearch != ''" class="hh-clear" hover-class="eh-press" @click="bookSearch = ''"><image class="hh-clear-ico" src="/static/icons/close-ink.png" mode="aspectFit" /></view>
+					</view>
+					<text v-if="matchedBooks.length == 0" class="hh-nomatch">{{ '没有找到「' + bookSearch.trim() + '」,换个词试试' }}</text>
+					<view v-else class="eh-row eh-wrap">
+						<view v-for="(b, i) in visibleBooks" :key="num(b['id'])" class="hh-bk" :style="{ width: bookW + 'px', marginRight: ((i + 1) % cols == 0 ? 0 : gap) + 'px' }"
+							hover-class="eh-press" @click="openBook(num(b['id']))">
+							<eh-jacket :book="b" :width="bookW" :progress="num(b['progress_percentage'])" />
+							<text class="hh-bk-t">{{ str(b['name']) }}</text>
+							<text class="hh-bk-m">{{ bookMeta(b) }}</text>
+						</view>
+					</view>
+					<view v-if="booksCollapsed" class="eh-btn eh-btn-ghost hh-sm hh-more" hover-class="eh-btn-down" @click="showAllBooks = true">
+						<text class="eh-btn-t eh-btn-t-ink hh-sm-t">{{ '显示全部 ' + matchedBooks.length + ' 本' }}</text>
+					</view>
+				</view>
+
+				<!-- 选了书: 选单元 -->
+				<view v-else :class="twoCol ? 'eh-row hh-two' : 'hh-one'">
+					<view v-if="twoCol" class="eh-card hh-sidebooks">
+						<view v-for="(b, i) in ownedBooks" :key="num(b['id'])" :class="(i > 0 ? 'eh-row eh-li eh-li-line' : 'eh-row eh-li') + (num(b['id']) == openBookId ? ' hh-side-on' : '')"
+							hover-class="eh-press" @click="openBook(num(b['id']))">
+							<eh-jacket :book="b" :width="34" />
+							<view class="eh-grow pr-ml10">
+								<text class="eh-h3 hh-trunc">{{ str(b['name']) }}</text>
+								<text class="eh-t-xs eh-c-muted">{{ bookMeta(b) }}</text>
+							</view>
+						</view>
+					</view>
+					<view :class="twoCol ? 'eh-grow hh-right' : ''">
+						<view class="eh-card eh-row hh-picked">
+							<eh-jacket :book="book!" :width="46" :progress="num(book!['progress_percentage'])" />
+							<view class="eh-grow pr-ml12">
+								<text class="eh-h3 hh-trunc">{{ str(book!['name']) }}</text>
+								<text class="eh-t-xs eh-c-muted">{{ bookMeta(book!) }}</text>
+							</view>
+							<view class="eh-btn eh-btn-ghost hh-sm" hover-class="eh-btn-down" @click="closeBook"><text class="eh-btn-t eh-btn-t-ink hh-sm-t">换一本</text></view>
+						</view>
+						<view class="eh-section-head hh-uhead">
+							<text class="eh-h2">选一个单元</text>
+							<text v-if="!unitsLoading && unitsError == '' && units.length > 0" class="eh-t-sm eh-c-muted">{{ openCount == units.length ? ('共 ' + units.length + ' 个') : ('开了 ' + openCount + ' 个') }}</text>
+						</view>
+
+						<view v-if="unitsLoading" class="eh-card hh-list">
+							<view v-for="i in SKEL4" :key="i" :class="i > 0 ? 'eh-li eh-li-line' : 'eh-li'"><view class="pr-skel hh-skel-li" /></view>
+						</view>
+						<view v-else-if="unitsError != ''" class="eh-card">
+							<eh-state kind="error" title="单元没加载出来" :desc="unitsError + '。书还在,再试一次就好。'" />
+							<view class="eh-row hh-acts-c"><view class="eh-btn eh-btn-primary hh-sm" hover-class="eh-btn-down" @click="loadUnits(num(book!['id']))"><text class="eh-btn-t hh-sm-t">再试一次</text></view></view>
+						</view>
+						<view v-else-if="units.length == 0" class="eh-card">
+							<eh-state kind="empty" title="这本书还没有单元" desc="老师往书里加了单元以后,这里就能听写了。先换一本试试。" />
+						</view>
+						<view v-else>
+							<view v-if="units.length > UNIT_LIMIT" class="eh-row hh-search">
+								<input class="eh-grow hh-search-in" :value="unitSearch" :placeholder="'找单元(共 ' + units.length + ' 个)'" confirm-type="search" @input="onUnitSearch" />
+								<view v-if="unitSearch != ''" class="hh-clear" hover-class="eh-press" @click="unitSearch = ''"><image class="hh-clear-ico" src="/static/icons/close-ink.png" mode="aspectFit" /></view>
+							</view>
+							<text v-if="matchedUnits.length == 0" class="hh-nomatch">{{ '没有找到「' + unitSearch.trim() + '」,换个词试试' }}</text>
+							<view v-else class="eh-card hh-list">
+								<view v-for="(u, i) in visibleUnits" :key="num(u['unit_id'])" :class="i > 0 ? 'eh-li eh-li-line hh-uli' : 'eh-li hh-uli'">
+									<view class="eh-row hh-urow">
+										<view :class="locked(u) ? 'hh-uno hh-uno-lock' : 'hh-uno'"><text :class="locked(u) ? 'hh-uno-t hh-uno-t-lock' : 'hh-uno-t'">{{ locked(u) ? '🔒' : String(unitNoOf(u)) }}</text></view>
+										<view class="eh-grow pr-ml10">
+											<text :class="locked(u) ? 'eh-h3 hh-trunc hh-lock-t' : 'eh-h3 hh-trunc'">{{ str(u['unit_name']) }}</text>
+											<text class="eh-t-xs eh-c-muted">{{ locked(u) ? (u['homework_only'] === true ? '这个单元要从老师布置的作业里进' : '老师还没给你开这个单元') : (num(u['word_count']) + ' 个词') }}</text>
+										</view>
+									</view>
+									<view v-if="!locked(u)" class="eh-row hh-uacts">
+										<view class="eh-btn eh-btn-ghost hh-sm" hover-class="eh-btn-down" @click="openSheet(num(u['unit_id']))"><text class="eh-btn-t eh-btn-t-ink hh-sm-t">打印默写纸</text></view>
+										<view class="eh-row eh-btn eh-btn-primary hh-sm pr-ml8" hover-class="eh-btn-down" @click="openDictate(num(u['unit_id']))">
+											<image class="hh-cam" src="/static/icons/camera-white.png" mode="aspectFit" />
+											<text class="eh-btn-t hh-sm-t">手写听写</text>
+										</view>
+									</view>
+								</view>
+							</view>
+							<view v-if="unitsCollapsed" class="eh-btn eh-btn-ghost hh-sm hh-more" hover-class="eh-btn-down" @click="showAllUnits = true">
+								<text class="eh-btn-t eh-btn-t-ink hh-sm-t">{{ '显示全部 ' + matchedUnits.length + ' 个单元' }}</text>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+		<!-- 悬浮宠物(网页 FloatingPetWidget): 宽 ≥ 900 才有,手机上网页这页有底部导航、不放 -->
+		<eh-petfloat :bottom="screen.bottomInset" :poke="petPoke" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { get, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { go, back } from '@/common/nav'
+	import { num, str, arr } from '@/common/mhText'
+	import { bookProgress } from '@/common/ubApi'
+
+	const petPoke = ref(0)
+	// 书 > 6 折叠 + 搜索(生产有学生被分配 40 本);单元 > 12 折叠 + 搜索(生产有 98 单元的书)
+	const BOOK_LIMIT = 6
+	const UNIT_LIMIT = 12
+	const SKEL6: number[] = [0, 1, 2, 3, 4, 5]
+	const SKEL4: number[] = [0, 1, 2, 3]
+	/** 选的哪本书记在本机: 做完听写返回,还停在这本书的单元上 */
+	const KEY = 'hw_hub_book'
+
+	const books = ref<any[]>([])
+	const loading = ref(true)
+	const error = ref('')
+	const bookSearch = ref('')
+	const showAllBooks = ref(false)
+	const openBookId = ref(0)
+	const units = ref<any[]>([])
+	const unitsLoading = ref(false)
+	const unitsError = ref('')
+	const unitSearch = ref('')
+	const showAllUnits = ref(false)
+	const scrollTop = ref(0)
+	let unitsSeq = 0
+	let restoreId = 0
+
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	const twoCol = computed((): boolean => screen.width >= 900)
+	const cols = computed((): number => (contentW.value >= 760 ? 5 : (contentW.value >= 520 ? 4 : 3)))
+	const gap = computed((): number => 12)
+	const bookW = computed((): number => Math.floor((contentW.value - gap.value * (cols.value - 1)) / cols.value))
+
+	const ownedBooks = computed((): any[] => books.value.filter((b: any): boolean => b['owned'] === true))
+	const bookTerm = computed((): string => bookSearch.value.trim().toLowerCase())
+	const matchedBooks = computed((): any[] => (bookTerm.value != '' ? ownedBooks.value.filter((b: any): boolean => str(b['name']).toLowerCase().indexOf(bookTerm.value) >= 0) : ownedBooks.value))
+	const booksCollapsed = computed((): boolean => bookTerm.value == '' && !showAllBooks.value && matchedBooks.value.length > BOOK_LIMIT)
+	const visibleBooks = computed((): any[] => (booksCollapsed.value ? matchedBooks.value.slice(0, BOOK_LIMIT) : matchedBooks.value))
+	const book = computed((): any | null => {
+		if (openBookId.value == 0) return null
+		for (const b of ownedBooks.value) { if (num(b['id']) == openBookId.value) return b }
+		return null
+	})
+
+	const sortedUnits = computed((): any[] => units.value.slice().sort((a: any, b: any): number => num(a['unit_number']) - num(b['unit_number'])))
+	const openCount = computed((): number => sortedUnits.value.filter((u: any): boolean => u['is_allowed'] !== false).length)
+	const unitTerm = computed((): string => unitSearch.value.trim().toLowerCase())
+	const matchedUnits = computed((): any[] => (unitTerm.value != '' ? sortedUnits.value.filter((u: any): boolean => str(u['unit_name']).toLowerCase().indexOf(unitTerm.value) >= 0) : sortedUnits.value))
+	const unitsCollapsed = computed((): boolean => unitTerm.value == '' && !showAllUnits.value && matchedUnits.value.length > UNIT_LIMIT)
+	const visibleUnits = computed((): any[] => (unitsCollapsed.value ? matchedUnits.value.slice(0, UNIT_LIMIT) : matchedUnits.value))
+
+	function locked(u: any): boolean { return u['is_allowed'] === false }
+	/** 单元编号: 用在整本书里的顺序(搜索时也不变);没编号的单元也给个号 */
+	function unitNoOf(u: any): number {
+		const n = num(u['unit_number'])
+		if (n > 0) return n
+		const id = num(u['unit_id'])
+		const i = sortedUnits.value.findIndex((x: any): boolean => num(x['unit_id']) == id)
+		return i + 1
+	}
+	function bookMeta(b: any): string { return num(b['unit_count']) + ' 单元 · ' + num(b['word_count']) + ' 词' }
+
+	function loadBooks() {
+		loading.value = true
+		error.value = ''
+		get<any>('/student/books').then((r: any) => {
+			books.value = arr(r)
+			if (restoreId > 0) {
+				const id = restoreId
+				restoreId = 0
+				if (ownedBooks.value.some((b: any): boolean => num(b['id']) == id)) openBook(id)
+			}
+		}).catch((e: any) => {
+			error.value = errText(e, '没连上服务器')
+		}).finally(() => { loading.value = false })
+	}
+
+	function loadUnits(bookId: number) {
+		unitsSeq++
+		const seq = unitsSeq
+		unitsLoading.value = true
+		unitsError.value = ''
+		units.value = []
+		bookProgress(bookId).then((p: any) => {
+			if (seq != unitsSeq) return
+			units.value = arr(p['units'])
+		}).catch((e: any) => {
+			if (seq == unitsSeq) unitsError.value = errText(e, '没连上服务器')
+		}).finally(() => { if (seq == unitsSeq) unitsLoading.value = false })
+	}
+
+	function toTop() { scrollTop.value = scrollTop.value == 0 ? 0.1 : 0 }
+	function openBook(id: number) {
+		if (id == openBookId.value && unitsError.value == '') return
+		openBookId.value = id
+		// 换书时清掉上一本的搜索词和展开态,否则搜索残留会让新书「看起来没单元」
+		unitSearch.value = ''
+		showAllUnits.value = false
+		uni.setStorageSync(KEY, String(id))
+		loadUnits(id)
+		toTop()
+	}
+	function closeBook() {
+		unitsSeq++ // 还没回来的单元请求作废
+		openBookId.value = 0
+		units.value = []
+		unitsError.value = ''
+		unitsLoading.value = false
+		uni.removeStorageSync(KEY)
+		toTop()
+	}
+
+	function onBookSearch(e: UniInputEvent) { bookSearch.value = e.detail.value }
+	function onUnitSearch(e: UniInputEvent) { unitSearch.value = e.detail.value }
+	function openSheet(id: number) { go('/student/units/' + id + '/handwriting-sheet') }
+	function openDictate(id: number) { go('/student/units/' + id + '/handwriting') }
+	function goHome() { go('/student/dashboard') }
+	function onBack() {
+		// 手机上书和单元不在同一屏: 选了书时先回到选书
+		if (book.value != null && !twoCol.value) closeBook()
+		else back()
+	}
+
+	onLoad(() => {
+		const saved = uni.getStorageSync(KEY)
+		restoreId = typeof saved == 'string' ? (parseInt(saved as string) || 0) : 0
+		loadBooks()
+	})
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (book.value != null && !twoCol.value) {
+			closeBook()
+			return true
+		}
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.hh-hero { align-items: center; padding: 14px 16px; }
+	.hh-hero-img { width: 64px; height: 64px; }
+	.hh-steps3 { margin-top: 8px; }
+	.hh-chip { margin-right: 6px; margin-bottom: 4px; }
+	.hh-acts-c { justify-content: center; padding: 0 16px 16px; }
+	.hh-sm { height: 40px; padding: 0 14px; border-radius: 12px; }
+	.hh-sm-t { font-size: 14px; }
+	.hh-more { align-self: center; margin-top: 4px; }
+	.hh-search { align-items: center; height: 46px; border-radius: 14px; border-width: 1.5px; border-style: solid; border-color: $edge; background-color: $paper; padding: 0 6px 0 14px; margin-bottom: 12px; }
+	.hh-search-in { height: 44px; font-size: 15px; color: $ink; }
+	.hh-clear { width: 36px; height: 36px; align-items: center; justify-content: center; }
+	.hh-clear-ico { width: 14px; height: 14px; }
+	.hh-nomatch { font-size: 14px; color: $ink3; text-align: center; padding: 18px 0; }
+	.hh-bk { margin-bottom: 16px; }
+	.hh-bk-t { font-size: 14px; line-height: 19px; font-weight: 700; color: $ink; margin-top: 8px; lines: 2; text-overflow: ellipsis; }
+	.hh-bk-m { font-size: 12px; color: $ink3; margin-top: 2px; }
+	.hh-two { align-items: flex-start; margin-top: 16px; }
+	.hh-one { margin-top: 16px; }
+	.hh-sidebooks { width: 280px; padding: 0; overflow: hidden; margin-right: 20px; }
+	.hh-side-on { background-color: $orange-soft; }
+	.hh-right { flex-basis: 0px; }
+	.hh-picked { align-items: center; padding: 12px 14px; }
+	.hh-uhead { margin-top: 16px; }
+	.hh-list { padding: 0; overflow: hidden; }
+	.hh-skel-li { height: 36px; flex: 1; border-radius: 10px; }
+	.hh-uli { flex-direction: column; align-items: stretch; }
+	.hh-urow { align-items: center; }
+	.hh-uno { width: 34px; height: 34px; border-radius: 10px; background-color: $orange-soft; align-items: center; justify-content: center; }
+	.hh-uno-lock { background-color: $paper2; }
+	.hh-uno-t { font-family: 'HQNum'; font-weight: 700; font-size: 14px; color: $orange-deep; }
+	.hh-uno-t-lock { font-size: 13px; color: $ink3; }
+	.hh-lock-t { color: $ink3; }
+	.hh-uacts { justify-content: flex-end; margin-top: 10px; }
+	.hh-cam { width: 16px; height: 16px; margin-right: 6px; }
+	.hh-trunc { lines: 1; text-overflow: ellipsis; }
+</style>

@@ -1,0 +1,8 @@
+/**
+ * 数一帧画面里有几张人脸(网页 components/CameraPresence 用 BlazeFace 做的那件事,App 里用系统自带的人脸检测)。
+ * data = 摄像头一帧的像素(RGBA,一个像素 4 个字节,camera 组件 onCameraFrame 给的那一份),width / height = 这一帧多宽多高。
+ * 前置摄像头给的帧可能是横着的,这里转 0 / 90 / 270 度各看一次,任意一次看到人就算有人。
+ * 返回: 几张脸(0 = 没看到人);-1 = 这一帧算不了(数据不对、系统不支持)。
+ * 只在这台手机上算,不上传、不保存,也不认是谁。
+ */
+export type FaceCount = (data : ArrayBuffer, width : number, height : number) => number

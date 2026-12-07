@@ -1,0 +1,458 @@
+<template>
+	<!-- 看单词写音标 · 整页版(网页 pages/PhoneticFillBlank.tsx + components/phonetics/WordRow + styles/pages/phonetic-practice.css eh-pp-row*)。
+	     版面照纸质教材: 一页 20 个词并排,学生看着一整页填,填完一次交卷。同韵的词(bad / babe / bade)排在一起,拼读规律自己就浮出来。
+	     两遍机制: 第一遍全空;交卷后错的词第二遍只挖元音格(辅音由服务端回填)—— 元音是拼读的教学点,辅音是送分的。
+	     ⚠️ 答案不在前端: 交卷走 POST /check-page(带幂等键 attempt_id: 同一次交卷重复提交不重复记账,换遍才换 key),答案由服务端判。 -->
+	<view class="pf-root">
+		<pr-status v-if="phase == 'loading'" kind="loading" :where="whereBase" loading-text="正在取这一节…" />
+		<pr-status v-else-if="phase == 'empty'" kind="empty" :where="whereBase" title="这一节还没有题目" message="老师还没往这一节放词,先回目录练别的节。" back-text="回目录" />
+		<pr-status v-else-if="phase == 'error'" kind="error" :where="whereBase" title="这一页没打开" :message="error" back-text="返回" @retry="load" />
+
+		<pr-stage v-else :where="whereBase" :count="(phase == 'checked' ? rightCount : filledRows) + '/' + total" :exit-text="exitText" :asking="asking"
+			:steps="steps" :dock="true" :side="true" @ask="asking = true" @stay="asking = false" @exit="leave" @touch="net.touch()">
+			<view v-if="phase == 'filling' && pass == 2" class="eh-row pf-sumline">
+				<text class="pf-sumline-t">{{ rightCount + ' 个对了 · ' + redoRows + ' 个再填一遍,这次只填元音(辅音已经帮你填好),还剩 ' + remaining + ' 格' }}</text>
+			</view>
+
+			<!-- 词表独立滚动,键盘和交卷一直在 —— 键盘压在词表上会吃掉半屏 -->
+			<view v-if="lesson != null">
+				<view v-for="(it, i) in lesson.items" :key="it.id" :class="rowClass(i)" @click="focusRow(i)">
+					<view class="eh-row">
+						<text class="pf-no">{{ i + 1 }}</text>
+						<view class="eh-grow pf-wm">
+							<view class="eh-row eh-wrap">
+								<text class="pf-w">{{ it.word }}</text>
+								<text v-if="tagOf(i) == 'only'" class="pf-tag">只填元音</text>
+								<text v-else-if="tagOf(i) == 'second'" class="pf-tag pf-tag-ok">第二遍对</text>
+							</view>
+							<text v-if="it.meaning != null && it.meaning != ''" class="pf-m">{{ it.meaning }}</text>
+						</view>
+						<view v-if="!stacked(i)" class="pf-rslots">
+							<ph-ipa v-if="showPlain(i)" :tokens="plainTokens(i)" :size="19" />
+							<ph-slots v-else :slots="rows[i].slots" :editable="rows[i].editable" :cursor="(phase == 'filling' && i == activeRow) ? cursor : -1" :correct="perSlot(i)" size="compact" @slot="(s: number) => onSlot(i, s)" />
+						</view>
+						<text class="pf-mk" :style="{ color: markOf(i) == '✓' ? '#1B7A34' : '#8A5A00' }">{{ markOf(i) }}</text>
+					</view>
+					<!-- 放不下一行时格子换到第二行,右对齐 -->
+					<view v-if="stacked(i)" class="pf-line2">
+						<ph-ipa v-if="showPlain(i)" :tokens="plainTokens(i)" :size="19" />
+						<ph-slots v-else :slots="rows[i].slots" :editable="rows[i].editable" :cursor="(phase == 'filling' && i == activeRow) ? cursor : -1" :correct="perSlot(i)" size="compact" @slot="(s: number) => onSlot(i, s)" />
+					</view>
+					<!-- 第二遍还错才显示答案 -->
+					<view v-if="answerOf(i) != ''" class="eh-row pf-ans">
+						<text class="pf-ans-s">正确</text>
+						<ph-ipa :text="answerOf(i)" :size="17" />
+					</view>
+				</view>
+			</view>
+
+			<template #dock>
+				<ph-keys v-if="phase == 'filling'" :highlight="highlight" :full="cursor < 0" :disabled="false" :dense="false" clear-label="清空本行"
+					@key="handleKey" @backspace="handleBackspace" @clear="handleClearRow" @help="showHowTo = true">
+					<template #action>
+						<view :class="submitOff ? 'eh-btn eh-btn-off' : 'eh-btn eh-btn-primary'" :style="{ height: (screen.width >= 900 ? 58 : 50) + 'px' }" :hover-class="submitOff ? 'none' : 'eh-btn-down'" @click="handleSubmit">
+							<text :class="submitOff ? 'eh-btn-t-off' : 'eh-btn-t'">{{ submitText }}</text>
+						</view>
+					</template>
+				</ph-keys>
+				<view v-else>
+					<text class="pf-donetxt">{{ doneText }}</text>
+					<template v-if="wrongLeft > 0 && pass == 1">
+						<view class="eh-btn eh-btn-primary pf-lg" hover-class="eh-btn-down" @click="handleSecondPass"><text class="eh-btn-t">再填一遍(只填元音)</text></view>
+						<view class="eh-btn eh-btn-ghost pf-mt8" hover-class="eh-btn-down" @click="leave"><text class="eh-btn-t-ink">完成</text></view>
+					</template>
+					<view v-else class="eh-btn eh-btn-green pf-lg" hover-class="eh-btn-down" @click="leave"><text class="eh-btn-t">完成</text></view>
+				</view>
+			</template>
+
+			<!-- 大平板(≥ 1100)右边: 这一页 20 个的对错格子 -->
+			<template #side>
+				<view class="eh-card pf-side">
+					<view class="eh-row eh-between pf-side-h">
+						<text class="eh-h3">{{ '这一页 ' + total + ' 个' }}</text>
+						<text class="eh-t-xs">{{ phase == 'checked' ? (rightCount + ' 个对了') : (pass == 2 ? (redoRows + ' 个再填一遍') : ('写了 ' + filledRows + ' 个')) }}</text>
+					</view>
+					<view class="eh-row eh-wrap pf-map">
+						<view v-for="(r, i) in rows" :key="i" :class="'pf-tile pf-tile-' + mapTone(i)"><text :class="mapTone(i) == 'cur' ? 'pf-tile-t pf-tile-t-cur' : 'pf-tile-t'">{{ i + 1 }}</text></view>
+					</view>
+					<view v-if="pass == 1 && phase == 'filling'" class="pf-legend">
+						<view class="eh-row pf-lg2"><view class="pf-sw pf-sw-a" /><text class="eh-t-xs">写了</text></view>
+						<view class="eh-row pf-lg2"><view class="pf-sw pf-sw-n" /><text class="eh-t-xs">还空着</text></view>
+						<view class="eh-row pf-lg2"><view class="pf-sw pf-sw-cur" /><text class="eh-t-xs">现在</text></view>
+					</view>
+					<view v-else class="pf-legend">
+						<view class="eh-row pf-lg2"><view class="pf-sw pf-sw-ok" /><text class="eh-t-xs">对了</text></view>
+						<view class="eh-row pf-lg2"><view class="pf-sw pf-sw-mid" /><text class="eh-t-xs">第二遍对</text></view>
+						<view class="eh-row pf-lg2"><view class="pf-sw pf-sw-no" /><text class="eh-t-xs">还不对</text></view>
+					</view>
+				</view>
+			</template>
+		</pr-stage>
+
+		<ph-howto v-if="showHowTo" @close="closeHowTo" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { back } from '@/common/nav'
+	import { errText } from '@/common/http'
+	import { fetchLesson, checkPage, type PhLesson, type PhPageItem, type PhPageResult } from '@/common/phApi'
+	import { initialSlots, useHowTo } from '@/common/phIpa'
+	import { stopSound } from '@/common/phSound'
+	import { createNetTimer } from '@/common/netTime'
+	import { reportStudyTime } from '@/common/learnApi'
+
+	/** 每行的作答状态 */
+	type RowState = {
+		slots: (string | null)[]
+		editable: number[]
+		result: PhPageItem | null
+	}
+
+	const lessonId = ref(0)
+	const lesson = ref<PhLesson | null>(null)
+	/** loading / empty / error / filling / checked */
+	const phase = ref('loading')
+	const error = ref('')
+	const pass = ref(1)
+	const rows = ref<RowState[]>([])
+	const activeRow = ref(0)
+	const cursor = ref(0)
+	const checking = ref(false)
+	const rightCount = ref(0)
+	const asking = ref(false)
+	let startTs = 0
+	// 幂等键: 同一次交卷重复提交不重复记账;换遍才换 key
+	let attemptId = ''
+	let leaving = false
+
+	const net = createNetTimer()
+	const { showHowTo, checkFirst, closeHowTo } = useHowTo()
+
+	// ---------------- 取数 ----------------
+	function load() {
+		if (lessonId.value <= 0) { error.value = '没有找到这一节,请返回重新进入。'; phase.value = 'error'; return }
+		phase.value = 'loading'
+		fetchLesson(lessonId.value).then((d: PhLesson) => {
+			if (d.items == null || d.items.length == 0) { phase.value = 'empty'; return }
+			lesson.value = d
+			// 重音格印好、不可编辑(见 initialSlots)
+			const init: RowState[] = d.items.map((it: any): RowState => {
+				const s = initialSlots(it.slot_count, it.stress_at)
+				return { slots: s.slots, editable: s.editable, result: null }
+			})
+			rows.value = init
+			pass.value = 1
+			rightCount.value = 0
+			activeRow.value = 0
+			cursor.value = init[0].editable.length > 0 ? init[0].editable[0] : -1
+			phase.value = 'filling'
+			startTs = Date.now()
+			attemptId = d.id + '-p1-' + Date.now()
+			checkFirst()
+		}).catch((e: any) => {
+			error.value = errText(e, '题目加载失败,请检查网络后重试。')
+			phase.value = 'error'
+		})
+	}
+
+	// ---------------- 作答 ----------------
+	/** 下一个空格: 先在本行找,本行满了就跳下一行的第一个空格 */
+	function advanceCursor(rs: RowState[], row: number, from: number): { row: number; cur: number } {
+		const r0 = rs[row]
+		if (r0 != null) {
+			for (const i of r0.editable) { if (i > from && r0.slots[i] == null) return { row: row, cur: i } }
+		}
+		for (let r = row + 1; r < rs.length; r++) {
+			for (const i of rs[r].editable) { if (rs[r].slots[i] == null) return { row: r, cur: i } }
+		}
+		return { row: row, cur: -1 }
+	}
+	function handleKey(p: string) {
+		if (phase.value != 'filling' || cursor.value < 0) return
+		const next: RowState[] = rows.value.map((r: RowState, i: number): RowState => {
+			if (i != activeRow.value) return r
+			return { slots: r.slots.map((v: string | null, j: number): string | null => (j == cursor.value ? p : v)), editable: r.editable, result: r.result }
+		})
+		rows.value = next
+		const a = advanceCursor(next, activeRow.value, cursor.value)
+		activeRow.value = a.row
+		cursor.value = a.cur
+	}
+	function handleBackspace() {
+		if (phase.value != 'filling') return
+		const r = rows.value[activeRow.value]
+		if (r == null) return
+		// 光标在空格上时,退格删本行前一个已填的格
+		let target = -1
+		if (cursor.value >= 0 && r.slots[cursor.value] != null) target = cursor.value
+		else {
+			for (let k = r.editable.length - 1; k >= 0; k--) {
+				if (r.slots[r.editable[k]] != null) { target = r.editable[k]; break }
+			}
+		}
+		if (target < 0) return
+		cursor.value = target
+		rows.value = rows.value.map((x: RowState, i: number): RowState => {
+			if (i != activeRow.value) return x
+			return { slots: x.slots.map((v: string | null, j: number): string | null => (j == target ? null : v)), editable: x.editable, result: x.result }
+		})
+	}
+	function handleClearRow() {
+		if (phase.value != 'filling') return
+		rows.value = rows.value.map((r: RowState, i: number): RowState => {
+			if (i != activeRow.value) return r
+			const slots = r.slots.slice()
+			for (const j of r.editable) slots[j] = null
+			return { slots: slots, editable: r.editable, result: r.result }
+		})
+		const r0 = rows.value[activeRow.value]
+		cursor.value = r0 != null && r0.editable.length > 0 ? r0.editable[0] : 0
+	}
+	function focusRow(i: number) {
+		if (phase.value != 'filling') return
+		activeRow.value = i
+		const r = rows.value[i]
+		let c = -1
+		for (const j of r.editable) { if (r.slots[j] == null) { c = j; break } }
+		if (c < 0 && r.editable.length > 0) c = r.editable[0]
+		cursor.value = c
+	}
+	function onSlot(i: number, c: number) {
+		if (phase.value != 'filling') return
+		activeRow.value = i
+		cursor.value = c
+	}
+
+	/** 待填格数: 0 才能交卷 */
+	const remaining = computed((): number => {
+		let n = 0
+		for (const r of rows.value) { for (const i of r.editable) { if (r.slots[i] == null) n++ } }
+		return n
+	})
+	async function handleSubmit() {
+		const les = lesson.value
+		if (les == null || checking.value || remaining.value > 0) return
+		checking.value = true
+		try {
+			const answers: { item_id: number; submitted: (string | null)[] }[] = les.items.map((it: any, i: number) => ({ item_id: it.id as number, submitted: rows.value[i].slots }))
+			const res: PhPageResult = await checkPage(les.id, pass.value, answers, Date.now() - startTs, attemptId)
+			const byId = new Map<number, PhPageItem>()
+			for (const r of res.results) byId.set(r.item_id, r)
+			rows.value = rows.value.map((r: RowState, i: number): RowState => {
+				const hit = byId.get(les.items[i].id)
+				return { slots: r.slots, editable: r.editable, result: hit != null ? hit : null }
+			})
+			rightCount.value = res.right_count
+			phase.value = 'checked'
+		} catch (e: any) {
+			error.value = errText(e, '交卷失败,请检查网络后重试。')
+			phase.value = 'error'
+		}
+		checking.value = false
+	}
+	/** 第二遍: 只重做错的词,辅音已由服务端回填 */
+	function handleSecondPass() {
+		const les = lesson.value
+		if (les == null) return
+		const next: RowState[] = rows.value.map((r: RowState): RowState => {
+			if (r.result == null || r.result!.all_correct) {
+				// 做对的行锁住,保留绿色
+				return { slots: r.slots, editable: [], result: r.result }
+			}
+			const slots = r.result!.prefill != null ? r.result!.prefill!.slice() : r.slots.slice()
+			return { slots: slots, editable: r.result!.next_blanks, result: null }
+		})
+		rows.value = next
+		pass.value = 2
+		phase.value = 'filling'
+		startTs = Date.now()
+		attemptId = les.id + '-p2-' + Date.now()
+		let first = -1
+		for (let i = 0; i < next.length; i++) { if (next[i].editable.length > 0) { first = i; break } }
+		activeRow.value = first < 0 ? 0 : first
+		cursor.value = first < 0 ? -1 : next[first].editable[0]
+	}
+
+	// ---------------- 只管显示的几个数(不改作答状态) ----------------
+	const total = computed((): number => (lesson.value != null ? lesson.value!.items.length : 0))
+	const highlight = computed((): string[] => (lesson.value != null && lesson.value!.highlight != null ? lesson.value!.highlight : []))
+	const whereBase = computed((): string => (lesson.value != null ? lesson.value!.title : '音标') + ' · 看单词写音标 · 整页版')
+	const wrongLeft = computed((): number => rows.value.filter((r: RowState): boolean => r.result != null && !r.result!.all_correct).length)
+	/** 一行写满了没有: 第二遍里锁住的对的行 editable 是空的,也算写满 */
+	function rowFilled(r: RowState): boolean {
+		for (const j of r.editable) { if (r.slots[j] == null) return false }
+		return true
+	}
+	const filledRows = computed((): number => rows.value.filter((r: RowState): boolean => rowFilled(r)).length)
+	const redoRows = computed((): number => rows.value.filter((r: RowState): boolean => r.editable.length > 0).length)
+	const slotTotal = computed((): number => rows.value.reduce((n: number, r: RowState): number => n + r.editable.length, 0))
+	/** 第二遍写对的行(第一遍错过): 黄底「第二遍对」,和一遍就对的绿底分开 */
+	function secondRight(r: RowState): boolean { return pass.value == 2 && r.editable.length > 0 && r.result != null && r.result!.all_correct == true }
+
+	const steps = computed((): string[] => {
+		const first = (pass.value == 1 && phase.value == 'filling') ? 'now' : 'done'
+		let second = 'todo'
+		if (pass.value == 2) second = phase.value == 'filling' ? 'now' : 'done'
+		else if (phase.value == 'checked' && wrongLeft.value == 0) second = 'done'
+		return [first, second]
+	})
+	const exitText = computed((): string => {
+		if (phase.value != 'filling') return '这一遍已经交了,对错都记下了。'
+		if (pass.value == 2) return '第一遍的对错已经记下了;第二遍还没交,这次填的格子不会保存。'
+		return '这一页还没交,写的格子不会保存。'
+	})
+	const submitOff = computed((): boolean => remaining.value > 0 || checking.value)
+	const submitText = computed((): string => {
+		if (checking.value) return '在判…'
+		if (remaining.value > 0) return '还有 ' + remaining.value + ' 格没填'
+		return pass.value == 2 ? '再交一次' : '交卷'
+	})
+	const doneText = computed((): string => {
+		if (wrongLeft.value == 0) return '这一页全对了'
+		if (pass.value == 1) return wrongLeft.value + ' 个词不对,再填一遍 —— 这次只填元音'
+		return wrongLeft.value + ' 个词仍不对,正确答案已经标在那一行里'
+	})
+
+	// ---------------- 每一行 ----------------
+	function judgedRow(i: number): boolean {
+		const r = rows.value[i]
+		if (r == null || r.result == null || r.result!.per_slot == null) return false
+		for (const v of r.result!.per_slot) { if (v != null) return true }
+		return false
+	}
+	function allRight(i: number): boolean {
+		const r = rows.value[i]
+		if (r == null || r.result == null) return false
+		for (const v of r.result!.per_slot) { if (v === false) return false }
+		return true
+	}
+	function perSlot(i: number): (boolean | null)[] {
+		const r = rows.value[i]
+		return r != null && r.result != null && r.result!.per_slot != null ? r.result!.per_slot : []
+	}
+	/** 选中 / 判对 / 判错只给一种样子(以前两个底色类同时写,判错的那一行被点中后看不出选中了) */
+	function rowClass(i: number): string {
+		const r = rows.value[i]
+		let tone = 'n'
+		if (phase.value == 'filling' && i == activeRow.value) tone = 'cur'
+		else if (judgedRow(i)) tone = allRight(i) ? (r != null && secondRight(r) ? 'mid' : 'ok') : 'bad'
+		return 'pf-row pf-r-' + tone
+	}
+	/** 判过的格子只在错了的那一行里标红绿;全对的行收成一排彩色音标,像纸上批了个勾 */
+	function showPlain(i: number): boolean { return judgedRow(i) && allRight(i) && !(phase.value == 'filling' && i == activeRow.value) }
+	function plainTokens(i: number): string[] { return rows.value[i].slots.map((s: string | null): string => (s == null ? '' : s)) }
+	function markOf(i: number): string { return judgedRow(i) && allRight(i) ? '✓' : '' }
+	function answerOf(i: number): string {
+		const r = rows.value[i]
+		return r != null && r.result != null && r.result!.answer_display != null ? r.result!.answer_display! : ''
+	}
+	function tagOf(i: number): string {
+		const r = rows.value[i]
+		if (r == null) return ''
+		if (pass.value == 2 && r.editable.length > 0 && r.result == null) return 'only'
+		if (secondRight(r)) return 'second'
+		return ''
+	}
+	/** 这一行的音标格一行放不下(单词那一块不足 92px)时换到第二行 */
+	function stacked(i: number): boolean {
+		const r = rows.value[i]
+		if (r == null) return false
+		if (showPlain(i)) return false
+		const n = r.slots.length
+		const slotsW = n * 27 + (n - 1) * 3
+		const rowInner = (screen.width >= 1100 ? 720 : Math.min(760, screen.width) - 32) - 23
+		return rowInner - 22 - 16 - slotsW - 12 < 92
+	}
+	function mapTone(i: number): string {
+		const r = rows.value[i]
+		if (r == null) return 'n'
+		if (phase.value == 'filling' && i == activeRow.value) return 'cur'
+		if (r.result != null) return r.result!.all_correct ? (secondRight(r) ? 'mid' : 'ok') : 'no'
+		if (pass.value == 2) return 'no'
+		return rowFilled(r) ? 'a' : 'n'
+	}
+
+	// ---------------- 学习时长 / 退出 ----------------
+	function flushTime() {
+		const d = net.takeDelta()
+		if (d > 0) reportStudyTime(d).catch((_: any) => {})
+	}
+	function leave() {
+		if (leaving) return
+		leaving = true
+		asking.value = false
+		stopSound()
+		back()
+	}
+
+	onLoad((q: any) => {
+		const n = parseInt(String(q['lessonId'] ?? '0'))
+		lessonId.value = isNaN(n) ? 0 : n
+		load()
+	})
+	onShow(() => { refreshScreen(); net.show() })
+	onHide(() => { net.hide(); flushTime() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+	onUnload(() => { flushTime(); net.stop(); stopSound() })
+	// 系统返回键 / iOS 侧滑: 先问一句
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving || (phase.value != 'filling' && phase.value != 'checked')) return false
+		if (showHowTo.value) { closeHowTo(); return true }
+		if (asking.value) { asking.value = false; return true }
+		asking.value = true
+		return true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.pf-root { flex: 1; }
+	.pf-sumline { padding: 10px 12px; margin-bottom: 10px; border-radius: 14px; background-color: $yellow-soft; }
+	.pf-sumline-t { font-size: 14px; line-height: 20px; font-weight: 700; color: $yellow-deep; }
+	.pf-row { padding: 7px 10px; margin-bottom: 6px; border-radius: 14px; background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $line; box-shadow: 0 1px 0 $edge; min-height: 42px; justify-content: center; }
+	.pf-r-n { background-color: $paper; border-color: $line; }
+	.pf-r-cur { background-color: #FFFBF8; border-color: $orange; }
+	.pf-r-ok { background-color: $green-soft; border-color: $green-soft; box-shadow: 0 0 0 $edge; }
+	.pf-r-mid { background-color: $yellow-soft; border-color: $yellow-soft; box-shadow: 0 0 0 $edge; }
+	.pf-r-bad { background-color: #FFF8F8; border-color: $coral; }
+	.pf-no { width: 22px; text-align: right; font-size: 13px; color: $ink3; font-family: 'HQNum'; line-height: 16px; margin-right: 8px; }
+	.pf-wm { min-width: 0; }
+	.pf-w { font-family: 'BoardWord'; font-size: 18px; line-height: 22px; font-weight: 700; color: $ink; }
+	.pf-tag { margin-left: 6px; font-size: 11px; line-height: 16px; font-weight: 800; color: $yellow-deep; background-color: $yellow-soft; border-radius: 6px; padding: 0 6px; }
+	.pf-tag-ok { color: $green-deep; background-color: #FFFFFF; }
+	.pf-m { font-size: 12px; line-height: 16px; color: $ink2; lines: 1; text-overflow: ellipsis; }
+	.pf-rslots { margin-left: 6px; align-items: flex-end; }
+	.pf-mk { width: 16px; text-align: center; font-size: 14px; font-weight: 900; margin-left: 4px; }
+	.pf-line2 { margin-top: 4px; align-items: flex-end; }
+	.pf-ans { margin-top: 4px; justify-content: flex-end; }
+	.pf-ans-s { font-size: 11px; font-weight: 800; color: $coral-deep; margin-right: 4px; }
+
+	.pf-donetxt { text-align: center; font-size: 14px; font-weight: 700; color: $ink2; margin-bottom: 8px; }
+	.pf-lg { height: 58px; }
+	.pf-mt8 { margin-top: 8px; }
+
+	.pf-side { padding: 16px; }
+	.pf-side-h { flex-wrap: wrap; }
+	.pf-map { margin-top: 10px; }
+	.pf-tile { width: 26px; height: 26px; border-radius: 8px; align-items: center; justify-content: center; margin-right: 4px; margin-bottom: 4px; background-color: $paper2; border-width: 1.5px; border-style: solid; border-color: rgba(0, 0, 0, 0); }
+	.pf-tile-a { background-color: $orange-soft; }
+	.pf-tile-ok { background-color: $green-soft; }
+	.pf-tile-mid { background-color: $yellow-soft; }
+	.pf-tile-no { background-color: $coral-soft; }
+	.pf-tile-cur { border-color: $orange; background-color: $paper; }
+	.pf-tile-t { font-size: 12px; line-height: 15px; font-weight: 700; color: $ink2; }
+	.pf-tile-t-cur { color: $orange-deep; }
+	.pf-legend { margin-top: 8px; }
+	.pf-lg2 { margin-top: 4px; }
+	.pf-sw { width: 12px; height: 12px; border-radius: 4px; margin-right: 6px; }
+	.pf-sw-a { background-color: $orange-soft; }
+	.pf-sw-n { background-color: $paper2; }
+	.pf-sw-ok { background-color: $green-soft; }
+	.pf-sw-mid { background-color: $yellow-soft; }
+	.pf-sw-no { background-color: $coral-soft; }
+	.pf-sw-cur { border-width: 2px; border-style: solid; border-color: $orange; }
+</style>

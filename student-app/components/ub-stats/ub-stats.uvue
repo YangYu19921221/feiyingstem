@@ -1,0 +1,30 @@
+<template>
+	<!-- 三个数一排(网页 eh.css .eh-stat3 / .eh-stat / .eh-v / .eh-k;数字后面的「/5」「 小时」是 book.css .eh-bk-of)。
+	     items: [{ v: 数, of: 数后面小一号的字(没有给 ''), k: 下面那行说明, tone: 'orange' / 'green' / '' }] -->
+	<view class="eh-row-top us-row">
+		<view v-for="(it, i) in items" :key="i" class="us-stat" :style="{ marginLeft: i > 0 ? '8px' : '0px' }">
+			<text class="us-vline"><text class="us-v" :style="{ color: toneColor(it['tone']) }">{{ it['v'] }}</text><text v-if="it['of'] != null && it['of'] != ''" class="us-of">{{ it['of'] }}</text></text>
+			<text class="us-k">{{ it['k'] }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	const props = defineProps<{ items: any[] }>()
+	function toneColor(t: any): string {
+		if (t == 'orange') return '#C2410C'
+		if (t == 'green') return '#1B7A34'
+		return '#2B2118'
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.us-row { align-items: stretch; }
+	.us-stat { flex: 1; background-color: $paper; border-radius: 16px; border-width: 1px; border-style: solid; border-color: $line;
+		padding: 10px 8px; align-items: center; box-shadow: 0 2px 0 $edge; }
+	.us-vline { font-size: 24px; line-height: 27px; text-align: center; }
+	.us-v { font-family: 'HQNum'; font-weight: 700; font-size: 24px; }
+	.us-of { font-family: 'HQNum'; font-weight: 700; font-size: 15px; color: $ink3; }
+	.us-k { font-size: 12px; line-height: 18px; color: $ink2; font-weight: 700; text-align: center; }
+</style>

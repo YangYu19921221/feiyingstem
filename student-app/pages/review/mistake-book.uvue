@@ -1,0 +1,456 @@
+<template>
+	<!-- 学生端「错题本」(网页 pages/MistakeBook.tsx + styles/pages/mistakes.css)。
+	     上面一张卡只回答: 还有几个要攻克、先点哪个(先攻克 → 走分类记忆的错题流程,单元 0;错题闯关)。
+	     下面是分类学习里没拿下的词(陌生 / 夹生 / 差一点),可切「全部(含已攻克)」,一页 20 个。
+	     本校开了小鹰老师才有「问小鹰老师怎么记」「看记忆图」。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
+		<scroll-view direction="vertical" class="eh-grow" :scroll-top="scrollTop" :scroll-with-animation="true" @scroll="onScroll">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: (screen.topInset + 4) + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<!-- 页头 -->
+				<view class="eh-row mk-head">
+					<view class="mk-back" hover-class="eh-press" @click="back"><image class="mk-back-ico" src="/static/icons/back-ink.png" mode="aspectFit" /></view>
+					<text class="eh-h1 eh-grow mk-h1">错题本</text>
+					<!-- 是谁(家长拍照时一眼知道是谁) -->
+					<view :style="{ maxWidth: Math.round(contentW * 0.46) + 'px' }"><rv-who size="sm" :show-date="false" /></view>
+				</view>
+
+				<!-- 上面这张卡 -->
+				<view :class="wide ? 'eh-card mk-top mk-top-w' : 'eh-card mk-top'">
+					<image v-if="wide" class="mk-art-w" :src="asset('/eh/art/mistakes.webp')" mode="widthFix" />
+					<view :class="wide ? 'mk-top-mid-w' : ''" :style="wide ? {} : { width: '100%' }">
+						<view class="eh-row-top">
+							<view class="eh-grow">
+								<template v-if="stats == null">
+									<view class="mk-skel" :style="{ height: '40px', width: '70%' }" />
+									<view class="mk-skel mk-mt8" :style="{ height: '14px', width: '55%' }" />
+									<text class="eh-t-xs mk-mt8">正在整理你的错题,数据多的时候要几秒钟…</text>
+								</template>
+								<template v-else-if="toConquer > 0">
+									<view class="mk-bigrow">
+										<text class="mk-big">{{ toConquer }}</text>
+										<text class="mk-big-u">个待攻克</text>
+									</view>
+									<view class="mk-factline mk-mt8">
+										<text class="eh-t-sm">一共错过 </text><text class="mk-n">{{ totalMistakes }}</text>
+										<text class="eh-t-sm"> 个 · 已经攻克 </text><text class="mk-n mk-c-green">{{ resolvedMistakes }}</text>
+										<text class="eh-t-sm"> 个 · 今天练了 </text><text class="mk-n">{{ todayCount }}</text>
+										<text class="eh-t-sm"> 个</text>
+									</view>
+								</template>
+								<template v-else>
+									<text class="eh-h2">{{ totalMistakes > 0 ? '暂时没有要攻克的词' : '还没有错题记录' }}</text>
+									<text class="eh-t-sm mk-p">{{ totalMistakes > 0 ? ('一共错过 ' + totalMistakes + ' 个,已经攻克 ' + resolvedMistakes + ' 个。保持下去,多做练习就好。') : '开始学习后,答错的单词会自动收录在这里。' }}</text>
+								</template>
+							</view>
+							<image v-if="!wide" class="mk-art" :src="asset('/eh/art/mistakes.webp')" mode="widthFix" />
+						</view>
+						<view v-if="reviewDueCount > 0" class="eh-row mk-due" hover-class="eh-press" @click="goChallenge">
+							<text class="mk-due-ico">⏰</text>
+							<text class="eh-grow mk-due-t">{{ reviewDueCount + ' 个错词到了复习时间,现在去闯关记得最牢' }}</text>
+							<image class="mk-due-chev" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+						</view>
+					</view>
+					<view :class="wide ? 'mk-acts-w' : 'mk-acts'">
+						<view :class="canPractice && !starting ? 'eh-btn eh-btn-primary' : 'eh-btn eh-btn-off'" :hover-class="canPractice && !starting ? 'eh-btn-down' : 'none'" @click="startPractice">
+							<text :class="canPractice && !starting ? 'eh-btn-t' : 'eh-btn-t-off'">{{ starting ? '正在准备…' : (canPractice ? ('先攻克 ' + Math.min(50, toConquer) + ' 个') : '没有要攻克的词') }}</text>
+						</view>
+						<view v-if="totalLevels > 0" class="eh-btn eh-btn-ghost mk-mt10" hover-class="eh-press" @click="goChallenge">
+							<text class="eh-btn-t-ink">{{ '错题闯关 · ' + totalUnresolved + ' 词 / ' + totalLevels + ' 关' }}</text>
+						</view>
+					</view>
+				</view>
+
+				<!-- 错题列表 -->
+				<view class="eh-section">
+					<view class="eh-row eh-wrap mk-tabs-row">
+						<view class="eh-row mk-tabs" :style="{ width: tabsW + 'px' }">
+							<view :class="!showResolved ? 'mk-tab mk-tab-on' : 'mk-tab'" @click="setFilter(false)"><text :class="!showResolved ? 'mk-tab-t mk-tab-t-on' : 'mk-tab-t'">待攻克</text></view>
+							<view :class="showResolved ? 'mk-tab mk-tab-on' : 'mk-tab'" @click="setFilter(true)"><text :class="showResolved ? 'mk-tab-t mk-tab-t-on' : 'mk-tab-t'">全部(含已攻克)</text></view>
+						</view>
+						<view v-if="!loading && loadError == '' && totalCount > 0" class="eh-row mk-count">
+							<text class="eh-t-xs">共 </text><text class="mk-n mk-n-xs">{{ totalCount }}</text><text class="eh-t-xs"> 个</text>
+						</view>
+					</view>
+
+					<!-- 加载中 -->
+					<view v-if="loading">
+						<view class="mk-words">
+							<view v-for="n in skelRows" :key="n" class="eh-card mk-wc" :style="cardStyle(n)">
+								<view class="mk-skel" :style="{ height: '28px', width: '50%' }" />
+								<view class="mk-skel mk-mt10" :style="{ height: '16px', width: '30%' }" />
+								<view class="mk-skel mk-mt10" :style="{ height: '38px' }" />
+								<view class="mk-skel mk-mt10" :style="{ height: '40px' }" />
+							</view>
+						</view>
+						<text class="eh-t-sm mk-center mk-mt12">错题较多时,整理可能需要十几秒…</text>
+					</view>
+
+					<!-- 出错 -->
+					<view v-else-if="loadError != ''" class="eh-card mk-state">
+						<eh-state kind="error" title="错题本没加载出来" :desc="'不是没有错题,' + loadError + '你的错题都在。'">
+							<view class="eh-btn eh-btn-primary mk-state-btn" hover-class="eh-btn-down" @click="loadWords(currentPage)"><text class="eh-btn-t">重新加载</text></view>
+						</eh-state>
+					</view>
+
+					<!-- 空 -->
+					<view v-else-if="words.length == 0" class="eh-card mk-state">
+						<eh-state v-if="showResolved" kind="empty" art="/eh/art/em-mistakes-clear.webp" title="还没有错题记录" desc="开始学习后,答错的单词会自动收录在这里。" />
+						<eh-state v-else kind="empty" art="/eh/art/em-mistakes-clear.webp" title="没有要攻克的错题了" :desc="resolvedMistakes > 0 ? ('错过的词你都拿下了,一共攻克了 ' + resolvedMistakes + ' 个。新的错题会自己出现在这里。') : '新的错题会自己出现在这里。'">
+							<view class="mk-textbtn" @click="setFilter(true)"><text class="mk-textbtn-t">看全部(含已攻克)</text></view>
+						</eh-state>
+					</view>
+
+					<!-- 词卡 -->
+					<template v-else>
+						<view class="mk-words">
+							<view v-for="(w, i) in words" :key="w['word_id']" class="eh-card mk-wc" :style="cardStyle(i)">
+								<view class="eh-row-top">
+									<view class="eh-grow">
+										<view class="eh-row eh-wrap">
+											<cl-word :word="strOf(w['word'])" :syllables="strOrNull(w['syllables'])" :size="26" :center="false" ink="" />
+											<view class="mk-speak"><cl-speak :size="36" :disabled="false" :ring="false" @tap="speak(w)" /></view>
+										</view>
+										<view v-if="strOf(w['phonetic']) != ''" class="mk-mt4"><cl-ipa :phonetic="strOf(w['phonetic'])" mode="line" :size="15" :center="false" /></view>
+									</view>
+									<view :class="'eh-chip mk-chip mk-chip-' + catTone(w)"><text :class="'mk-chip-t mk-chip-t-' + catTone(w)">{{ catLabel(w) }}</text></view>
+								</view>
+								<view class="mk-mean">
+									<text v-if="posOf(w) != ''" class="mk-pos">{{ posOf(w) }}</text>
+									<text class="mk-mean-t">{{ textOf(w) }}</text>
+								</view>
+								<view class="mk-facts">
+									<view class="eh-row mk-fact"><text class="mk-fact-t">分类时错了 </text><text class="mk-n mk-n-xs">{{ w['total_mistakes'] }}</text><text class="mk-fact-t"> 次</text></view>
+									<view class="eh-row mk-fact mk-meter">
+										<view v-for="lv in METER" :key="lv" :class="lv < Number(w['mastery_level'] ?? 0) ? 'mk-meter-i mk-meter-on' : 'mk-meter-i'" />
+									</view>
+									<view class="eh-row mk-fact"><text class="mk-fact-t">答对 </text><text class="mk-n mk-n-xs">{{ rateOf(w) + '%' }}</text></view>
+									<view v-if="shortDate(w['last_mistake_at']) != ''" class="mk-fact"><text class="mk-fact-t">{{ '最近 ' + shortDate(w['last_mistake_at']) }}</text></view>
+								</view>
+								<view v-if="tutorOn || pictureOn" class="eh-row eh-wrap mk-wacts">
+									<view v-if="tutorOn" class="eh-btn eh-btn-sm eh-btn-ghost mk-act" hover-class="eh-press" @click="askTutor(w)">
+										<image class="mk-tav" :src="asset('/tutor-avatar.jpg')" mode="aspectFill" />
+										<text class="mk-act-t">问小鹰老师怎么记</text>
+									</view>
+									<rv-wordpic v-if="pictureOn" :word-id="Number(w['word_id'])" :word="strOf(w['word'])" />
+								</view>
+							</view>
+						</view>
+
+						<!-- 分页 -->
+						<view v-if="totalPages > 1" class="eh-row eh-wrap mk-pager">
+							<view :class="currentPage <= 1 ? 'eh-btn eh-btn-sm eh-btn-ghost mk-dim' : 'eh-btn eh-btn-sm eh-btn-ghost'" @click="changePage(currentPage - 1)"><text class="mk-ghost-t">上一页</text></view>
+							<view v-if="wide" class="eh-row mk-pages">
+								<template v-for="(p, pi) in pageNums" :key="pi">
+									<text v-if="p < 0" class="mk-dots">…</text>
+									<view v-else :class="p == currentPage ? 'mk-pnum mk-pnum-on' : 'mk-pnum'" @click="changePage(p)"><text :class="p == currentPage ? 'mk-pnum-t mk-pnum-t-on' : 'mk-pnum-t'">{{ p }}</text></view>
+								</template>
+							</view>
+							<view v-else class="eh-row mk-pages">
+								<text class="mk-n mk-n-sm">{{ currentPage }}</text><text class="eh-t-sm">{{ ' / ' }}</text><text class="mk-n mk-n-sm mk-c-muted">{{ totalPages }}</text><text class="eh-t-sm">{{ ' 页' }}</text>
+							</view>
+							<view :class="currentPage >= totalPages ? 'eh-btn eh-btn-sm eh-btn-ghost mk-dim' : 'eh-btn eh-btn-sm eh-btn-ghost'" @click="changePage(currentPage + 1)"><text class="mk-ghost-t">下一页</text></view>
+						</view>
+					</template>
+				</view>
+			</view>
+		</scroll-view>
+		<!-- 悬浮宠物(网页 FloatingPetWidget): 宽 ≥ 900 才有,手机上网页这页有底部导航、不放 -->
+		<eh-petfloat :bottom="screen.bottomInset" :poke="petPoke" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { go, back } from '@/common/nav'
+	import { get, errText } from '@/common/http'
+	import { play } from '@/common/audio'
+	import { posMeaningParts } from '@/common/wordMeaning'
+
+	const petPoke = ref(0)
+	const PAGE_SIZE = 20
+	const METER = [0, 1, 2, 3, 4]
+
+	const stats = ref<any | null>(null)
+	const words = ref<any[]>([])
+	const loading = ref(true)
+	const loadError = ref('')
+	const showResolved = ref(false)
+	const currentPage = ref(1)
+	const totalPages = ref(1)
+	const totalCount = ref(0)
+	const reviewDueCount = ref(0)
+	const totalLevels = ref(0)
+	const totalUnresolved = ref(0)
+	const starting = ref(false)
+	const tutorOn = ref(false)
+	const pictureOn = ref(false)
+	const scrollTop = ref(0)
+	let curScroll = 0
+	let firstShown = false
+	let listSeq = 0
+
+	// ---- 布局 ----
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1080, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	const colW = computed((): number => wide.value ? Math.floor((contentW.value - 14) / 2) : contentW.value)
+	const skelRows = [0, 1, 2, 3]
+	/** 网页 flex 1 1 230px、最宽 340: 右边「共 N 个」要放得下(约 70) */
+	const tabsW = computed((): number => Math.max(230, Math.min(340, contentW.value - 82)))
+	/** 电脑 / 平板两列(网页 grid 1fr 1fr gap 14),手机一列 gap 12 */
+	function cardStyle(i: number): any {
+		if (!wide.value) return { width: colW.value + 'px', marginTop: i > 0 ? '12px' : '0px' }
+		return { width: colW.value + 'px', marginTop: i > 1 ? '14px' : '0px', marginLeft: i % 2 == 1 ? '14px' : '0px' }
+	}
+
+	const toConquer = computed((): number => stats.value != null ? Number(stats.value!['classify_mistakes'] ?? 0) : 0)
+	const totalMistakes = computed((): number => stats.value != null ? Number(stats.value!['total_mistakes'] ?? 0) : 0)
+	const resolvedMistakes = computed((): number => stats.value != null ? Number(stats.value!['resolved_mistakes'] ?? 0) : 0)
+	const todayCount = computed((): number => stats.value != null ? Number(stats.value!['today_practice_count'] ?? 0) : 0)
+	const canPractice = computed((): boolean => stats.value != null && toConquer.value > 0)
+
+	// ---- 词卡上的字 ----
+	function strOf(v: any): string { return typeof v === 'string' ? (v as string) : '' }
+	function strOrNull(v: any): string | null { return typeof v === 'string' && v != '' ? (v as string) : null }
+	// 和分类记忆同一套叫法: 陌生(掌握度 0)/ 夹生(≤2)/ 差一点(其余);攻克了 = 已掌握
+	function catTone(w: any): string {
+		if (w['is_resolved'] == true) return 'green'
+		const lv = Number(w['mastery_level'] ?? 0)
+		if (lv == 0) return 'coral'
+		if (lv <= 2) return 'yellow'
+		return 'sky'
+	}
+	function catLabel(w: any): string {
+		const t = catTone(w)
+		if (t == 'green') return '攻克了'
+		if (t == 'coral') return '陌生'
+		if (t == 'yellow') return '夹生'
+		return '差一点'
+	}
+	function posOf(w: any): string { return posMeaningParts({ part_of_speech: strOf(w['part_of_speech']), meaning: strOf(w['meaning']) }).pos }
+	function textOf(w: any): string {
+		const t = posMeaningParts({ part_of_speech: strOf(w['part_of_speech']), meaning: strOf(w['meaning']) }).text
+		return t != '' ? t : strOf(w['meaning'])
+	}
+	function rateOf(w: any): number {
+		const c = Number(w['correct_count'] ?? 0)
+		const tries = c + Number(w['wrong_count'] ?? 0)
+		return tries > 0 ? Math.round(c / tries * 100) : 0
+	}
+	function shortDate(iso: any): string {
+		if (typeof iso !== 'string' || iso == '') return ''
+		const d = new Date(iso as string)
+		const t = d.getTime()
+		if (isNaN(t)) return ''
+		return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日'
+	}
+
+	// 分页页码(含省略号,-1 = 省略号)
+	const pageNums = computed((): number[] => {
+		const nums: number[] = []
+		for (let p = 1; p <= totalPages.value; p++) {
+			if (p == 1 || p == totalPages.value || Math.abs(p - currentPage.value) <= 2) nums.push(p)
+		}
+		const out: number[] = []
+		for (let i = 0; i < nums.length; i++) {
+			if (i > 0 && nums[i] - nums[i - 1] > 1) out.push(-1)
+			out.push(nums[i])
+		}
+		return out
+	})
+
+	// ---- 加载 ----
+	function refreshStats() {
+		get<any>('/student/mistake-book/stats').then((s: any): void => { stats.value = s }).catch((): void => {})
+		get<any>('/student/mistake-book/challenge-review-due').then((d: any): void => { reviewDueCount.value = Number(d['due_count'] ?? 0) }).catch((): void => {})
+		// 和错题词列表一起取时这条聚合查询可能超过 10 秒
+		get<any>('/student/mistake-book/challenge-levels', { timeout: 20000 }).then((d: any): void => {
+			totalLevels.value = Number(d['total_levels'] ?? 0)
+			totalUnresolved.value = Number(d['total_unresolved'] ?? 0)
+		}).catch((): void => {})
+	}
+
+	async function loadWords(page: number) {
+		const seq = ++listSeq
+		loading.value = true
+		loadError.value = ''
+		try {
+			// 分类错题要聚合几张学习记录表,数据多时会略超 10 秒,只放宽这一条
+			const data = await get<any>('/student/mistake-book/words?only_unresolved=' + (!showResolved.value) + '&page=' + page + '&page_size=' + PAGE_SIZE + '&source=classify', { timeout: 20000 })
+			if (seq != listSeq) return  // 只认最后一次(连着切筛选 / 翻页)
+			const items = data['items']
+			words.value = Array.isArray(items) ? (items as any[]) : []
+			totalPages.value = Number(data['total_pages'] ?? 1)
+			totalCount.value = Number(data['total'] ?? 0)
+			currentPage.value = Number(data['page'] ?? page)
+		} catch (e) {
+			if (seq != listSeq) return
+			loadError.value = '错题列表暂时没有加载出来,请检查网络后重试。'
+		} finally {
+			if (seq == listSeq) loading.value = false
+		}
+	}
+
+	function setFilter(resolved: boolean) {
+		if (showResolved.value == resolved) return
+		showResolved.value = resolved
+		currentPage.value = 1
+		refreshStats()
+		loadWords(1)
+	}
+
+	function onScroll(e: UniScrollEvent) { curScroll = e.detail.scrollTop }
+	function changePage(p: number) {
+		if (p < 1 || p > totalPages.value || p == currentPage.value) return
+		loadWords(p)
+		// 翻页后回到列表开头(上面那张大卡不用再看一遍): 大卡 + 页头大约这么高
+		const listTop = wide.value ? 300 : 330
+		if (curScroll > listTop) { scrollTop.value = curScroll; setTimeout(() => { scrollTop.value = listTop }, 30) }
+	}
+
+	// ---- 动作 ----
+	async function startPractice() {
+		if (starting.value || !canPractice.value) return
+		starting.value = true
+		try {
+			// 分类学习中还没拿下的词(夹生 + 陌生),一次最多 50 个
+			const data = await get<any>('/student/mistake-book/words?only_unresolved=true&page=1&page_size=50&source=classify', { timeout: 20000 })
+			const items = Array.isArray(data['items']) ? (data['items'] as any[]) : []
+			if (items.length == 0) {
+				uni.showToast({ title: '没有分类学习中待攻克的词,先去做分类记忆法学习吧!', icon: 'none' })
+				return
+			}
+			const list: any[] = []
+			for (const w of items) {
+				list.push({
+					id: w['word_id'], word: w['word'], phonetic: w['phonetic'], syllables: w['syllables'], difficulty: 3,
+					audio_url: null, image_url: null, order_index: 0, meaning: w['meaning'], part_of_speech: w['part_of_speech'],
+					example_sentence: null, example_translation: null,
+				})
+			}
+			// 走分类记忆法流程复习这些词(分类页按这两个键认出是错题练习)
+			uni.setStorageSync('mistake_practice_words', JSON.stringify(list))
+			uni.setStorageSync('is_mistake_practice', 'true')
+			go('/student/units/0/classify')
+		} catch (e) {
+			uni.showToast({ title: errText(e, '开始练习失败,请重试'), icon: 'none' })
+		} finally {
+			starting.value = false
+		}
+	}
+
+	function goChallenge() { go('/student/mistake-challenge') }
+	function askTutor(w: any) { go('/student/tutor?q=' + encodeURIComponent(strOf(w['word']) + ' 这个词我老是错,怎么记住它?')) }
+	function speak(w: any) { play(strOf(w['word']), Number(w['word_id'])) }
+
+	onLoad(() => {
+		refreshStats()
+		loadWords(1)
+		// 学习助手开放了才显示「问小鹰老师」/ 记忆图
+		get<any>('/student/tutor/status').then((st: any): void => {
+			tutorOn.value = st['enabled'] == true
+			pictureOn.value = st['enabled'] == true && st['picture_enabled'] == true
+		}).catch((): void => { tutorOn.value = false })
+	})
+	// 从练习 / 闯关回来要刷新(攻克了几个、到期几个都变了)
+	onShow(() => {
+		refreshScreen()
+		if (firstShown) { refreshStats(); loadWords(currentPage.value) }
+		firstShown = true
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.mk-head { padding: 2px 0 12px 0; }
+	.mk-back { width: 44px; height: 44px; margin-left: -8px; align-items: center; justify-content: center; border-radius: 14px; }
+	.mk-back-ico { width: 22px; height: 22px; }
+	.mk-h1 { font-size: 26px; line-height: 32px; margin-left: 6px; }
+	.mk-mt4 { margin-top: 4px; }
+	.mk-mt8 { margin-top: 8px; }
+	.mk-mt10 { margin-top: 10px; }
+	.mk-mt12 { margin-top: 12px; }
+	.mk-center { text-align: center; }
+	.mk-skel { border-radius: 10px; background-color: #F3E9DE; }
+
+	/* 上面那张卡 */
+	.mk-top { padding: 16px; }
+	.mk-top-w { flex-direction: row; align-items: center; padding: 20px 24px; }
+	.mk-art { width: 104px; margin-left: 12px; }
+	.mk-art-w { width: 150px; }
+	.mk-top-mid-w { flex: 1; margin-left: 24px; margin-right: 24px; }
+	.mk-bigrow { flex-direction: row; align-items: flex-end; }
+	.mk-big { font-family: 'HQNum'; font-size: 44px; line-height: 50px; color: $coral-deep; }
+	.mk-big-u { font-size: 16px; line-height: 22px; font-weight: 700; color: $ink2; margin-left: 4px; margin-bottom: 6px; }
+	.mk-factline { flex-direction: row; flex-wrap: wrap; align-items: center; }
+	.mk-n { font-family: 'HQNum'; font-size: 14px; line-height: 19px; color: $ink; }
+	.mk-n-xs { font-size: 12px; line-height: 16px; }
+	.mk-n-sm { font-size: 13px; line-height: 18px; }
+	.mk-c-green { color: $green-deep; }
+	.mk-c-muted { color: $ink2; }
+	.mk-p { margin-top: 6px; }
+	.mk-due { margin-top: 12px; padding: 10px 12px; min-height: 24px; border-radius: 14px; background-color: $yellow-soft; }
+	.mk-due-ico { font-size: 14px; margin-right: 8px; }
+	.mk-due-t { font-size: 13px; line-height: 18px; font-weight: 700; color: $yellow-deep; }
+	.mk-due-chev { width: 18px; height: 18px; opacity: 0.6; margin-left: 8px; }
+	.mk-acts { margin-top: 12px; width: 100%; }
+	.mk-acts-w { width: 252px; }
+
+	/* 筛选 */
+	.mk-tabs-row { justify-content: space-between; align-items: center; }
+	.mk-tabs { padding: 4px; background-color: $paper2; border-radius: 14px; }
+	.mk-tab { flex: 1; height: 38px; padding: 0 10px; border-radius: 11px; align-items: center; justify-content: center; }
+	.mk-tab-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.mk-tab-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.mk-tab-t-on { color: $ink; }
+	.mk-count { align-items: center; margin-left: 12px; }
+
+	/* 词卡 */
+	.mk-words { flex-direction: row; flex-wrap: wrap; margin-top: 12px; }
+	.mk-wc { padding: 14px; }
+	.mk-speak { margin-left: 8px; }
+	.mk-chip { margin-right: 0; margin-bottom: 0; margin-left: 8px; }
+	.mk-chip-coral { background-color: $coral-soft; }
+	.mk-chip-yellow { background-color: $yellow-soft; }
+	.mk-chip-green { background-color: $green-soft; }
+	.mk-chip-sky { background-color: $sky-soft; }
+	.mk-chip-t { font-size: 12px; font-weight: 700; }
+	.mk-chip-t-coral { color: $coral-deep; }
+	.mk-chip-t-yellow { color: $yellow-deep; }
+	.mk-chip-t-green { color: $green-deep; }
+	.mk-chip-t-sky { color: $sky-deep; }
+	.mk-mean { flex-direction: row; flex-wrap: wrap; align-items: flex-end; margin-top: 10px; }
+	.mk-pos { font-size: 13px; line-height: 21px; font-weight: 700; color: $ink3; margin-right: 6px; }
+	.mk-mean-t { font-size: 15px; line-height: 21px; font-weight: 700; color: $ink; }
+	.mk-facts { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+	.mk-fact { align-items: center; margin-right: 12px; margin-top: 6px; }
+	.mk-fact-t { font-size: 12px; line-height: 16px; color: $ink2; }
+	.mk-meter { }
+	.mk-meter-i { width: 14px; height: 6px; border-radius: 3px; background-color: $line; margin-right: 3px; }
+	.mk-meter-on { background-color: $green-btn; }
+	.mk-wacts { margin-top: 2px; }
+	.mk-act { flex: 1; min-width: 150px; margin-top: 8px; margin-right: 8px; padding: 0 12px; }
+	.mk-tav { width: 24px; height: 24px; border-radius: 12px; margin-right: 6px; }
+	.mk-act-t { font-size: 14px; font-weight: 700; color: $ink; }
+
+	/* 分页 */
+	.mk-pager { justify-content: center; align-items: center; margin-top: 18px; }
+	.mk-pages { align-items: center; margin-left: 10px; margin-right: 10px; }
+	.mk-pnum { min-width: 40px; height: 40px; border-radius: 12px; background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $line;
+		box-shadow: 0 2px 0 $edge; align-items: center; justify-content: center; margin-left: 3px; margin-right: 3px; }
+	.mk-pnum-on { background-color: $orange-btn; border-color: $orange-btn; box-shadow: 0 3px 0 $orange-edge; }
+	.mk-pnum-t { font-family: 'HQNum'; font-size: 14px; line-height: 18px; color: $ink2; }
+	.mk-pnum-t-on { color: #FFFFFF; }
+	.mk-dots { color: $ink3; margin-left: 2px; margin-right: 2px; }
+	.mk-ghost-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.mk-dim { opacity: 0.45; }
+
+	.mk-state { margin-top: 12px; }
+	.mk-state-btn { min-width: 200px; }
+	.mk-textbtn { height: 44px; padding: 0 10px; align-items: center; justify-content: center; }
+	.mk-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+</style>

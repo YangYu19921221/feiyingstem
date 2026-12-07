@@ -1,0 +1,56 @@
+<template>
+	<!-- 选词填空的共享词库(网页 components/practice/ClozeBank + practice.css .eh-pr-bank):
+	     每个词只能用一次,被填进句子后在这里划掉打勾。点一个还没用的词 → 发 pick 填入当前选中的空格。
+	     手机和 1099 以下钉在主按钮上面(variant = dock,有框);大平板放进右边侧栏(variant = side,侧栏卡片本身就是框,这里不画框)。
+	     head0 / head1: 词库上面那一行(「词库 · 现在填第 3 句」「还剩 2 个词」),侧栏里传空串。 -->
+	<view :class="variant == 'side' ? 'cz-box' : 'cz-box cz-dock'">
+		<view v-if="head0 != '' || head1 != ''" class="eh-row cz-head">
+			<text class="cz-head-t eh-grow">{{ head0 }}</text>
+			<text class="cz-head-t">{{ head1 }}</text>
+		</view>
+		<view class="eh-row eh-wrap">
+			<view v-for="b in bank" :key="b.word_id" :class="isUsed(b.word_id) ? 'cz-bw cz-used' : (disabled ? 'cz-bw cz-dis' : 'cz-bw')" @click="onPick(b.word_id)">
+				<text :class="isUsed(b.word_id) ? 'cz-bw-t cz-bw-t-used' : 'cz-bw-t'">{{ isUsed(b.word_id) ? '✓ ' + b.word : b.word }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import type { PrBankWord } from '@/common/prModel'
+
+	const props = defineProps<{
+		bank: PrBankWord[]
+		/** 已经被填进句子的词 id */
+		usedIds: number[]
+		disabled: boolean
+		/** dock = 手机钉在主按钮上面;side = 大平板侧栏 */
+		variant: string
+		head0: string
+		head1: string
+	}>()
+	const emit = defineEmits(['pick'])
+
+	function isUsed(id: number): boolean {
+		return props.usedIds.indexOf(id) >= 0
+	}
+	function onPick(id: number) {
+		if (isUsed(id) || props.disabled) return
+		emit('pick', id)
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.cz-box { }
+	.cz-dock { background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; border-radius: 20px; padding: 10px 12px 4px; }
+	.cz-head { margin-bottom: 8px; }
+	.cz-head-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.cz-bw { min-height: 44px; padding: 0 14px; margin-right: 8px; margin-bottom: 8px; border-radius: 12px; background-color: $orange-soft; border-width: 1.5px; border-style: solid;
+		border-color: $edge; box-shadow: 0 3px 0 $edge; align-items: center; justify-content: center; }
+	.cz-bw-t { font-family: 'BoardWord'; font-weight: 700; font-size: 16px; color: $orange-deep; }
+	.cz-dis { opacity: 0.6; }
+	.cz-used { background-color: $paper2; border-color: $line; box-shadow: none; }
+	.cz-bw-t-used { color: $ink3; text-decoration-line: line-through; }
+</style>

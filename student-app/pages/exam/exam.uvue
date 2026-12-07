@@ -1,0 +1,823 @@
+<template>
+	<!-- 单元考试(网页 pages/UnitExam.tsx + styles/pages/exam.css,原型 learn/unit-exam.html)。
+	     出卷 / 计时 / 存答案 / 交卷 / 跳成绩页和网页一样: 答案只在服务器,交卷靠签名的 exam_id,一份卷只交一次;时间到了自动交卷。
+	     舞台: ✕(答过题先问一句)/ 哪个单元 / 第几题;三步「答题 › 交卷 › 看成绩」。手机上答题卡收进底部弹层(dock 左边那个按钮),大平板(≥ 1100)常驻右边。
+	     选择题点了 0.4 秒后自动跳下一题;换题后 350ms 内、键盘弹起挤动版面后 350ms 内的点选不算。
+	     听音写词按 word_id 放(地址里没有单词),每题最多听 3 次,没放出来不算次数。键盘快捷键 App 里没有,不做。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<sr-stage :where="unitTitle" :count="countText" :names="stepNames" :cur="stepCur" :ratio="stepRatio" :show-steps="true"
+			exit-text="" :asking="false" :side="phase != 'start' && data != null" @exit="handleExit" @touch="onTouch">
+
+			<!-- 加载中 -->
+			<template v-if="loading">
+				<scroll-view class="eh-grow" direction="vertical" :show-scrollbar="false">
+					<view class="ex-body" :style="{ paddingTop: wideSide ? '18px' : '8px' }">
+						<view :class="cardClass">
+							<view class="eh-row">
+								<view class="pr-skel" :style="{ width: '88px', height: '88px', borderRadius: '22px' }" />
+								<view class="eh-grow ex-ml12">
+									<view class="pr-skel" :style="{ height: '26px', width: '72%' }" />
+									<view class="pr-skel ex-mt8" :style="{ height: '14px', width: '92%' }" />
+								</view>
+							</view>
+							<view class="eh-row ex-mt16">
+								<view v-for="i in 3" :key="i" class="pr-skel eh-grow" :style="{ height: '64px', marginLeft: i > 1 ? '8px' : '0px' }" />
+							</view>
+							<view v-for="i in 4" :key="'s' + i" class="pr-skel ex-mt12" :style="{ height: '36px' }" />
+						</view>
+						<text class="eh-t-sm ex-center ex-mt12">正在用这个单元的词出一份卷子…</text>
+					</view>
+				</scroll-view>
+				<view class="ex-dock" :style="{ paddingBottom: (14 + screen.bottomInset) + 'px' }"><view class="pr-skel" :style="{ height: '58px' }" /></view>
+			</template>
+
+			<!-- 出不了卷 -->
+			<scroll-view v-else-if="error != '' || data == null" class="eh-grow" direction="vertical" :show-scrollbar="false">
+				<view class="ex-body" :style="{ paddingTop: wideSide ? '18px' : '8px' }">
+					<view :class="cardClass">
+						<eh-state :kind="locked ? 'locked' : 'error'" :title="locked ? '这个单元现在还不能考' : '卷子没出来'" :desc="error != '' ? error : '请稍后重试'">
+							<view class="eh-row">
+								<view class="eh-btn eh-btn-ghost eh-btn-sm" hover-class="eh-press" @click="back()"><text class="eh-btn-t-ink">回到单元</text></view>
+								<view v-if="!locked" class="eh-btn eh-btn-primary eh-btn-sm ex-ml8" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t-sm">重新出题</text></view>
+							</view>
+						</eh-state>
+					</view>
+				</view>
+			</scroll-view>
+
+			<!-- 开始页 -->
+			<template v-else-if="phase == 'start'">
+				<scroll-view class="eh-grow" direction="vertical" :show-scrollbar="false">
+					<view class="ex-body" :style="{ paddingTop: wideSide ? '18px' : '8px' }">
+						<view :class="cardClass">
+							<view class="eh-row">
+								<image class="ex-start-art" :src="asset('/eh/art/exam.webp')" mode="aspectFit" />
+								<view class="eh-grow ex-ml12">
+									<text class="eh-h1">{{ data!.unitName }}</text>
+									<text class="eh-t-sm ex-mt4">单元考试 · 做一次单元检查,看看哪些词还要再巩固。</text>
+								</view>
+							</view>
+							<view class="eh-row ex-mt16">
+								<view v-for="(s, i) in startStats" :key="i" class="ex-stat" :style="{ marginLeft: i > 0 ? '8px' : '0px' }">
+									<text class="ex-stat-v">{{ s[0] }}</text>
+									<text class="ex-stat-k">{{ s[1] }}</text>
+								</view>
+							</view>
+							<view class="ex-mt16">
+								<view v-for="(t, i) in typeRows" :key="t.key" class="eh-row ex-ty" :style="{ marginTop: i > 0 ? '8px' : '0px' }">
+									<view :class="'ex-tile ex-tile-' + t.tone"><text class="ex-tile-t">{{ t.ico }}</text></view>
+									<text class="eh-grow ex-ty-t"><text class="ex-ty-b">{{ t.name }}</text><text class="ex-ty-d">{{ ' · ' + t.desc }}</text></text>
+									<text class="ex-ty-n">{{ t.n + ' 题' }}</text>
+								</view>
+							</view>
+							<view class="ex-rules ex-mt16">
+								<text v-for="(r, i) in rules" :key="i" class="ex-rule-t" :style="{ marginTop: i > 0 ? '4px' : '0px' }">{{ r }}</text>
+							</view>
+						</view>
+					</view>
+				</scroll-view>
+			</template>
+
+			<!-- 答题 -->
+			<template v-else>
+				<scroll-view class="eh-grow" direction="vertical" :show-scrollbar="false">
+					<view class="ex-body" :style="{ paddingTop: wideSide ? '18px' : '8px' }">
+						<view v-if="q != null" :key="'q' + currentIndex" :class="cardClass">
+							<view class="eh-row eh-between">
+								<view :class="'ex-chip ex-chip-' + tone"><text :class="'ex-chip-t ex-chip-t-' + tone">{{ typeLabel(q!.type) + ' · ' + q!.score + ' 分' }}</text></view>
+								<view :class="urgent ? 'eh-row ex-clock ex-clock-low' : 'eh-row ex-clock'">
+									<image class="ex-clock-ico" :src="urgent ? '/static/icons/ex-clock-coral.png' : '/static/icons/ex-clock-ink.png'" mode="aspectFit" />
+									<text :class="urgent ? 'ex-clock-t ex-clock-t-low' : 'ex-clock-t'">{{ formatClock(timeLeft) }}</text>
+								</view>
+							</view>
+
+							<!-- 选择题(英译中 / 中译英) -->
+							<template v-if="isChoice(q!.type)">
+								<view class="ex-prompt">
+									<text v-if="q!.type == 'en_to_cn'" class="ex-bigword" :style="{ fontSize: bigSize + 'px', lineHeight: Math.round(bigSize * 1.2) + 'px' }">{{ q!.prompt }}</text>
+									<text v-else class="ex-cn" :style="{ fontSize: cnSize + 'px', lineHeight: Math.round(cnSize * 1.35) + 'px' }">{{ q!.prompt }}</text>
+									<text class="ex-ask">{{ askOf(q!.type) }}</text>
+								</view>
+								<view class="eh-row eh-wrap ex-mt4">
+									<view v-for="(opt, i) in q!.options" :key="currentIndex + '-' + i" :class="answers.get(q!.id) == opt ? 'eh-row ex-opt ex-opt-pick' : 'eh-row ex-opt'"
+										:style="{ width: optW + 'px', marginRight: (twoCol && i % 2 == 0 ? 10 : 0) + 'px' }" @click="pickOption(opt)">
+										<view :class="answers.get(q!.id) == opt ? 'ex-letter ex-letter-pick' : 'ex-letter'"><text :class="answers.get(q!.id) == opt ? 'ex-letter-t ex-letter-t-pick' : 'ex-letter-t'">{{ LETTERS[i] }}</text></view>
+										<text :class="q!.type == 'cn_to_en' ? 'eh-grow ex-opt-t ex-opt-word' : 'eh-grow ex-opt-t'">{{ opt }}</text>
+									</view>
+								</view>
+							</template>
+
+							<!-- 听音写词 -->
+							<view v-else-if="q!.type == 'listening'" class="ex-listen">
+								<text class="ex-ask">{{ askOf('listening') }}</text>
+								<view class="ex-speakbox">
+									<view v-if="speaking" class="ex-ripple" :style="{ transform: rippleOn ? 'scale(1.55)' : 'scale(1)', opacity: rippleOn ? 0 : 0.55 }" />
+									<cl-speak :size="72" :disabled="playCount >= 3 || submitting" :ring="false" @tap="playListening" />
+								</view>
+								<view class="eh-row ex-plays">
+									<view v-for="i in 3" :key="i" :class="i <= playCount ? 'ex-play ex-play-used' : 'ex-play'" :style="{ marginLeft: i > 1 ? '6px' : '0px' }" />
+								</view>
+								<text :class="audioFailed ? 'ex-listen-t ex-listen-t-bad' : 'ex-listen-t'">{{ listenLine }}</text>
+								<view :class="inputOn ? 'ex-inwrap ex-inwrap-on' : 'ex-inwrap'">
+								<input :class="inputOn ? 'ex-input ex-input-on' : 'ex-input'" placeholder-class="ex-input-ph" placeholder="写下听到的单词" :value="inputBind"
+									:focus="focusOn" :disabled="submitting" :adjust-position="false" :hold-keyboard="true" confirm-type="next" @input="onInput" @focus="inputOn = true" @blur="inputOn = false; focusOn = false" @confirm="handleInputNext" />
+								</view>
+							</view>
+
+							<!-- 拼写填空 -->
+							<view v-else-if="q!.type == 'spelling'" class="ex-col-c">
+								<view class="ex-prompt">
+									<text class="ex-cn" :style="{ fontSize: cnSize + 'px', lineHeight: Math.round(cnSize * 1.35) + 'px' }">{{ q!.prompt }}</text>
+									<text class="ex-ask">{{ askOf('spelling') }}</text>
+								</view>
+								<text class="ex-hint"><text class="ex-hint">提示 </text><text class="ex-hint ex-mono">{{ spaced(q!.hint) }}</text><text class="ex-hint-n">{{ ' (' + q!.wordLength + ' 个字母)' }}</text></text>
+								<view :class="inputOn ? 'ex-inwrap ex-inwrap-on ex-mt12' : 'ex-inwrap ex-mt12'">
+								<input :class="inputOn ? 'ex-input ex-input-on' : 'ex-input'" placeholder-class="ex-input-ph" placeholder="写出完整单词" :value="inputBind"
+									:maxlength="(q!.wordLength > 0 ? q!.wordLength : 20) + 5" :focus="focusOn" :disabled="submitting" :adjust-position="false" :hold-keyboard="true" confirm-type="next"
+									@input="onInput" @focus="inputOn = true" @blur="inputOn = false; focusOn = false" @confirm="handleInputNext" />
+								</view>
+								<text v-if="q!.wordLength > 0 && inputValue.trim().length > 0" class="ex-count">{{ '已写 ' + inputValue.trim().length + ' 个字母 / 一共 ' + q!.wordLength + ' 个' }}</text>
+							</view>
+
+							<!-- 例句填空: 打的字边打边出现在空里 -->
+							<view v-else-if="q!.type == 'sentence_fill'" class="ex-col-c">
+								<text class="ex-ask ex-mt12">{{ askOf('sentence_fill') }}</text>
+								<text class="ex-sent" :style="{ fontSize: sentSize + 'px', lineHeight: Math.round(sentSize * 1.75) + 'px' }"><text v-for="(part, i) in gapParts" :key="i" class="ex-sent" :style="{ fontSize: sentSize + 'px' }">{{ part }}<text v-if="i < gapParts.length - 1" :class="inputValue.trim() != '' ? 'ex-gap ex-gap-on' : 'ex-gap'" :style="{ fontSize: sentSize + 'px' }">{{ inputValue.trim() != '' ? (' ' + inputValue.trim() + ' ') : ' ________ ' }}</text></text></text>
+								<text class="ex-hint">{{ '提示:' + q!.hint }}</text>
+								<view :class="inputOn ? 'ex-inwrap ex-inwrap-on ex-mt12' : 'ex-inwrap ex-mt12'">
+								<input :class="inputOn ? 'ex-input ex-input-on' : 'ex-input'" placeholder-class="ex-input-ph" placeholder="填入单词" :value="inputBind"
+									:focus="focusOn" :disabled="submitting" :adjust-position="false" :hold-keyboard="true" confirm-type="next" @input="onInput" @focus="inputOn = true" @blur="inputOn = false; focusOn = false" @confirm="handleInputNext" />
+								</view>
+							</view>
+						</view>
+					</view>
+				</scroll-view>
+			</template>
+
+			<!-- 开始页和答题共用这一条底栏(同一个元素换字): 分成两个 v-if 分支时,开始页那条被拆掉后,
+			     安卓上紧接着点同一个位置的「答题卡」会被吞掉(实测从开始页进来第一下点答题卡没反应) -->
+			<view v-if="!loading && error == '' && data != null" class="eh-row ex-dock" :style="{ paddingBottom: dockBottom + 'px' }">
+				<view v-show="phase == 'start' || !wideSide" :class="leftBtnClass" hover-class="eh-press" @click="leftAction">
+					<image v-if="phase != 'start'" class="ex-sheet-ico" :src="submitting ? '/static/icons/ex-sheet-off.png' : '/static/icons/ex-sheet-ink.png'" mode="aspectFit" />
+					<text :class="leftTextClass">{{ phase == 'start' ? '稍后再做' : (answeredCount + '/' + total) }}</text>
+				</view>
+				<view :class="submitting ? 'eh-btn eh-btn-off pr-lg eh-grow' : 'eh-btn eh-btn-primary pr-lg eh-grow'" :style="{ marginLeft: phase != 'start' && wideSide ? '0px' : '8px' }" hover-class="eh-btn-down" @click="rightAction">
+					<text :class="submitting ? 'eh-btn-t-off' : 'eh-btn-t'">{{ phase == 'start' ? '开始考试' : dockLabel }}</text>
+				</view>
+			</view>
+
+			<!-- 大平板: 答题卡常驻右边 -->
+			<template #side>
+				<view class="ex-sidecard">
+					<view class="eh-row"><text class="eh-h3">答题卡</text><text class="ex-side-small">{{ '已答 ' + answeredCount + ' / ' + total }}</text></view>
+					<view class="eh-row eh-wrap ex-legend">
+						<view v-for="(l, i) in LEGEND" :key="i" class="eh-row ex-leg"><view :class="'ex-leg-sw ex-leg-' + l[0]" /><text class="ex-leg-t">{{ l[1] }}</text></view>
+					</view>
+					<view class="eh-row eh-wrap ex-mt10">
+						<view v-for="(cell, i) in cells" :key="i" :class="'ex-qn ex-qn-' + cell" :style="{ width: sideCellW + 'px', marginRight: (i % 5 == 4 ? 0 : 6) + 'px' }" hover-class="eh-press" @click="goToQuestion(i)">
+							<text :class="'ex-qn-t ex-qn-t-' + cell">{{ i + 1 }}</text>
+						</view>
+					</view>
+					<view :class="unanswered.length == 0 ? 'ex-left ex-left-all' : 'ex-left'"><text :class="unanswered.length == 0 ? 'ex-left-t ex-left-t-all' : 'ex-left-t'">{{ leftoverLine }}</text></view>
+					<view v-if="unanswered.length > 0" class="eh-btn eh-btn-ghost eh-btn-sm ex-mt10" hover-class="eh-press" @click="goToQuestion(unanswered[0])">
+						<text class="eh-btn-t-ink">{{ '去第 ' + (unanswered[0] + 1) + ' 题(第一道没答的)' }}</text>
+					</view>
+					<view v-if="!isLast" :class="unanswered.length == 0 ? 'eh-btn eh-btn-green ex-mt10' : 'eh-btn eh-btn-ghost ex-mt10'" hover-class="eh-btn-down" @click="requestSubmit">
+						<text :class="unanswered.length == 0 ? 'eh-btn-t' : 'eh-btn-t-ink'">{{ submitting ? '正在交卷…' : '检查完了,交卷' }}</text>
+					</view>
+				</view>
+			</template>
+		</sr-stage>
+
+		<!-- 手机: 答题卡 -->
+		<eh-sheet v-if="showSheet" :title="unanswered.length > 0 ? ('答了 ' + answeredCount + ' 道,还有 ' + unanswered.length + ' 道没答') : (total + ' 道都答完了')" @close="showSheet = false">
+			<view class="eh-row eh-wrap">
+				<view v-for="(l, i) in LEGEND" :key="i" class="eh-row ex-leg"><view :class="'ex-leg-sw ex-leg-' + l[0]" /><text class="ex-leg-t">{{ l[1] }}</text></view>
+			</view>
+			<view class="eh-row eh-wrap ex-mt10">
+				<view v-for="(cell, i) in cells" :key="i" :class="'ex-qn ex-qn-' + cell" :style="{ width: sheetCellW + 'px', marginRight: (i % 5 == 4 ? 0 : 6) + 'px' }" hover-class="eh-press" @click="pickFromSheet(i)">
+					<text :class="'ex-qn-t ex-qn-t-' + cell">{{ i + 1 }}</text>
+				</view>
+			</view>
+			<text class="eh-t-sm ex-mt4">点题号就跳过去。交了卷就不能改了。</text>
+			<view class="eh-row ex-mt12">
+				<view v-if="unanswered.length > 0" class="eh-btn eh-btn-ghost eh-grow" hover-class="eh-press" @click="pickFromSheet(unanswered[0])">
+					<text class="eh-btn-t-ink">{{ '去第 ' + (unanswered[0] + 1) + ' 题' }}</text>
+				</view>
+				<view class="eh-btn eh-btn-primary eh-grow" :style="{ marginLeft: unanswered.length > 0 ? '10px' : '0px' }" hover-class="eh-btn-down" @click="requestSubmit">
+					<text class="eh-btn-t">交卷</text>
+				</view>
+			</view>
+		</eh-sheet>
+
+		<!-- 交卷确认 -->
+		<eh-sheet v-if="showSubmit" title="交卷吗?" @close="showSubmit = false">
+			<view class="eh-row">
+				<image class="ex-sheet-art" :src="asset('/eh/art/exam.webp')" mode="aspectFit" />
+				<text class="eh-grow ex-sheet-p"><text class="ex-sheet-p">{{ unanswered.length > 0 ? '交了卷就不能改了。没答的题算 0 分:' : (total + ' 道都答完了。交了卷就不能改了。') }}</text><text v-if="unanswered.length > 0" class="ex-sheet-p ex-sheet-p-b">{{ listQuestionNumbers(unanswered, 4) + '。' }}</text></text>
+			</view>
+			<view class="eh-row ex-mt16">
+				<view class="ex-stat"><text class="ex-stat-v ex-c-green">{{ answeredCount }}</text><text class="ex-stat-k">答了</text></view>
+				<view class="ex-stat ex-ml10"><text :class="unanswered.length > 0 ? 'ex-stat-v ex-c-yellow' : 'ex-stat-v ex-c-faint'">{{ unanswered.length }}</text><text class="ex-stat-k">还没答</text></view>
+			</view>
+			<view class="eh-row ex-mt16">
+				<view class="eh-btn eh-btn-ghost eh-grow" hover-class="eh-press" @click="backToCheck"><text class="eh-btn-t-ink">再检查一下</text></view>
+				<view class="eh-btn eh-btn-primary eh-grow ex-ml10" hover-class="eh-btn-down" @click="handleSubmit"><text class="eh-btn-t">交卷</text></view>
+			</view>
+		</eh-sheet>
+
+		<!-- 退出确认 -->
+		<eh-sheet v-if="showExit" title="退出考试吗?" @close="showExit = false">
+			<view class="eh-row">
+				<image class="ex-sheet-art" :src="asset('/eh/art/result-retry.webp')" mode="aspectFit" />
+				<text class="eh-grow ex-sheet-p">{{ '还没交卷,已经答的 ' + answeredCount + ' 道不会保留。下次进来会重新出一份卷子。' }}</text>
+			</view>
+			<view class="eh-btn eh-btn-primary pr-lg ex-mt16" hover-class="eh-btn-down" @click="showExit = false"><text class="eh-btn-t">接着考</text></view>
+			<view class="pr-textbtn" hover-class="eh-press" @click="leave"><text class="pr-textbtn-t">先退出</text></view>
+		</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { back } from '@/common/nav'
+	import { asset } from '@/common/env'
+	import { errText, errStatus } from '@/common/http'
+	import { playByIdCounted, stop } from '@/common/audio'
+	import { createNetTimer } from '@/common/netTime'
+	import { createStageLife } from '@/common/prLife'
+	import { createTapGuard } from '@/common/prGuard'
+	import { intArg } from '@/common/prModel'
+	import { generateExam, submitExam, setExamResult, typeLabel, formatClock, listQuestionNumbers, splitGap } from '@/common/exApi'
+	import type { ExamData, ExamQuestion } from '@/common/exApi'
+
+	type TypeRow = { key: string; ico: string; tone: string; name: string; desc: string; n: number }
+
+	const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F']
+	const LEGEND = [['cur', '当前'], ['done', '已答'], ['todo', '没答']]
+	/** 选择题之后多久自动跳题(和网页一样) */
+	const AUTO_NEXT_MS = 400
+
+	const unitId = ref(-1)
+	const assignmentId = ref(0)
+	const loading = ref(true)
+	const error = ref('')
+	const locked = ref(false)
+	const data = ref<ExamData | null>(null)
+	const phase = ref('start') // start / testing / submitting
+
+	const currentIndex = ref(0)
+	const answers = ref(new Map<number, string>())
+	const timeLeft = ref(900)
+	let startAt = 0
+	let tick = 0
+	let autoTimer = 0
+	let leaving = false
+
+	const inputValue = ref('')
+	/** 绑给输入框的值只在换题时设一次: 每打一个字都回写 :value,安卓输入法会丢字母(兑换码那页踩过) */
+	const inputBind = ref('')
+	const inputOn = ref(false)
+	const focusOn = ref(false)
+	const playCount = ref(0)
+	const speaking = ref(false)
+	const rippleOn = ref(false)
+	const audioFailed = ref(false)
+	let rippleTimer = 0
+
+	/** 键盘高度: 写的题键盘弹起来时把底部按钮(答题卡、保存下一题)托到键盘上面,不被盖住 */
+	const kbH = ref(0)
+	let kbId = 0
+	/** 安卓报的键盘高度不含底下的导航条,要加上;iOS 报的已经含了 Home 条那一截 */
+	let kbExtra = 0
+	// #ifdef APP-ANDROID
+	kbExtra = 1
+	// #endif
+	const dockBottom = computed((): number => (kbH.value > 0 ? kbH.value + 10 + (kbExtra == 1 ? screen.bottomInset : 0) : 14 + screen.bottomInset))
+	const showSheet = ref(false)
+	const showSubmit = ref(false)
+	const showExit = ref(false)
+	const guard = createTapGuard(350)
+
+	const questions = computed((): ExamQuestion[] => (data.value != null ? data.value!.questions : ([] as ExamQuestion[])))
+	const total = computed((): number => questions.value.length)
+	const q = computed((): ExamQuestion | null => (currentIndex.value < questions.value.length ? questions.value[currentIndex.value] : null))
+	const submitting = computed((): boolean => phase.value == 'submitting')
+	const isLast = computed((): boolean => currentIndex.value >= total.value - 1)
+	const urgent = computed((): boolean => timeLeft.value <= 60)
+
+	function isInput(t: string): boolean { return t == 'listening' || t == 'spelling' || t == 'sentence_fill' }
+	function isChoice(t: string): boolean { return t == 'en_to_cn' || t == 'cn_to_en' }
+	function askOf(t: string): string {
+		if (t == 'en_to_cn') return '选出它的中文意思'
+		if (t == 'cn_to_en') return '选出它的英文'
+		if (t == 'listening') return '听发音,写出单词'
+		if (t == 'spelling') return '根据中文写出单词'
+		return '把句子里缺的词填上'
+	}
+	function toneOf(t: string): string {
+		if (t == 'listening') return 'sky'
+		if (t == 'spelling') return 'navy'
+		if (t == 'sentence_fill') return 'green'
+		return 'orange'
+	}
+	const tone = computed((): string => (q.value != null ? toneOf(q.value!.type) : 'orange'))
+	function spaced(h: string): string { return h.split('').join(' ') }
+
+	/** 正在写的这题: 框里有字但还没存进 answers(和网页 currentDraftQuestionId 一样) */
+	const draftId = computed((): number => {
+		const c = q.value
+		if (c == null || !isInput(c.type) || inputValue.value.trim() == '' || answers.value.has(c.id)) return -1
+		return c.id
+	})
+	const answeredCount = computed((): number => answers.value.size + (draftId.value >= 0 ? 1 : 0))
+	const unanswered = computed((): number[] => {
+		const out: number[] = []
+		for (let i = 0; i < questions.value.length; i++) {
+			const one = questions.value[i]
+			if (!answers.value.has(one.id) && one.id != draftId.value) out.push(i)
+		}
+		return out
+	})
+	const cells = computed((): string[] => {
+		const out: string[] = []
+		for (let i = 0; i < questions.value.length; i++) {
+			const one = questions.value[i]
+			if (i == currentIndex.value) out.push('cur')
+			else if (answers.value.has(one.id) || one.id == draftId.value) out.push('done')
+			else out.push('todo')
+		}
+		return out
+	})
+	const leftoverLine = computed((): string => {
+		const n = unanswered.value.length
+		if (n == 0) return total.value + ' 道都答完了,可以交卷了'
+		if (n <= 5) return '还有 ' + n + ' 道没答(' + listQuestionNumbers(unanswered.value, 5) + '),交卷前看一眼'
+		return '还有 ' + n + ' 道没答,交卷前看一眼'
+	})
+
+	// ---- 顶栏 ----
+	const unitTitle = computed((): string => (data.value != null && data.value!.unitName != '' ? (data.value!.unitName + ' · 单元考试') : '单元考试'))
+	const countText = computed((): string => {
+		if (data.value == null || loading.value || error.value != '') return ''
+		if (phase.value == 'start') return data.value!.questionCount + ' 题'
+		return (currentIndex.value + 1) + '/' + total.value
+	})
+	const testingTop = computed((): boolean => phase.value != 'start' && data.value != null && !loading.value && error.value == '')
+	const stepNames = computed((): string[] => [testingTop.value ? ('答题 · 已答 ' + answeredCount.value) : '答题', '交卷', '看成绩'])
+	const stepCur = computed((): number => (phase.value == 'submitting' ? 1 : (testingTop.value ? 0 : -1)))
+	const stepRatio = computed((): number => {
+		if (phase.value == 'submitting') return 0.6
+		return total.value > 0 ? answeredCount.value / total.value : 0
+	})
+
+	// ---- 排版 ----
+	const wideSide = computed((): boolean => screen.width >= 1100)
+	const mainW = computed((): number => (wideSide.value ? 720 : Math.min(760, screen.width)))
+	const cardW = computed((): number => mainW.value - (wideSide.value ? 0 : 32))
+	const cardPadX = computed((): number => (screen.width >= 900 ? 30 : 18))
+	const cardInnerW = computed((): number => cardW.value - cardPadX.value * 2 - 2)
+	const cardClass = computed((): string => (screen.width >= 900 ? 'pr-qcard ex-card-w' : 'pr-qcard'))
+	const twoCol = computed((): boolean => screen.width >= 640)
+	const optW = computed((): number => (twoCol.value ? Math.floor((cardInnerW.value - 10) / 2) : cardInnerW.value))
+	const bigSize = computed((): number => {
+		const long = q.value != null && q.value!.prompt.length > 12
+		if (screen.width >= 900) return long ? 40 : 56
+		return long ? 34 : 46
+	})
+	const cnSize = computed((): number => (screen.width >= 900 ? 28 : 24))
+	const sentSize = computed((): number => (screen.width >= 900 ? 26 : 22))
+	const sheetCellW = computed((): number => {
+		const boxW = Math.min(screen.width, screen.width >= 900 ? 480 : 560)
+		return Math.floor((boxW - 36 - 24) / 5)
+	})
+	const sideCellW = computed((): number => Math.floor((316 - 32 - 2 - 24) / 5))
+	const gapParts = computed((): string[] => (q.value != null ? splitGap(q.value!.prompt) : ([] as string[])))
+
+	// ---- 开始页 ----
+	const startStats = computed((): string[][] => {
+		const d = data.value
+		if (d == null) return [] as string[][]
+		return [['' + d.questionCount, '题目'], ['' + d.totalScore, '总分'], ['' + Math.floor(d.timeLimit / 60), '分钟']]
+	})
+	function countOf(types: string[]): number {
+		let n = 0
+		for (const one of questions.value) if (types.indexOf(one.type) >= 0) n++
+		return n
+	}
+	const typeRows = computed((): TypeRow[] => {
+		const all: TypeRow[] = [
+			{ key: 'choice', ico: '🔤', tone: 'orange', name: '选择题', desc: '看英文选中文、看中文选英文', n: countOf(['en_to_cn', 'cn_to_en']) },
+			{ key: 'listening', ico: '🎧', tone: 'sky', name: '听音写词', desc: '每题最多听 3 次', n: countOf(['listening']) },
+			{ key: 'spelling', ico: '✍️', tone: 'navy', name: '看中文写词', desc: '给首字母和字母个数', n: countOf(['spelling']) },
+			{ key: 'sentence', ico: '📝', tone: 'green', name: '句子填空', desc: '把例句里缺的词填上', n: countOf(['sentence_fill']) },
+		]
+		return all.filter((t): boolean => t.n > 0)
+	})
+	const rules = computed((): string[] => {
+		const d = data.value
+		if (d == null) return [] as string[]
+		let lo = 0
+		let hi = 0
+		for (let i = 0; i < d.questions.length; i++) {
+			const s = d.questions[i].score
+			if (i == 0 || s < lo) lo = s
+			if (i == 0 || s > hi) hi = s
+		}
+		const scoreText = lo == hi ? ('' + lo) : (lo + '–' + hi)
+		return [
+			'每题 ' + scoreText + ' 分,满分 ' + d.totalScore + '。选择题点了就跳到下一题,写的题点「保存,下一题」。',
+			'可以跳着做,答题卡里能看到哪题还没答。时间到了会自动交卷。',
+			'交了卷就不能改了。',
+		]
+	})
+
+	// ---- 底部主按钮 ----
+	const hasAnswerNow = computed((): boolean => {
+		const c = q.value
+		if (c == null) return false
+		return isInput(c.type) ? inputValue.value.trim() != '' : answers.value.has(c.id)
+	})
+	const dockLabel = computed((): string => {
+		if (submitting.value) return timeLeft.value == 0 ? '时间到了,正在交卷…' : '正在交卷…'
+		if (isLast.value) return '交卷'
+		const c = q.value
+		if (c != null && isInput(c.type)) return hasAnswerNow.value ? '保存,下一题' : '跳过,下一题'
+		return hasAnswerNow.value ? '下一题' : '跳过,下一题'
+	})
+	const listenLine = computed((): string => {
+		if (audioFailed.value) return '声音没放出来,再点一下喇叭(这次不算次数)'
+		if (playCount.value >= 3) return '3 次都听完了,凭印象写吧'
+		if (playCount.value == 0) return '点喇叭听发音,最多听 3 次'
+		return '还能听 ' + (3 - playCount.value) + ' 次'
+	})
+
+	// ---- 出卷 ----
+	function load() {
+		loading.value = true
+		error.value = ''
+		locked.value = false
+		generateExam(unitId.value, assignmentId.value).then((d) => {
+			data.value = d
+			timeLeft.value = d.timeLimit > 0 ? d.timeLimit : 900
+		}).catch((e) => {
+			error.value = errText(e, '加载试卷失败')
+			locked.value = errStatus(e) == 403
+		}).finally(() => { loading.value = false })
+	}
+
+	// ---- 答题 ----
+	function saveInput() {
+		const c = q.value
+		if (c == null || !isInput(c.type)) return
+		const m = new Map<number, string>(answers.value)
+		const a = inputValue.value.trim()
+		if (a != '') m.set(c.id, a)
+		else m.delete(c.id)
+		answers.value = m
+	}
+	function setIndex(i: number) {
+		if (i < 0 || i >= total.value || i == currentIndex.value) return
+		if (autoTimer != 0) { clearTimeout(autoTimer); autoTimer = 0 }
+		currentIndex.value = i
+	}
+	watch(currentIndex, () => {
+		stop()
+		playCount.value = 0
+		speaking.value = false
+		audioFailed.value = false
+		const c = q.value
+		const had = c != null ? answers.value.get(c.id) : null
+		inputValue.value = had != null ? had : ''
+		inputBind.value = inputValue.value
+		guard.mark()
+		focusOn.value = false
+		if (c != null && isInput(c.type)) setTimeout(() => { focusOn.value = true }, 350)
+	})
+	function onInput(e: UniInputEvent) { inputValue.value = e.detail.value; onTouch() }
+	function pickOption(opt: string) {
+		const c = q.value
+		if (phase.value != 'testing' || c == null || guard.accidental()) return
+		const m = new Map<number, string>(answers.value)
+		m.set(c.id, opt)
+		answers.value = m
+		if (autoTimer != 0) clearTimeout(autoTimer)
+		const at = currentIndex.value
+		autoTimer = setTimeout(() => {
+			autoTimer = 0
+			if (phase.value == 'testing' && currentIndex.value == at && at < total.value - 1) currentIndex.value = at + 1
+		}, AUTO_NEXT_MS)
+	}
+	function handleInputNext() {
+		saveInput()
+		if (currentIndex.value < total.value - 1) setIndex(currentIndex.value + 1)
+	}
+	function goToQuestion(i: number) {
+		if (submitting.value) return
+		saveInput()
+		setIndex(i)
+	}
+	function pickFromSheet(i: number) { goToQuestion(i); showSheet.value = false }
+	function openSheet() {
+		if (submitting.value) return
+		saveInput()
+		uni.hideKeyboard()
+		showSheet.value = true
+	}
+	function requestSubmit() {
+		if (submitting.value) return
+		saveInput()
+		uni.hideKeyboard()
+		showSheet.value = false
+		showSubmit.value = true
+	}
+	function dockAction() {
+		const c = q.value
+		if (c == null || phase.value != 'testing') return
+		if (isLast.value) { requestSubmit(); return }
+		if (guard.accidental()) return
+		if (isInput(c.type)) handleInputNext()
+		else setIndex(currentIndex.value + 1)
+	}
+	const leftBtnClass = computed((): string => {
+		if (phase.value == 'start') return 'eh-btn eh-btn-ghost pr-lg ex-laterbtn'
+		return submitting.value ? 'eh-btn eh-btn-off pr-lg ex-sheetbtn' : 'eh-btn eh-btn-ghost pr-lg ex-sheetbtn'
+	})
+	const leftTextClass = computed((): string => {
+		if (phase.value == 'start') return 'eh-btn-t-ink'
+		return submitting.value ? 'ex-sheetbtn-t ex-sheetbtn-t-off' : 'ex-sheetbtn-t'
+	})
+	function leftAction() {
+		if (phase.value == 'start') { back(); return }
+		openSheet()
+	}
+	function rightAction() {
+		if (phase.value == 'start') { handleStart(); return }
+		dockAction()
+	}
+	/** 「再检查一下」: 关掉交卷确认;手机上(没有右边侧栏)顺手打开答题卡 */
+	function backToCheck() {
+		showSubmit.value = false
+		if (unanswered.value.length > 0 && !wideSide.value) showSheet.value = true
+	}
+
+	// ---- 听音写词 ----
+	function playListening() {
+		const c = q.value
+		if (c == null || playCount.value >= 3 || submitting.value) return
+		audioFailed.value = false
+		let heard = false
+		const my = currentIndex.value
+		playByIdCounted(c.wordId, () => {
+			if (currentIndex.value != my) return
+			heard = true
+			playCount.value = playCount.value + 1
+			speaking.value = true
+			startRipple()
+		}, () => {
+			if (currentIndex.value != my) return
+			speaking.value = false
+			if (!heard) audioFailed.value = true
+		})
+	}
+	/** 喇叭响着的时候外面扩一圈波纹(1.1 秒一圈) */
+	function startRipple() {
+		if (rippleTimer != 0) clearInterval(rippleTimer)
+		const once = () => {
+			rippleOn.value = false
+			setTimeout(() => { rippleOn.value = true }, 40)
+		}
+		once()
+		rippleTimer = setInterval(() => {
+			if (!speaking.value) { clearInterval(rippleTimer); rippleTimer = 0; return }
+			once()
+		}, 1100)
+	}
+
+	// ---- 开始 / 计时 / 交卷 ----
+	function handleStart() {
+		if (data.value == null) return
+		phase.value = 'testing'
+		startAt = Date.now()
+		guard.mark()
+		const first = q.value
+		if (first != null && isInput(first.type)) setTimeout(() => { focusOn.value = true }, 350)
+		if (tick != 0) clearInterval(tick)
+		tick = setInterval(() => {
+			if (phase.value != 'testing') return
+			if (timeLeft.value <= 1) {
+				timeLeft.value = 0
+				clearInterval(tick)
+				tick = 0
+				handleSubmit()
+				return
+			}
+			timeLeft.value = timeLeft.value - 1
+		}, 1000)
+	}
+	function handleSubmit() {
+		const d = data.value
+		if (d == null || phase.value == 'submitting') return
+		saveInput()
+		showSubmit.value = false
+		showSheet.value = false
+		showExit.value = false
+		uni.hideKeyboard()
+		stop()
+		phase.value = 'submitting'
+		const list: UTSJSONObject[] = []
+		const prompts = new Map<number, string[]>()
+		for (const one of d.questions) {
+			const a = answers.value.get(one.id)
+			list.push({ question_id: one.id, answer: a != null ? a : '' } as UTSJSONObject)
+			prompts.set(one.id, [one.prompt, one.hint])
+		}
+		const spent = Math.floor((Date.now() - startAt) / 1000)
+		submitExam(d.examId, list, spent).then((r) => {
+			if (tick != 0) { clearInterval(tick); tick = 0 }
+			setExamResult({ result: r, unitId: unitId.value, unitName: d.unitName, prompts: prompts })
+			leaving = true
+			uni.redirectTo({ url: '/pages/exam/result?paperId=' + r.paperId + (assignmentId.value > 0 ? ('&assignmentId=' + assignmentId.value) : '') })
+		}).catch((e) => {
+			uni.showToast({ title: errText(e, '提交失败,请重试'), icon: 'none', duration: 3000 })
+			phase.value = 'testing'
+			// 时间到了自动交卷没交上: 留在卷子上,点「交卷」再交一次(倒计时已经停在 0)
+		})
+	}
+
+	// ---- 退出 ----
+	function handleExit() {
+		if (submitting.value) return
+		if (phase.value == 'testing' && answeredCount.value > 0) { saveInput(); uni.hideKeyboard(); showExit.value = true; return }
+		leave()
+	}
+	function leave() {
+		if (leaving) return
+		leaving = true
+		showExit.value = false
+		back()
+	}
+
+	// ---- 学习时长 / 在线(网页 useStudyTimeReporter + usePresence: 考试中也上报在线) ----
+	const net = createNetTimer()
+	const life = createStageLife(net, () => ({ unitId: unitId.value, unitName: (data.value != null ? data.value!.unitName : '') + '(考试)', ready: phase.value == 'testing' }), true, true)
+	function onTouch() { life.touch() }
+	onLoad((o) => {
+		unitId.value = intArg(o['unitId'])
+		assignmentId.value = intArg(o['assignmentId'])
+		kbId = uni.onKeyboardHeightChange((r: OnKeyboardHeightChangeCallbackResult) => { kbH.value = r.height })
+		load()
+	})
+	onShow(() => { refreshScreen(); life.show() })
+	onHide(() => { life.hide() })
+	onReady(() => { refreshScreen(); life.ready() })
+	onResize(() => { refreshScreen(); guard.shift() })
+	onUnload(() => {
+		if (tick != 0) clearInterval(tick)
+		if (autoTimer != 0) clearTimeout(autoTimer)
+		if (rippleTimer != 0) clearInterval(rippleTimer)
+		stop()
+		uni.offKeyboardHeightChange(kbId)
+		life.unload()
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving) return false
+		if (submitting.value) return true
+		if (showSheet.value) { showSheet.value = false; return true }
+		if (showSubmit.value) { showSubmit.value = false; return true }
+		if (showExit.value) { showExit.value = false; return true }
+		if (phase.value == 'testing' && answeredCount.value > 0) { saveInput(); showExit.value = true; return true }
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.ex-body { padding-top: 8px; padding-bottom: 16px; }
+	.ex-card-w { padding: 26px 30px; }
+	.ex-dock { padding-top: 14px; padding-bottom: 14px; background-color: $ground; }
+	.ex-center { text-align: center; }
+	.ex-mt4 { margin-top: 4px; }
+	.ex-mt8 { margin-top: 8px; }
+	.ex-mt10 { margin-top: 10px; }
+	.ex-mt12 { margin-top: 12px; }
+	.ex-mt16 { margin-top: 16px; }
+	.ex-ml8 { margin-left: 8px; }
+	.ex-ml10 { margin-left: 10px; }
+	.ex-ml12 { margin-left: 12px; }
+
+	/* 开始页 */
+	.ex-start-art { width: 92px; height: 92px; }
+	.ex-stat { flex: 1; background-color: $paper; border-radius: 16px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 10px 8px; align-items: center; }
+	.ex-stat-v { font-family: 'HQNum'; font-weight: 700; font-size: 24px; line-height: 29px; color: $ink; }
+	.ex-stat-k { font-size: 12px; font-weight: 600; color: $ink2; }
+	.ex-c-green { color: $green-deep; }
+	.ex-c-yellow { color: $yellow-deep; }
+	.ex-c-faint { color: $ink3; }
+	.ex-ty { }
+	.ex-tile { width: 36px; height: 36px; border-radius: 12px; align-items: center; justify-content: center; margin-right: 10px; }
+	.ex-tile-orange { background-color: $orange-soft; }
+	.ex-tile-sky { background-color: $sky-soft; }
+	.ex-tile-navy { background-color: $navy-soft; }
+	.ex-tile-green { background-color: $green-soft; }
+	.ex-tile-t { font-size: 18px; }
+	.ex-ty-t { font-size: 14px; line-height: 20px; color: $ink2; }
+	.ex-ty-b { font-size: 14px; font-weight: 700; color: $ink; }
+	.ex-ty-d { font-size: 14px; color: $ink2; }
+	.ex-ty-n { font-family: 'HQNum'; font-weight: 700; font-size: 14px; color: $ink3; margin-left: 8px; }
+	.ex-rules { padding-left: 16px; padding-right: 8px; }
+	.ex-rule-dot { font-size: 13px; line-height: 20px; color: $ink2; width: 14px; }
+	.ex-rule-t { font-size: 13px; line-height: 20px; color: $ink2; }
+
+	/* 答题 */
+	.ex-chip { height: 30px; padding: 0 12px; border-radius: 15px; align-items: center; justify-content: center; }
+	.ex-chip-orange { background-color: $orange-soft; }
+	.ex-chip-sky { background-color: $sky-soft; }
+	.ex-chip-navy { background-color: $navy-soft; }
+	.ex-chip-green { background-color: $green-soft; }
+	.ex-chip-t { font-size: 13px; font-weight: 700; }
+	.ex-chip-t-orange { color: $orange-deep; }
+	.ex-chip-t-sky { color: $sky-deep; }
+	.ex-chip-t-navy { color: $navy-deep; }
+	.ex-chip-t-green { color: $green-deep; }
+	.ex-clock { height: 32px; padding: 0 12px; border-radius: 16px; background-color: $paper2; }
+	.ex-clock-low { background-color: $coral-soft; }
+	.ex-clock-ico { width: 16px; height: 16px; margin-right: 6px; }
+	.ex-clock-t { font-family: 'HQNum'; font-weight: 700; font-size: 15px; line-height: 18px; color: $ink; }
+	.ex-clock-t-low { color: $coral-deep; }
+
+	.ex-prompt { align-items: center; padding-top: 10px; padding-bottom: 4px; }
+	.ex-bigword { font-family: 'BoardWord'; font-weight: 700; color: $ink; text-align: center; }
+	.ex-cn { font-weight: 700; color: $ink; text-align: center; }
+	.ex-ask { font-size: 14px; font-weight: 600; color: $ink2; margin-top: 6px; text-align: center; }
+
+	.ex-opt { min-height: 58px; padding: 10px 14px; margin-top: 10px; border-radius: 16px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 3px 0 $edge; }
+	.ex-opt-pick { border-color: $orange; background-color: #FFF5EF; }
+	.ex-letter { width: 30px; height: 30px; border-radius: 10px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 12px; }
+	.ex-letter-pick { background-color: $orange-btn; }
+	.ex-letter-t { font-family: 'HQNum'; font-weight: 700; font-size: 15px; color: $ink2; }
+	.ex-letter-t-pick { color: #FFFFFF; }
+	.ex-opt-t { font-size: 16px; line-height: 22px; font-weight: 700; color: $ink; }
+	.ex-opt-word { font-family: 'BoardWord'; font-size: 18px; line-height: 24px; padding-top: 3px; }
+
+	.ex-listen { align-items: center; padding-top: 10px; }
+	.ex-speakbox { width: 72px; height: 76px; margin-top: 12px; align-items: center; }
+	.ex-ripple { position: absolute; left: 0; top: 0; width: 72px; height: 72px; border-radius: 36px; border-width: 3px; border-style: solid; border-color: $sky;
+		transition-property: transform, opacity; transition-duration: 1000ms; transition-timing-function: ease-out; }
+	.ex-plays { margin-top: 8px; justify-content: center; }
+	.ex-play { width: 10px; height: 10px; border-radius: 5px; background-color: $sky; }
+	.ex-play-used { background-color: $line; }
+	.ex-listen-t { font-size: 13px; line-height: 19px; color: $ink2; margin-top: 8px; text-align: center; }
+	.ex-listen-t-bad { color: $orange-deep; font-weight: 700; }
+
+	.ex-col-c { align-items: center; }
+	.ex-hint { font-size: 14px; line-height: 20px; font-weight: 700; color: $orange-deep; text-align: center; margin-top: 8px; }
+	.ex-mono { font-family: 'BoardWord'; letter-spacing: 2px; }
+	.ex-hint-n { font-size: 14px; font-weight: 600; color: $ink2; }
+	.ex-count { font-size: 12px; color: $ink3; margin-top: 8px; text-align: center; }
+
+	.ex-sent { font-family: 'BoardWord'; font-weight: 700; color: $ink; text-align: center; margin-top: 6px; }
+	.ex-gap { font-family: 'BoardWord'; font-weight: 700; color: $orange; }
+	.ex-gap-on { color: $orange-deep; background-color: $orange-soft; text-decoration-line: underline; }
+
+	/* 聚焦时外面一圈淡橙(网页是 box-shadow 4px;安卓画 spread 阴影会被切,换成外面套一层) */
+	.ex-inwrap { align-self: stretch; padding: 4px; border-radius: 18px; margin-top: 8px; }
+	.ex-inwrap-on { background-color: rgba(255, 107, 53, 0.16); }
+	.ex-input { height: 58px; border-radius: 14px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper;
+		padding: 0 16px; text-align: center; font-family: 'BoardWord'; font-weight: 700; font-size: 24px; color: $ink; }
+	.ex-input-on { border-color: $orange; }
+	.ex-input-ph { text-align: center; font-size: 16px; font-weight: 600; color: $ink3; }
+
+	.ex-sheetbtn { padding: 0 14px; }
+	.ex-laterbtn { padding: 0 22px; }
+	.ex-sheet-ico { width: 20px; height: 20px; margin-right: 6px; }
+	.ex-sheetbtn-t { font-family: 'HQNum'; font-weight: 700; font-size: 16px; line-height: 20px; color: $ink; }
+	.ex-sheetbtn-t-off { color: #9C8B7B; }
+
+	/* 答题卡 */
+	.ex-legend { margin-top: 8px; }
+	.ex-leg { margin-right: 12px; margin-bottom: 4px; }
+	.ex-leg-sw { width: 14px; height: 14px; border-radius: 4px; margin-right: 5px; }
+	.ex-leg-cur { background-color: $orange-btn; }
+	.ex-leg-done { background-color: $green-soft; border-width: 1px; border-style: solid; border-color: #BFE8C6; }
+	.ex-leg-todo { background-color: $paper2; border-width: 1.5px; border-style: solid; border-color: $line; }
+	.ex-leg-t { font-size: 12px; font-weight: 600; color: $ink2; }
+	.ex-qn { height: 44px; border-radius: 12px; margin-bottom: 6px; align-items: center; justify-content: center; background-color: $paper2; border-width: 1.5px; border-style: solid; border-color: $line; }
+	.ex-qn-done { background-color: $green-soft; border-color: $green-soft; }
+	.ex-qn-cur { background-color: $orange-btn; border-color: $orange-btn; box-shadow: 0 3px 0 $orange-edge; }
+	.ex-qn-t { font-family: 'HQNum'; font-weight: 700; font-size: 15px; line-height: 18px; color: $ink2; }
+	.ex-qn-t-done { color: $green-deep; }
+	.ex-qn-t-cur { color: #FFFFFF; }
+	.ex-left { margin-top: 6px; padding: 10px 12px; border-radius: 12px; background-color: $amber-soft; }
+	.ex-left-all { background-color: $green-soft; }
+	.ex-left-t { font-size: 13px; line-height: 19px; font-weight: 700; color: $yellow-deep; }
+	.ex-left-t-all { color: $green-deep; }
+
+	.ex-sidecard { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 16px; }
+	.ex-side-small { font-family: 'HQNum'; font-size: 13px; font-weight: 700; color: $ink3; margin-left: 8px; }
+
+	.ex-sheet-art { width: 76px; height: 76px; margin-right: 12px; }
+	.ex-sheet-p { font-size: 15px; line-height: 22px; color: $ink2; }
+	.ex-sheet-p-b { font-weight: 700; color: $yellow-deep; }
+</style>

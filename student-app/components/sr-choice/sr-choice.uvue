@@ -1,0 +1,95 @@
+<template>
+	<!-- 过关检测的「听音选意思」题(网页 components/sentence/ExamStage.tsx 的 ChoiceCard): 只听不看,英文不显示,选对应的中文。每题只答一次。 -->
+	<view :class="wide ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+		<view class="eh-row">
+			<cl-speak :size="76" :disabled="false" :ring="false" @tap="say" />
+			<view class="eh-grow sch-ask">
+				<text class="eh-h3 sch-ask-h">听到的这句是什么意思?</text>
+				<text class="eh-t-sm sr-mt4">只听不看,点喇叭再听一遍</text>
+			</view>
+		</view>
+		<view class="sr-mt16">
+			<view v-for="(opt, i) in options" :key="i" :class="optClass(opt)" :style="{ marginTop: i > 0 ? '10px' : '0px' }" :hover-class="picked != '' ? 'none' : 'sch-opt-down'" @click="choose(opt)">
+				<view :class="letterClass(opt)"><text :class="letterTextClass(opt)">{{ letterOf(opt, i) }}</text></view>
+				<text class="sch-opt-t eh-grow">{{ opt }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { srPlayOnce, srStop } from '@/common/srAudio'
+	import { sentenceText } from '@/common/srModel'
+	import { shuffleChunks } from '@/common/srCheck'
+	import type { LearnSentence } from '@/common/srApi'
+
+	const props = defineProps<{ sentence: LearnSentence; pool: LearnSentence[] }>()
+	/** (isCorrect, 选的那句中文) */
+	const emit = defineEmits(['finish'])
+
+	const LETTERS: string[] = ['A', 'B', 'C', 'D']
+	const wide = computed((): boolean => screen.width >= 900)
+	// 正确的中文 + 同组别的句子的中文凑够 4 个选项(同一句中文不重复)
+	const options: string[] = (() => {
+		const others = props.pool.filter((s: LearnSentence): boolean => s.id != props.sentence.id && s.chinese != props.sentence.chinese)
+		const wrong = shuffleChunks(others).slice(0, 3).map((s: LearnSentence): string => s.chinese)
+		return shuffleChunks([props.sentence.chinese].concat(wrong))
+	})()
+	/** 选了哪个(没选 = 空串) */
+	const picked = ref('')
+	let sayTimer = 0
+
+	function say() { srPlayOnce(sentenceText(props.sentence)) }
+	function isRight(opt: string): boolean { return picked.value != '' && opt == props.sentence.chinese }
+	function isWrong(opt: string): boolean { return picked.value == opt && opt != props.sentence.chinese }
+	function optClass(opt: string): string {
+		if (isRight(opt)) return 'sch-opt sch-opt-right'
+		if (isWrong(opt)) return 'sch-opt sch-opt-wrong'
+		if (picked.value != '') return 'sch-opt sch-opt-dim'
+		return 'sch-opt'
+	}
+	function letterClass(opt: string): string {
+		if (isRight(opt)) return 'sch-letter sch-letter-right'
+		if (isWrong(opt)) return 'sch-letter sch-letter-wrong'
+		return 'sch-letter'
+	}
+	function letterTextClass(opt: string): string {
+		return (isRight(opt) || isWrong(opt)) ? 'sch-letter-t sch-letter-t-on' : 'sch-letter-t'
+	}
+	function letterOf(opt: string, i: number): string {
+		if (isRight(opt)) return '✓'
+		if (isWrong(opt)) return '✗'
+		return LETTERS[i]
+	}
+	function choose(opt: string) {
+		if (picked.value != '') return
+		picked.value = opt
+		emit('finish', opt == props.sentence.chinese, opt)
+	}
+
+	// 只听不看: 这题考的是听懂,英文不显示
+	onMounted(() => { sayTimer = setTimeout(() => { sayTimer = 0; say() }, 300) })
+	onUnmounted(() => {
+		if (sayTimer != 0) clearTimeout(sayTimer)
+		srStop()
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.sch-ask { margin-left: 12px; }
+	.sch-ask-h { font-size: 17px; }
+	.sch-opt { flex-direction: row; align-items: center; min-height: 38px; padding: 10px 14px; border-radius: 16px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 3px 0 $edge; }
+	.sch-opt-down { transform: translateY(2px); box-shadow: 0 1px 0 $edge; }
+	.sch-opt-right { border-color: $green-btn; background-color: $green-soft; box-shadow: 0 3px 0 #BFE8C6; }
+	.sch-opt-wrong { border-color: $coral; background-color: $coral-soft; box-shadow: 0 3px 0 #F6C2C2; }
+	.sch-opt-dim { opacity: 0.5; }
+	.sch-letter { width: 30px; height: 30px; border-radius: 10px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 12px; }
+	.sch-letter-right { background-color: $green-btn; }
+	.sch-letter-wrong { background-color: $coral; }
+	.sch-letter-t { font-family: 'HQNum'; font-weight: 700; font-size: 15px; line-height: 19px; color: $ink2; }
+	.sch-letter-t-on { color: #FFFFFF; }
+	.sch-opt-t { font-size: 16px; line-height: 23px; font-weight: 600; color: $ink; }
+</style>

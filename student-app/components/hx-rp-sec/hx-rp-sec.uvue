@@ -1,0 +1,21 @@
+<template>
+	<!-- 分享图的小节标题(网页 canvasKit sectionTitle): 一个色点 + 标题,右边灰字补一句(几个 / 几份)。尺寸按 750 宽写、乘 k -->
+	<view class="eh-row rs-root" :style="{ height: px(56), paddingLeft: px(40), paddingRight: px(40) }">
+		<view class="rs-dot" :style="{ width: px(16), height: px(16), borderRadius: px(8), backgroundColor: color }" />
+		<text class="rs-title" :style="{ fontSize: px(30), lineHeight: px(40), marginLeft: px(10) }">{{ title }}</text>
+		<view class="eh-grow" />
+		<text v-if="extra != ''" class="rs-extra" :style="{ fontSize: px(24), lineHeight: px(32) }">{{ extra }}</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	const props = withDefaults(defineProps<{ k: number; title: string; color: string; extra?: string }>(), { extra: '' })
+	function px(v: number): string { return (v * props.k) + 'px' }
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.rs-root { align-items: center; }
+	.rs-title { font-weight: 700; color: $ink; }
+	.rs-extra { font-weight: 700; color: $ink3; }
+</style>

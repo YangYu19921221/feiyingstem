@@ -1,0 +1,30 @@
+import { NoSuggest, NoAutoCap } from '../interface'
+import { UITextField, UITextAutocapitalizationType, UITextAutocorrectionType, UITextSpellCheckingType, UITextSmartQuotesType, UITextSmartDashesType } from 'UIKit'
+import { DispatchQueue } from 'Dispatch'
+
+// 关自动纠错 = iOS 键盘上方的联想栏(QuickType)不再出单词;关自动大写 = nice 不会被改成 Nice。
+// uts 方法默认在子线程跑,改输入框要回主线程。正在打字时改了要 reloadInputViews 键盘才换。
+export const noSuggest : NoSuggest = function (elementId : string) : void {
+	DispatchQueue.main.async(execute = () : void => {
+		const view = uni.getElementById(elementId)?.getIOSView()
+		if (view == null || !(view instanceof UITextField)) return
+		const tf = view! as UITextField
+		tf.autocapitalizationType = UITextAutocapitalizationType.none
+		tf.autocorrectionType = UITextAutocorrectionType.no
+		tf.spellCheckingType = UITextSpellCheckingType.no
+		tf.smartQuotesType = UITextSmartQuotesType.no
+		tf.smartDashesType = UITextSmartDashesType.no
+		if (tf.isFirstResponder) tf.reloadInputViews()
+	})
+}
+
+export const noAutoCap : NoAutoCap = function (elementId : string) : void {
+	DispatchQueue.main.async(execute = () : void => {
+		const view = uni.getElementById(elementId)?.getIOSView()
+		if (view == null || !(view instanceof UITextField)) return
+		const tf = view! as UITextField
+		tf.autocapitalizationType = UITextAutocapitalizationType.none
+		tf.autocorrectionType = UITextAutocorrectionType.no
+		if (tf.isFirstResponder) tf.reloadInputViews()
+	})
+}

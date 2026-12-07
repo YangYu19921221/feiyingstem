@@ -1,0 +1,776 @@
+<template>
+	<!-- 我的宠物(网页 pages/PetPage.tsx 的养成 / 领养 / 重新集结三屏;图鉴、排行在 catalog / rank 两页)。
+	     宠物没取到(断网 / 服务器出错)单独一屏写原因 + 再试一次,不当成「没有宠物」。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top :title="mode == 'adopt' ? '领养伙伴' : '我的宠物'" :sub="mode == 'adopt' ? (NORMAL_SPECIES.length + ' 个家族,选一只') : ''" lined custom-back @back="leave">
+			<template #right>
+				<view v-if="mode == 'nurture'" class="eh-row pp-food">
+					<text class="pp-food-k">粮</text>
+					<text class="pp-food-v">{{ num(pet!['food_balance']) }}</text>
+				</view>
+			</template>
+		</eh-top>
+
+		<scroll-view direction="vertical" class="eh-grow" :show-scrollbar="false">
+			<view :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: pageTop() + 'px', paddingBottom: (28 + screen.bottomInset + (mode == 'adopt' && !split ? 84 : 0)) + 'px' }">
+
+				<!-- 加载中 -->
+				<view v-if="mode == 'loading'" :class="split ? 'eh-row-top' : ''">
+					<view :style="{ width: mainW + 'px' }">
+						<view class="pp-skel" :style="{ height: '72px' }" />
+						<view class="pp-skel pp-mt16" :style="{ height: '320px' }" />
+					</view>
+					<view :style="{ width: sideW + 'px', marginLeft: split ? '24px' : '0px', marginTop: split ? '0px' : '16px' }">
+						<view class="pp-skel" :style="{ height: '220px' }" />
+						<view class="pp-skel pp-mt16" :style="{ height: '160px' }" />
+					</view>
+				</view>
+
+				<!-- 宠物没取到 -->
+				<view v-else-if="mode == 'error'" class="eh-card eh-pad-lg">
+					<eh-state kind="error" title="宠物没找到" :desc="loadErr + '。你的伙伴还在,再试一次就好。'">
+						<view :class="loading ? 'eh-btn eh-btn-off eh-btn-sm' : 'eh-btn eh-btn-primary eh-btn-sm'" hover-class="eh-btn-down" @click="load">
+							<text :class="loading ? 'eh-btn-t-sm pp-off-t' : 'eh-btn-t-sm'">{{ loading ? '正在找…' : '再试一次' }}</text>
+						</view>
+					</eh-state>
+				</view>
+
+				<!-- 队伍正在重新集结(最后一只被收服了) -->
+				<view v-else-if="mode == 'recover'" class="eh-card eh-pad-lg pp-recover" :style="{ width: Math.min(560, inner) + 'px' }">
+					<image class="pp-recover-art" :src="asset('/eh/art/pet-friend.webp')" mode="aspectFit" />
+					<text class="eh-h1 eh-text-center pp-mt12">队伍正在重新集结</text>
+					<text class="eh-t-md eh-c-muted eh-text-center pp-mt12 pp-lh">最后一只伙伴在对战中被收服了。再学一些新词,就能重新领一只伙伴蛋。</text>
+					<view class="eh-inset pp-mt12 pp-recover-box">
+						<view class="eh-row eh-between">
+							<text class="pp-b13">重新领养进度</text>
+							<text class="pp-num13">{{ recovered + ' / ' + num(collection!['words_per_slot']) }}</text>
+						</view>
+						<view class="eh-bar pp-bar10 pp-mt4"><view class="pp-fill pp-fill-orange" :style="{ width: recoverPct + '%' }" /></view>
+						<view class="eh-row pp-mt4">
+							<text class="eh-t-sm">还要学 </text>
+							<text class="pp-num13 eh-c-orange">{{ num(collection!['recovery_words_remaining']) }}</text>
+							<text class="eh-t-sm"> 个不同的单词</text>
+						</view>
+					</view>
+					<view class="eh-btn eh-btn-primary pp-lg pp-mt12 pp-block" hover-class="eh-btn-down" @click="go('/student/learn')"><text class="eh-btn-t">去学单词</text></view>
+				</view>
+
+				<!-- ======== 领养 ======== -->
+				<view v-else-if="mode == 'adopt'" :style="{ flexDirection: split ? 'row' : 'column-reverse', alignItems: 'flex-start' }">
+					<view :style="{ width: mainW + 'px', marginTop: split ? '0px' : '16px' }">
+						<view class="eh-card eh-pad eh-row">
+							<image class="pp-egghint" :src="asset('/eh/art/pl-egg.webp')" mode="aspectFit" />
+							<view class="eh-grow pp-ml12">
+								<text class="eh-h3">先选一只伙伴蛋</text>
+								<text class="eh-t-sm">背单词就能喂它长大,学得越多,长得越快。</text>
+							</view>
+						</view>
+						<view class="eh-row pp-search pp-mt12">
+							<text class="pp-search-ico">🔍</text>
+							<input class="pp-search-in eh-grow" :value="adoptQBind" :placeholder="'搜索 ' + NORMAL_SPECIES.length + ' 个伙伴家族'" placeholder-class="pp-ph"
+								confirm-type="search" @input="(e: UniInputEvent) => { adoptQ = e.detail.value }" />
+							<view v-if="adoptQ != ''" class="pp-clear" hover-class="eh-press" @click="clearAdoptQ"><image class="pp-clear-ico" src="/static/icons/close-ink.png" mode="aspectFit" /></view>
+						</view>
+						<scroll-view direction="horizontal" class="pp-pills pp-mt12" :show-scrollbar="false">
+							<view class="eh-row pp-pills-in" :style="{ minWidth: (mainW - 8) + 'px' }">
+								<view v-for="f in ADOPT_FILTERS" :key="f.id" :class="adoptFilter == f.id ? 'pp-pill pp-pill-on' : 'pp-pill'" @click="adoptFilter = f.id">
+									<text :class="adoptFilter == f.id ? 'pp-pill-t pp-pill-t-on' : 'pp-pill-t'">{{ f.label }}</text>
+								</view>
+							</view>
+						</scroll-view>
+						<view v-if="adoptList.length == 0" class="pp-nomatch pp-mt12"><text class="pp-nomatch-t">没有找到匹配的伙伴,换个词试试</text></view>
+						<view v-else class="eh-row eh-wrap pp-mt12" :style="{ width: (mainW + 10) + 'px' }">
+							<view v-for="d in adoptList" :key="d.id" :class="selected == d.id ? 'pp-sp pp-sp-on' : 'pp-sp'" :style="{ width: cellW + 'px' }" @click="pick(d.id)">
+								<pe-art :image="d.stages[1].image ?? ''" :size="cellW - 16" />
+								<text class="pp-sp-n" :style="{ width: (cellW - 16) + 'px' }">{{ d.label }}</text>
+								<text class="pp-sp-e" :style="{ width: (cellW - 16) + 'px' }">{{ typeName(d.element) }}</text>
+							</view>
+						</view>
+						<!-- 传说预告: 领养页不能领传说,但要让孩子第一天就知道它们在、门槛是什么 -->
+						<view class="eh-card eh-pad pp-legendcard">
+							<view class="eh-row-top">
+								<image class="pp-legendart" :src="asset('/eh/art/pl-legend.webp')" mode="aspectFit" />
+								<view class="eh-grow pp-ml12">
+									<text class="eh-h3">{{ '还有 ' + LEGENDARY_SPECIES.length + ' 只传说伙伴在等你' }}</text>
+									<text class="eh-t-sm">{{ '累计学会 ' + thousands(SEMI_LEGEND_WORDS) + ' 个不同单词,白泽、雷鼓夔、朱雀、北冥鲲会现身;累计 ' + thousands(LEGEND_WORDS) + ' 个,玉兔、九色鹿、应龙、麒麟才会认你当伙伴。它们有专属队伍格,不占普通名额。' }}</text>
+								</view>
+							</view>
+							<scroll-view direction="horizontal" class="pp-mt12" :show-scrollbar="false">
+								<view class="eh-row">
+									<view v-for="d in LEGENDARY_SPECIES" :key="d.id" class="pp-strip-item">
+										<image class="pp-strip-img" :src="'/static/pet/gray/' + (d.stages[1].image ?? '').substring(6)" mode="aspectFit" />
+										<text class="pp-strip-t">{{ d.label }}</text>
+									</view>
+								</view>
+							</scroll-view>
+						</view>
+					</view>
+
+					<view :style="{ width: sideW + 'px', marginLeft: split ? '24px' : '0px' }">
+						<view class="eh-card eh-pad-lg">
+							<view class="pp-adopt-hero" :style="{ height: (split ? 200 : 160) + 'px' }">
+								<image class="pp-ground" src="/static/pet/ground.png" mode="scaleToFill" :style="{ width: '140px', height: '20px', bottom: '18px', left: ((sideW - 40 - 140) / 2) + 'px' }" />
+								<pe-art :image="selDef.stages[1].image ?? ''" :size="split ? 170 : 130" />
+							</view>
+							<view class="eh-row pp-mt12">
+								<view v-for="(form, fi) in selDef.stages.slice(1)" :key="form.name" class="pp-st" :style="{ width: chainW + 'px', marginLeft: fi > 0 ? '6px' : '0px' }">
+									<view :class="form.isGem === true ? 'pp-pic pp-pic-gem' : 'pp-pic'" :style="{ width: chainW + 'px', height: chainW + 'px' }">
+										<pe-art :image="form.image ?? ''" :gem="form.isGem === true" :size="Math.round(chainW * 0.86)" />
+									</view>
+									<text :class="form.isGem === true ? 'pp-st-n pp-st-n-gem' : 'pp-st-n'" :style="{ width: chainW + 'px' }">{{ form.name }}</text>
+									<text class="pp-st-l">{{ 'Lv.' + form.unlockLevel }}</text>
+								</view>
+							</view>
+							<text class="eh-h2 eh-text-center pp-mt12">{{ selDef.label }}</text>
+							<text class="eh-t-sm eh-text-center">{{ typeName(selDef.element) + '属性 · ' + selDef.description }}</text>
+							<text class="pp-label pp-mt12">给它取个名字</text>
+							<view :class="nameFocus ? 'pp-fieldwrap pp-fieldwrap-on pp-mt8' : 'pp-fieldwrap pp-mt8'">
+								<input class="pp-field-in" :value="nameBind" :maxlength="50" placeholder="小伙伴" placeholder-class="pp-ph" confirm-type="done"
+									@focus="nameFocus = true" @blur="nameFocus = false"
+									@input="(e: UniInputEvent) => { name = e.detail.value; nameTouched = true }" @confirm="adopt" />
+							</view>
+							<text v-if="adoptErr != ''" class="pp-err pp-mt8">{{ '没领养成: ' + adoptErr }}</text>
+							<view v-if="split" :class="adopting ? 'eh-btn eh-btn-off pp-lg pp-mt12' : 'eh-btn eh-btn-primary pp-lg pp-mt12'" hover-class="eh-btn-down" @click="adopt">
+								<text :class="adopting ? 'eh-btn-t-off' : 'eh-btn-t'">{{ adopting ? '正在领养…' : '领养它' }}</text>
+							</view>
+						</view>
+					</view>
+				</view>
+
+				<!-- ======== 养成 ======== -->
+				<view v-else-if="mode == 'nurture'" :class="split ? 'eh-row-top' : ''">
+					<view :style="{ width: mainW + 'px' }">
+						<view class="eh-row">
+							<view v-for="(q, qi) in quick" :key="q.key" :class="q.cls" :style="{ width: quickW + 'px', marginLeft: qi > 0 ? '8px' : '0px', minHeight: (split ? 72 : 64) + 'px' }"
+								:hover-class="q.key == 'main' ? 'pp-q-main-down' : 'pp-q-down'" @click="tapQuick(q.key)">
+								<text :class="q.key == 'main' ? 'pp-q-ico pp-q-ico-w' : 'pp-q-ico'" :style="{ fontSize: (split ? 20 : 18) + 'px', lineHeight: (split ? 24 : 22) + 'px' }">{{ q.ico }}</text>
+								<text :class="q.key == 'main' ? 'pp-q-t pp-q-t-w' : 'pp-q-t'" :style="{ fontSize: (split ? 13 : 12) + 'px', width: (quickW - 8) + 'px' }">{{ q.text }}</text>
+							</view>
+						</view>
+
+						<view v-if="pet!['is_injured'] === true" class="eh-card eh-pad pp-mt16">
+							<view class="eh-row">
+								<image class="pp-legendart" :src="asset('/eh/art/pl-pet-hurt.webp')" mode="aspectFit" />
+								<view class="eh-grow pp-ml12">
+									<text class="eh-h3">{{ pet!['name'] + '在恢复体力' }}</text>
+									<text class="eh-t-sm">{{ '体力 ' + num(pet!['current_hp']) + ' / ' + maxHp + ' · 每答对 1 题回 ' + healPer + ',不答也会慢慢自己好' }}</text>
+								</view>
+								<view v-if="screen.width >= 600" class="eh-btn eh-btn-primary eh-btn-sm pp-ml8" hover-class="eh-btn-down" @click="go('/student/pet/heal')">
+									<text class="eh-btn-t-sm">{{ healBtn }}</text>
+								</view>
+							</view>
+							<view v-if="screen.width < 600" class="eh-btn eh-btn-primary pp-mt12" hover-class="eh-btn-down" @click="go('/student/pet/heal')">
+								<text class="eh-btn-t-sm">{{ healBtn }}</text>
+							</view>
+						</view>
+
+						<view v-if="tickets != null && tickets['enabled'] === true" class="pp-mt16">
+							<pe-tickets :tickets="tickets" :compact="true" />
+						</view>
+
+						<view class="eh-card pp-petcard pp-mt16">
+							<view :class="pet!['is_injured'] === true ? 'pp-stage pp-stage-hurt' : 'pp-stage'" :style="{ height: (split ? 300 : 230) + 'px' }"
+								hover-class="pp-stage-down" @click="tapPet">
+								<image class="pp-ground" :src="pet!['is_injured'] === true ? '/static/pet/ground-hurt.png' : '/static/pet/ground.png'" mode="scaleToFill" :style="{ width: '160px', height: '22px', bottom: '22px', left: ((mainW - 36 - 160) / 2) + 'px' }" />
+								<view class="pp-bob" :style="{ transform: bobUp ? 'translateY(-6px)' : 'translateY(0px)' }">
+									<pe-art :image="stageNow.image ?? ''" :gem="stageNow.isGem === true" :size="split ? 260 : 200" :egg-ratio="0.46" />
+								</view>
+								<view v-if="taps > 0" class="pp-pat"><text class="pp-pat-t">{{ '已摸头 ' + taps + ' 次' }}</text></view>
+								<text v-if="heartPhase > 0" :key="heartKey" class="pp-heart"
+									:style="{ left: ((mainW - 36) / 2 + 50) + 'px', opacity: heartPhase == 1 ? 1 : 0, transform: heartPhase == 1 ? 'translateY(0px) scale(0.6)' : 'translateY(-36px) scale(1.2)', transitionDuration: heartPhase == 1 ? '0ms' : '900ms' }">❤️</text>
+							</view>
+							<view class="eh-row eh-wrap pp-namerow">
+								<text class="eh-h1 pp-mr8">{{ pet!['name'] }}</text>
+								<view class="pp-chip pp-chip-orange"><text class="pp-chip-t pp-chip-t-orange">{{ 'Lv.' + num(pet!['level']) }}</text></view>
+								<view class="pp-chip pp-chip-sky"><text class="pp-chip-t pp-chip-t-sky">{{ stageNow.name }}</text></view>
+							</view>
+							<text class="eh-t-sm eh-text-center pp-mt4">{{ mood.emoji + ' ' + mood.text }}</text>
+						</view>
+
+						<!-- 传说伙伴入口(放在首屏: 孩子要先知道有麒麟应龙、门槛是学词,门槛才变成学习动力) -->
+						<view class="eh-card eh-pad eh-row pp-mt16" hover-class="eh-press" @click="go('/student/pet?view=catalog')">
+							<view class="eh-row pp-faces">
+								<view v-for="(d, di) in LEGENDARY_SPECIES.slice(0, 3)" :key="d.id" class="pp-face" :style="{ marginLeft: di > 0 ? '-14px' : '0px' }">
+									<image class="pp-face-img" :src="asset(d.stages[1].image ?? '')" mode="aspectFit" />
+								</view>
+							</view>
+							<view class="eh-grow pp-ml12">
+								<text class="eh-h3">{{ '传说伙伴 · 麒麟 / 应龙等 ' + LEGENDARY_SPECIES.length + ' 只' }}</text>
+								<text class="eh-t-sm">{{ collection != null ? legendGoalText(collection) : ('累计学 ' + thousands(SEMI_LEGEND_WORDS) + ' 个单词现身白泽和朱雀,' + thousands(LEGEND_WORDS) + ' 个才能收服麒麟和应龙') }}</text>
+							</view>
+							<image class="eh-chevron pp-ml8" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+						</view>
+					</view>
+
+					<view :style="{ width: sideW + 'px', marginLeft: split ? '24px' : '0px', marginTop: split ? '0px' : '16px' }">
+						<view class="eh-card eh-pad">
+							<text class="eh-h3">状态</text>
+							<view class="pp-mt12">
+								<view v-for="(r, ri) in stats" :key="r.label" class="eh-row" :style="{ marginTop: ri > 0 ? '10px' : '0px' }">
+									<text class="pp-stat-k">{{ r.label }}</text>
+									<view class="eh-bar pp-bar10 eh-grow"><view :class="'pp-fill ' + r.tone" :style="{ width: r.pct + '%' }" /></view>
+									<text class="pp-stat-v">{{ r.text }}</text>
+								</view>
+							</view>
+							<text class="eh-t-xs pp-mt8 pp-lh18">{{ '再拿 ' + xpLeft + ' 经验升到 Lv.' + (num(pet!['level']) + 1) + ' · 每学 10 个词、正确率高都长经验,坚持学习心情好' }}</text>
+							<view :class="feeding || foodShort > 0 ? 'eh-btn eh-btn-off pp-mt12' : 'eh-btn eh-btn-primary pp-mt12'" hover-class="eh-btn-down" @click="feed">
+								<text :class="feeding || foodShort > 0 ? 'pp-feed-t pp-feed-t-off' : 'pp-feed-t'">{{ feedLabel }}</text>
+							</view>
+							<text class="eh-t-xs eh-text-center pp-mt4">做完一组练习能拿粮</text>
+							<view v-if="feedMsg != ''" :class="feedOk ? 'pp-one pp-one-ok pp-mt8' : 'pp-one pp-one-no pp-mt8'">
+								<text :class="feedOk ? 'pp-one-t pp-one-t-ok' : 'pp-one-t pp-one-t-no'">{{ feedMsg }}</text>
+							</view>
+						</view>
+
+						<view class="eh-card eh-pad pp-mt16">
+							<view class="eh-row eh-between">
+								<text class="eh-h3">长大的路</text>
+								<text class="eh-t-sm">{{ '第 ' + (stageIdx + 1) + ' / 5 阶段' }}</text>
+							</view>
+							<view class="eh-row pp-mt12">
+								<view v-for="(form, fi) in def.stages" :key="form.name + fi" class="pp-st" :style="{ width: roadW + 'px', marginLeft: fi > 0 ? '6px' : '0px' }">
+									<view :class="roadPicClass(fi, form.isGem === true)" :style="{ width: roadW + 'px', height: roadW + 'px' }">
+										<pe-art :image="form.image ?? ''" :size="Math.round(roadW * 0.86)" :gem="form.isGem === true && fi <= stageIdx" :variant="fi > stageIdx ? 'sil' : ''" />
+									</view>
+									<text :class="roadTextClass(fi)" :style="{ width: roadW + 'px' }">{{ fi > stageIdx ? ('Lv.' + form.unlockLevel) : form.name }}</text>
+								</view>
+							</view>
+							<view class="eh-row eh-wrap pp-mt8">
+								<text class="eh-t-sm">{{ nextStage != null ? ('下一个样子「' + nextStage!.name + '」· 还差 ') : '已经是最后的样子了' }}</text>
+								<text v-if="nextStage != null" class="pp-num13">{{ Math.max(0, nextStage!.unlockLevel - num(pet!['level'])) }}</text>
+								<text v-if="nextStage != null" class="eh-t-sm"> 级</text>
+							</view>
+							<view class="eh-bar pp-bar6 pp-mt4"><view class="pp-fill pp-fill-orange" :style="{ width: evoPct + '%' }" /></view>
+						</view>
+
+						<view v-if="events.length > 0" class="eh-card eh-pad pp-mt16">
+							<text class="eh-h3">最近</text>
+							<scroll-view direction="vertical" class="pp-mt4" :style="{ maxHeight: '320px' }" :show-scrollbar="false">
+								<view v-for="(ev, ei) in events.slice(0, 15)" :key="ev['id']" :class="ei > 0 ? 'eh-row-top pp-ev pp-ev-line' : 'eh-row-top pp-ev'">
+									<text class="pp-ev-time">{{ eventTime(ev['created_at']) }}</text>
+									<text class="pp-ev-t eh-grow">{{ friendlyPetEvent(ev['detail'], ev['event_type']) }}</text>
+								</view>
+							</scroll-view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 手机上家族列表很长,领养按钮固定在底部,挑到哪只都不用滑回去 -->
+		<view v-if="mode == 'adopt' && !split" class="eh-row pp-dock" :style="{ bottom: (12 + screen.bottomInset) + 'px', left: '12px', width: (screen.width - 24) + 'px' }">
+			<view class="pp-dock-art"><pe-art :image="selDef.stages[1].image ?? ''" :size="48" /></view>
+			<view class="eh-grow pp-ml10">
+				<text class="eh-h3 pp-ell">{{ name.trim() != '' ? name.trim() : '小伙伴' }}</text>
+				<text class="eh-t-xs pp-ell">{{ selDef.label + ' · ' + typeName(selDef.element) }}</text>
+			</view>
+			<view :class="adopting ? 'eh-btn eh-btn-off pp-dock-btn' : 'eh-btn eh-btn-primary pp-dock-btn'" hover-class="eh-btn-down" @click="adopt">
+				<text :class="adopting ? 'pp-feed-t pp-feed-t-off' : 'pp-feed-t'">{{ adopting ? '领养中…' : '领养它' }}</text>
+			</view>
+		</view>
+
+		<!-- 对战进场没成 / 今天没场数 -->
+		<view v-if="battleMsg != ''" class="pp-msg" :style="{ top: (screen.topInset + 66) + 'px', left: ((screen.width - msgW) / 2) + 'px', width: msgW + 'px' }">
+			<text class="pp-msg-t">{{ battleMsg }}</text>
+		</view>
+
+		<eh-sheet v-if="evo != null" title="" @close="evo = null">
+			<view class="pp-evo">
+				<image class="pp-evoart" :src="asset('/eh/art/ms-evolve.webp')" mode="aspectFit" />
+				<text class="eh-h1 eh-text-center">进化成功</text>
+				<text class="eh-t-sm eh-text-center pp-mt8">{{ pet != null ? (pet!['name'] + ' 长成了新的样子') : '' }}</text>
+				<view class="eh-row pp-mt12 pp-evochain">
+					<pe-art :image="evo!.from.image ?? ''" :size="110" :fade="0.6" />
+					<text class="pp-evo-ar">→</text>
+					<view :style="{ transform: evoPop ? 'scale(1)' : 'scale(0.6)', opacity: evoPop ? 1 : 0 }" class="pp-evo-pop">
+						<pe-art :image="evo!.to.image ?? ''" :gem="evo!.to.isGem === true" :size="110" />
+					</view>
+				</view>
+				<view class="eh-row pp-mt8 pp-evochain">
+					<text class="eh-t-sm">{{ evo!.from.name }}</text>
+					<text class="pp-evo-ar2">→</text>
+					<text class="pp-b15 eh-c-orange">{{ evo!.to.name }}</text>
+				</view>
+				<view class="eh-btn eh-btn-primary pp-lg pp-mt12" hover-class="eh-btn-down" @click="evo = null"><text class="eh-btn-t">开始新阶段</text></view>
+			</view>
+		</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad, pageTop } from '@/common/screen'
+	import { get, post, errText, errStatus } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { thousands, num } from '@/common/mhText'
+	import {
+		NORMAL_SPECIES, LEGENDARY_SPECIES, DEFAULT_SPECIES, SEMI_LEGEND_WORDS, LEGEND_WORDS,
+		getPetDefinition, getPetStage, getNextPetStage, getPetMaxHp, PetStage,
+	} from '@/common/petSpecies'
+	import {
+		FEED_COST, ADOPT_FILTERS, typeName, getPetMood, friendlyPetEvent, eventTime, legendGoalText, matchesSpecies, ticketBlockReason,
+	} from '@/common/peModel'
+
+	type Quick = { key: string; ico: string; text: string; cls: string }
+	type StatRow = { label: string; pct: number; tone: string; text: string }
+	type Evo = { from: PetStage; to: PetStage }
+
+	const loading = ref(true)
+	const loaded = ref(false)
+	const loadErr = ref('')
+	const pet = ref<any | null>(null)
+	const collection = ref<any | null>(null)
+	const events = ref<any[]>([])
+	const tickets = ref<any | null>(null)
+	const trial = ref<any | null>(null)
+	const starting = ref(false)
+
+	/** 宠物上的数字字段(没有宠物时当 0) */
+	function pv(k: string): number {
+		return pet.value != null ? num(pet.value![k]) : 0
+	}
+
+	// ---- 排版 ----
+	const pad = computed(() => pagePad())
+	const side = computed(() => pad.value + Math.max(0, (screen.width - 1180) / 2))
+	const inner = computed(() => Math.min(1180, screen.width) - pad.value * 2)
+	const split = computed(() => screen.width >= 900)
+	const mainW = computed(() => (split.value ? Math.floor(((inner.value - 24) * 1.45) / 2.45) : inner.value))
+	const sideW = computed(() => (split.value ? Math.floor((inner.value - 24) / 2.45) : inner.value))
+	const cols = computed(() => (screen.width < 640 ? 3 : screen.width < 900 ? 4 : screen.width < 1280 ? 5 : 6))
+	const cellW = computed(() => Math.floor((mainW.value - (cols.value - 1) * 10) / cols.value))
+	const chainW = computed(() => Math.floor((sideW.value - 40 - 24) / 5))
+	const roadW = computed(() => Math.floor((sideW.value - 32 - 24) / 5))
+	const quickW = computed(() => Math.floor((mainW.value - 24) / 4))
+	const msgW = computed(() => Math.min(screen.width * 0.92, 460))
+
+	const mode = computed((): string => {
+		if (!loaded.value) return loading.value ? 'loading' : 'error'
+		if (loadErr.value != '') return 'error'
+		if (pet.value == null) {
+			if (collection.value != null && num(collection.value!['recovery_words_remaining']) > 0) return 'recover'
+			return 'adopt'
+		}
+		return 'nurture'
+	})
+
+	// ---- 取数据 ----
+	function loadExtras() {
+		get<any[]>('/student/pet/events').then((r) => { events.value = r }).catch(() => {})
+		get<any>('/student/battles/tickets').then((r) => { tickets.value = r }).catch(() => { tickets.value = null })
+		get<any>('/student/battle/trial').then((r) => { trial.value = r }).catch(() => { trial.value = null })
+	}
+	function load() {
+		loading.value = true
+		const pPet = get<any>('/student/pet').then((p) => { pet.value = p; loadErr.value = '' }).catch((e: any) => {
+			// 没有宠物是 404,那是「去领养」;别的错写原因,不显示成领养页
+			if (errStatus(e) == 404) { pet.value = null; loadErr.value = '' } else loadErr.value = errText(e, '没连上服务器')
+		})
+		const pCol = get<any>('/student/pet/collection').then((c) => { collection.value = c }).catch(() => { collection.value = null })
+		Promise.all([pPet, pCol]).then(() => {
+			loading.value = false
+			loaded.value = true
+			if (pet.value != null) loadExtras()
+		})
+	}
+	function refreshPet() {
+		get<any>('/student/pet').then((p) => { pet.value = p }).catch(() => {})
+		get<any[]>('/student/pet/events').then((r) => { events.value = r }).catch(() => {})
+	}
+
+	function leave() {
+		// 网页: 直接回乐园(本页会去对战大厅、治疗,回来后退一步只会退回子页)
+		const pages = getCurrentPages()
+		if (pages.length > 1 && String(pages[pages.length - 2].route).indexOf('pages/main/main') >= 0) { uni.navigateBack({}); return }
+		go('/student/play')
+	}
+
+	// ======== 领养 ========
+	const selected = ref(DEFAULT_SPECIES)
+	const name = ref(getPetDefinition(DEFAULT_SPECIES).stages[1].name)
+	const nameBind = ref(name.value)
+	const nameTouched = ref(false)
+	const nameFocus = ref(false)
+	const adoptQ = ref('')
+	const adoptQBind = ref('')
+	const adoptFilter = ref('all')
+	const adopting = ref(false)
+	const adoptErr = ref('')
+	const selDef = computed(() => getPetDefinition(selected.value))
+	// 领养页只列普通家族: 第一只伙伴的免费入口不该白送传说(后端够词时其实放行,这里故意收窄)
+	const adoptList = computed(() => NORMAL_SPECIES.filter((d) => matchesSpecies(d, adoptFilter.value, adoptQ.value, false)))
+
+	function pick(id: string) {
+		selected.value = id
+		// 孩子自己没改过名字时,名字跟着换成这只的名字
+		if (!nameTouched.value) { name.value = getPetDefinition(id).stages[1].name; nameBind.value = name.value }
+		adoptErr.value = ''
+	}
+	function clearAdoptQ() {
+		adoptQ.value = ''
+		adoptQBind.value = ' '
+		setTimeout(() => { adoptQBind.value = '' }, 0)
+	}
+	function adopt() {
+		if (adopting.value) return
+		adopting.value = true
+		adoptErr.value = ''
+		const n = name.value.trim()
+		post<any>('/student/pet', { name: n != '' ? n : '小伙伴', species: selected.value }).then(() => {
+			adopting.value = false
+			load()
+		}).catch((e: any) => {
+			adopting.value = false
+			adoptErr.value = errText(e, '再试一次')
+		})
+	}
+
+	// ======== 重新集结 ========
+	const recovered = computed((): number => {
+		const c = collection.value
+		if (c == null) return 0
+		const per = num(c['words_per_slot'])
+		const goal = c['recovery_goal_words'] != null && num(c['recovery_goal_words']) > 0 ? num(c['recovery_goal_words']) : num(c['learned_words']) + num(c['recovery_words_remaining'])
+		const start = Math.max(0, goal - per)
+		return Math.max(0, Math.min(per, num(c['learned_words']) - start))
+	})
+	const recoverPct = computed(() => {
+		const per = collection.value != null ? num(collection.value!['words_per_slot']) : 0
+		return per > 0 ? Math.round((recovered.value / per) * 100) : 0
+	})
+
+	// ======== 养成 ========
+	const def = computed(() => getPetDefinition(pet.value != null ? (pet.value!['species'] as string) : DEFAULT_SPECIES))
+	const stageIdx = computed(() => (pet.value != null ? num(pet.value!['evolution_stage']) : 0))
+	const stageNow = computed(() => getPetStage(def.value.id, stageIdx.value))
+	const nextStage = computed(() => getNextPetStage(def.value.id, stageIdx.value))
+	const mood = computed(() => getPetMood(pet.value != null ? (pet.value!['species'] as string) : DEFAULT_SPECIES, pv('happiness'), pv('hunger')))
+	const maxHp = computed(() => (pet.value != null ? getPetMaxHp(num(pet.value!['level']), stageIdx.value, pet.value!['species'] as string) : 0))
+	// 每题回血 = 最大体力的 10%(至少 5),与后端 heal_amount_for 一致
+	const healPer = computed(() => Math.max(5, Math.round(maxHp.value * 0.1)))
+	const hp = computed(() => (pet.value != null && pet.value!['current_hp'] != null ? num(pet.value!['current_hp']) : maxHp.value))
+	const healQuestions = computed(() => Math.max(0, Math.ceil((maxHp.value * 0.8 - hp.value) / healPer.value)))
+	const healBtn = computed(() => '开始恢复训练' + (healQuestions.value > 0 ? (' · 约 ' + healQuestions.value + ' 题') : ''))
+	const foodShort = computed(() => Math.max(0, FEED_COST - pv('food_balance')))
+	const xpLeft = computed(() => Math.max(0, pv('xp_to_next_level') - pv('experience')))
+	const evoPct = computed(() => {
+		const ns = nextStage.value
+		if (ns == null) return 100
+		const startLv = stageNow.value.unlockLevel
+		const span = Math.max(1, ns.unlockLevel - startLv)
+		return Math.min(100, Math.max(0, ((pv('level') - startLv) / span) * 100))
+	})
+	const ticketBlock = computed(() => ticketBlockReason(tickets.value))
+	const injured = computed(() => pet.value != null && pet.value!['is_injured'] === true)
+
+	const quick = computed((): Quick[] => {
+		const t = trial.value
+		const c = collection.value
+		const mainIco = injured.value ? '+' : (t != null ? String(num(t['next_stage'])) : 'VS')
+		const mainText = injured.value ? '去治疗' : (starting.value ? '正在进场…' : (t != null ? ('闯第 ' + num(t['next_stage']) + ' 关') : '练习赛'))
+		return [
+			{ key: 'main', ico: mainIco, text: mainText, cls: injured.value ? 'pp-q pp-q-main pp-q-heal' : 'pp-q pp-q-main' },
+			{ key: 'hall', ico: 'VS', text: '对战大厅', cls: 'pp-q' },
+			{ key: 'catalog', ico: c != null ? (num(c['used_slots']) + '/' + num(c['max_slots'])) : '★', text: '队伍图鉴', cls: 'pp-q' },
+			{ key: 'rank', ico: '🏆', text: '排行', cls: 'pp-q' },
+		]
+	})
+
+	const stats = computed((): StatRow[] => {
+		const p = pet.value
+		if (p == null) return []
+		const pct = (v: number, m: number): number => Math.min(100, Math.max(0, Math.round((v / Math.max(1, m)) * 100)))
+		const xpMax = num(p['xp_to_next_level'])
+		return [
+			{ label: '心情', pct: pct(num(p['happiness']), 100), tone: 'pp-fill-yellow', text: String(num(p['happiness'])) },
+			{ label: '饱食度', pct: pct(num(p['hunger']), 100), tone: 'pp-fill-orange', text: String(num(p['hunger'])) },
+			{ label: '体力', pct: pct(hp.value, maxHp.value), tone: injured.value ? 'pp-fill-coral' : 'pp-fill-green', text: hp.value + '/' + maxHp.value },
+			{ label: '经验', pct: pct(num(p['experience']), xpMax), tone: 'pp-fill-sky', text: num(p['experience']) + '/' + xpMax },
+		]
+	})
+
+	function roadPicClass(i: number, gem: boolean): string {
+		if (i == stageIdx.value) return 'pp-pic pp-pic-now'
+		if (gem) return 'pp-pic pp-pic-gem'
+		return 'pp-pic'
+	}
+	function roadTextClass(i: number): string {
+		if (i == stageIdx.value) return 'pp-st-n pp-st-n-now'
+		if (i < stageIdx.value) return 'pp-st-n pp-st-n-done'
+		return 'pp-st-n'
+	}
+
+	// ---- 对战入口 ----
+	const battleMsg = ref('')
+	let msgTimer = 0
+	function showBattleMsg(t: string) {
+		battleMsg.value = t
+		if (msgTimer > 0) clearTimeout(msgTimer)
+		msgTimer = setTimeout(() => { battleMsg.value = ''; msgTimer = 0 }, 4000)
+	}
+	function quickBattle() {
+		// 受伤时后端必拒,直接带去恢复训练
+		if (injured.value) { go('/student/pet/heal'); return }
+		// 今天没场数了: 不发注定被拒的请求,直接说原因
+		if (ticketBlock.value != '') { showBattleMsg(ticketBlock.value); return }
+		if (starting.value) return
+		starting.value = true
+		const t = trial.value
+		const req = t != null ? post<any>('/student/battle/trial/' + num(t['next_stage']) + '/start', {}) : post<any>('/student/battle/quick-match', {})
+		req.then((b) => {
+			starting.value = false
+			go('/student/pet/battle/' + num(b['id']))
+		}).catch((e: any) => {
+			starting.value = false
+			showBattleMsg(errText(e, '没进场,稍后再试'))
+			get<any>('/student/battles/tickets').then((r) => { tickets.value = r }).catch(() => {})
+			// 缓存的宠物状态可能过期(刚在别处输了被标记受伤),刷新让受伤提示出现
+			refreshPet()
+		})
+	}
+	function tapQuick(k: string) {
+		if (k == 'main') quickBattle()
+		else if (k == 'hall') go('/student/pet/battle-hall')
+		else if (k == 'catalog') go('/student/pet?view=catalog')
+		else go('/student/pet?view=rank')
+	}
+
+	// ---- 摸摸头 ----
+	const taps = ref(0)
+	const heartPhase = ref(0)
+	const heartKey = ref(0)
+	function tapPet() {
+		taps.value += 1
+		heartKey.value += 1
+		heartPhase.value = 1
+		setTimeout(() => { heartPhase.value = 2 }, 100)
+		const k = heartKey.value
+		setTimeout(() => { if (heartKey.value == k) heartPhase.value = 0 }, 1050)
+	}
+
+	// 立绘轻轻上下(网页 eh-pt-bob 3.2 秒一个来回)
+	const bobUp = ref(false)
+	let bobTimer = 0
+	function startBob() {
+		if (bobTimer > 0) return
+		bobTimer = setInterval(() => { bobUp.value = !bobUp.value }, 1600)
+	}
+	function stopBob() {
+		if (bobTimer > 0) { clearInterval(bobTimer); bobTimer = 0 }
+	}
+
+	// ---- 喂食 ----
+	const feeding = ref(false)
+	const feedMsg = ref('')
+	const feedOk = ref(true)
+	let feedTimer = 0
+	const feedLabel = computed(() => {
+		if (feeding.value) return '正在喂…'
+		if (foodShort.value > 0) return '喂一顿(要 ' + FEED_COST + ' 粮,还差 ' + foodShort.value + ' 粮)'
+		return '喂一顿(用 ' + FEED_COST + ' 粮)'
+	})
+	function showFeedMsg(ok: boolean, t: string) {
+		feedOk.value = ok
+		feedMsg.value = t
+		if (feedTimer > 0) clearTimeout(feedTimer)
+		feedTimer = setTimeout(() => { feedMsg.value = ''; feedTimer = 0 }, 3500)
+	}
+	const evo = ref<Evo | null>(null)
+	const evoPop = ref(false)
+	function feed() {
+		if (feeding.value || foodShort.value > 0 || pet.value == null) return
+		feeding.value = true
+		const species = pet.value!['species'] as string
+		const before = stageIdx.value
+		post<any>('/student/pet/feed', {}).then((r) => {
+			feeding.value = false
+			showFeedMsg(true, r['message'] as string)
+			if (r['pet'] != null) pet.value = r['pet']
+			refreshPet()
+			if (r['evolved'] === true && r['new_stage'] != null) {
+				evoPop.value = false
+				evo.value = { from: getPetStage(species, before), to: getPetStage(species, num(r['new_stage'])) }
+				setTimeout(() => { evoPop.value = true }, 120)
+			}
+		}).catch((e: any) => {
+			feeding.value = false
+			showFeedMsg(false, errText(e, '没喂成,再试一次'))
+		})
+	}
+
+	onLoad((q) => {
+		// 图鉴 / 排行是这一页的下一层(网页 ?view=catalog / ?view=rank)
+		const v = q['view']
+		if (v == 'catalog') { uni.redirectTo({ url: '/pages/pet/catalog' }); return }
+		if (v == 'rank') { uni.redirectTo({ url: '/pages/pet/rank' }); return }
+	})
+	onShow(() => {
+		refreshScreen()
+		load()
+		startBob()
+	})
+	onHide(() => { stopBob() })
+	onUnload(() => {
+		stopBob()
+		if (msgTimer > 0) clearTimeout(msgTimer)
+		if (feedTimer > 0) clearTimeout(feedTimer)
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pp-mt4 { margin-top: 4px; }
+	.pp-mt8 { margin-top: 8px; }
+	.pp-mt12 { margin-top: 12px; }
+	.pp-mt16 { margin-top: 16px; }
+	.pp-ml8 { margin-left: 8px; }
+	.pp-ml10 { margin-left: 10px; }
+	.pp-ml12 { margin-left: 12px; }
+	.pp-mr8 { margin-right: 8px; }
+	.pp-lh { line-height: 24px; }
+	.pp-lh18 { line-height: 18px; }
+	.pp-b13 { font-size: 13px; font-weight: 700; color: $ink; }
+	.pp-b15 { font-size: 15px; font-weight: 700; }
+	.pp-num13 { font-family: 'HQNum'; font-size: 14px; line-height: 19px; font-weight: 700; color: $ink; }
+	.pp-off-t { color: #9C8B7B; }
+	.pp-lg { height: 56px; }
+	.pp-block { align-self: stretch; }
+	.pp-ell { lines: 1; text-overflow: ellipsis; }
+	.pp-skel { border-radius: 14px; background-color: #F3E9DE; }
+
+	/* 顶栏右边的粮食 */
+	.pp-food { height: 36px; padding: 0 12px; border-radius: 18px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line;
+		box-shadow: 0 2px 0 $edge; }
+	.pp-food-k { font-size: 13px; font-weight: 700; color: $orange-deep; margin-right: 6px; }
+	.pp-food-v { font-family: 'HQNum'; font-size: 15px; line-height: 19px; font-weight: 700; color: $ink; padding-top: 3px; }
+
+	/* 四个快捷按钮 */
+	.pp-q { border-radius: 16px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge;
+		align-items: center; justify-content: center; padding: 6px 4px; }
+	.pp-q-main { background-color: $orange-btn; border-color: $orange-edge; box-shadow: 0 3px 0 $orange-edge; }
+	.pp-q-heal { background-color: $coral-deep; border-color: #8E1C1C; box-shadow: 0 3px 0 #8E1C1C; }
+	.pp-q-down { transform: translateY(2px); box-shadow: 0 0 0 $edge; }
+	.pp-q-main-down { transform: translateY(2px); box-shadow: 0 0 0 $orange-edge; }
+	.pp-q-ico { font-family: 'HQNum'; font-weight: 700; color: $ink; }
+	.pp-q-ico-w { color: #FFFFFF; }
+	.pp-q-t { font-weight: 700; color: $ink; text-align: center; margin-top: 2px; lines: 1; text-overflow: ellipsis; }
+	.pp-q-t-w { color: #FFFFFF; }
+
+	/* 宠物大卡 */
+	.pp-petcard { padding: 18px; align-items: center; }
+	.pp-stage { position: relative; align-self: stretch; border-radius: 22px; background-color: $sky-soft; overflow: hidden; align-items: center; justify-content: center; }
+	.pp-stage-hurt { background-color: $paper2; }
+	.pp-stage-down { transform: scale(0.99); }
+	.pp-ground { position: absolute; }
+	.pp-bob { transition-property: transform; transition-duration: 1600ms; transition-timing-function: ease-in-out; }
+	.pp-pat { position: absolute; top: 12px; right: 12px; border-radius: 12px; padding: 4px 10px; background-color: rgba(255, 255, 255, 0.85); }
+	.pp-pat-t { font-size: 12px; font-weight: 700; color: $sky-deep; }
+	.pp-heart { position: absolute; top: 34px; font-size: 26px; transition-property: transform, opacity; transition-timing-function: ease-out; }
+	.pp-namerow { margin-top: 12px; justify-content: center; }
+	.pp-chip { height: 28px; padding: 0 10px; border-radius: 14px; align-items: center; justify-content: center; margin-right: 6px; }
+	.pp-chip-orange { background-color: $orange-soft; }
+	.pp-chip-sky { background-color: $sky-soft; }
+	.pp-chip-t { font-size: 12px; font-weight: 700; }
+	.pp-chip-t-orange { color: $orange-deep; }
+	.pp-chip-t-sky { color: $sky-deep; }
+
+	/* 传说入口那一行 */
+	.pp-faces { }
+	.pp-face { width: 48px; height: 48px; border-radius: 24px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $navy-soft;
+		align-items: center; justify-content: center; }
+	.pp-face-img { width: 44px; height: 44px; }
+	.pp-legendart { width: 72px; height: 72px; margin-top: -8px; margin-bottom: -8px; margin-left: -8px; margin-right: -4px; }
+
+	/* 状态 */
+	.pp-stat-k { width: 56px; font-size: 13px; font-weight: 700; color: $ink; margin-right: 10px; }
+	.pp-stat-v { width: 72px; text-align: right; font-family: 'HQNum'; font-size: 13px; line-height: 17px; font-weight: 700; color: $ink; margin-left: 10px; padding-top: 3px; }
+	.pp-bar10 { height: 10px; border-radius: 5px; }
+	.pp-bar6 { height: 6px; border-radius: 3px; }
+	.pp-fill { height: 100%; border-radius: 5px; }
+	.pp-fill-orange { background-color: $orange; }
+	.pp-fill-yellow { background-color: $yellow; }
+	.pp-fill-green { background-color: $green-btn; }
+	.pp-fill-coral { background-color: $coral; }
+	.pp-fill-sky { background-color: $sky; }
+	.pp-feed-t { font-size: 15px; font-weight: 700; color: #FFFFFF; }
+	.pp-feed-t-off { color: #9C8B7B; }
+	.pp-one { padding: 10px 14px; border-radius: 16px; align-items: center; }
+	.pp-one-ok { background-color: $green-soft; }
+	.pp-one-no { background-color: $coral-soft; }
+	.pp-one-t { font-size: 15px; font-weight: 700; text-align: center; }
+	.pp-one-t-ok { color: $green-deep; }
+	.pp-one-t-no { color: $coral-deep; }
+
+	/* 长大的路 / 五个样子 */
+	.pp-st { align-items: center; }
+	.pp-pic { border-radius: 14px; background-color: $paper2; align-items: center; justify-content: center; margin-bottom: 4px; overflow: hidden; }
+	.pp-pic-now { background-color: $orange-soft; border-width: 2px; border-style: solid; border-color: $orange; }
+	.pp-pic-gem { background-color: $sky-soft; }
+	.pp-st-n { font-size: 11px; font-weight: 700; color: $ink3; text-align: center; lines: 1; text-overflow: ellipsis; }
+	.pp-st-n-now { color: $orange-deep; }
+	.pp-st-n-done { color: $green-deep; }
+	.pp-st-n-gem { color: $sky-deep; }
+	.pp-st-l { font-family: 'HQNum'; font-size: 10px; line-height: 13px; color: $ink3; }
+
+	/* 最近 */
+	.pp-ev { padding: 10px 0; }
+	.pp-ev-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.pp-ev-time { width: 76px; font-size: 12px; color: $ink3; padding-top: 1px; margin-right: 10px; }
+	.pp-ev-t { font-size: 14px; color: $ink; line-height: 20px; }
+
+	/* 领养 */
+	.pp-egghint { width: 64px; height: 64px; margin-top: -8px; margin-bottom: -8px; margin-left: -6px; margin-right: -4px; }
+	.pp-search { height: 46px; border-radius: 14px; border-width: 1.5px; border-style: solid; border-color: $edge; background-color: $paper; padding-left: 14px; }
+	.pp-search-ico { font-size: 15px; opacity: 0.55; margin-right: 10px; }
+	.pp-search-in { height: 44px; font-size: 16px; color: $ink; }
+	.pp-ph { color: #A8988A; }
+	.pp-clear { width: 44px; height: 44px; align-items: center; justify-content: center; }
+	.pp-clear-ico { width: 18px; height: 18px; }
+	.pp-pills { border-radius: 14px; background-color: $paper2; padding: 4px; }
+	.pp-pills-in { }
+	.pp-pill { flex-grow: 1; height: 38px; padding: 0 14px; border-radius: 11px; align-items: center; justify-content: center; margin-right: 6px; }
+	.pp-pill-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.pp-pill-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.pp-pill-t-on { color: $ink; }
+	.pp-nomatch { padding: 22px 12px; border-radius: 16px; border-width: 1.5px; border-style: dashed; border-color: $line; align-items: center; }
+	.pp-nomatch-t { font-size: 14px; color: $ink2; text-align: center; }
+	.pp-sp { border-radius: 18px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge;
+		padding: 8px 6px 10px; align-items: center; margin-right: 10px; margin-bottom: 10px; }
+	.pp-sp-on { border-color: $orange; background-color: #FFF5EF; box-shadow: 0 3px 0 $orange-edge; }
+	.pp-sp-n { font-size: 13px; font-weight: 700; color: $ink; text-align: center; lines: 1; text-overflow: ellipsis; }
+	.pp-sp-e { font-size: 11px; color: $ink2; text-align: center; lines: 1; text-overflow: ellipsis; }
+	.pp-legendcard { margin-top: 2px; }
+	.pp-strip-item { width: 52px; align-items: center; margin-right: 6px; }
+	.pp-strip-img { width: 44px; height: 44px; opacity: 0.5; }
+	.pp-strip-t { font-size: 10px; font-weight: 700; color: $navy-deep; text-align: center; }
+	.pp-adopt-hero { position: relative; border-radius: 20px; background-color: $sky-soft; overflow: hidden; align-items: center; justify-content: center; }
+	.pp-label { font-size: 13px; font-weight: 700; color: $ink; }
+	.pp-fieldwrap { height: 52px; border-radius: 14px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper; padding: 0 16px; justify-content: center; }
+	.pp-fieldwrap-on { border-color: $orange; }
+	.pp-field-in { height: 48px; font-size: 16px; color: $ink; }
+	.pp-err { font-size: 13px; font-weight: 700; color: $coral-deep; }
+	.pp-dock { position: absolute; padding: 8px 10px 8px 8px; border-radius: 20px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line;
+		box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22); }
+	.pp-dock-art { width: 48px; height: 48px; border-radius: 14px; background-color: $sky-soft; align-items: center; justify-content: center; overflow: hidden; }
+	.pp-dock-btn { height: 46px; padding: 0 20px; margin-left: 10px; }
+
+	/* 重新集结 */
+	.pp-recover { align-self: center; align-items: center; }
+	.pp-recover-art { width: 150px; height: 150px; }
+	.pp-recover-box { align-self: stretch; }
+
+	/* 对战提示 */
+	.pp-msg { position: fixed; z-index: 70; padding: 16px; border-radius: 22px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line;
+		box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25); align-items: center; }
+	.pp-msg-t { font-size: 13px; font-weight: 700; color: $orange-deep; text-align: center; line-height: 19px; }
+
+	/* 进化成功 */
+	.pp-evo { align-items: center; padding-bottom: 6px; }
+	.pp-evoart { width: 120px; height: 120px; margin-bottom: -8px; }
+	.pp-evochain { justify-content: center; }
+	.pp-evo-ar { font-size: 18px; font-weight: 700; color: $ink3; margin-left: 6px; margin-right: 6px; }
+	.pp-evo-ar2 { font-size: 13px; color: $ink2; margin-left: 6px; margin-right: 6px; }
+	.pp-evo-pop { transition-property: transform, opacity; transition-duration: 600ms; transition-timing-function: ease-out; }
+</style>

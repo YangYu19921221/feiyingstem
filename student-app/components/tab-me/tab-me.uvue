@@ -1,0 +1,248 @@
+<template>
+	<!-- 「我的」这一格,照网页版 pages/StudentMe.tsx 画: 资料 + 四个数 → 我的学习 → 班级和书 → 账号。
+	     ≥ 900 宽「我的学习」和「班级和书 / 账号」左右两栏;整页最宽 980(网页 maxWidth 980)。
+	     iOS 上不放「输入兑换码」: 苹果要求 App 里解锁数字内容走内购,放了会被拒(兑换码在网页版照常能用)。 -->
+	<view class="me-root" :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: topPad + 'px' }">
+		<text class="eh-h1 me-title">我的</text>
+
+		<view class="eh-card">
+			<view class="eh-row me-profile">
+				<view class="me-avatar">
+					<image class="me-avatar-img" :src="asset('/eh/art/me.webp')" mode="aspectFill" />
+				</view>
+				<view class="eh-grow me-profile-mid">
+					<text class="eh-h2">{{ name }}</text>
+					<text class="eh-t-sm">用户名 {{ username }}</text>
+				</view>
+			</view>
+			<view class="eh-row me-nums" hover-class="eh-press" @click="goPath('/student/analytics')">
+				<view class="me-num">
+					<text class="me-v">{{ stats != null ? stats['total_words_studied'] : '—' }}</text>
+					<text class="me-k">学过的词</text>
+				</view>
+				<view class="me-num me-num-line">
+					<text class="me-v me-c-green">{{ stats != null ? stats['mastered_words'] : '—' }}</text>
+					<text class="me-k">记住了</text>
+				</view>
+				<view class="me-num me-num-line">
+					<text class="me-v me-c-orange">{{ stats != null ? stats['streak_days'] : '—' }}</text>
+					<text class="me-k">连续天数</text>
+				</view>
+				<view class="me-num me-num-line">
+					<view class="eh-row me-v-row">
+						<text class="me-v">{{ studied != null ? studied.v : '—' }}</text>
+						<text v-if="studied != null" class="eh-t-sm me-v-u">{{ studied.u }}</text>
+					</view>
+					<text class="me-k">一共学了</text>
+				</view>
+			</view>
+		</view>
+
+		<view :class="cols2 ? 'eh-row-top' : ''">
+			<view class="me-section" :style="cols2 ? { width: colW + 'px' } : {}">
+				<view class="me-section-head"><text class="eh-h2">我的学习</text></view>
+				<view class="eh-card">
+					<view class="eh-li" hover-class="eh-press" @click="goPath('/student/analytics')">
+						<view class="eh-tile-ico eh-bg-orange"><image class="eh-tile-img" :src="asset('/eh/ico/chart.webp')" mode="aspectFit" /></view>
+						<view class="eh-grow me-li-mid"><text class="eh-h3">学习数据</text><text class="me-meta">每天学了多少、哪种练习对得多</text></view>
+						<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+					</view>
+					<view class="eh-li eh-li-line" hover-class="eh-press" @click="goPath('/student/memory-curve')">
+						<view class="eh-tile-ico eh-bg-green"><image class="eh-tile-img" :src="asset('/eh/ico/calendar.webp')" mode="aspectFit" /></view>
+						<view class="eh-grow me-li-mid"><text class="eh-h3">复习计划</text><text class="me-meta">今天一份,还有哪些词快忘了</text></view>
+						<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+					</view>
+					<view class="eh-li eh-li-line" hover-class="eh-press" @click="goPath('/student/achievements')">
+						<view class="eh-tile-ico eh-bg-yellow"><image class="eh-tile-img" :src="asset('/eh/ico/medal.webp')" mode="aspectFit" /></view>
+						<view class="eh-grow me-li-mid"><text class="eh-h3">成就徽章</text>
+							<text class="me-meta">{{ ach != null ? '已经拿到 ' + ach.got + ' 个,一共 ' + ach.all + ' 个' : '看看拿到了哪些' }}</text></view>
+						<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+					</view>
+					<view class="eh-li eh-li-line" hover-class="eh-press" @click="goPath('/student/mistake-book')">
+						<view class="eh-tile-ico eh-bg-coral"><image class="eh-tile-img" :src="asset('/eh/ico/magnifier.webp')" mode="aspectFit" /></view>
+						<view class="eh-grow me-li-mid"><text class="eh-h3">错题本</text>
+							<text class="me-meta">{{ mistakes != null && mistakes > 0 ? mistakes + ' 个待攻克' : '没有要攻克的' }}</text></view>
+						<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+					</view>
+				</view>
+			</view>
+
+			<view class="me-section" :style="cols2 ? { width: colW + 'px', marginLeft: '24px' } : {}">
+				<view class="me-section-head"><text class="eh-h2">班级和书</text></view>
+				<view class="eh-card">
+					<view class="eh-li" hover-class="eh-press" @click="goPath('/student/join-class')">
+						<view class="eh-tile-ico eh-bg-sky"><image class="eh-tile-img" :src="asset('/eh/ico/school.webp')" mode="aspectFit" /></view>
+						<view class="eh-grow me-li-mid"><text class="eh-h3">加入班级</text><text class="me-meta">输入老师给的邀请码</text></view>
+						<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+					</view>
+					<view v-if="showRedeem" class="eh-li eh-li-line" hover-class="eh-press" @click="goPath('/subscription/redeem')">
+						<view class="eh-tile-ico eh-bg-amber"><image class="eh-tile-img" :src="asset('/eh/ico/key.webp')" mode="aspectFit" /></view>
+						<view class="eh-grow me-li-mid"><text class="eh-h3">输入兑换码</text><text class="me-meta">开通新书或音标视频</text></view>
+						<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+					</view>
+					<view class="eh-li eh-li-line" hover-class="eh-press" @click="openBind">
+						<view class="eh-tile-ico eh-bg-rose"><image class="eh-tile-img" :src="asset('/eh/ico/family.webp')" mode="aspectFit" /></view>
+						<view class="eh-grow me-li-mid"><text class="eh-h3">让爸爸妈妈也能看</text><text class="me-meta">{{ binding ? '正在生成绑定码…' : '生成家长绑定码,24 小时有效' }}</text></view>
+						<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+					</view>
+				</view>
+
+				<view class="me-section-head me-mt24"><text class="eh-h2">账号</text></view>
+				<view class="eh-card">
+					<view class="eh-li" hover-class="eh-press" @click="openAccount('username')">
+						<view class="eh-tile-ico eh-bg-sky"><image class="eh-tile-img" :src="asset('/eh/ico/nametag.webp')" mode="aspectFit" /></view>
+						<view class="eh-grow me-li-mid"><text class="eh-h3">改用户名</text></view>
+						<text class="eh-t-sm me-li-right">{{ username }}</text>
+						<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+					</view>
+					<view class="eh-li eh-li-line" hover-class="eh-press" @click="openAccount('password')">
+						<view class="eh-tile-ico eh-bg-amber"><image class="eh-tile-img" :src="asset('/eh/ico/lock.webp')" mode="aspectFit" /></view>
+						<view class="eh-grow me-li-mid"><text class="eh-h3">改密码</text></view>
+						<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+					</view>
+					<view class="eh-li eh-li-line" hover-class="eh-press" @click="logout">
+						<view class="eh-tile-ico eh-bg-coral"><image class="eh-tile-img" :src="asset('/eh/ico/door.webp')" mode="aspectFit" /></view>
+						<view class="eh-grow me-li-mid"><text class="eh-h3 me-danger">退出登录</text></view>
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, contentWidth, pagePad } from '@/common/screen'
+	import { get, post, errText } from '@/common/http'
+	import { getUser, displayName, clearAuth } from '@/common/auth'
+	import { asset, isIosApp, PROD_ORIGIN } from '@/common/env'
+	import { go } from '@/common/nav'
+
+	const props = defineProps<{ tick: number }>()
+
+	const showRedeem = !isIosApp()
+	const user = getUser()
+	const name = ref(displayName(user))
+	// 改了用户名回来要跟着变: 每次切回「我的」(tick 变)重读一次本机存的用户
+	const username = ref(user != null ? String(user['username'] ?? '') : '')
+	const stats = ref<any | null>(null)
+	const mistakes = ref<number | null>(null)
+	const ach = ref<{ got: number; all: number } | null>(null)
+	const binding = ref(false)
+
+	// ---- 排版: 整页最宽 980 ----
+	const pad = computed(() => pagePad())
+	const side = computed(() => pad.value + Math.max(0, (contentWidth() - 980) / 2))
+	const inner = computed(() => Math.min(980, contentWidth()) - pad.value * 2)
+	const topPad = computed(() => (screen.width >= 900 ? 28 : 14) - 4)
+	const cols2 = computed(() => screen.width >= 900)
+	const colW = computed(() => (inner.value - 24) / 2)
+
+	/** 不到 1 小时写分钟(「0h」看着像没学过) */
+	const studied = computed((): { v: number; u: string } | null => {
+		const s = stats.value
+		if (s == null) return null
+		const m = s['total_minutes'] ?? 0
+		if (m < 60) return { v: m, u: '分' }
+		return { v: Math.round((m / 60) * 10) / 10, u: '小时' }
+	})
+
+	function goPath(route: string) {
+		go(route)
+	}
+	function openAccount(which: string) {
+		uni.navigateTo({ url: '/pages/account/' + which })
+	}
+
+	function fmtExpire(iso: string): string {
+		const d = new Date(iso.endsWith('Z') ? iso : iso + 'Z')
+		const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+		const t = new Date()
+		t.setDate(t.getDate() + 1)
+		return d.toDateString() === t.toDateString() ? '明天 ' + hm : (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hm
+	}
+
+	/** 家长绑定码: 和网页同一个接口;生成好了给两个复制按钮(复制绑定码 / 复制邀请文字) */
+	async function openBind() {
+		if (binding.value) return
+		binding.value = true
+		try {
+			const r = await post<any>('/student/parent-bind-codes', {})
+			const code = String(r['code'])
+			const exp = fmtExpire(String(r['expires_at']))
+			const url = PROD_ORIGIN + '/parent/register?code=' + code
+			const share = '我在「飞鹰AI英语」学习呢，邀请你查看我的学习数据：\n\n1. 打开链接：' + url
+				+ '\n2. 输入手机号 + 设置密码（绑定码已自动填好：' + code + '；手机号可以和我的账号一样）\n3. 注册后就能看到我的学习情况啦\n\n（绑定码 '
+				+ exp + ' 前有效，过期我会再发一个）'
+			uni.showModal({
+				title: '把这个码给爸爸妈妈',
+				content: '绑定码 ' + code + '\n' + exp + ' 前有效,只能绑定一次。家长打开链接注册,就能看到你每天学了什么。只发给自己的爸爸妈妈。',
+				confirmText: '复制邀请文字',
+				cancelText: '复制绑定码',
+				success: (m) => {
+					uni.setClipboardData({ data: m.confirm ? share : code, success: () => { uni.showToast({ title: '复制好了', icon: 'none' }) } })
+				},
+			})
+		} catch (e) {
+			uni.showToast({ title: errText(e, '绑定码没生成出来,稍后再试'), icon: 'none' })
+		} finally {
+			binding.value = false
+		}
+	}
+
+	function logout() {
+		uni.showModal({
+			title: '退出登录',
+			content: '退出后要重新输入账号密码',
+			confirmText: '退出',
+			success: (r) => {
+				if (r.confirm) {
+					clearAuth()
+					uni.reLaunch({ url: '/pages/login/login' })
+				}
+			},
+		})
+	}
+
+	function load() {
+		get<any>('/student/stats').then((r) => { stats.value = r }).catch(() => { stats.value = null })
+		get<any>('/student/mistake-book/stats').then((r) => { mistakes.value = r['unresolved_mistakes'] ?? 0 }).catch(() => { mistakes.value = null })
+		get<any>('/achievements/my').then((r) => {
+			const list = (r['achievements'] ?? []) as any[]
+			ach.value = { got: list.filter((a: any) => a['unlocked'] === true).length, all: list.length }
+		}).catch(() => { ach.value = null })
+	}
+
+	watch(() => props.tick, () => {
+		const u = getUser()
+		username.value = u != null ? String(u['username'] ?? '') : ''
+		name.value = displayName(u)
+		load()
+	}, { immediate: true })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.me-root { padding-bottom: 28px; }
+	.me-title { padding-top: 6px; padding-bottom: 12px; }
+	.me-profile { padding: 16px; }
+	.me-avatar { width: 64px; height: 64px; border-radius: 32px; overflow: hidden; background-color: $orange-soft; }
+	.me-avatar-img { width: 64px; height: 64px; }
+	.me-profile-mid { margin-left: 14px; }
+	.me-nums { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.me-num { flex: 1; align-items: center; padding: 12px 4px; }
+	.me-num-line { border-left-width: 1px; border-left-style: solid; border-left-color: $line; }
+	.me-v-row { align-items: flex-end; }
+	.me-v { font-size: 22px; line-height: 25px; font-weight: 700; color: $ink; font-family: 'HQNum'; }
+	.me-v-u { margin-left: 2px; }
+	.me-k { font-size: 12px; font-weight: 700; color: $ink2; }
+	.me-c-green { color: $green-deep; }
+	.me-c-orange { color: $orange-deep; }
+	.me-section { margin-top: 26px; }
+	.me-section-head { margin-bottom: 10px; }
+	.me-mt24 { margin-top: 24px; }
+	.me-li-mid { margin-left: 12px; margin-right: 12px; }
+	.me-meta { font-size: 12px; color: $ink2; line-height: 17px; }
+	.me-li-right { margin-right: 8px; }
+	.me-danger { color: $coral-deep; }
+</style>

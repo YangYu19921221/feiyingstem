@@ -1,0 +1,20 @@
+<template>
+	<!-- 落款(网页 canvasKit drawFooter): 一道虚线,像撕下来的一张小条;加盟机构的家长看到的是本机构的名字。尺寸按 750 宽写、乘 k -->
+	<view :style="{ height: px(120), paddingLeft: px(40), paddingRight: px(40) }">
+		<view class="rf-dash" :style="{ height: px(2), borderTopWidth: px(2) }" />
+		<text class="rf-sig" :style="{ fontSize: px(26), lineHeight: px(36), marginTop: px(22) }">{{ signature }}</text>
+		<text class="rf-note" :style="{ fontSize: px(20), lineHeight: px(28), marginTop: px(4) }">{{ note }}</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	const props = defineProps<{ k: number; signature: string; note: string }>()
+	function px(v: number): string { return (v * props.k) + 'px' }
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.rf-dash { border-top-style: dashed; border-top-color: $edge; }
+	.rf-sig { font-weight: 700; color: $orange-deep; text-align: center; lines: 1; text-overflow: ellipsis; }
+	.rf-note { color: $ink3; text-align: center; }
+</style>

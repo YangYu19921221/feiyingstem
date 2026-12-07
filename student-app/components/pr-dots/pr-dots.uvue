@@ -1,0 +1,29 @@
+<template>
+	<!-- 顶栏下面那条「每题一段」的进度(网页 components/practice/ProgressDots + eh.css .eh-steps + practice.css .eh-pr-q)。
+	     cells 每项: done 绿(对)/ miss 红(错)/ now 橙(正在做)/ fill 橙(已经填了)/ skip 灰(跳过)/ todo 浅(还没做)。
+	     多于 16 段时间距从 6 缩到 3。 -->
+	<view class="eh-row pd-row">
+		<view v-for="(c, i) in cells" :key="i" class="pd-s" :style="{ marginLeft: i > 0 ? (cells.length > 16 ? '3px' : '6px') : '0px' }">
+			<view class="pd-bar"><view class="pd-fill" :style="fillStyle(c)" /></view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	const props = defineProps<{ cells: string[] }>()
+
+	function fillStyle(c: string): any {
+		if (c == 'done') return { width: '100%', backgroundColor: '#2FA84F' }
+		if (c == 'miss') return { width: '100%', backgroundColor: '#FF5757' }
+		if (c == 'now' || c == 'fill') return { width: '100%', backgroundColor: '#FF6B35' }
+		if (c == 'skip') return { width: '100%', backgroundColor: '#E9D6C2' }
+		return { width: '0%' }
+	}
+</script>
+
+<style lang="scss">
+	.pd-row { flex-direction: row; padding-left: 6px; padding-right: 6px; align-items: flex-start; }
+	.pd-s { flex: 1; }
+	.pd-bar { height: 6px; border-radius: 9px; background-color: #EFE2D4; overflow: hidden; }
+	.pd-fill { height: 6px; border-radius: 9px; background-color: #FF6B35; }
+</style>

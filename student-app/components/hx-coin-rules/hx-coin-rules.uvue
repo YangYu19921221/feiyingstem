@@ -1,0 +1,111 @@
+<template>
+	<!-- 金币规则(网页 components/CoinRulesModal.tsx,学生那一版)。文案和网页一字不差,只换成底部弹层。
+	     数字走接口(/student/coins/today 的 task_reward / word_king_reward / daily_cap / auto_coin),没取到用 1 / 1 / 2。
+	     网页的 <b>…</b> 在这里写成 **…**,用 rich() 切成几截粗细不同的 text。 -->
+	<eh-sheet :open="open" title="🪙 金币是怎么来的?" @close="emit('close')">
+		<text class="hcr-sub">{{ subLine }}</text>
+
+		<view v-if="!autoCoin" class="hcr-manual">
+			<text class="hcr-manual-t"><text v-for="(s, i) in rich(manualLine)" :key="i" :class="s.b ? 'hcr-manual-t hcr-b' : 'hcr-manual-t'">{{ s.t }}</text></text>
+		</view>
+
+		<view v-for="(row, ri) in rows" :key="ri" class="hcr-row">
+			<view class="eh-row hcr-row-head">
+				<text class="hcr-row-ico">{{ row.icon }}</text>
+				<text class="hcr-row-title">{{ row.title }}</text>
+			</view>
+			<view class="hcr-row-body">
+				<text v-for="(p, pi) in row.lines" :key="pi" class="hcr-p"><text v-for="(s, si) in rich(p)" :key="si" :class="s.b ? 'hcr-s hcr-b' : 'hcr-s'">{{ s.t }}</text></text>
+			</view>
+		</view>
+
+		<view class="hcr-tip">
+			<text class="hcr-tip-t">{{ tipLine }}</text>
+		</view>
+	</eh-sheet>
+</template>
+
+<script setup lang="ts">
+	import { rich } from '@/common/mhText'
+
+	type RuleRow = { icon: string; title: string; lines: string[] }
+
+	const props = withDefaults(defineProps<{ open?: boolean; autoCoin?: boolean; rules?: any | null }>(), { open: true, autoCoin: true, rules: null })
+	const emit = defineEmits(['close'])
+
+	// 后端常量没取到时的兜底(和网页 DEFAULTS 一样)
+	function numOf(key: string, d: number): number {
+		const r = props.rules
+		if (r == null) return d
+		const v = r[key]
+		return typeof v == 'number' ? (v as number) : d
+	}
+	const task = computed((): number => numOf('task_reward', 1))
+	const king = computed((): number => numOf('word_king_reward', 1))
+	const cap = computed((): number => numOf('daily_cap', 2))
+
+	const subLine = computed((): string => props.autoCoin
+		? '系统按下面的规则自动发放,一天最多 ' + cap.value + ' 枚。'
+		: '本校目前设置为「老师手动加币」,系统不自动发放,下面是老师核实时参考的标准。')
+	const manualLine = '⚙️ 当前是**手动加币**模式:完成任务后由老师核实情况给你加金币。'
+
+	const rows = computed((): RuleRow[] => {
+		const t = task.value
+		const k = king.value
+		const c = cap.value
+		return [
+			{
+				icon: '✅', title: '完成当天全部任务 → +' + t + ' 枚',
+				lines: [
+					'老师当天布置的任务,你**全部完成**(每份都达到老师设的目标分)就得 ' + t + ' 枚。',
+					'· 一天只给 ' + t + ' 枚。老师当天又追加布置了新任务,**做完也不会再多给**。',
+					'· 老师**取消或关闭**的任务不算在内。比如布置了 5 份、你做不完,老师取消 2 份,你把剩下 3 份做完**照样得 ' + t + ' 枚**。',
+					'· 必须**当天做完**:当天布置的任务拖到第二天才补做,成绩照样记录,但这枚金币不发(补做的那天也不会发,发币只看你当天的任务)。',
+					'· 当天一份任务都没布置,就没有这枚金币(不是漏发)。',
+					'· 老师标为**🏠 在家做**的作业**不发金币**(你照常能看、要做、成绩照常记录),只有在**电教室**完成的任务才算金币。当天只有家里作业时,这枚金币不发。',
+				],
+			} as RuleRow,
+			{
+				icon: '👑', title: '当上单词王 → 额外 +' + k + ' 枚',
+				lines: [
+					'每天班上**学的单词最多**的那个人是单词王,额外再加 ' + k + ' 枚——和上面的任务金币可以叠加,所以一天最多 ' + c + ' 枚。',
+					'· **当天 24 点才结算**。白天排第一只是"暂列第一",别人随时可能超过你,所以金币要到**第二天凌晨**才到账。',
+					'· 学的词数一样多可以**并列**,并列的人都算单词王、都发金币。',
+					'· 词数按**不重复**的单词算:同一个词今天练几遍都只算 1 个。翻卡片和分类不计入。',
+					'· **🏆 比赛日只算比赛作业里的单词**:老师布置了比赛作业的那天,在书本里背的词不增加单词数、不上排行榜、不算单词王(学习记录照常保存,复习照常安排)。',
+					'· 要先**完成当天布置的任务**才参评 ——作业没做完的话,词背得再多也不算单词王。',
+					'· 当天**没布置任务**、或班上**只有一个人在学**时,那天不评单词王(不是漏发)。',
+				],
+			} as RuleRow,
+			{
+				icon: '🎁', title: '老师额外奖励',
+				lines: ['除了系统自动发的,老师也可以根据课堂表现随时给你加金币,这部分不受上面的上限限制。'],
+			} as RuleRow,
+			{
+				icon: '🛒', title: '金币能干什么',
+				lines: ['攒够了在「兑换奖励」里申请你想要的奖品,老师审核通过后金币才会扣掉。'],
+			} as RuleRow,
+		]
+	})
+
+	const tipLine = computed((): string => '💪 想多拿金币:先把老师布置的任务全部做完(+' + task.value + '),再多背一些单词冲单词王(+' + king.value + ')。')
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.hcr-sub { font-size: 12px; line-height: 18px; color: $ink3; margin-bottom: 16px; }
+	.hcr-manual { background-color: #FFFBEB; border-width: 1px; border-style: solid; border-color: #FDE68A; border-radius: 14px;
+		padding: 10px 14px; margin-bottom: 18px; }
+	.hcr-manual-t { font-size: 13px; line-height: 20px; color: #92400E; }
+	.hcr-b { font-weight: 700; }
+	.hcr-row { margin-bottom: 16px; }
+	.hcr-row-head { margin-bottom: 6px; }
+	.hcr-row-ico { font-size: 16px; line-height: 20px; width: 28px; }
+	.hcr-row-title { flex: 1; font-size: 14px; line-height: 20px; font-weight: 700; color: $ink; }
+	.hcr-row-body { padding-left: 28px; }
+	.hcr-p { font-size: 13px; line-height: 21px; color: $ink2; margin-bottom: 4px; }
+	.hcr-s { font-size: 13px; line-height: 21px; color: $ink2; }
+	.hcr-tip { background-color: $green-soft; border-radius: 14px; padding: 10px 14px; margin-top: 4px; }
+	.hcr-tip-t { font-size: 13px; line-height: 20px; color: $green-deep; }
+</style>

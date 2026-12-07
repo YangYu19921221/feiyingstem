@@ -1,0 +1,545 @@
+<template>
+	<!-- 单元考试成绩(网页 pages/UnitExamResult.tsx + styles/pages/exam.css 成绩页那段)。
+	     成绩来自交卷页刚交的那一份(不另调接口);学习建议要调 AI,点了才去取。
+	     上面一块按等级换颜色: A 级绿、B / C 级橙(带成绩卡,能存图发家长、全屏拍照),D 级蓝(不出成绩卡,只鼓励 + 再对几题到 C 级)。
+	     下面: 各题型表现 → 学习建议 → 逐题回顾(默认只看错的)。底部「重新考试」「复习错词」固定在屏幕底下。
+	     大平板(≥ 1100)左边成绩一块钉住一屏高,右边往下翻。出现后 800ms 内的点击不算(交卷那一下会点穿)。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<!-- 没有成绩(不是从交卷页进来的) -->
+		<template v-if="h == null">
+			<eh-top title="考试成绩" :lined="true" />
+			<view class="xr-pad">
+				<view class="pr-qcard">
+					<eh-state kind="error" title="没有找到这次考试成绩" desc="成绩页要交卷后直接打开才看得到;可能这一页是从别的地方进来的。回到单元以后,可以重新考一次。">
+						<view class="eh-btn eh-btn-primary eh-btn-sm" hover-class="eh-btn-down" @click="back()"><text class="eh-btn-t-sm">返回学习中心</text></view>
+					</eh-state>
+				</view>
+			</view>
+		</template>
+
+		<template v-else>
+			<view :class="wide ? 'eh-row eh-grow xr-wide' : 'eh-grow'">
+				<!-- 成绩一块(手机放在滚动区最上面,大平板钉在左边) -->
+				<view v-if="wide" :class="'xr-hero xr-hero-w xr-' + heroTone" :style="{ width: heroW + 'px', marginTop: (screen.topInset + 10) + 'px', height: (screen.height - screen.topInset - 10 - Math.max(20, screen.bottomInset + 12)) + 'px' }">
+					<view class="eh-row xr-topline xr-topline-w">
+						<view :style="{ width: '44px' }" />
+						<text class="xr-where eh-grow">{{ what }}</text>
+						<view class="xr-close" hover-class="eh-press" @click="close"><image class="xr-close-ico" src="/static/icons/close-white.png" mode="aspectFit" /></view>
+					</view>
+					<view class="xr-herobody">
+						<ex-cert v-if="hasCert" :tone="tone" :name="name" :what="what" :shown="shown" :grade="grade" :grade-text="gradeText(grade)"
+							:facts="facts" :foot="foot" :date="dateText" :mascot="asset(gradeArt(grade))" :w="certW" :stamp-in="stampIn" />
+						<view v-else class="xr-retrybox">
+							<view class="xr-art"><image class="xr-art-img" :src="asset(gradeArt(grade))" mode="aspectFit" /></view>
+							<view class="eh-row xr-scorerow"><text class="xr-score">{{ shown }}</text><text class="xr-score-s">分</text></view>
+							<text class="xr-retry-facts">{{ '答对 ' + result!.correctCount + '/' + result!.totalQuestions + ' · 用时 ' + formatSpent(result!.timeSpent) }}</text>
+						</view>
+						<text class="xr-h1" :style="{ marginTop: hasCert ? '34px' : '18px' }">{{ headline }}</text>
+						<text class="xr-sub">{{ subline }}</text>
+					</view>
+				</view>
+
+				<view class="eh-grow" :style="{ paddingTop: wide ? (screen.topInset + 10) + 'px' : '0px' }">
+				<scroll-view class="eh-grow" direction="vertical" :show-scrollbar="false">
+					<view v-if="!wide" :class="'xr-hero xr-' + heroTone" :style="{ paddingTop: (screen.topInset + 12) + 'px' }">
+						<view class="xr-dot" :style="{ left: Math.round(screen.width * 0.1) + 'px', top: (screen.topInset + 8) + 'px', backgroundColor: '#FFD23F' }" />
+						<view class="xr-dot" :style="{ left: Math.round(screen.width * 0.88) + 'px', top: (screen.topInset + 64) + 'px', backgroundColor: '#FFFFFF' }" />
+						<view class="xr-dot" :style="{ left: Math.round(screen.width * 0.95) + 'px', top: (screen.topInset + 230) + 'px', backgroundColor: '#FFD23F' }" />
+						<view class="xr-dot" :style="{ left: Math.round(screen.width * 0.03) + 'px', top: (screen.topInset + 200) + 'px', backgroundColor: '#FFFFFF' }" />
+						<view class="eh-row xr-topline">
+							<view :style="{ width: '44px' }" />
+							<text class="xr-where eh-grow">{{ what }}</text>
+							<view class="xr-close" hover-class="eh-press" @click="close"><image class="xr-close-ico" src="/static/icons/close-white.png" mode="aspectFit" /></view>
+						</view>
+						<view v-if="hasCert" class="xr-certbox">
+							<ex-cert :tone="tone" :name="name" :what="what" :shown="shown" :grade="grade" :grade-text="gradeText(grade)"
+								:facts="facts" :foot="foot" :date="dateText" :mascot="asset(gradeArt(grade))" :w="certW" :stamp-in="stampIn" />
+						</view>
+						<view v-else class="xr-retrybox">
+							<view class="xr-art"><image class="xr-art-img" :src="asset(gradeArt(grade))" mode="aspectFit" /></view>
+							<view class="eh-row xr-scorerow"><text class="xr-score">{{ shown }}</text><text class="xr-score-s">分</text></view>
+							<text class="xr-retry-facts">{{ '答对 ' + result!.correctCount + '/' + result!.totalQuestions + ' · 用时 ' + formatSpent(result!.timeSpent) }}</text>
+						</view>
+						<text class="xr-h1" :style="{ marginTop: hasCert ? '34px' : '18px' }">{{ headline }}</text>
+						<text class="xr-sub">{{ subline }}</text>
+					</view>
+
+					<view class="xr-body" :style="{ width: bodyW + 'px' }">
+						<!-- 存图 / 拍照 -->
+						<view v-if="hasCert" class="eh-row">
+							<view class="eh-btn eh-btn-primary pr-lg eh-grow" hover-class="eh-btn-down" @click="openCert"><text class="eh-btn-t">保存成绩卡,发给家长</text></view>
+							<view class="eh-btn eh-btn-ghost pr-lg xr-photobtn" hover-class="eh-press" @click="enterPhoto"><text class="eh-btn-t-ink">全屏拍照</text></view>
+						</view>
+
+						<!-- 各题型表现 -->
+						<view :class="hasCert ? 'xr-card xr-mt16' : 'xr-card'">
+							<text class="eh-h2">各题型表现</text>
+							<view v-for="(t, i) in result!.typeStats" :key="t.type" class="eh-row xr-tyrow" :style="{ marginTop: i > 0 ? '10px' : '12px' }">
+								<text class="xr-ty-name">{{ typeLabel(t.type) }}</text>
+								<view class="eh-grow xr-bar">
+									<view :class="pctOf(t) == 100 ? 'xr-bar-fill' : 'xr-bar-fill xr-bar-sky'" :style="{ width: (barsIn ? pctOf(t) : 0) + '%', transitionDelay: (250 + i * 60) + 'ms' }" />
+								</view>
+								<text class="xr-ty-v">{{ t.correct + '/' + t.total }}</text>
+							</view>
+							<text v-if="mixedTypes" class="eh-t-xs xr-mt10">橙色是全对的题型</text>
+						</view>
+
+						<!-- 学习建议(要调 AI,点了才去取) -->
+						<view class="xr-card xr-mt16">
+							<view class="eh-row">
+								<image class="xr-avatar" :src="asset('/tutor-avatar.jpg')" mode="aspectFill" />
+								<view class="eh-grow">
+									<text class="eh-h2">学习建议</text>
+									<text class="eh-t-xs">{{ loadingAI ? '正在看你的卷子…' : (ai != null ? '按你这张卷子整理的' : '看看错在哪类题、先复习哪几个词') }}</text>
+								</view>
+							</view>
+							<view v-if="!showAI" class="eh-btn eh-btn-ghost eh-btn-sm xr-aibtn" hover-class="eh-press" @click="askAI"><text class="eh-btn-t-ink">整理学习建议</text></view>
+							<view v-else-if="loadingAI" class="xr-mt12">
+								<view v-for="(wd, i) in SKEL" :key="i" class="pr-skel" :style="{ height: '14px', width: wd, marginTop: i > 0 ? '8px' : '0px' }" />
+							</view>
+							<view v-else-if="aiError != ''" class="xr-mt12">
+								<view class="eh-row xr-errbox">
+									<image class="xr-errimg" :src="asset('/eh/art/error.webp')" mode="aspectFit" />
+									<view class="eh-grow">
+										<text class="eh-h3">学习建议没加载出来</text>
+										<text class="eh-t-sm">{{ aiError + ' 成绩已经存好了,不受影响。' }}</text>
+									</view>
+								</view>
+								<view class="eh-btn eh-btn-ghost eh-btn-sm xr-aibtn" hover-class="eh-press" @click="loadAI"><text class="eh-btn-t-ink">再试一次</text></view>
+							</view>
+							<view v-else-if="ai != null" class="xr-mt12">
+								<template v-if="ai!.errorPatterns.length > 0">
+									<text class="xr-sub-h">错在哪类题</text>
+									<view class="eh-row eh-wrap">
+										<view v-for="(p, i) in ai!.errorPatterns" :key="i" class="xr-chip"><text class="xr-chip-t">{{ p[0] + ' · ' }}<text class="xr-chip-t xr-num">{{ p[1] }}</text></text></view>
+									</view>
+								</template>
+								<template v-if="reviewChips.length > 0">
+									<text class="xr-sub-h">重点复习这几个词</text>
+									<view class="eh-row eh-wrap">
+										<view v-for="(w, i) in reviewChips" :key="i" class="xr-chip xr-chip-o"><text class="xr-chip-t xr-chip-t-o"><text class="xr-chip-w">{{ w.word }}</text>{{ ' ' + w.meaning }}</text></view>
+									</view>
+								</template>
+								<template v-if="ai!.suggestions.length > 0">
+									<text class="xr-sub-h">建议</text>
+									<view v-for="(s, i) in ai!.suggestions" :key="i" class="eh-row-top" :style="{ marginTop: i > 0 ? '4px' : '0px' }">
+										<text class="xr-tip-dot">•</text><text class="eh-grow xr-tip">{{ s }}</text>
+									</view>
+								</template>
+								<text v-if="ai!.errorPatterns.length == 0 && ai!.wrongWords.length == 0 && ai!.suggestions.length == 0" class="eh-t-sm">这次没有要特别注意的地方,保持住!</text>
+							</view>
+						</view>
+
+						<!-- 逐题回顾 -->
+						<view class="xr-card xr-review xr-mt16">
+							<view class="eh-row eh-between eh-wrap xr-review-head">
+								<text class="eh-h2">逐题回顾</text>
+								<view v-if="wrongTotal > 0" class="eh-row xr-tabs">
+									<view :class="!reviewAll ? 'xr-tab xr-tab-on' : 'xr-tab'" @click="reviewAll = false"><text :class="!reviewAll ? 'xr-tab-t xr-tab-t-on' : 'xr-tab-t'">{{ '错的 ' + wrongTotal + ' 题' }}</text></view>
+									<view :class="reviewAll ? 'xr-tab xr-tab-on' : 'xr-tab'" @click="reviewAll = true"><text :class="reviewAll ? 'xr-tab-t xr-tab-t-on' : 'xr-tab-t'">{{ '全部 ' + result!.details.length + ' 题' }}</text></view>
+								</view>
+							</view>
+							<view v-for="(row, k) in shownDetails" :key="row.d.questionId" :class="k > 0 ? 'xr-qr xr-qr-line' : 'xr-qr'">
+								<view class="eh-row-top">
+									<view class="eh-grow">
+										<text class="xr-qr-meta">{{ '第 ' + (row.i + 1) + ' 题 · ' + typeLabel(row.d.type) + ' · ' + row.d.score + '/' + row.d.maxScore + ' 分' }}</text>
+										<view v-if="row.d.type == 'listening'" class="eh-row xr-mt4">
+											<text class="xr-qr-q">听音写词</text>
+											<view v-if="row.d.wordId > 0" class="xr-ml8"><cl-speak :size="32" :disabled="false" :ring="false" @tap="playWord(row.d.wordId)" /></view>
+										</view>
+										<text v-else-if="promptOf(row.d) != ''" class="xr-qr-q xr-mt4">
+											<text v-if="row.d.type == 'en_to_cn'" class="xr-qr-q xr-word">{{ promptOf(row.d) }}</text><text v-if="row.d.type == 'en_to_cn'" class="xr-qr-q"> 的中文</text>
+											<text v-if="row.d.type == 'cn_to_en'" class="xr-qr-q">{{ '「' + promptOf(row.d) + '」的英文是?' }}</text>
+											<text v-if="row.d.type == 'spelling'" class="xr-qr-q">{{ promptOf(row.d) + ' ' }}</text><text v-if="row.d.type == 'spelling'" class="xr-qr-q xr-word xr-faint">{{ hintOf(row.d) }}</text>
+											<text v-if="row.d.type == 'sentence_fill'" class="xr-qr-q xr-word">{{ promptOf(row.d) }}</text><text v-if="row.d.type == 'sentence_fill' && hintOf(row.d) != ''" class="xr-qr-hint">{{ '(' + hintOf(row.d) + ')' }}</text>
+										</text>
+									</view>
+									<text :class="row.d.isCorrect ? 'xr-mk xr-mk-ok' : 'xr-mk'">{{ row.d.isCorrect ? '✓' : '✗' }}</text>
+								</view>
+								<text v-if="row.d.isCorrect" class="xr-ans xr-mt4"><text class="xr-ans">{{ verbOf(row.d) + ' ' }}</text><text :class="isEn(row.d) ? 'xr-ans xr-ans-b xr-word' : 'xr-ans xr-ans-b'">{{ row.d.userAnswer }}</text></text>
+								<text v-else class="xr-ans xr-mt4"><text class="xr-ans">{{ verbOf(row.d) + ' ' }}</text><text v-if="row.d.userAnswer != ''" :class="isEn(row.d) ? 'xr-ans xr-strike xr-word' : 'xr-ans xr-strike'">{{ row.d.userAnswer }}</text><text v-else class="xr-ans xr-faint">(没答)</text><text class="xr-ans">{{ ' · 正确 ' }}</text><text :class="isEn(row.d) ? 'xr-ans xr-ans-b xr-word' : 'xr-ans xr-ans-b'">{{ row.d.correctAnswer }}</text><text v-if="meaningOf(row.d) != ''" class="xr-ans">{{ '(' + meaningOf(row.d) + ')' }}</text></text>
+							</view>
+							<text class="eh-t-xs xr-review-foot">{{ reviewFoot }}</text>
+						</view>
+					</view>
+				</scroll-view>
+				<view class="xr-dock" :style="{ paddingBottom: (14 + screen.bottomInset) + 'px' }">
+				<view class="eh-row xr-dockrow" :style="{ width: (bodyW - 32) + 'px' }">
+					<view :class="unitId > 0 ? 'eh-btn eh-btn-ghost pr-lg xr-again' : 'eh-btn eh-btn-off pr-lg xr-again'" hover-class="eh-press" @click="again"><text :class="unitId > 0 ? 'eh-btn-t-ink' : 'eh-btn-t-off'">重新考试</text></view>
+					<view class="eh-btn eh-btn-green pr-lg eh-grow xr-ml8" hover-class="eh-btn-down" @click="toMistakes"><text class="eh-btn-t">{{ result!.wrongWordIds.length > 0 ? ('复习错词(' + result!.wrongWordIds.length + ' 个)') : '去错题本复习' }}</text></view>
+				</view>
+				</view>
+				</view>
+			</view>
+
+			<!-- 全屏拍照: 只留成绩卡;提示和「回去」3 秒后自己淡掉,点任意处回去 -->
+			<view v-if="photo" :class="'xr-photo xr-photo-' + tone" :style="{ width: screen.width + 'px', height: screen.height + 'px' }" @click="exitPhoto">
+				<view class="xr-photocard" :style="{ transform: 'scale(' + photoZoom + ')' }">
+					<ex-cert :tone="tone" :name="name" :what="what" :shown="result!.score" :grade="grade" :grade-text="gradeText(grade)"
+						:facts="facts" :foot="foot" :date="dateText" :mascot="asset(gradeArt(grade))" :w="photoW" :stamp-in="true" />
+				</view>
+				<text class="xr-photo-hint" :style="{ bottom: (18 + screen.bottomInset) + 'px', opacity: photoHint ? 0.92 : 0 }">拍好了点一下屏幕回去</text>
+				<view class="xr-photo-back" :style="{ top: (screen.topInset + 14) + 'px', opacity: photoHint ? 1 : 0 }" hover-class="eh-press" @click.stop="exitPhoto"><text class="xr-photo-back-t">回去</text></view>
+			</view>
+		</template>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { back, go } from '@/common/nav'
+	import { asset } from '@/common/env'
+	import { errText } from '@/common/http'
+	import { getUser } from '@/common/auth'
+	import { playByIdCounted, stop } from '@/common/audio'
+	import { reportChildName } from '@/common/mhReport'
+	import { takeExamResult, getExamAIAnalysis, typeLabel, gradeArt, gradeText, nextGrade, needMore, formatSpent } from '@/common/exApi'
+	import type { ExamHandoff, ExamResult, ExamDetail, ExamTypeStat, AIAnalysis, AIWrongWord } from '@/common/exApi'
+
+	type Row = { d: ExamDetail; i: number }
+	const SKEL = ['60%', '92%', '84%', '70%']
+
+	const paperId = ref(-1)
+	const assignmentId = ref(0)
+	const h = ref<ExamHandoff | null>(null)
+	const name = ref('')
+	const now = new Date()
+	const mountedAt = Date.now()
+	function tooEarly(): boolean { return Date.now() - mountedAt < 800 }
+
+	const result = computed((): ExamResult | null => (h.value != null ? h.value!.result : null))
+	const unitId = computed((): number => (h.value != null ? h.value!.unitId : -1))
+	const grade = computed((): string => (result.value != null && result.value!.grade != '' ? result.value!.grade : 'D'))
+	const hasCert = computed((): boolean => result.value != null && grade.value != 'D')
+	const tone = computed((): string => (grade.value == 'A' ? 'great' : 'good'))
+	const heroTone = computed((): string => (hasCert.value ? tone.value : 'retry'))
+	const what = computed((): string => (h.value != null && h.value!.unitName != '' ? (h.value!.unitName + ' · 单元考试') : '单元考试'))
+	function two(n: number): string { return n < 10 ? ('0' + n) : ('' + n) }
+	const dateText = (now.getMonth() + 1) + ' 月 ' + now.getDate() + ' 日 ' + two(now.getHours()) + ':' + two(now.getMinutes())
+
+	// ---- 排版 ----
+	const wide = computed((): boolean => screen.width >= 1100)
+	const heroW = computed((): number => Math.max(460, Math.round(screen.width * 0.42)) - 40)
+	const certW = computed((): number => (wide.value ? Math.min(470, heroW.value - 56) : Math.min(420, screen.width - 36)))
+	const bodyW = computed((): number => {
+		if (wide.value) return Math.min(680, screen.width - heroW.value - 40)
+		return Math.min(screen.width, 720)
+	})
+	const photoW = computed((): number => Math.min(screen.width - 48, 560))
+	const photoZoom = computed((): number => {
+		if (screen.width >= 1200 && screen.height >= 760) return 1.45
+		if (screen.width >= 900 && screen.height >= 640) return 1.25
+		return 1
+	})
+
+	// ---- 卡上的数 ----
+	const facts = computed((): string[][] => {
+		const r = result.value
+		if (r == null) return [] as string[][]
+		return [[r.correctCount + '/' + r.totalQuestions, '答对'], [formatSpent(r.timeSpent), '用时'], [Math.round(r.accuracy) + '%', '正确率']]
+	})
+	const foot = computed((): string => {
+		const r = result.value
+		if (r == null) return ''
+		const names: string[] = []
+		for (const t of r.typeStats) names.push(typeLabel(t.type))
+		return r.totalQuestions + ' 道题 · ' + names.join('、')
+	})
+
+	// ---- 标题: 写下一步能做到的(再对几题到哪一级) ----
+	const wrongTotal = computed((): number => {
+		const r = result.value
+		if (r == null) return 0
+		let n = 0
+		for (const d of r.details) if (!d.isCorrect) n++
+		return n
+	})
+	const headline = computed((): string => {
+		const r = result.value
+		if (r == null) return ''
+		const wrongCount = r.totalQuestions - r.correctCount
+		if (r.score >= r.maxScore && wrongCount == 0) return '满分!一道都没错'
+		if (grade.value == 'A') return '太棒了,拿到 A 级'
+		const nx = nextGrade(grade.value)
+		if (nx != null) {
+			const need = needMore(r.correctCount, r.totalQuestions, parseInt(nx[1]))
+			if (need > 0) {
+				if (grade.value == 'D') return '别灰心,再对 ' + need + ' 题就到 C 级'
+				return (grade.value == 'B' ? '很不错' : '过了') + ',再对 ' + need + ' 题就是 ' + nx[0] + ' 级'
+			}
+		}
+		return gradeText(grade.value)
+	})
+	const subline = computed((): string => {
+		const r = result.value
+		if (r == null) return ''
+		const wrongCount = r.totalQuestions - r.correctCount
+		if (r.score >= r.maxScore && wrongCount == 0) return '这个单元的词都记住了'
+		if (grade.value == 'D') return '错的 ' + wrongCount + ' 道题下面都列出来了,复习一遍再来考'
+		return '错的 ' + wrongCount + ' 道题下面都列出来了'
+	})
+
+	// ---- 动一下: 分数从 0 数上来、印章盖下去、题型条长出来 ----
+	const shown = ref(0)
+	const stampIn = ref(false)
+	const barsIn = ref(false)
+	let countTimer = 0
+	let t1 = 0
+	let t2 = 0
+	function startAnim() {
+		const target = result.value != null ? result.value!.score : 0
+		const start = Date.now() + 380
+		const dur = 1100
+		countTimer = setInterval(() => {
+			const p = Math.max(0, Math.min(1, (Date.now() - start) / dur))
+			shown.value = Math.round(target * (1 - Math.pow(1 - p, 3)))
+			if (p >= 1) { clearInterval(countTimer); countTimer = 0 }
+		}, 30)
+		t1 = setTimeout(() => { t1 = 0; stampIn.value = true }, 300)
+		t2 = setTimeout(() => { t2 = 0; barsIn.value = true }, 120)
+	}
+
+	// ---- 题型 ----
+	function pctOf(t: ExamTypeStat): number { return t.total > 0 ? Math.round(t.correct / t.total * 100) : 0 }
+	const mixedTypes = computed((): boolean => {
+		const r = result.value
+		if (r == null) return false
+		let full = false
+		let notFull = false
+		for (const t of r.typeStats) {
+			if (t.total > 0 && t.correct == t.total) full = true
+			if (t.correct < t.total) notFull = true
+		}
+		return full && notFull
+	})
+
+	// ---- 学习建议 ----
+	const showAI = ref(false)
+	const loadingAI = ref(false)
+	const aiError = ref('')
+	const ai = ref<AIAnalysis | null>(null)
+	function loadAI() {
+		if (loadingAI.value) return
+		loadingAI.value = true
+		aiError.value = ''
+		getExamAIAnalysis(paperId.value).then((d) => { ai.value = d }).catch((e) => {
+			aiError.value = errText(e, '学习建议暂时没有加载出来,请稍后重试。')
+		}).finally(() => { loadingAI.value = false })
+	}
+	function askAI() {
+		if (tooEarly()) return
+		showAI.value = true
+		loadAI()
+	}
+	/** 同一个词在卷子里考了几种题型,接口会列好几遍;「重点复习」只列一次 */
+	const reviewChips = computed((): AIWrongWord[] => {
+		const out: AIWrongWord[] = []
+		if (ai.value == null) return out
+		const seen = new Set<string>()
+		for (const w of ai.value!.wrongWords) {
+			const k = (w.word != '' ? w.word : w.correctAnswer).trim().toLowerCase()
+			if (k == '' || seen.has(k)) continue
+			seen.add(k)
+			out.push(w)
+		}
+		return out
+	})
+
+	// ---- 逐题回顾 ----
+	const reviewAll = ref(false)
+	const shownDetails = computed((): Row[] => {
+		const out: Row[] = []
+		const r = result.value
+		if (r == null) return out
+		for (let i = 0; i < r.details.length; i++) {
+			const d = r.details[i]
+			if (reviewAll.value || !d.isCorrect) out.push({ d: d, i: i })
+		}
+		return out
+	})
+	const reviewFoot = computed((): string => {
+		const r = result.value
+		if (r == null) return ''
+		if (wrongTotal.value == 0) return '全对了,一道都没错。'
+		if (reviewAll.value) return '听写题可以点喇叭再听一遍。'
+		return '点「全部 ' + r.details.length + ' 题」看做对的题;听写题可以点喇叭再听一遍。'
+	})
+	function isChoice(t: string): boolean { return t == 'en_to_cn' || t == 'cn_to_en' }
+	function isEn(d: ExamDetail): boolean { return d.type != 'en_to_cn' }
+	function verbOf(d: ExamDetail): string { return isChoice(d.type) ? '你选了' : '你写的' }
+	function promptOf(d: ExamDetail): string {
+		const p = h.value != null ? h.value!.prompts.get(d.questionId) : null
+		return p != null && p.length > 0 ? p[0] : ''
+	}
+	function hintOf(d: ExamDetail): string {
+		const p = h.value != null ? h.value!.prompts.get(d.questionId) : null
+		return p != null && p.length > 1 ? p[1] : ''
+	}
+	/** 学习建议里有每个错词的中文: 听写那几题拿来补一句「(甜瓜)」 */
+	function meaningOf(d: ExamDetail): string {
+		if (d.type != 'listening' || ai.value == null) return ''
+		for (const w of ai.value!.wrongWords) {
+			if (w.questionType == d.type && w.correctAnswer == d.correctAnswer && w.meaning != '') return w.meaning
+		}
+		return ''
+	}
+	function playWord(wordId: number) { playByIdCounted(wordId, () => {}, () => {}) }
+
+	// ---- 按钮 ----
+	function close() { if (!tooEarly()) back() }
+	function again() {
+		if (tooEarly() || unitId.value <= 0) return
+		uni.redirectTo({ url: '/pages/exam/exam?unitId=' + unitId.value + (assignmentId.value > 0 ? ('&assignmentId=' + assignmentId.value) : '') })
+	}
+	function toMistakes() { if (!tooEarly()) go('/student/mistake-book') }
+	function openCert() { if (!tooEarly()) uni.navigateTo({ url: '/pages/exam/cert?paperId=' + paperId.value }) }
+
+	// ---- 全屏拍照 ----
+	const photo = ref(false)
+	const photoHint = ref(false)
+	let photoAt = 0
+	let hintTimer = 0
+	function enterPhoto() {
+		if (tooEarly()) return
+		photoAt = Date.now()
+		photo.value = true
+		photoHint.value = true
+		if (hintTimer != 0) clearTimeout(hintTimer)
+		hintTimer = setTimeout(() => { hintTimer = 0; photoHint.value = false }, 3000)
+	}
+	function exitPhoto() {
+		if (!photo.value || Date.now() - photoAt < 450) return
+		photo.value = false
+		photoHint.value = false
+	}
+	/** 状态栏的字: 手机上成绩一块铺到顶上(深色底)用白字;大平板顶上是米白底用黑字;拍照时整屏是彩色底用白字 */
+	function paintBar() {
+		const light = h.value != null && (photo.value || !wide.value)
+		uni.setNavigationBarColor({ frontColor: light ? '#ffffff' : '#000000', backgroundColor: light ? '#000000' : '#FFF8F0' })
+	}
+	watch(photo, () => { paintBar() })
+	watch(wide, () => { paintBar() })
+
+	onLoad((o) => {
+		const raw = o['paperId']
+		const id = typeof raw == 'string' ? parseInt(raw as string) : -1
+		paperId.value = isNaN(id) ? -1 : id
+		const ar = o['assignmentId']
+		const aid = typeof ar == 'string' ? parseInt(ar as string) : 0
+		assignmentId.value = isNaN(aid) ? 0 : aid
+		h.value = takeExamResult(paperId.value)
+		reviewAll.value = wrongTotal.value == 0
+		const u = getUser()
+		name.value = u != null ? reportChildName(u.full_name, u.username) : ''
+		if (h.value != null) startAnim()
+	})
+	onShow(() => { refreshScreen(); paintBar() })
+	onReady(() => { refreshScreen(); paintBar() })
+	onResize(() => { refreshScreen() })
+	onUnload(() => {
+		if (countTimer != 0) clearInterval(countTimer)
+		if (t1 != 0) clearTimeout(t1)
+		if (t2 != 0) clearTimeout(t2)
+		if (hintTimer != 0) clearTimeout(hintTimer)
+		stop()
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (photo.value) { photo.value = false; photoHint.value = false; return true }
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.xr-pad { padding: 16px; }
+	.xr-mt4 { margin-top: 4px; }
+	.xr-mt10 { margin-top: 10px; }
+	.xr-mt12 { margin-top: 12px; }
+	.xr-mt16 { margin-top: 16px; }
+	.xr-ml8 { margin-left: 8px; }
+
+	/* 大平板左右两栏: 右边要撑满一屏高(eh-row 默认竖向居中,右栏比屏高时上下都被切掉) */
+	.xr-wide { align-items: stretch; }
+	.xr-hero { padding: 12px 18px 28px; align-items: center; overflow: hidden; border-bottom-left-radius: 34px; border-bottom-right-radius: 34px; }
+	.xr-hero-w { margin-left: 20px; border-radius: 34px; padding: 34px 28px 40px; justify-content: center; }
+	.xr-great { background-color: $green-btn; }
+	.xr-good { background-color: $orange; }
+	.xr-retry { background-color: $sky; }
+	.xr-dot { position: absolute; width: 10px; height: 10px; border-radius: 5px; opacity: 0.55; }
+	.xr-topline { width: 100%; min-height: 44px; }
+	.xr-topline-w { position: absolute; left: 24px; right: 24px; top: 22px; width: auto; }
+	.xr-where { font-size: 13px; font-weight: 700; color: #FFFFFF; text-align: center; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+	.xr-close { width: 44px; height: 44px; border-radius: 14px; background-color: rgba(0, 0, 0, 0.14); align-items: center; justify-content: center; }
+	.xr-close-ico { width: 22px; height: 22px; }
+	.xr-herobody { align-items: center; }
+	/* 小鹰伸出卡纸右下角 20px: 下面留出地方 */
+	.xr-certbox { margin-top: 10px; margin-bottom: 0px; overflow: visible; }
+	.xr-retrybox { align-items: center; }
+	.xr-art { width: 150px; height: 150px; margin-top: 4px; border-radius: 75px; background-color: #FFFFFF; overflow: hidden; box-shadow: 0 6px 0 rgba(0, 0, 0, 0.12); align-items: center; justify-content: center; }
+	.xr-art-img { width: 132px; height: 132px; }
+	.xr-scorerow { margin-top: 14px; align-items: flex-end; justify-content: center; }
+	.xr-score { font-family: 'HQNum'; font-weight: 700; font-size: 64px; line-height: 77px; color: #FFFFFF; }
+	.xr-score-s { font-family: 'HQNum'; font-weight: 700; font-size: 24px; line-height: 29px; color: rgba(255, 255, 255, 0.85); margin-left: 2px; margin-bottom: 12px; }
+	.xr-retry-facts { margin-top: 6px; font-family: 'HQNum'; font-weight: 700; font-size: 15px; line-height: 20px; color: rgba(255, 255, 255, 0.95); }
+	.xr-h1 { font-size: 24px; line-height: 30px; font-weight: 700; color: #FFFFFF; text-align: center; }
+	.xr-sub { margin-top: 4px; font-size: 14px; line-height: 20px; color: rgba(255, 255, 255, 0.95); text-align: center; }
+
+	.xr-body { padding: 16px 16px 24px; align-self: center; }
+	.xr-photobtn { padding: 0 18px; margin-left: 8px; }
+	.xr-card { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 16px; }
+	.xr-tyrow { align-items: center; }
+	.xr-ty-name { width: 72px; font-size: 14px; color: $ink; margin-right: 10px; }
+	.xr-bar { height: 10px; border-radius: 5px; background-color: #F2E6D9; overflow: hidden; }
+	.xr-bar-fill { height: 10px; border-radius: 5px; background-color: $orange; transition-property: width; transition-duration: 500ms; transition-timing-function: ease-out; }
+	.xr-bar-sky { background-color: $sky; }
+	.xr-ty-v { width: 44px; margin-left: 10px; padding-top: 3px; text-align: right; font-family: 'HQNum'; font-weight: 700; font-size: 14px; line-height: 18px; color: $ink2; }
+
+	.xr-avatar { width: 36px; height: 36px; border-radius: 18px; margin-right: 10px; }
+	.xr-aibtn { align-self: flex-start; margin-top: 12px; }
+	.xr-errbox { padding: 12px; border-radius: 16px; background-color: $paper2; }
+	.xr-errimg { width: 64px; height: 64px; margin-right: 12px; }
+	.xr-sub-h { font-size: 12px; font-weight: 700; color: $ink2; margin-top: 14px; margin-bottom: 6px; }
+	.xr-chip { padding: 5px 10px; border-radius: 14px; background-color: $paper2; margin-right: 6px; margin-bottom: 6px; justify-content: center; }
+	.xr-chip-o { background-color: $orange-soft; }
+	.xr-chip-t { font-size: 12px; line-height: 18px; font-weight: 700; color: $ink2; }
+	.xr-chip-t-o { color: $orange-deep; }
+	.xr-chip-w { font-family: 'BoardWord'; font-size: 15px; font-weight: 700; color: $orange-deep; }
+	.xr-num { font-family: 'HQNum'; }
+	.xr-tip-dot { font-size: 14px; line-height: 21px; color: $ink; width: 16px; }
+	.xr-tip { font-size: 14px; line-height: 21px; color: $ink; }
+
+	.xr-review { padding: 0; }
+	.xr-review-head { padding: 14px 14px 8px; }
+	.xr-tabs { padding: 3px; border-radius: 14px; background-color: $paper2; }
+	.xr-tab { min-height: 34px; padding: 0 12px; border-radius: 11px; align-items: center; justify-content: center; }
+	.xr-tab-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.xr-tab-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.xr-tab-t-on { color: $ink; }
+	.xr-qr { padding: 12px 14px; }
+	.xr-qr-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.xr-qr-meta { font-size: 12px; font-weight: 700; color: $ink3; }
+	.xr-qr-q { font-size: 15px; line-height: 22px; font-weight: 700; color: $ink; }
+	.xr-word { font-family: 'BoardWord'; font-size: 17px; }
+	.xr-faint { color: $ink3; }
+	.xr-qr-hint { font-size: 13px; font-weight: 600; color: $ink3; margin-left: 4px; }
+	.xr-mk { font-size: 18px; line-height: 23px; font-weight: 900; color: $coral-deep; margin-left: 10px; }
+	.xr-mk-ok { color: $green-deep; }
+	.xr-ans { font-size: 14px; line-height: 21px; color: $ink2; }
+	.xr-ans-b { font-weight: 700; color: $green-deep; }
+	.xr-strike { text-decoration-line: line-through; color: $ink2; }
+	.xr-review-foot { padding: 4px 14px 14px; }
+
+	.xr-dockrow { align-self: center; }
+	.xr-dock { padding-top: 12px; background-color: $ground; border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.xr-again { padding: 0 18px; }
+
+	.xr-photo { position: fixed; left: 0; top: 0; align-items: center; justify-content: center; padding: 24px; }
+	/* 小鹰伸出卡纸右下角: 这一层不能裁 */
+	.xr-photocard { overflow: visible; }
+	.xr-photo-great { background-color: $green-btn; }
+	.xr-photo-good { background-color: $orange; }
+	.xr-photo-hint { position: absolute; left: 0; right: 0; text-align: center; font-size: 14px; font-weight: 700; color: #FFFFFF; transition-property: opacity; transition-duration: 400ms; }
+	.xr-photo-back { position: absolute; right: 14px; height: 40px; padding: 0 16px; border-radius: 20px; background-color: #FFFFFF; align-items: center; justify-content: center; transition-property: opacity; transition-duration: 400ms; }
+	.xr-photo-back-t { font-size: 14px; font-weight: 700; color: $ink; }
+</style>

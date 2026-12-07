@@ -1,0 +1,45 @@
+<template>
+	<!-- 句子背诵 / 阅读舞台里「一屏内容 + 底部主按钮」的骨架(网页 .eh-stage-body + .eh-stage-dock):
+	     上面一块能滚的内容(默认 slot),下面一块底部主按钮(dock slot,dock=true 才画)。
+	     bare=true: 不要滚动条和底部按钮,只当一个普通竖排容器(过关检测里套着的连词卡 / 默写卡用,它们外面已经有一层骨架)。
+	     into-view: 滚动区要滚到的元素 id(跟读整篇一句句往下走用)。 -->
+	<view :class="bare ? 'sf-plain' : 'sf-root'">
+		<template v-if="bare">
+			<slot></slot>
+		</template>
+		<template v-else>
+			<scroll-view class="sf-scroll" direction="vertical" :show-scrollbar="false" :scroll-into-view="intoView" :scroll-with-animation="true">
+				<view class="sf-body" :style="{ paddingTop: (wideBody ? 18 : 8) + 'px' }">
+					<slot></slot>
+				</view>
+			</scroll-view>
+			<view v-if="dock" class="sf-dock" :style="{ paddingBottom: (14 + screen.bottomInset) + 'px' }">
+				<slot name="dock"></slot>
+			</view>
+		</template>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+
+	const props = withDefaults(defineProps<{
+		/** 有没有底部主按钮(dock slot) */
+		dock?: boolean
+		bare?: boolean
+		intoView?: string
+	}>(), { dock: false, bare: false, intoView: '' })
+
+	// 大平板(≥ 1100)内容紧贴顶栏下面多留一点(网页 .eh-stage-body padding-top 18)
+	const wideBody = computed((): boolean => screen.width >= 1100)
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.sf-root { flex: 1; flex-direction: column; }
+	.sf-plain { flex-direction: column; }
+	.sf-scroll { flex: 1; }
+	.sf-body { padding-bottom: 16px; }
+	.sf-dock { padding-top: 18px; background-color: $ground; }
+</style>

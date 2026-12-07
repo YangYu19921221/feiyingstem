@@ -1,0 +1,70 @@
+<template>
+	<!-- 今天的学习增益(网页 components/pet/BattleBuffsCard.tsx + pet.css eh-pt-buff / eh-pt-chk)。
+	     规则在后端(GET /student/battles/buffs),每一行的字都是接口给的。平台关了(enabled=false)或没有这个接口时整块不显示。
+	     还没拿到、又有地方能去拿的那一行能点,点了去做。 -->
+	<view v-if="data != null && data['enabled'] === true && items.length > 0" class="eh-card eh-pad">
+		<text class="eh-h3">今天的学习增益</text>
+		<text class="pbf-p">{{ got > 0 ? ('已经拿到 ' + got + ' 项,开打就带着') : '今天把该做的做了,对战里宠物会更强' }}</text>
+		<view class="pbf-list">
+			<view v-for="(b, i) in items" :key="b['key']" :class="i > 0 ? 'eh-row pbf-row pbf-row-line' : 'eh-row pbf-row'"
+				:hover-class="canGo(b) ? 'eh-press' : 'none'" @click="open(b)">
+				<view :class="b['got'] === true ? 'pbf-chk pbf-chk-on' : 'pbf-chk pbf-chk-off'">
+					<text :class="b['got'] === true ? 'pbf-chk-t' : 'pbf-chk-t pbf-chk-t-off'">✓</text>
+				</view>
+				<view class="eh-grow pbf-mid">
+					<text class="pbf-t"><text class="pbf-t pbf-b">{{ b['label'] }}</text><text class="pbf-t">{{ ' · ' + b['detail'] }}</text></text>
+					<text v-if="b['got'] !== true && howOf(b) != ''" class="pbf-how">{{ howOf(b) }}</text>
+				</view>
+				<text :class="b['got'] === true ? 'pbf-got pbf-got-on' : 'pbf-got'">{{ b['got'] === true ? '已生效' : '还没拿' }}</text>
+				<image v-if="canGo(b)" class="eh-chevron pbf-ml4" src="/static/icons/chevron-orange.png" mode="aspectFit" />
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { go } from '@/common/nav'
+
+	const props = defineProps<{ data: any | null }>()
+
+	const items = computed((): any[] => {
+		const d = props.data
+		if (d == null) return []
+		const v = d['items']
+		return Array.isArray(v) ? (v as any[]) : []
+	})
+	const got = computed((): number => items.value.filter((b: any): boolean => b['got'] === true).length)
+
+	function howOf(b: any): string {
+		const h = b['how']
+		return typeof h == 'string' ? (h as string) : ''
+	}
+	function canGo(b: any): boolean {
+		const r = b['route']
+		return b['got'] !== true && typeof r == 'string' && (r as string) != ''
+	}
+	function open(b: any) {
+		if (!canGo(b)) return
+		go(b['route'] as string)
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pbf-p { font-size: 13px; line-height: 21px; color: $ink2; }
+	.pbf-list { margin-top: 4px; }
+	.pbf-row { padding: 10px 0; }
+	.pbf-row-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.pbf-chk { width: 26px; height: 26px; border-radius: 13px; align-items: center; justify-content: center; }
+	.pbf-chk-on { background-color: $green-btn; }
+	.pbf-chk-off { border-width: 2px; border-style: dashed; border-color: $edge; }
+	.pbf-chk-t { font-size: 13px; font-weight: 700; color: #FFFFFF; }
+	.pbf-chk-t-off { color: rgba(0, 0, 0, 0); }
+	.pbf-mid { margin-left: 10px; margin-right: 10px; }
+	.pbf-t { font-size: 13px; line-height: 20px; color: $ink; }
+	.pbf-b { font-weight: 700; }
+	.pbf-how { font-size: 13px; line-height: 20px; color: $ink2; }
+	.pbf-got { font-size: 13px; font-weight: 700; color: $ink3; }
+	.pbf-got-on { color: $green-deep; }
+	.pbf-ml4 { margin-left: 4px; }
+</style>

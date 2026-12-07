@@ -1,0 +1,127 @@
+<template>
+	<!-- PK 实时排名(网页 components/pk/PkLiveRanking.tsx): 服务端排好、大房间裁成「前 10 + 我」,这里只画:
+	     名次、名字、走到哪一关、进度、总分;这一题加了几分飘一下(settleSeq 变一次飘一次,1.2 秒)。 -->
+	<view class="pkl-card">
+		<view class="eh-row">
+			<text class="eh-grow eh-h3">实时排名</text>
+			<view class="eh-row pkl-live"><view class="pkl-dot" /><text class="pkl-live-t">实时</text></view>
+		</view>
+		<text class="pkl-sub">{{ subText }}</text>
+		<template v-if="items.length > 0">
+			<view v-for="it in items" :key="num(it['user_id'])" :class="rowClass(it)">
+				<text :class="num(it['rank']) <= 3 ? 'pkl-no pkl-medal' : 'pkl-no'">{{ num(it['rank']) <= 3 ? MEDAL[num(it['rank']) - 1] : String(num(it['rank'])) }}</text>
+				<view class="eh-grow pkl-mid">
+					<view class="eh-row">
+						<text class="pkl-name">{{ str(it['nickname']) }}</text>
+						<view v-if="num(it['user_id']) == meId" class="pkl-me"><text class="pkl-me-t">我</text></view>
+						<view v-if="it['online'] === false" class="pkl-off"><text class="pkl-off-t">掉线了</text></view>
+						<text v-if="num(it['streak']) >= 2 && it['online'] !== false" class="pkl-streak">{{ '🔥×' + num(it['streak']) }}</text>
+					</view>
+					<view class="eh-row pkl-subrow">
+						<text :class="it['finished'] === true ? 'eh-grow pkl-stage pkl-stage-done' : 'eh-grow pkl-stage'">{{ stageText(it) }}</text>
+						<text class="pkl-pct">{{ pct(it) + '%' }}</text>
+					</view>
+					<view class="pkl-bar"><view :class="it['finished'] === true ? 'pkl-fill pkl-fill-done' : 'pkl-fill'" :style="{ width: pct(it) + '%' }" /></view>
+				</view>
+				<view class="pkl-pts">
+					<text class="pkl-pts-v">{{ thousands(num(it['points'])) }}</text>
+					<text class="pkl-pts-k">总分</text>
+					<text v-if="gainOf(it) > 0 && flying" class="pkl-gain" :style="{ opacity: gainOpacity, transform: 'translateY(' + gainY + 'px)' }">{{ '+' + gainOf(it) }}</text>
+				</view>
+			</view>
+		</template>
+		<text v-else class="eh-t-sm eh-c-muted pkl-empty">比赛开始后，这里会显示实时排名。</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { num, str, thousands } from '@/common/mhText'
+
+	const MEDAL: string[] = ['🥇', '🥈', '🥉']
+	const STAGE_LABEL = new Map<string, string>([['classify', '分类'], ['dictation', '听写'], ['exam', '过关'], ['done', '已完成']])
+
+	const props = withDefaults(defineProps<{ items: any[]; meId: number; totalPlayers: number; gains: any | null; settleSeq: number }>(), { totalPlayers: 0, gains: null, settleSeq: 0 })
+
+	const flying = ref(false)
+	const gainOpacity = ref(0)
+	const gainY = ref(4)
+	let flyTimer = 0
+
+	const total = computed((): number => Math.max(props.items.length, props.totalPlayers))
+	const subText = computed((): string => {
+		if (total.value > props.items.length) return '共 ' + total.value + ' 人，显示领先选手和我的排名'
+		let done = 0
+		for (const it of props.items) { if (it['finished'] === true) done++ }
+		return total.value + ' 人参赛 · 按当前总分更新' + (done > 0 ? (' · ' + done + ' 人做完') : '')
+	})
+
+	function pct(it: any): number { return Math.min(100, Math.max(0, Math.round(num(it['progress']) * 100))) }
+	function stageText(it: any): string {
+		if (it['finished'] === true) return '做完了'
+		const st = str(it['stage'])
+		const label = STAGE_LABEL.get(st == '' ? 'classify' : st) ?? '分类'
+		const gt = num(it['group_total'])
+		return label + (st != 'done' && gt > 1 ? (' · 第 ' + (num(it['group_idx']) + 1) + '/' + gt + ' 组') : '')
+	}
+	function rowClass(it: any): string {
+		let c = 'eh-row pkl-row'
+		if (num(it['user_id']) == props.meId) c += ' pkl-row-me'
+		if (it['online'] === false) c += ' pkl-row-off'
+		return c
+	}
+	function gainOf(it: any): number {
+		const g = props.gains
+		if (g == null) return 0
+		return num(g![String(num(it['user_id']))])
+	}
+
+	// +分飘一下: 0 → 显出来往上走 → 1.2 秒后消失
+	watch((): number => props.settleSeq, () => {
+		if (flyTimer != 0) { clearInterval(flyTimer); flyTimer = 0 }
+		flying.value = true
+		let t = 0
+		gainOpacity.value = 0
+		gainY.value = 4
+		flyTimer = setInterval(() => {
+			t += 60
+			const p = t / 1200
+			gainOpacity.value = p < 0.15 ? p / 0.15 : (p < 0.72 ? 1 : Math.max(0, 1 - (p - 0.72) / 0.28))
+			gainY.value = 4 - 18 * Math.min(1, p)
+			if (t >= 1200) { clearInterval(flyTimer); flyTimer = 0; flying.value = false }
+		}, 60)
+	})
+	onUnmounted(() => { if (flyTimer != 0) { clearInterval(flyTimer); flyTimer = 0 } })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pkl-card { padding: 14px; border-radius: 18px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; }
+	.pkl-live { padding: 3px 8px; border-radius: 10px; background-color: $green-soft; }
+	.pkl-dot { width: 7px; height: 7px; border-radius: 4px; background-color: $green-btn; margin-right: 4px; }
+	.pkl-live-t { font-size: 11px; font-weight: 700; color: $green-deep; }
+	.pkl-sub { font-size: 12px; color: $ink3; margin-top: 4px; margin-bottom: 4px; }
+	.pkl-row { padding: 8px 6px; margin-top: 4px; border-radius: 12px; }
+	.pkl-row-me { background-color: $orange-soft; }
+	.pkl-row-off { opacity: 0.6; }
+	.pkl-no { width: 30px; text-align: center; font-size: 15px; font-weight: 700; color: $ink2; }
+	.pkl-medal { font-size: 19px; }
+	.pkl-mid { margin-left: 6px; margin-right: 8px; }
+	.pkl-name { font-size: 14px; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; max-width: 150px; }
+	.pkl-me { padding: 0 5px; border-radius: 6px; background-color: $orange; margin-left: 4px; }
+	.pkl-me-t { font-size: 10px; font-weight: 700; color: #FFFFFF; }
+	.pkl-off { padding: 0 5px; border-radius: 6px; background-color: $paper2; margin-left: 4px; }
+	.pkl-off-t { font-size: 10px; color: $ink3; }
+	.pkl-streak { font-size: 11px; font-weight: 700; color: $orange-deep; margin-left: 4px; }
+	.pkl-subrow { margin-top: 2px; }
+	.pkl-stage { font-size: 11px; color: $ink3; }
+	.pkl-stage-done { color: $green-deep; font-weight: 700; }
+	.pkl-pct { font-size: 11px; font-weight: 700; color: $ink2; }
+	.pkl-bar { height: 5px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; margin-top: 4px; }
+	.pkl-fill { height: 5px; border-radius: 3px; background-color: $orange; }
+	.pkl-fill-done { background-color: $green-btn; }
+	.pkl-pts { align-items: flex-end; min-width: 52px; }
+	.pkl-pts-v { font-size: 16px; font-weight: 700; color: $ink; }
+	.pkl-pts-k { font-size: 10px; color: $ink3; }
+	.pkl-gain { position: absolute; right: 0; top: -14px; font-size: 13px; font-weight: 700; color: $green-deep; }
+	.pkl-empty { margin-top: 12px; text-align: center; }
+</style>

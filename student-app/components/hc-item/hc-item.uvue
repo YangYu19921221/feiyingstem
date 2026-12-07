@@ -1,0 +1,190 @@
+<template>
+	<!-- 作业批改里的一道题(网页 StudentHomeworkCheck 里的 ItemCard,规则真源 backend services/homework_check.py):
+	     错题只给提示,孩子在框里写改好的答案;改对了看讲解,改 reveal-after 次还不对才给答案;没写的题永远不给答案。
+	     「批错了?」只做记号给老师看。改完 / 标了记号把新的这一题交回页面(change),页面换掉那一行。 -->
+	<view :class="first ? 'hci' : 'hci hci-line'">
+		<view class="eh-row hci-head">
+			<text class="eh-grow hci-q"><text class="hci-no">{{ str(item['no']) != '' ? (str(item['no']) + ' ') : '' }}</text><text class="hci-q">{{ str(item['question']) }}</text></text>
+			<view :class="'hci-badge hci-badge-' + badge.cls"><text :class="'hci-badge-t hci-badge-t-' + badge.cls">{{ badge.label }}</text></view>
+		</view>
+
+		<!-- 孩子写的(和后来改的) -->
+		<text v-if="blank && fixedNow" class="hci-mine"><text class="hci-mine">这题空着,后来自己写对了</text><text v-if="last != ''" class="hci-mine">: </text><text v-if="last != ''" class="hci-mine hci-ok">{{ last }}</text></text>
+		<text v-else-if="blank && tries > 0" class="hci-mine"><text class="hci-mine">{{ '这题空着,后来自己写了 ' + tries + ' 次' }}</text><text v-if="last != ''" class="hci-mine">,最近一次写的 </text><text v-if="last != ''" class="hci-mine hci-strike">{{ last }}</text></text>
+		<text v-else-if="blank" class="hci-mine">{{ checkable ? '这题空着,先自己做一个 —— 没写的题小鹰老师不给答案。' : '这题空着。' }}</text>
+		<text v-else class="hci-mine"><text class="hci-mine">你写的 </text><text v-if="str(item['answer']) != ''" :class="result == 'right' ? 'hci-mine hci-ok' : (checkable ? 'hci-mine hci-strike' : 'hci-mine hci-b')">{{ str(item['answer']) }}</text><text v-else class="hci-mine hci-faint">(没看清)</text><text v-if="fixedNow && last != ''" class="hci-mine"> → 改成 </text><text v-if="fixedNow && last != ''" class="hci-mine hci-ok">{{ last }}</text><text v-if="!done && !fixedNow && tries > 0 && last != ''" class="hci-mine"> · 改过 </text><text v-if="!done && !fixedNow && tries > 0 && last != ''" class="hci-mine hci-strike">{{ last }}</text></text>
+
+		<view v-if="!done && str(item['hint']) != ''" class="eh-row hci-hint">
+			<text class="hci-hint-ico">💡</text>
+			<text class="eh-grow hci-hint-t"><text class="hci-hint-t hci-b">{{ checkable ? '提示: ' : '修改建议: ' }}</text><text class="hci-hint-t">{{ str(item['hint']) }}</text></text>
+		</view>
+
+		<view v-if="item['can_fix'] === true" class="hci-fix">
+			<text class="hci-fix-l">{{ fixLabel }}</text>
+			<view class="eh-row hci-fix-row">
+				<input :class="focus ? 'eh-field eh-field-on eh-grow hci-in' : 'eh-field eh-grow hci-in'" :value="answer" :maxlength="120"
+					:placeholder="str(item['question']).indexOf('A.') >= 0 ? '比如 A' : '在这里写'" placeholder-class="hci-ph" confirm-type="done"
+					@input="onInput" @focus="focus = true" @blur="focus = false" @confirm="submit" />
+				<view :class="busy || answer.trim() == '' ? 'eh-btn eh-btn-off hci-go' : 'eh-btn eh-btn-primary hci-go'" :hover-class="busy || answer.trim() == '' ? 'none' : 'eh-btn-down'" @click="submit">
+					<text :class="busy || answer.trim() == '' ? 'eh-btn-t eh-btn-t-off hci-go-t' : 'eh-btn-t hci-go-t'">{{ busy ? '在看…' : '看看对不对' }}</text>
+				</view>
+			</view>
+		</view>
+		<text v-if="msg != ''" :class="msgOk ? 'hci-msg hci-msg-ok' : 'hci-msg hci-msg-no'">{{ msg }}</text>
+		<!-- 刷新 / 换设备回来: 当场那句提示没了,改了还不对出了答案的这题照样写明为什么 -->
+		<view v-if="msg == '' && item['revealed'] === true && !fixedNow" class="hci-fb">
+			<text class="hci-fb-t">{{ '改了 ' + tries + ' 次还不对,下面是答案和讲解,照着在本子上改一遍。' }}</text>
+		</view>
+
+		<!-- 没写的题永远不给答案: 试满了次数,别让孩子对着这个框一直猜 -->
+		<view v-if="blank && checkable && item['can_fix'] !== true && !fixedNow" class="hci-ask">
+			<text class="hci-ask-t">这题试了好几次了,问问小鹰老师或者你的老师吧。没写的题,小鹰老师不会直接给答案。</text>
+			<view class="eh-btn eh-btn-ghost hci-ask-btn" hover-class="eh-btn-down" @click="emit('ask', str(item['question']))"><text class="eh-btn-t eh-btn-t-ink hci-go-t">问小鹰老师这一题</text></view>
+		</view>
+
+		<view v-if="correct.length > 0 || str(item['explain']) != ''" class="hci-answer">
+			<text v-if="correct.length > 0" class="hci-ans-t"><text class="hci-ans-t hci-b">答案: </text><text class="hci-ans-w">{{ correct.join(' / ') }}</text></text>
+			<text v-if="str(item['explain']) != ''" :class="correct.length > 0 ? 'hci-explain hci-mt4' : 'hci-explain'">{{ str(item['explain']) }}</text>
+		</view>
+		<text v-if="!checkable" class="hci-note">作文和开放题只给建议,在本子上改就好。</text>
+
+		<view class="eh-row hci-foot">
+			<text v-if="item['disputed'] === true" class="hci-flagged">已经告诉老师这题可能批错了</text>
+			<view v-else class="eh-row hci-flag" hover-class="eh-press" @click="dispute">
+				<image class="hci-flag-ico" src="/static/icons/flag-ink.png" mode="aspectFit" />
+				<text class="hci-flag-t">批错了?</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { post, errText } from '@/common/http'
+	import { num, str, arr } from '@/common/mhText'
+
+	type Badge = { label: string; cls: string }
+
+	const props = withDefaults(defineProps<{ checkId: number; item: any; revealAfter: number; first: boolean }>(), { revealAfter: 2, first: false })
+	const emit = defineEmits(['change', 'ask'])
+
+	const answer = ref('')
+	const busy = ref(false)
+	const focus = ref(false)
+	const msg = ref('')
+	const msgOk = ref(false)
+
+	const result = computed((): string => str(props.item['result']))
+	const checkable = computed((): boolean => props.item['checkable'] !== false)
+	const fixedNow = computed((): boolean => props.item['fixed'] === true)
+	const done = computed((): boolean => result.value == 'right' || fixedNow.value)
+	const blank = computed((): boolean => result.value == 'blank')
+	const tries = computed((): number => num(props.item['tries']))
+	const last = computed((): string => str(props.item['last']))
+	const correct = computed((): string[] => arr(props.item['correct']).map((x: any): string => str(x)))
+	const badge = computed((): Badge => {
+		if (fixedNow.value) return { label: '改对了', cls: 'fixed' } as Badge
+		if (!checkable.value && result.value != 'right') return { label: '看建议', cls: 'blank' } as Badge
+		const r = result.value
+		if (r == 'right') return { label: '对', cls: 'ok' } as Badge
+		if (r == 'wrong') return { label: '错', cls: 'no' } as Badge
+		if (r == 'unclear') return { label: '没看清', cls: 'unclear' } as Badge
+		return { label: '没写', cls: 'blank' } as Badge
+	})
+	const fixLabel = computed((): string => {
+		if (blank.value) return '先自己写一个答案' + (tries.value > 0 ? ('(还能试 ' + num(props.item['tries_left']) + ' 次)') : '')
+		return '写下改好的答案' + (tries.value == 0 ? ('(改 ' + props.revealAfter + ' 次还不对,小鹰老师就告诉你答案)') : '')
+	})
+
+	function onInput(e: UniInputEvent) { answer.value = e.detail.value }
+
+	function submit() {
+		const a = answer.value.trim()
+		if (busy.value || a == '') return
+		busy.value = true
+		post<any>('/student/homework-check/' + props.checkId + '/items/' + num(props.item['idx']) + '/fix', { answer: a } as UTSJSONObject).then((r: any) => {
+			busy.value = false
+			const it = r['item']
+			emit('change', it, numOrNeg(r['fixed']))
+			if (r['ok'] === true) {
+				msgOk.value = true
+				msg.value = '改对了!'
+			} else if (it != null && it['revealed'] === true) {
+				msgOk.value = false
+				msg.value = '还不对。下面是答案和讲解,照着在本子上改一遍'
+			} else {
+				msgOk.value = false
+				const left = it != null ? num(it['tries_left']) : 0
+				msg.value = left > 0 ? ('还不对,再想想提示(还能试 ' + left + ' 次)') : '还不对'
+			}
+			answer.value = ''
+			uni.hideKeyboard()
+		}).catch((e: any) => {
+			busy.value = false
+			msgOk.value = false
+			msg.value = errText(e, '没提交上,再试一次')
+		})
+	}
+	function numOrNeg(v: any): number { return v == null ? -1 : num(v) }
+
+	function dispute() {
+		post<any>('/student/homework-check/' + props.checkId + '/items/' + num(props.item['idx']) + '/dispute', {} as UTSJSONObject).then((r: any) => {
+			emit('change', r['item'], -1)
+			uni.showToast({ title: '已经告诉老师了,老师会再看一下', icon: 'none' })
+		}).catch((e: any) => {
+			uni.showToast({ title: errText(e, '没提交上'), icon: 'none' })
+		})
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.hci { padding: 14px; }
+	.hci-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.hci-head { align-items: flex-start; }
+	.hci-q { font-size: 15px; line-height: 22px; color: $ink; }
+	.hci-no { font-family: 'HQNum'; font-size: 15px; font-weight: 700; color: $orange-deep; }
+	.hci-badge { padding: 2px 8px; border-radius: 9px; margin-left: 8px; background-color: $paper2; }
+	.hci-badge-ok { background-color: $green-soft; }
+	.hci-badge-no { background-color: $coral-soft; }
+	.hci-badge-fixed { background-color: $sky-soft; }
+	.hci-badge-unclear { background-color: $orange-soft; }
+	.hci-badge-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.hci-badge-t-ok { color: $green-deep; }
+	.hci-badge-t-no { color: $coral-deep; }
+	.hci-badge-t-fixed { color: $sky-deep; }
+	.hci-badge-t-unclear { color: $orange-deep; }
+	.hci-mine { font-size: 14px; line-height: 21px; color: $ink2; margin-top: 6px; }
+	.hci-ok { color: $green-deep; font-weight: 700; margin-top: 0; }
+	.hci-strike { color: $coral-deep; text-decoration-line: line-through; font-weight: 700; margin-top: 0; }
+	.hci-b { font-weight: 700; }
+	.hci-faint { color: $ink3; margin-top: 0; }
+	.hci-hint { align-items: flex-start; margin-top: 8px; padding: 10px 12px; border-radius: 12px; background-color: #FFF7D6; }
+	.hci-hint-ico { font-size: 15px; margin-right: 6px; }
+	.hci-hint-t { font-size: 14px; line-height: 20px; color: $ink; }
+	.hci-fix { margin-top: 10px; }
+	.hci-fix-l { font-size: 13px; color: $ink2; margin-bottom: 6px; }
+	.hci-fix-row { align-items: center; }
+	.hci-in { height: 46px; font-size: 17px; font-family: 'BoardWord'; padding: 0 12px; }
+	.hci-ph { color: $ink3; font-size: 15px; }
+	.hci-go { height: 46px; padding: 0 12px; margin-left: 8px; }
+	.hci-go-t { font-size: 14px; }
+	.hci-msg { font-size: 14px; font-weight: 700; margin-top: 8px; }
+	.hci-msg-ok { color: $green-deep; }
+	.hci-msg-no { color: $coral-deep; }
+	.hci-fb { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background-color: $coral-soft; }
+	.hci-fb-t { font-size: 13px; font-weight: 700; color: $coral-deep; }
+	.hci-ask { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background-color: $paper2; }
+	.hci-ask-t { font-size: 13px; line-height: 19px; color: $ink; }
+	.hci-ask-btn { height: 40px; padding: 0 12px; margin-top: 8px; align-self: flex-start; }
+	.hci-answer { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background-color: $green-soft; }
+	.hci-ans-t { font-size: 14px; color: $ink; }
+	.hci-ans-w { font-size: 16px; font-family: 'BoardWord'; font-weight: 700; color: $green-deep; }
+	.hci-explain { font-size: 13px; line-height: 19px; color: $ink; }
+	.hci-mt4 { margin-top: 4px; }
+	.hci-note { font-size: 12px; color: $ink3; margin-top: 8px; }
+	.hci-foot { justify-content: flex-end; margin-top: 8px; }
+	.hci-flag { align-items: center; padding: 4px 6px; border-radius: 8px; }
+	.hci-flag-ico { width: 14px; height: 14px; opacity: 0.6; margin-right: 4px; }
+	.hci-flag-t { font-size: 12px; color: $ink3; }
+	.hci-flagged { font-size: 12px; color: $orange-deep; }
+</style>

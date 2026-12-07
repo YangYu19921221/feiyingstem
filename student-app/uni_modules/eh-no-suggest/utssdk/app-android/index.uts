@@ -1,0 +1,20 @@
+import { NoSuggest, NoAutoCap } from '../interface'
+import EditText from 'android.widget.EditText'
+import InputType from 'android.text.InputType'
+
+// VISIBLE_PASSWORD 是安卓上唯一让各家输入法(Gboard、搜狗、讯飞)都不出候选的写法;
+// 只给 NO_SUGGESTIONS 的话 Gboard 常常照样联想。
+// setInputType 会顺手把字体换成等宽,所以先记下原来的字体再放回去。
+export const noSuggest : NoSuggest = function (elementId : string) : void {
+	const v = uni.getElementById(elementId)?.getAndroidView<EditText>()
+	if (v == null) return
+	const want = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+	if (v.getInputType() == want) return
+	const face = v.getTypeface()
+	v.setInputType(want)
+	v.setTypeface(face)
+}
+
+// 安卓输入框默认就不自动大写,什么都不用做
+export const noAutoCap : NoAutoCap = function (elementId : string) : void {
+}

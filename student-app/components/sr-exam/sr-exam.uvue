@@ -1,0 +1,84 @@
+<template>
+	<!-- 第 5 步 过关检测(网页 components/sentence/ExamStage.tsx): 每句一题,题型轮着出(连词成句 / 关键词填空 / 听音选中文 / 看中文默写),80 分过关。
+	     每题只答一次、不重练;首答进掌握度(stage='exam',只有这一步推进记忆曲线)。不计时: 句子长短差很多,倒计时只会逼孩子乱填。
+	     答完当场告诉对错(错了写出正确的句子),点「下一题」往下;最后一题点「看成绩」发 done(分数, 首答结果)。 -->
+	<sr-frame :dock="pending != ''">
+		<view v-if="q != null" :key="'e' + idx">
+			<view class="eh-row eh-between sex-head">
+				<view class="sr-chip sr-chip-navy"><text class="sr-chip-t sr-chip-t-navy">{{ typeName }}</text></view>
+				<text class="eh-t-xs">{{ '过关线 ' + PASS_SCORE + ' 分 · 每题只答一次' }}</text>
+			</view>
+			<sr-arrange v-if="q.type == 'arrange'" :sentence="q.sentence" :single="true" @finish="answered" />
+			<sr-dict v-else-if="q.type == 'dictation'" :sentence="q.sentence" :single="true" :auto-play="false" @finish="answered" @touch="emit('touch')" />
+			<sr-cloze v-else-if="q.type == 'cloze'" :sentence="q.sentence" @finish="answered" @touch="emit('touch')" />
+			<sr-choice v-else-if="q.type == 'choice'" :sentence="q.sentence" :pool="items" @finish="answered" />
+			<view v-if="pending != ''" :class="pending == 'ok' ? 'sr-fb sr-fb-ok sex-fb' : 'sr-fb sr-fb-no sex-fb'">
+				<view v-if="pending == 'ok'" class="eh-row"><view class="sr-tick"><text class="sr-tick-t">✓</text></view><text class="sr-fb-title sr-fb-title-ok">答对了</text></view>
+				<text v-else class="sr-fb-title sr-fb-title-no">答错了</text>
+				<text v-if="pending == 'no'" class="sr-fb-p"><text class="sr-fb-p">正确的是:</text><text class="sr-fb-ans">{{ correctLine }}</text></text>
+			</view>
+		</view>
+		<template #dock>
+			<view class="eh-btn eh-btn-primary sr-btn-lg" hover-class="eh-btn-down" @click="next"><text class="eh-btn-t">{{ idx + 1 >= questions.length ? '看成绩' : '下一题' }}</text></view>
+		</template>
+	</sr-frame>
+</template>
+
+<script setup lang="ts">
+	import { buildQuestions, PASS_SCORE } from '@/common/srModel'
+	import type { FirstResult, Question } from '@/common/srModel'
+	import { stripDialogueDash } from '@/common/srCheck'
+	import { createTapGuard } from '@/common/prGuard'
+	import type { LearnSentence } from '@/common/srApi'
+
+	const props = defineProps<{ items: LearnSentence[] }>()
+	const emit = defineEmits(['done', 'meter', 'touch'])
+
+	const questions: Question[] = buildQuestions(props.items)
+	const idx = ref(0)
+	const guard = createTapGuard(350)
+	const results: FirstResult[] = []
+	/** '' 还没答 / ok 答对了 / no 答错了(已答、等「下一题」) */
+	const pending = ref('')
+
+	const q = computed((): Question | null => (idx.value < questions.length ? questions[idx.value] : null))
+	const typeName = computed((): string => {
+		const t = q.value != null ? q.value!.type : ''
+		if (t == 'arrange') return '连词成句'
+		if (t == 'cloze') return '填关键词'
+		if (t == 'choice') return '听音选意思'
+		return '看中文默写'
+	})
+	const correctLine = computed((): string => (q.value != null ? stripDialogueDash(q.value!.sentence.english) : ''))
+
+	function meter() { emit('meter', idx.value, questions.length) }
+
+	function answered(isCorrect: boolean, answer: string) {
+		const cur = q.value
+		if (cur == null || pending.value != '') return
+		results.push({ sentence: cur.sentence, isCorrect: isCorrect, answer: answer })
+		pending.value = isCorrect ? 'ok' : 'no'
+		guard.mark()
+	}
+	function next() {
+		if (guard.accidental()) return
+		pending.value = ''
+		if (idx.value + 1 >= questions.length) {
+			let correct = 0
+			for (const r of results) if (r.isCorrect) correct++
+			emit('done', Math.round(correct / questions.length * 100), results)
+		} else {
+			idx.value = idx.value + 1
+		}
+	}
+
+	watch(idx, () => { guard.mark(); meter() })
+	onMounted(() => { guard.mark(); meter(); if (questions.length == 0) emit('done', 0, results) })
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.sex-head { margin-bottom: 12px; }
+	.sex-fb { margin-top: 12px; }
+</style>

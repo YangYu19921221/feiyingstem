@@ -1,0 +1,407 @@
+<template>
+	<!-- 「以前的对话」(网页 components/tutor/student/TutorHistoryEh.tsx,规则真源后端 services/tutor_history.py):
+	     分组 收藏 / 今天 / 3 天内 / 7 天内 / 一个月内 / 更早(后端按北京日算好);搜标题和内容(停 0.3 秒才搜),搜到内容的显示那一小段原话;
+	     每一行: 点标题打开;星星 = 收藏(收藏的不会自动清理);「⋯」展开改名 / 删掉,就地做不弹窗。
+	     最下面是讲解方式(年级 + 讲简单一点 / 正常 / 讲深一点)和保存多久。
+	     页面在手机上把它放进底部弹层(打开时 reloadKey 变一下 = 从头取),宽屏常驻左栏(问完一句 reloadKey 变 = 原地刷新)。 -->
+	<view class="th-root">
+		<view class="th-top">
+			<view class="eh-row eh-btn eh-btn-primary th-new" hover-class="eh-btn-down" @click="emit('new')">
+				<image class="th-new-ico" src="/static/icons/plus-white.png" mode="aspectFit" /><text class="eh-btn-t th-new-t">新对话</text>
+			</view>
+			<view class="eh-row th-search">
+				<input class="eh-field eh-grow th-search-in" :value="q" :maxlength="40" placeholder="搜一搜问过的问题,比如 apple" placeholder-class="th-ph"
+					confirm-type="search" :adjust-position="true" @input="onQ" />
+				<view v-if="q != ''" class="th-clear" hover-class="eh-press" @click="clearQ"><image class="th-clear-ico" src="/static/icons/close-ink.png" mode="aspectFit" /></view>
+			</view>
+		</view>
+
+		<view v-if="error != ''" class="th-msg">
+			<text class="th-err">{{ error }}</text>
+			<view class="eh-btn eh-btn-ghost th-sm pr-mt12" hover-class="eh-btn-down" @click="load(0, false)"><text class="eh-btn-t eh-btn-t-ink th-sm-t">再试一次</text></view>
+		</view>
+		<view v-else-if="items == null">
+			<view v-for="i in SKEL4" :key="i" class="pr-skel th-skel" />
+		</view>
+		<view v-else-if="items!.length == 0" class="th-msg">
+			<text class="eh-h3">{{ query != '' ? ('没找到「' + query + '」') : '还没有问过问题' }}</text>
+			<text class="eh-t-xs eh-c-muted pr-mt4">{{ query != '' ? '换个词试试,中文英文都能搜' : '问过的问题都会存在这里,随时能翻回来看' }}</text>
+		</view>
+		<template v-else>
+			<view v-for="gr in groups" :key="gr.group">
+				<text class="th-group">{{ (gr.group == 'starred' ? '★ ' : '') + groupLabel(gr.group) }}</text>
+				<view v-for="it in gr.rows" :key="num(it['id'])" :class="num(it['id']) == currentId ? 'th-row th-row-on' : 'th-row'">
+					<!-- 改名 -->
+					<view v-if="renamingId == num(it['id'])" class="th-rename">
+						<input class="eh-field th-rename-in" :value="draft" :maxlength="TITLE_MAX" :focus="true" confirm-type="done" :adjust-position="true"
+							@input="onDraft" @confirm="saveTitle" />
+						<view class="eh-row pr-mt8">
+							<view :class="busyId == num(it['id']) ? 'eh-btn eh-btn-off th-sm' : 'eh-btn eh-btn-primary th-sm'" hover-class="eh-btn-down" @click="saveTitle"><text :class="busyId == num(it['id']) ? 'eh-btn-t eh-btn-t-off th-sm-t' : 'eh-btn-t th-sm-t'">{{ busyId == num(it['id']) ? '在保存…' : '保存' }}</text></view>
+							<view class="th-textbtn" hover-class="eh-press" @click="renamingId = 0"><text class="th-textbtn-t">取消</text></view>
+						</view>
+					</view>
+					<view v-else class="eh-row th-main">
+						<view class="eh-grow th-open" hover-class="eh-press" @click="emit('pick', num(it['id']))">
+							<text class="th-title">{{ str(it['title']) }}</text>
+							<text v-if="str(it['snippet']) != ''" class="th-snip">{{ str(it['snippet']) }}</text>
+							<text class="th-sub"><text class="th-sub">{{ whenLabel(str(it['updated_at']), str(it['group'])) + (num(it['questions']) > 0 ? (' · 问了 ' + num(it['questions']) + ' 次') : '') }}</text><text v-if="num(it['id']) == currentId" class="th-sub th-cur"> · 正在看</text></text>
+						</view>
+						<view class="th-mini" hover-class="eh-press" @click="toggleStar(it)"><text :class="it['starred'] === true ? 'th-star th-star-on' : 'th-star'">{{ it['starred'] === true ? '★' : '☆' }}</text></view>
+						<view class="th-mini" hover-class="eh-press" @click="toggleMenu(num(it['id']))"><image class="th-more" src="/static/icons/more-ink.png" mode="aspectFit" /></view>
+					</view>
+					<!-- 改名 / 删掉 -->
+					<view v-if="menuFor == num(it['id']) && renamingId != num(it['id'])" class="th-menu">
+						<template v-if="confirmDel == num(it['id'])">
+							<text class="eh-t-xs eh-c-muted">{{ '删掉以后你这里就找不到了' + (keepDel > 0 ? ('(老师 ' + keepDel + ' 天内还能看到)') : '') + '。' }}</text>
+							<view class="eh-row pr-mt8">
+								<view class="eh-btn th-sm th-del" hover-class="eh-btn-down" @click="remove(num(it['id']))"><text class="eh-btn-t th-sm-t">{{ busyId == num(it['id']) ? '在删…' : '删掉' }}</text></view>
+								<view class="eh-btn eh-btn-ghost th-sm pr-ml8" hover-class="eh-btn-down" @click="confirmDel = 0"><text class="eh-btn-t eh-btn-t-ink th-sm-t">先不删</text></view>
+							</view>
+						</template>
+						<view v-else class="eh-row">
+							<view class="eh-btn eh-btn-ghost eh-grow th-sm" hover-class="eh-btn-down" @click="startRename(it)"><text class="eh-btn-t eh-btn-t-ink th-sm-t">改名</text></view>
+							<view class="eh-btn eh-btn-ghost eh-grow th-sm pr-ml8" hover-class="eh-btn-down" @click="confirmDel = num(it['id'])"><text class="eh-btn-t th-sm-t th-coral">删掉</text></view>
+						</view>
+					</view>
+				</view>
+			</view>
+			<view v-if="hasMore" class="th-textbtn th-more-btn" hover-class="eh-press" @click="loadMore"><text class="th-textbtn-t">{{ loadingMore ? '在取…' : '看更早的' }}</text></view>
+		</template>
+
+		<!-- 讲解方式 -->
+		<view v-if="level != null" class="th-level">
+			<view class="eh-row th-level-head" hover-class="eh-press" @click="levelOpen = !levelOpen">
+				<view class="eh-grow">
+					<text class="eh-h3">小鹰老师怎么给你讲</text>
+					<text class="eh-t-xs eh-c-muted">{{ levelSummary }}</text>
+				</view>
+				<text class="th-chev">{{ levelOpen ? '⌃' : '⌄' }}</text>
+			</view>
+			<view v-if="levelOpen" class="pr-mt8">
+				<text class="th-lab">年级</text>
+				<view class="eh-row eh-wrap pr-mt4">
+					<view :class="gradeSel == '' ? 'th-chip th-chip-on' : 'th-chip'" hover-class="eh-press" @click="setGrade('')"><text :class="gradeSel == '' ? 'th-chip-t th-chip-t-on' : 'th-chip-t'">{{ autoGradeLabel }}</text></view>
+					<view v-for="gopt in gradeOptions" :key="gopt" :class="gradeSel == gopt ? 'th-chip th-chip-on' : 'th-chip'" hover-class="eh-press" @click="setGrade(gopt)"><text :class="gradeSel == gopt ? 'th-chip-t th-chip-t-on' : 'th-chip-t'">{{ gopt }}</text></view>
+				</view>
+				<text class="eh-t-xs eh-c-muted pr-mt4">{{ saving == 'grade' ? '正在改…' : gradeNow }}</text>
+				<text class="th-lab pr-mt12">讲法</text>
+				<view v-for="p in PACES" :key="p.value" :class="paceOn(p.value) ? 'th-pace th-pace-on' : 'th-pace'" hover-class="eh-press" @click="setPace(p.value)">
+					<text :class="paceOn(p.value) ? 'th-pace-t th-pace-t-on' : 'th-pace-t'">{{ p.label + (saving == ('pace-' + p.value) ? ' …' : '') }}</text>
+					<text class="th-pace-h">{{ p.hint }}</text>
+				</view>
+				<text class="eh-t-xs eh-c-muted pr-mt8">聊的时候说一句「讲简单点」或「我会了」,小鹰老师也会马上换讲法</text>
+			</view>
+		</view>
+		<text v-if="keepDays > 0" class="th-keep">{{ '没收藏的对话 ' + keepDays + ' 天没再问会自动清理,点星星收藏的会一直留着。' }}</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { get, request, errText } from '@/common/http'
+	import { num, str, arr } from '@/common/mhText'
+
+	type Group = { group: string; rows: any[] }
+	type Pace = { value: string; label: string; hint: string }
+
+	const TITLE_MAX = 30
+	const PAGE = 30
+	const SKEL4: number[] = [0, 1, 2, 3]
+	const GROUP_ORDER: string[] = ['starred', 'today', '3d', '7d', '30d', 'older']
+	const PACES: Pace[] = [
+		{ value: 'auto', label: '自动', hint: '看反应自己调' } as Pace,
+		{ value: 'simple', label: '讲简单一点', hint: '多举例子,一步一步来' } as Pace,
+		{ value: 'normal', label: '正常', hint: '按年级正常讲' } as Pace,
+		{ value: 'deep', label: '讲深一点', hint: '少铺垫,多来点挑战' } as Pace,
+	]
+
+	const props = withDefaults(defineProps<{ currentId: number; reloadKey: string; levelSignal: number }>(), { currentId: 0, reloadKey: '', levelSignal: 0 })
+	const emit = defineEmits(['pick', 'new', 'deletedCurrent'])
+
+	const q = ref('')
+	const query = ref('')
+	const items = ref<any[] | null>(null)
+	const hasMore = ref(false)
+	const loadingMore = ref(false)
+	const error = ref('')
+	const keepDays = ref(0)
+	const keepDel = ref(0)
+	const menuFor = ref(0)
+	const renamingId = ref(0)
+	const draft = ref('')
+	const confirmDel = ref(0)
+	const busyId = ref(0)
+	const level = ref<any | null>(null)
+	const levelOpen = ref(false)
+	const saving = ref('')
+	let seq = 0
+	let qTimer = 0
+
+	function groupLabel(g: string): string {
+		if (g == 'starred') return '收藏'
+		if (g == 'today') return '今天'
+		if (g == '3d') return '3 天内'
+		if (g == '7d') return '7 天内'
+		if (g == '30d') return '一个月内'
+		return '更早'
+	}
+	function pad2(n: number): string { return n < 10 ? ('0' + n) : String(n) }
+	/** 时间按北京时间写(后端存 UTC、不带后缀) */
+	function whenLabel(iso: string, group: string): string {
+		if (iso == '') return ''
+		const s = /[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : (iso.replace(' ', 'T') + 'Z')
+		const t = new Date(s).getTime()
+		if (isNaN(t)) return ''
+		const d = new Date(t + 8 * 3600 * 1000)
+		const time = pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes())
+		if (group == 'today') return time
+		const day = (d.getUTCMonth() + 1) + '/' + d.getUTCDate()
+		return group == '3d' ? (day + ' ' + time) : day
+	}
+	function normText(s: string): string { return s.trim().split(/\s+/).join(' ') }
+
+	const groups = computed((): Group[] => {
+		const out: Group[] = []
+		const xs = items.value ?? []
+		for (let i = 0; i < GROUP_ORDER.length; i++) {
+			const gname = GROUP_ORDER[i]
+			const rows = xs.filter((x: any): boolean => str(x['group']) == gname)
+			if (rows.length > 0) out.push({ group: gname, rows: rows } as Group)
+		}
+		return out
+	})
+
+	function load(offset: number, keepOld: boolean) {
+		seq++
+		const my = seq
+		if (!keepOld) error.value = ''
+		const qs: Record<string, string | number | boolean | null> = { offset: offset, limit: PAGE }
+		if (query.value != '') qs['q'] = query.value
+		get<any>('/student/tutor/conversations', { query: qs }).then((r: any) => {
+			if (my != seq) return
+			const got = arr(r['items'])
+			if (keepOld && items.value != null) {
+				const old = items.value!
+				items.value = old.concat(got.filter((x: any): boolean => !old.some((o: any): boolean => num(o['id']) == num(x['id']))))
+			} else items.value = got
+			hasMore.value = r['has_more'] === true
+			keepDays.value = num(r['keep_days'])
+			keepDel.value = num(r['deleted_keep_days'])
+			loadingMore.value = false
+		}).catch((e: any) => {
+			if (my != seq) return
+			loadingMore.value = false
+			if (keepOld) uni.showToast({ title: errText(e, '没加载出来,再点一次'), icon: 'none' })
+			else error.value = errText(e, '记录没加载出来')
+		})
+	}
+	function loadMore() {
+		if (items.value == null || loadingMore.value) return
+		loadingMore.value = true
+		load(items.value!.length, true)
+	}
+	function onQ(e: UniInputEvent) {
+		q.value = e.detail.value
+		if (qTimer != 0) clearTimeout(qTimer)
+		qTimer = setTimeout(() => {
+			qTimer = 0
+			const n = normText(q.value)
+			if (n != query.value) { query.value = n; load(0, false) }
+		}, 300)
+	}
+	function clearQ() {
+		q.value = ''
+		if (query.value != '') { query.value = ''; load(0, false) }
+	}
+
+	/** 收藏的在前,其余按最后一次提问倒序(和后端同一个顺序) */
+	function sortItems(xs: any[]): any[] {
+		return xs.slice().sort((a: any, b: any): number => {
+			const sa = a['starred'] === true ? 1 : 0
+			const sb = b['starred'] === true ? 1 : 0
+			if (sa != sb) return sb - sa
+			const ua = str(a['updated_at'])
+			const ub = str(b['updated_at'])
+			if (ua != ub) return ub > ua ? 1 : -1
+			return num(b['id']) - num(a['id'])
+		})
+	}
+	function replaceItem(it: any) {
+		if (items.value == null) return
+		items.value = sortItems(items.value!.map((x: any): any => (num(x['id']) == num(it['id']) ? it : x)))
+	}
+	function toggleStar(it: any) {
+		const id = num(it['id'])
+		const to = it['starred'] !== true
+		busyId.value = id
+		request<any>('PATCH', '/student/tutor/conversations/' + id, { starred: to } as UTSJSONObject).then((r: any) => {
+			busyId.value = 0
+			replaceItem(r)
+			if (to) uni.showToast({ title: '收藏好了,这段对话会一直留着', icon: 'none' })
+		}).catch((e: any) => {
+			busyId.value = 0
+			uni.showToast({ title: errText(e, '没收藏上,再点一次'), icon: 'none' })
+		})
+	}
+	function toggleMenu(id: number) {
+		menuFor.value = menuFor.value == id ? 0 : id
+		confirmDel.value = 0
+	}
+	function startRename(it: any) {
+		renamingId.value = num(it['id'])
+		draft.value = str(it['title'])
+	}
+	function onDraft(e: UniInputEvent) { draft.value = e.detail.value }
+	function saveTitle() {
+		const id = renamingId.value
+		if (id == 0) return
+		const title = normText(draft.value).substring(0, TITLE_MAX)
+		const it = (items.value ?? []).find((x: any): boolean => num(x['id']) == id)
+		// 删空了 / 没改: 当作取消
+		if (title == '' || it == null || title == str(it['title'])) { renamingId.value = 0; return }
+		busyId.value = id
+		request<any>('PATCH', '/student/tutor/conversations/' + id, { title: title } as UTSJSONObject).then((r: any) => {
+			busyId.value = 0
+			replaceItem(r)
+			renamingId.value = 0
+			menuFor.value = 0
+		}).catch((e: any) => {
+			busyId.value = 0
+			uni.showToast({ title: errText(e, '没改成,再试一次'), icon: 'none' })
+		})
+	}
+	function remove(id: number) {
+		if (busyId.value == id) return
+		busyId.value = id
+		request<any>('DELETE', '/student/tutor/conversations/' + id).then((_: any) => {
+			busyId.value = 0
+			if (items.value != null) items.value = items.value!.filter((x: any): boolean => num(x['id']) != id)
+			confirmDel.value = 0
+			menuFor.value = 0
+			if (id == props.currentId) emit('deletedCurrent')
+		}).catch((e: any) => {
+			busyId.value = 0
+			uni.showToast({ title: errText(e, '没删掉,再试一次'), icon: 'none' })
+		})
+	}
+
+	// ---------------- 讲解方式(services/tutor_level)
+	const gradeOptions = computed((): string[] => (level.value != null ? arr(level.value!['grade_options']).map((x: any): string => str(x)) : []))
+	const gradeSource = computed((): string => (level.value != null ? str(level.value!['grade_source']) : 'none'))
+	const gradeSel = computed((): string => (gradeSource.value == 'student' || gradeSource.value == 'teacher') && level.value != null ? str(level.value!['grade']) : '')
+	const autoGradeLabel = computed((): string => {
+		const lv = level.value
+		if (lv != null && gradeSource.value == 'book' && str(lv!['grade']) != '') return '按在学的书: ' + str(lv!['grade'])
+		return '让小鹰老师自己判断'
+	})
+	const gradeNow = computed((): string => {
+		const lv = level.value
+		if (lv == null) return ''
+		const gr = str(lv!['grade'])
+		const src = gradeSource.value
+		const srcText = src == 'student' ? '你自己选的' : (src == 'teacher' ? '老师设的' : (src == 'book' ? '按你在学的书' : ''))
+		if (gr != '' && srcText != '') return '现在按' + gr + '讲(' + srcText + (src == 'book' && str(lv!['book']) != '' ? ('《' + str(lv!['book']) + '》') : '') + ')'
+		return '现在按' + str(lv!['band_label']) + '的讲法'
+	})
+	const levelSummary = computed((): string => {
+		const lv = level.value
+		if (lv == null) return ''
+		const auto = str(lv!['pace_mode']) == 'auto'
+		const al = str(lv!['auto_label'])
+		return (str(lv!['grade']) != '' ? str(lv!['grade']) : '没设') + ' · ' + (auto ? ('自动(现在' + (al == '正常' ? '正常讲' : al) + ')') : str(lv!['pace_label']))
+	})
+	function paceOn(v: string): boolean {
+		const lv = level.value
+		if (lv == null) return false
+		const auto = str(lv!['pace_mode']) == 'auto'
+		return v == 'auto' ? auto : (!auto && str(lv!['pace']) == v)
+	}
+	function saveLevel(body: UTSJSONObject, key: string) {
+		if (saving.value != '') return
+		saving.value = key
+		request<any>('PUT', '/student/tutor/prefs', body).then((r: any) => {
+			saving.value = ''
+			level.value = r
+			uni.showToast({ title: '改好了,下次提问就按这个讲', icon: 'none' })
+		}).catch((e: any) => {
+			saving.value = ''
+			uni.showToast({ title: errText(e, '没改成,再试一次'), icon: 'none' })
+		})
+	}
+	function setGrade(g: string) {
+		if (g == gradeSel.value) return
+		saveLevel({ grade: g == '' ? null : g } as UTSJSONObject, 'grade')
+	}
+	function setPace(v: string) {
+		if (paceOn(v)) return
+		saveLevel({ pace: v } as UTSJSONObject, 'pace-' + v)
+	}
+
+	watch((): string => props.reloadKey, () => {
+		menuFor.value = 0
+		renamingId.value = 0
+		confirmDel.value = 0
+		load(0, items.value != null)
+	})
+	watch((): number => props.levelSignal, (v: number) => { if (v > 0) levelOpen.value = true })
+
+	onMounted(() => {
+		load(0, false)
+		get<any>('/student/tutor/prefs').then((r: any) => { level.value = r }).catch((_: any) => { /* 取不到就不显示 */ })
+		if (props.levelSignal > 0) levelOpen.value = true
+	})
+	onUnmounted(() => { if (qTimer != 0) clearTimeout(qTimer) })
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.th-root { padding-bottom: 8px; }
+	.th-top { padding-bottom: 6px; }
+	.th-new { height: 44px; align-items: center; justify-content: center; }
+	.th-new-ico { width: 16px; height: 16px; margin-right: 6px; }
+	.th-new-t { font-size: 15px; }
+	.th-search { align-items: center; margin-top: 10px; }
+	.th-search-in { height: 44px; font-size: 15px; padding: 0 12px; }
+	.th-ph { color: $ink3; font-size: 14px; }
+	.th-clear { position: absolute; right: 6px; top: 8px; width: 28px; height: 28px; align-items: center; justify-content: center; }
+	.th-clear-ico { width: 12px; height: 12px; opacity: 0.6; }
+	.th-skel { height: 52px; border-radius: 12px; margin-top: 8px; }
+	.th-msg { padding: 16px 4px; align-items: center; }
+	.th-err { font-size: 14px; font-weight: 700; color: $coral-deep; text-align: center; }
+	.th-group { font-size: 12px; font-weight: 700; color: $ink3; margin-top: 14px; margin-bottom: 4px; }
+	.th-row { border-radius: 12px; margin-top: 4px; }
+	.th-row-on { background-color: $orange-soft; }
+	.th-main { align-items: center; }
+	.th-open { padding: 8px 8px; border-radius: 10px; }
+	.th-title { font-size: 15px; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.th-snip { font-size: 12px; color: $ink2; margin-top: 2px; lines: 2; text-overflow: ellipsis; background-color: #FFF4B8; }
+	.th-sub { font-size: 12px; color: $ink3; margin-top: 2px; }
+	.th-cur { color: $orange-deep; font-weight: 700; margin-top: 0; }
+	.th-mini { width: 36px; height: 36px; border-radius: 10px; align-items: center; justify-content: center; }
+	.th-star { font-size: 18px; color: $ink3; }
+	.th-star-on { color: #E8A200; }
+	.th-more { width: 18px; height: 18px; }
+	.th-menu { padding: 4px 8px 10px; }
+	.th-rename { padding: 8px; }
+	.th-rename-in { height: 42px; font-size: 15px; padding: 0 10px; }
+	.th-sm { height: 38px; padding: 0 12px; }
+	.th-sm-t { font-size: 14px; }
+	.th-del { background-color: $coral; box-shadow: 0 3px 0 $coral-deep; }
+	.th-coral { color: $coral-deep; }
+	.th-textbtn { padding: 8px 12px; border-radius: 10px; align-self: center; }
+	.th-textbtn-t { font-size: 14px; font-weight: 700; color: $orange-deep; }
+	.th-more-btn { margin-top: 8px; }
+	.th-level { margin-top: 16px; padding: 12px; border-radius: 14px; background-color: $paper2; }
+	.th-level-head { align-items: center; }
+	.th-chev { font-size: 18px; color: $ink3; margin-left: 8px; }
+	.th-lab { font-size: 12px; font-weight: 700; color: $ink2; }
+	.th-chip { padding: 6px 10px; border-radius: 12px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $edge; margin-right: 6px; margin-bottom: 6px; }
+	.th-chip-on { background-color: $orange-soft; border-color: $orange; }
+	.th-chip-t { font-size: 13px; color: $ink; }
+	.th-chip-t-on { color: $orange-deep; font-weight: 700; }
+	.th-pace { padding: 8px 10px; border-radius: 12px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $edge; margin-top: 6px; }
+	.th-pace-on { background-color: $orange-soft; border-color: $orange; }
+	.th-pace-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.th-pace-t-on { color: $orange-deep; }
+	.th-pace-h { font-size: 12px; color: $ink3; margin-top: 2px; }
+	.th-keep { font-size: 12px; color: $ink3; margin-top: 12px; }
+</style>

@@ -1,0 +1,641 @@
+<template>
+	<!-- 单元复习 · 第二步「挑一挑」(网页 components/classify/recap/CardPool.tsx + RecapCard.tsx + FlyingCardLayer.tsx,
+	     样式 styles/pages/result.css「挑一挑」那段)。
+	     发牌式: 桌上一次最多一批(窄屏 5 张、宽屏 8 张),分走一张就从牌堆补一张到同一个位置;
+	     每张卡上有「会了 / 再练」(点一下卡就飞进筐),也能把卡拖到筐上;分错了 5 秒内能撤销;
+	     至少分 1 张就能「分好了」,全部分完自动进小结。「摇一摇」把桌上的卡重新洗一下。
+	     拖的是一张跟着手指走的「影子卡」(原来那张变淡留在原位): 直接挪原卡会被所在那一行裁掉、压在下一行下面。 -->
+	<view class="rp-root">
+		<scroll-view id="rp-scroll" class="rp-scroll" :style="{ width: areaW + 'px' }" :direction="canScroll && ghost == null ? 'vertical' : 'none'" :show-scrollbar="false">
+			<view id="rp-inner" class="rp-inner" :style="{ width: bodyW + 'px', paddingTop: '12px' }">
+				<!-- 分了几张 + 摇一摇 -->
+				<view class="eh-row rp-deckrow">
+					<view class="eh-grow">
+						<text class="rp-info"><text class="rp-info">分了 </text><text class="rp-info rp-info-b">{{ sortedCount }}</text><text class="rp-info"> 张 · 桌上还剩 </text><text class="rp-info rp-info-b">{{ unknownCount }}</text><text class="rp-info"> 张</text><text v-if="deckCount > 0 && !deckBreak" class="rp-info rp-more">(牌堆里 {{ deckCount }} 张)</text></text>
+						<text v-if="deckCount > 0 && deckBreak" class="rp-more rp-more-line">(牌堆里 {{ deckCount }} 张)</text>
+					</view>
+					<view class="eh-row rp-shake" hover-class="rp-shake-down" @click="shake">
+						<text class="rp-shake-e">🎲</text>
+						<text class="rp-shake-t">摇一摇</text>
+					</view>
+				</view>
+
+				<!-- 桌上的卡(窄屏 2 列、宽屏 4 列) -->
+				<view class="rp-table" :style="{ marginTop: (desktop ? 12 : 10) + 'px' }">
+					<view v-for="(row, ri) in rows" :key="'r' + ri" class="eh-row-top rp-row" :style="{ marginTop: ri > 0 ? gap + 'px' : '0px' }">
+						<view v-for="(c, ci) in row" :key="c.word.id" :id="'rc-' + c.word.id"
+							:class="c.flipped ? 'rp-card rp-card-flip' : 'rp-card'"
+							:style="{ width: cardW + 'px', marginLeft: ci > 0 ? gap + 'px' : '0px', padding: (desktop ? 10 : 8) + 'px',
+								opacity: (ghost != null && ghost!.id == c.word.id) ? 0.35 : (entering.indexOf(c.word.id) >= 0 ? 0 : 1),
+								transform: 'rotate(' + (c.rot * 0.18) + 'deg)' + (entering.indexOf(c.word.id) >= 0 ? ' scale(0.9)' : '') }">
+							<view class="rp-face" :style="{ minHeight: (desktop ? 92 : 70) + 'px' }"
+								@touchstart="onFaceStart($event, c.word.id)" @touchmove="onFaceMove($event, c.word.id)"
+								@touchend="onFaceEnd($event, c.word.id)" @touchcancel="onFaceCancel(c.word.id)">
+								<template v-if="!c.flipped">
+									<text class="rp-w" :style="{ fontSize: wordSize(c.word.word) + 'px', lineHeight: Math.round(wordSize(c.word.word) * 1.12) + 'px', width: (cardW - (desktop ? 20 : 16)) + 'px' }">{{ c.word.word }}</text>
+									<view v-if="desktop" class="rp-facecol">
+										<text v-if="hasIpa(c.word)" class="rp-ip" :style="{ maxWidth: (cardW - 20) + 'px' }">{{ c.word.phonetic }}</text>
+										<view class="rp-speakwrap rp-speak-d" @touchstart.stop="noop">
+											<cl-speak :size="36" :disabled="false" :ring="false" @tap="sayNow(c.word.id)" />
+										</view>
+									</view>
+									<view v-else class="eh-row rp-iprow">
+										<text v-if="hasIpa(c.word)" class="rp-ip" :style="{ maxWidth: (cardW - 16 - 46) + 'px' }">{{ c.word.phonetic }}</text>
+										<view class="rp-speakwrap" :style="{ marginLeft: hasIpa(c.word) ? '6px' : '0px' }" @touchstart.stop="noop">
+											<cl-speak :size="36" :disabled="false" :ring="false" @tap="sayNow(c.word.id)" />
+										</view>
+									</view>
+								</template>
+								<template v-else>
+									<text class="rp-zh" :style="{ width: (cardW - (desktop ? 20 : 16)) + 'px' }">{{ meaningOf(c.word) }}</text>
+									<text v-if="c.word.example_sentence != null && c.word.example_sentence != ''" class="rp-eg" :style="{ width: (cardW - (desktop ? 20 : 16)) + 'px' }">{{ c.word.example_sentence }}</text>
+									<text class="rp-hint">再点一下翻回去</text>
+								</template>
+							</view>
+							<view class="eh-row rp-two" :style="{ marginTop: (desktop ? 6 : 5) + 'px' }">
+								<view class="rp-btn rp-btn-k" hover-class="rp-btn-down" :style="{ height: (desktop ? 44 : 40) + 'px' }" @click="tapSort(c.word.id, 'mastered')">
+									<text class="rp-btn-t rp-btn-tk">会了</text>
+								</view>
+								<view class="rp-btn rp-btn-r" hover-class="rp-btn-down" :style="{ height: (desktop ? 44 : 40) + 'px', marginLeft: '6px' }" @click="tapSort(c.word.id, 'practice')">
+									<text class="rp-btn-t rp-btn-tr">再练</text>
+								</view>
+							</view>
+						</view>
+					</view>
+				</view>
+
+				<!-- 两个筐 -->
+				<view class="eh-row rp-bins" :style="{ marginTop: (desktop ? 12 : 10) + 'px' }">
+					<view id="rp-bin-m" :class="hoverBin == 'mastered' ? 'eh-row rp-bin rp-bin-k rp-bin-on' : 'eh-row rp-bin rp-bin-k'" :style="{ padding: desktop ? '10px 12px' : '8px 10px' }">
+						<view class="rp-binico" :style="{ width: binIco + 'px', height: binIco + 'px' }"><text class="rp-binico-t" :style="{ fontSize: (desktop ? 20 : 18) + 'px' }">{{ hoverBin == 'mastered' ? '🤲' : '🏆' }}</text></view>
+						<view class="rp-binr">
+							<text class="rp-binn rp-binn-k" :style="{ transform: pop == 'mastered' ? 'scale(1.3)' : 'scale(1)' }">{{ masteredCount }}</text>
+							<text class="rp-bink">我会了</text>
+						</view>
+					</view>
+					<view id="rp-bin-p" :class="hoverBin == 'practice' ? 'eh-row rp-bin rp-bin-r rp-bin-on' : 'eh-row rp-bin rp-bin-r'" :style="{ padding: desktop ? '10px 12px' : '8px 10px', marginLeft: '10px' }">
+						<view class="rp-binico" :style="{ width: binIco + 'px', height: binIco + 'px' }"><text class="rp-binico-t" :style="{ fontSize: (desktop ? 20 : 18) + 'px' }">{{ hoverBin == 'practice' ? '🤲' : '💪' }}</text></view>
+						<view class="rp-binr">
+							<text class="rp-binn rp-binn-r" :style="{ transform: pop == 'practice' ? 'scale(1.3)' : 'scale(1)' }">{{ practiceCount }}</text>
+							<text class="rp-bink">再练</text>
+						</view>
+					</view>
+				</view>
+				<view style="height: 16px;" />
+			</view>
+		</scroll-view>
+
+		<view class="rp-dock" :style="{ width: bodyW + 'px', paddingBottom: (14 + bottomInset) + 'px' }">
+			<view v-if="undoWord != '' && !compactUndo" class="eh-row rp-undo">
+				<text class="rp-undo-t eh-grow"><text class="rp-undo-t rp-undo-w">{{ undoWord }}</text><text class="rp-undo-t"> 放进了「{{ undoVerdict == 'mastered' ? '我会了' : '再练' }}」</text></text>
+				<view class="rp-undo-btn" hover-class="eh-press" @click="undoLast"><text class="rp-undo-bt">撤销</text></view>
+			</view>
+			<!-- 矮屏(手机): 撤销放进按钮这一行,不另起一行(另起一行会把两个筐挤出屏幕) -->
+			<view class="eh-row" :style="{ marginTop: undoWord != '' && !compactUndo ? '8px' : '0px' }">
+				<view v-if="undoWord != '' && compactUndo" class="rp-undo-side" hover-class="eh-press" @click="undoLast"><text class="rp-undo-bt">撤销</text></view>
+				<view :class="sortedCount == 0 ? 'eh-btn eh-btn-off rp-lg eh-grow' : 'eh-btn eh-btn-primary rp-lg eh-grow'" :hover-class="sortedCount == 0 ? '' : 'eh-btn-down'" @click="tapFinish">
+					<text :class="sortedCount == 0 ? 'eh-btn-t-off rp-lg-t' : 'eh-btn-t rp-lg-t'">分好了,看小结</text>
+				</view>
+			</view>
+			<text v-if="undoWord != '' && compactUndo" class="rp-note rp-note-undo"><text class="rp-note rp-note-w">{{ undoWord }}</text><text class="rp-note"> 放进了「{{ undoVerdict == 'mastered' ? '我会了' : '再练' }}」· 放错了点「撤销」</text></text>
+			<text v-else class="rp-note">{{ sortedCount == 0 ? '至少分 1 张就能点 · ' : '' }}点卡片看中文,长按读音;也能把卡拖进筐里</text>
+		</view>
+
+		<!-- 拖着走的影子卡(位置由手指直接改 transform,不走数据绑定,拖起来不卡) -->
+		<view v-if="ghost != null" id="rp-ghost" class="rp-card rp-ghost"
+			:style="{ left: ghost!.left + 'px', top: ghost!.top + 'px', width: ghost!.w + 'px', height: ghost!.h + 'px', padding: (desktop ? 10 : 8) + 'px' }">
+			<view class="rp-face" :style="{ minHeight: (desktop ? 92 : 70) + 'px' }">
+				<text class="rp-w" :style="{ fontSize: wordSize(ghost!.word.word) + 'px', lineHeight: Math.round(wordSize(ghost!.word.word) * 1.12) + 'px', width: (ghost!.w - (desktop ? 20 : 16)) + 'px' }">{{ ghost!.word.word }}</text>
+				<text v-if="hasIpa(ghost!.word)" class="rp-ip" :style="{ maxWidth: (ghost!.w - 20) + 'px', marginTop: '4px' }">{{ ghost!.word.phonetic }}</text>
+			</view>
+			<view class="eh-row rp-two" :style="{ marginTop: (desktop ? 6 : 5) + 'px' }">
+				<view class="rp-btn rp-btn-k" :style="{ height: (desktop ? 44 : 40) + 'px' }"><text class="rp-btn-t rp-btn-tk">会了</text></view>
+				<view class="rp-btn rp-btn-r" :style="{ height: (desktop ? 44 : 40) + 'px', marginLeft: '6px' }"><text class="rp-btn-t rp-btn-tr">再练</text></view>
+			</view>
+		</view>
+
+		<!-- 飞进筐的那张卡: 从卡的位置飞到筐中间,越飞越窄,像被塞进投币口 -->
+		<view v-for="f in flying" :key="'f' + f.id" :class="f.verdict == 'mastered' ? 'rp-fly rp-fly-k' : 'rp-fly rp-fly-r'"
+			:style="{ left: f.left + 'px', top: f.top + 'px', width: f.w + 'px', height: f.h + 'px',
+				transform: f.go ? ('translate(' + f.dx + 'px,' + f.dy + 'px) scaleX(0.06) scaleY(0.4)') : ('rotate(' + f.rot + 'deg)'), opacity: f.go ? 0 : 1 }">
+			<text class="rp-fly-t">{{ f.word }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { type Word, meaningOf } from '@/common/classify'
+	import { play } from '@/common/audio'
+
+	type PoolCard = { word: Word; verdict: string; flipped: boolean; rot: number }
+	type Box = { left: number; top: number; w: number; h: number }
+	type Fly = { id: number; word: string; verdict: string; left: number; top: number; w: number; h: number; dx: number; dy: number; rot: number; go: boolean }
+	type Ghost = { id: number; word: Word; left: number; top: number; w: number; h: number; rot: number }
+
+	const props = defineProps<{
+		words: Word[]
+		areaW: number
+		areaH: number
+		bottomInset: number
+	}>()
+	const emit = defineEmits(['complete', 'report', 'touch'])
+
+	/** 刚补上来的那张卡 350ms 内的「会了 / 再练」不算(连点两下会把补上来的卡也分走) */
+	const FRESH_GUARD_MS = 350
+	const MOUNT_GUARD_MS = 700
+	const LONG_PRESS_MS = 400
+	const AUDIO_THROTTLE_MS = 800
+	/** 筐的命中范围往外放一点;两个筐都命中按离谁的中心近 */
+	const MARGIN_X = 16
+	const MARGIN_Y = 36
+	/** 新出来的元素等一下再改样式,不然 App 上过渡动画不走(刚挂上去还没画出来,样式直接跳到终点) */
+	const START_MS = 100
+
+	// ---- 版面(和网页同一组断点: <768 一批 5 张,≥900 四列) ----
+	const desktop = computed((): boolean => props.areaW >= 900)
+	const batch = props.areaW < 768 ? 5 : 8
+	const bodyW = computed((): number => Math.min(props.areaW, desktop.value ? 1000 : 760))
+	const cols = computed((): number => (desktop.value ? 4 : 2))
+	const gap = computed((): number => (desktop.value ? 14 : 8))
+	const cardW = computed((): number => Math.floor((bodyW.value - 32 - 4 - gap.value * (cols.value - 1)) / cols.value))
+	const binIco = computed((): number => (desktop.value ? 40 : 34))
+	const deckBreak = computed((): boolean => props.areaW <= 400)
+
+	function freshRotation(): number { return (Math.random() - 0.5) * 20 }
+	function hasIpa(w: Word): boolean { return w.phonetic != null && w.phonetic != '' }
+	/** 单词越长字越小,一般的词一行放得下(短语在空格处换行) */
+	function wordSize(word: string): number {
+		const n = word.length
+		if (n <= 9) return 22
+		if (n <= 12) return 19
+		if (n <= 16) return 17
+		return 15
+	}
+	function noop() {}
+
+	// ---- 数据: 全部卡 + 桌上那几张的 id(其余在牌堆) ----
+	function buildCards(): PoolCard[] {
+		const out: PoolCard[] = []
+		for (const w of props.words) out.push({ word: w, verdict: 'unknown', flipped: false, rot: 0 } as PoolCard)
+		return out
+	}
+	const cards = ref<PoolCard[]>(buildCards())
+	const activeIds = ref<number[]>([])
+	const entering = ref<number[]>([])
+	for (let i = 0; i < cards.value.length && i < batch; i++) {
+		cards.value[i].rot = freshRotation()
+		activeIds.value.push(cards.value[i].word.id)
+		entering.value.push(cards.value[i].word.id)
+	}
+
+	const flying = ref<Fly[]>([])
+	const hoverBin = ref('')
+	const pop = ref('')
+	const ghost = ref<Ghost | null>(null)
+	const canScroll = ref(false)
+	/** 桌面加上一行撤销条就放不下了(手机竖屏常见): 撤销改放进按钮那一行。只在没有撤销条时量,免得来回跳 */
+	const compactUndo = ref(false)
+	const lastSortedId = ref(0)
+	const lastSortedPrev = ref('unknown')
+	let flySeq = 0
+	let undoTimer = 0
+	let popTimer = 0
+	let finishTimer = 0
+	let didFinish = false
+	const freshAt = new Map<number, number>()
+	const busy = new Set<number>()
+	const mountedAt = Date.now()
+
+	function cardOf(id: number): PoolCard | null {
+		for (const c of cards.value) if (c.word.id == id) return c
+		return null
+	}
+
+	const sortedCount = computed((): number => {
+		let n = 0
+		for (const c of cards.value) if (c.verdict != 'unknown') n++
+		return n
+	})
+	const masteredCount = computed((): number => {
+		let n = 0
+		for (const c of cards.value) if (c.verdict == 'mastered') n++
+		return n
+	})
+	const practiceCount = computed((): number => {
+		let n = 0
+		for (const c of cards.value) if (c.verdict == 'practice') n++
+		return n
+	})
+	const unknownCount = computed((): number => cards.value.length - sortedCount.value)
+	const deckCount = computed((): number => Math.max(0, unknownCount.value - activeIds.value.length))
+	const visibleCards = computed((): PoolCard[] => {
+		const out: PoolCard[] = []
+		for (const id of activeIds.value) {
+			const c = cardOf(id)
+			if (c != null && c.verdict == 'unknown') out.push(c)
+		}
+		return out
+	})
+	const rows = computed((): PoolCard[][] => {
+		const out: PoolCard[][] = []
+		const list = visibleCards.value
+		for (let i = 0; i < list.length; i += cols.value) out.push(list.slice(i, i + cols.value))
+		return out
+	})
+	const undoWord = computed((): string => {
+		if (lastSortedId.value == 0) return ''
+		const c = cardOf(lastSortedId.value)
+		return c != null ? c.word.word : ''
+	})
+	const undoVerdict = computed((): string => {
+		const c = cardOf(lastSortedId.value)
+		return c != null ? c.verdict : 'unknown'
+	})
+
+	function report() {
+		const n = props.words.length
+		emit('report', { count: sortedCount.value + '/' + n, progress: 0.34 + (n > 0 ? (sortedCount.value / n) * 0.5 : 0) })
+	}
+
+	function finish() {
+		if (didFinish) return
+		didFinish = true
+		if (finishTimer != 0) { clearTimeout(finishTimer); finishTimer = 0 }
+		const mastered: number[] = []
+		const practice: Word[] = []
+		for (const c of cards.value) {
+			if (c.verdict == 'mastered') mastered.push(c.word.id)
+			else if (c.verdict == 'practice') practice.push(c.word)
+		}
+		emit('complete', mastered, practice)
+	}
+	function tapFinish() {
+		if (sortedCount.value == 0 || Date.now() - mountedAt < MOUNT_GUARD_MS) return
+		finish()
+	}
+
+	// ---- 读音(长按卡片 / 点喇叭) ----
+	let lastAudioAt = 0
+	function say(id: number) {
+		const now = Date.now()
+		if (now - lastAudioAt < AUDIO_THROTTLE_MS) return
+		lastAudioAt = now
+		const c = cardOf(id)
+		if (c != null) play(c.word.word, c.word.id, 1)
+	}
+	function sayNow(id: number) {
+		lastAudioAt = 0
+		say(id)
+		emit('touch')
+	}
+
+	function flip(id: number) {
+		const c = cardOf(id)
+		if (c != null) c.flipped = !c.flipped
+	}
+
+	// ---- 分进筐 ----
+	function boxOf(r: DOMRect): Box {
+		return { left: r.left, top: r.top, w: r.width, h: r.height } as Box
+	}
+	async function measure(id: string): Promise<Box | null> {
+		const el = uni.getElementById(id)
+		if (el == null) return null
+		try {
+			const r = await el.getBoundingClientRectAsync()
+			return boxOf(r)
+		} catch (e) {
+			return null
+		}
+	}
+
+	/** 把一张卡放进筐: 飞过去、标记、从牌堆补一张到它的位置、记下来给「撤销」 */
+	function sortInto(id: number, verdict: string, from: Box | null, bin: Box | null) {
+		const freed = cardOf(id)
+		if (freed == null || freed.verdict != 'unknown' || activeIds.value.indexOf(id) < 0) return
+		let deck: PoolCard | null = null
+		for (const c of cards.value) {
+			if (c.verdict == 'unknown' && c.word.id != id && activeIds.value.indexOf(c.word.id) < 0) { deck = c; break }
+		}
+		if (from != null && bin != null) {
+			flySeq++
+			const fid = flySeq
+			const f: Fly = {
+				id: fid, word: freed.word.word, verdict: verdict, left: from.left, top: from.top, w: from.w, h: from.h,
+				dx: (bin.left + bin.w / 2) - (from.left + from.w / 2), dy: (bin.top + bin.h / 2) - (from.top + from.h / 2),
+				rot: freed.rot * 0.18, go: false,
+			}
+			flying.value = flying.value.concat([f])
+			setTimeout(() => {
+				for (const x of flying.value) if (x.id == fid) x.go = true
+			}, START_MS)
+			setTimeout(() => { landed(fid, verdict) }, START_MS + 640)
+		}
+		freed.verdict = verdict
+		freed.flipped = false
+		const ids: number[] = []
+		for (const a of activeIds.value) {
+			if (a != id) ids.push(a)
+			else if (deck != null) ids.push(deck!.word.id)
+		}
+		if (deck != null) {
+			deck!.rot = freshRotation()
+			freshAt.set(deck!.word.id, Date.now())
+			enter(deck!.word.id)
+		}
+		activeIds.value = ids
+		lastSortedId.value = id
+		lastSortedPrev.value = 'unknown'
+		if (undoTimer != 0) clearTimeout(undoTimer)
+		undoTimer = setTimeout(() => { undoTimer = 0; lastSortedId.value = 0 }, 5000)
+		// 全部分完: 等最后一张飞进筐再进小结
+		if (sortedCount.value == cards.value.length && cards.value.length > 0 && finishTimer == 0) {
+			finishTimer = setTimeout(() => { finishTimer = 0; finish() }, START_MS + 700)
+		}
+	}
+
+	function landed(fid: number, verdict: string) {
+		flying.value = flying.value.filter((x: Fly): boolean => x.id != fid)
+		pop.value = verdict
+		if (popTimer != 0) clearTimeout(popTimer)
+		popTimer = setTimeout(() => { popTimer = 0; pop.value = '' }, 180)
+	}
+
+	function enter(id: number) {
+		entering.value = entering.value.concat([id])
+		setTimeout(() => { entering.value = entering.value.filter((x: number): boolean => x != id) }, START_MS)
+	}
+
+	async function tapSort(id: number, verdict: string) {
+		emit('touch')
+		if (Date.now() - (freshAt.get(id) ?? 0) < FRESH_GUARD_MS) return
+		if (busy.has(id) || didFinish) return
+		busy.add(id)
+		const from = await measure('rc-' + id)
+		const bin = await measure(verdict == 'mastered' ? 'rp-bin-m' : 'rp-bin-p')
+		busy.delete(id)
+		sortInto(id, verdict, from, bin)
+	}
+
+	function undoLast() {
+		const id = lastSortedId.value
+		if (id == 0) return
+		const c = cardOf(id)
+		if (finishTimer != 0) { clearTimeout(finishTimer); finishTimer = 0 }
+		if (c != null) {
+			c.verdict = lastSortedPrev.value
+			c.flipped = false
+			c.rot = freshRotation()
+		}
+		if (lastSortedPrev.value == 'unknown' && activeIds.value.indexOf(id) < 0) {
+			// 撤回来的卡放回桌上第一张;桌上超出一批时最后那张先回牌堆(不然多出一行,筐被挤到屏幕外)
+			let next = [id].concat(activeIds.value)
+			if (next.length > batch) next = next.slice(0, batch)
+			activeIds.value = next
+			freshAt.set(id, Date.now())
+			enter(id)
+		}
+		lastSortedId.value = 0
+		if (undoTimer != 0) { clearTimeout(undoTimer); undoTimer = 0 }
+	}
+
+	function shake() {
+		emit('touch')
+		const a = activeIds.value.slice(0)
+		for (let i = a.length - 1; i > 0; i--) {
+			const j = Math.floor(Math.random() * (i + 1))
+			const t = a[i]
+			a[i] = a[j]
+			a[j] = t
+		}
+		for (const id of a) {
+			const c = cardOf(id)
+			if (c != null && c.verdict == 'unknown') c.rot = freshRotation()
+		}
+		activeIds.value = a
+	}
+
+	// ---- 点 / 长按 / 拖 ----
+	let pressId = 0
+	let pressX = 0
+	let pressY = 0
+	let moved = false
+	let longFired = false
+	let longTimer = 0
+	let pressBox: Box | null = null
+	let binM: Box | null = null
+	let binP: Box | null = null
+	let dragDx = 0
+	let dragDy = 0
+	function touchXY(e: UniTouchEvent, end: boolean): number[] {
+		const list = end ? e.changedTouches : e.touches
+		if (list.length == 0) return [0, 0]
+		return [list[0].clientX, list[0].clientY]
+	}
+	function clearLong() {
+		if (longTimer != 0) { clearTimeout(longTimer); longTimer = 0 }
+	}
+	function onFaceStart(e: UniTouchEvent, id: number) {
+		emit('touch')
+		if (ghost.value != null) return
+		const p = touchXY(e, false)
+		pressId = id
+		pressX = p[0]
+		pressY = p[1]
+		moved = false
+		longFired = false
+		pressBox = null
+		clearLong()
+		longTimer = setTimeout(() => {
+			longTimer = 0
+			if (pressId == id && !moved) { longFired = true; say(id) }
+		}, LONG_PRESS_MS)
+		measurePress(id)
+	}
+	async function measurePress(id: number) {
+		const b = await measure('rc-' + id)
+		if (pressId == id) pressBox = b
+		binM = await measure('rp-bin-m')
+		binP = await measure('rp-bin-p')
+	}
+	function hitBin(px: number, py: number): string {
+		let best = ''
+		let bestD = 1e12
+		const check = (b: Box | null, v: string) => {
+			if (b == null) return
+			if (px < b.left - MARGIN_X || px > b.left + b.w + MARGIN_X || py < b.top - MARGIN_Y || py > b.top + b.h + MARGIN_Y) return
+			const cx = b.left + b.w / 2
+			const cy = b.top + b.h / 2
+			const d = (px - cx) * (px - cx) + (py - cy) * (py - cy)
+			if (d < bestD) { bestD = d; best = v }
+		}
+		check(binM, 'mastered')
+		check(binP, 'practice')
+		return best
+	}
+	function onFaceMove(e: UniTouchEvent, id: number) {
+		if (pressId != id) return
+		const p = touchXY(e, false)
+		dragDx = p[0] - pressX
+		dragDy = p[1] - pressY
+		if (!moved) {
+			if (dragDx * dragDx + dragDy * dragDy < 64) return
+			moved = true
+			clearLong()
+		}
+		if (ghost.value == null) {
+			const b = pressBox
+			const c = cardOf(id)
+			if (b == null || c == null || didFinish) return
+			ghost.value = { id: id, word: c.word, left: b.left, top: b.top, w: b.w, h: b.h, rot: c.rot * 0.18 } as Ghost
+		}
+		e.preventDefault()
+		e.stopPropagation()
+		const g = uni.getElementById('rp-ghost')
+		if (g != null) g.style.setProperty('transform', 'translate(' + dragDx + 'px,' + dragDy + 'px) scale(1.06)')
+		const hit = hitBin(p[0], p[1])
+		if (hit != hoverBin.value) hoverBin.value = hit
+	}
+	function dropGhost(id: number, px: number, py: number) {
+		const g = ghost.value
+		hoverBin.value = ''
+		if (g == null) return
+		const verdict = hitBin(px, py)
+		if (verdict != '') {
+			const from: Box = { left: g.left + dragDx, top: g.top + dragDy, w: g.w, h: g.h }
+			ghost.value = null
+			sortInto(id, verdict, from, verdict == 'mastered' ? binM : binP)
+			return
+		}
+		// 没落在筐上: 弹回原位
+		const el = uni.getElementById('rp-ghost')
+		if (el != null) {
+			el.style.setProperty('transition-duration', '220ms')
+			el.style.setProperty('transform', 'translate(0px,0px) scale(1)')
+		}
+		setTimeout(() => { if (ghost.value != null && ghost.value!.id == id) ghost.value = null }, 240)
+	}
+	function onFaceEnd(e: UniTouchEvent, id: number) {
+		clearLong()
+		if (pressId != id) return
+		pressId = 0
+		if (moved) {
+			const p = touchXY(e, true)
+			dropGhost(id, p[0], p[1])
+			return
+		}
+		if (!longFired) flip(id)
+	}
+	function onFaceCancel(id: number) {
+		clearLong()
+		if (pressId != id) return
+		pressId = 0
+		if (moved) dropGhost(id, -9999, -9999)
+	}
+
+	// ---- 要不要上下滑: 放得下就不滑(拖卡的时候不跟滚动抢手指) ----
+	async function fit() {
+		const s = uni.getElementById('rp-scroll')
+		const i = uni.getElementById('rp-inner')
+		if (s == null || i == null) return
+		try {
+			const sr = await s.getBoundingClientRectAsync()
+			const ir = await i.getBoundingClientRectAsync()
+			canScroll.value = ir.height > sr.height + 1
+			if (lastSortedId.value == 0 || compactUndo.value) compactUndo.value = ir.height + 56 > sr.height + 1
+		} catch (e) { /* 量不出来就照旧 */ }
+	}
+	function refit() {
+		setTimeout(() => { fit() }, 60)
+		setTimeout(() => { fit() }, 300)
+	}
+
+	onMounted(() => {
+		setTimeout(() => { entering.value = [] as number[] }, START_MS)
+		refit()
+	})
+	watch([sortedCount, (): number => props.words.length], () => { report() }, { immediate: true })
+	watch([(): number => visibleCards.value.length, deckCount, lastSortedId, (): number => props.areaW, (): number => props.areaH], () => { refit() })
+	onUnmounted(() => {
+		clearLong()
+		if (undoTimer != 0) clearTimeout(undoTimer)
+		if (popTimer != 0) clearTimeout(popTimer)
+		if (finishTimer != 0) clearTimeout(finishTimer)
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.rp-root { flex: 1; align-items: center; }
+	.rp-scroll { flex: 1; }
+	.rp-inner { align-self: center; padding-left: 16px; padding-right: 16px; overflow: visible; }
+
+	.rp-deckrow { justify-content: space-between; }
+	.rp-info { font-size: 13px; font-weight: 700; color: $ink2; }
+	.rp-info-b { font-family: 'HQNum'; font-size: 16px; color: $ink; }
+	.rp-more { font-size: 13px; font-weight: 600; color: $ink3; }
+	.rp-more-line { font-size: 12px; margin-top: 2px; }
+	.rp-shake { height: 40px; padding: 0 14px; border-radius: 12px; background-color: #FFFFFF; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.18); margin-left: 8px; margin-bottom: 4px; }
+	.rp-shake-down { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0, 0, 0, 0.18); }
+	.rp-shake-e { font-size: 14px; margin-right: 8px; }
+	.rp-shake-t { font-size: 14px; font-weight: 700; color: $orange-deep; }
+
+	.rp-table { padding: 4px 2px; overflow: visible; }
+	.rp-row { align-items: stretch; overflow: visible; }
+	.rp-card { background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; border-radius: 18px; box-shadow: 0 2px 0 $edge;
+		transition-property: opacity, transform; transition-duration: 240ms; transition-timing-function: ease-out; }
+	.rp-card-flip { background-color: $sky-soft; border-color: $sky-edge; }
+	.rp-face { flex: 1; align-items: center; justify-content: center; border-radius: 12px; }
+	.rp-facecol { align-items: center; margin-top: 4px; }
+	.rp-w { font-family: 'BoardWord'; font-weight: 700; color: $ink; text-align: center; }
+	.rp-ip { font-size: 12px; color: $ink3; lines: 1; text-overflow: ellipsis; }
+	.rp-iprow { justify-content: center; margin-top: 2px; }
+	.rp-speakwrap { align-items: center; }
+	.rp-speak-d { margin-top: 6px; }
+	.rp-zh { font-size: 16px; font-weight: 700; line-height: 22px; color: $ink; text-align: center; }
+	.rp-eg { margin-top: 4px; font-size: 12px; line-height: 17px; color: $ink2; text-align: center; lines: 3; text-overflow: ellipsis; }
+	.rp-hint { margin-top: 4px; font-size: 11px; color: $ink3; text-align: center; }
+	.rp-two { align-items: stretch; }
+	.rp-btn { flex: 1; border-radius: 12px; align-items: center; justify-content: center; }
+	.rp-btn-k { background-color: $green-soft; box-shadow: 0 2px 0 $green-edge; }
+	.rp-btn-r { background-color: $coral-soft; box-shadow: 0 2px 0 rgba(198, 40, 40, 0.35); }
+	.rp-btn-down { transform: translateY(2px); box-shadow: 0 0 0 rgba(0, 0, 0, 0); }
+	.rp-btn-t { font-size: 14px; font-weight: 700; }
+	.rp-btn-tk { color: $green-deep; }
+	.rp-btn-tr { color: $coral-deep; }
+
+	.rp-bins { align-items: stretch; }
+	.rp-bin { flex: 1; border-radius: 18px; border-width: 2px; border-style: dashed; transition-property: transform; transition-duration: 220ms; transition-timing-function: ease-out; }
+	.rp-bin-k { border-color: $green-edge; background-color: $green-soft; }
+	.rp-bin-r { border-color: $coral; background-color: $coral-soft; }
+	.rp-bin-on { transform: scale(1.04); border-style: solid; box-shadow: 0 6px 16px rgba(110, 62, 18, 0.22); }
+	.rp-binico { border-radius: 14px; background-color: rgba(255, 255, 255, 0.7); align-items: center; justify-content: center; }
+	.rp-binico-t { font-size: 20px; }
+	.rp-binr { margin-left: 10px; }
+	.rp-binn { font-family: 'HQNum'; font-size: 24px; line-height: 26px; font-weight: 700; transition-property: transform; transition-duration: 180ms; }
+	.rp-binn-k { color: $green-deep; }
+	.rp-binn-r { color: $coral-deep; }
+	.rp-bink { font-size: 12px; font-weight: 700; color: $ink2; }
+
+	.rp-dock { padding: 12px 16px 14px; }
+	.rp-undo { padding: 6px 6px 6px 14px; border-radius: 14px; background-color: $ink; }
+	.rp-undo-t { font-size: 13px; font-weight: 600; color: #FFFFFF; lines: 1; text-overflow: ellipsis; }
+	.rp-undo-w { font-family: 'BoardWord'; font-size: 15px; font-weight: 700; }
+	.rp-undo-btn { height: 36px; padding: 0 14px; border-radius: 12px; background-color: rgba(255, 255, 255, 0.14); align-items: center; justify-content: center; margin-left: 10px; }
+	.rp-undo-bt { font-size: 14px; font-weight: 700; color: #FFFFFF; }
+	.rp-lg { height: 58px; }
+	.rp-lg-t { font-size: 18px; }
+	.rp-note { margin-top: 8px; text-align: center; font-size: 12px; font-weight: 600; color: $ink3; }
+	.rp-note-undo { lines: 1; text-overflow: ellipsis; color: $ink2; }
+	.rp-note-w { font-family: 'BoardWord'; font-size: 13px; font-weight: 700; color: $ink; }
+	.rp-undo-side { height: 58px; padding: 0 16px; margin-right: 8px; border-radius: 16px; background-color: $ink; align-items: center; justify-content: center; }
+
+	.rp-ghost { position: fixed; transform: scale(1.06); box-shadow: 0 10px 22px rgba(110, 62, 18, 0.3);
+		transition-property: transform; transition-duration: 0ms; }
+	.rp-fly { position: fixed; border-radius: 18px; border-width: 1.5px; border-style: solid; align-items: center; justify-content: center;
+		box-shadow: 0 10px 22px rgba(110, 62, 18, 0.3); transition-property: transform, opacity; transition-duration: 600ms; transition-timing-function: ease-out; }
+	.rp-fly-k { background-color: $green-soft; border-color: $green-edge; }
+	.rp-fly-r { background-color: $coral-soft; border-color: $coral; }
+	.rp-fly-t { font-family: 'BoardWord'; font-size: 20px; font-weight: 700; color: $ink; }
+</style>

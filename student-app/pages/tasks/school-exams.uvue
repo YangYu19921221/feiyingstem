@@ -1,0 +1,669 @@
+<template>
+	<!-- 学校考卷(网页 pages/StudentSchoolExams.tsx,规则在后端 services/school_exam.py): 老师建了一次学校考试 →
+	     孩子把老师批改过的卷子拍下来传上来(一页一张,最多 max_pages 页)→ 一两分钟读好(读卷时 4 秒问一次)→
+	     「这次考试丢分在哪」: 分数、丢分最多的知识点、每道错题的正确答案和讲解。接下来每天的小卷先练这几个点。
+	     照片读完就丢,不存;传成功了才清掉照片(传失败照片还在,不用重拍)。孩子版不出现「弱」字。
+	     列表和某一次考试在同一页里切(网页是 ?exam=):返回键在看某次考试时先回列表。照片在 App 里先压到长边 2000 左右再传。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
+		<eh-top :title="topTitle" :sub="topSub" :lined="true" :custom-back="true" @back="onBack" />
+		<scroll-view direction="vertical" class="eh-grow" :scroll-top="scrollTop">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: '14px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+
+				<!-- ======================== 列表 ======================== -->
+				<template v-if="examId == 0">
+					<view v-if="listErr != ''" class="eh-card">
+						<eh-state kind="error" title="考试列表没加载出来" :desc="trimEnd(listErr) + '。不是没有考试,传过的卷子都还在,再试一次。'" />
+						<view class="eh-row se-acts-c"><view class="eh-btn eh-btn-primary se-wbtn" hover-class="eh-btn-down" @click="loadList"><text class="eh-btn-t">再试一次</text></view></view>
+					</view>
+					<view v-else-if="list == null" class="eh-card se-pad">
+						<view v-for="i in SKEL3" :key="i" :class="i > 0 ? 'pr-skel se-skel pr-mt12' : 'pr-skel se-skel'" />
+					</view>
+					<view v-else-if="list!['enabled'] !== true" class="eh-card">
+						<eh-state kind="locked" art="/eh/art/pg-schoolexam.webp" title="学校考卷还没开放" :desc="str(list!['reason'])" />
+						<view class="eh-row se-acts-c"><view class="eh-btn eh-btn-primary se-wbtn" hover-class="eh-btn-down" @click="toLearn"><text class="eh-btn-t">回学习</text></view></view>
+					</view>
+					<view v-else-if="items.length == 0" class="eh-card">
+						<eh-state kind="empty" art="/eh/art/pg-schoolexam.webp" title="老师还没建考试" desc="在学校考完,老师把这次考试建好了,这里就会出现。到时候把批改过的卷子拍下来传上来。" />
+						<view class="eh-row se-acts-c"><view class="eh-btn eh-btn-primary se-wbtn" hover-class="eh-btn-down" @click="toLearn"><text class="eh-btn-t">回学习</text></view></view>
+					</view>
+					<view v-else :class="twoCol ? 'eh-row se-split' : ''">
+						<view :class="twoCol ? 'eh-card se-list se-main' : 'eh-card se-list'">
+							<view v-for="(e, i) in items" :key="num(e['id'])" :class="i > 0 ? 'eh-row se-exam se-line' : 'eh-row se-exam'" hover-class="eh-press" @click="openExam(num(e['id']))">
+								<view :class="'se-ico se-ico-' + lookOf(e).tone"><text class="se-ico-t">📝</text></view>
+								<view class="eh-grow pr-ml12">
+									<text class="eh-h3">{{ str(e['name']) }}</text>
+									<view class="eh-row eh-wrap se-meta">
+										<text v-if="dateText(str(e['exam_date'])) != ''" class="se-meta-t">{{ dateText(str(e['exam_date'])) }}</text>
+										<view :class="'se-status se-status-' + lookOf(e).tone"><text :class="'se-status-t se-status-t-' + lookOf(e).tone">{{ lookOf(e).act == 'reshoot' ? '没读出来' : statusOf(e) }}</text></view>
+									</view>
+								</view>
+								<view v-if="lookOf(e).act == 'shoot'" class="eh-btn eh-btn-primary se-act"><text class="eh-btn-t se-act-t">拍卷子</text></view>
+								<view v-else-if="lookOf(e).act == 'reshoot'" class="eh-btn eh-btn-ghost se-act"><text class="eh-btn-t eh-btn-t-ink se-act-t">再拍一次</text></view>
+								<text v-else-if="lookOf(e).act == 'wait'" class="eh-t-xs eh-c-muted">一两分钟</text>
+								<image v-else class="se-chev" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+							</view>
+						</view>
+						<view :class="twoCol ? 'eh-card se-pad se-side' : 'eh-card se-pad eh-section'">
+							<view class="eh-row se-howhead"><image class="se-howimg" :src="asset('/eh/art/exam.webp')" mode="aspectFit" /><text class="eh-h2 pr-ml8">怎么用</text></view>
+							<text class="eh-t-sm pr-mt8">在学校考完、老师把卷子批改好发回来以后,把卷子拍下来传上来,就能看到这次丢分丢在哪,接下来每天的小卷先练这几个点。</text>
+							<text class="eh-t-xs eh-c-muted pr-mt8">照片读完就删掉,不保存。</text>
+						</view>
+					</view>
+				</template>
+
+				<!-- ======================== 一次考试 ======================== -->
+				<template v-else>
+					<view v-if="rep == null && repErr != ''" class="eh-card">
+						<eh-state kind="error" title="这次考试没打开" :desc="trimEnd(repErr) + '。传过的卷子都还在,再试一次。'" />
+						<view class="eh-row se-acts-c">
+							<view class="eh-btn eh-btn-ghost se-sm" hover-class="eh-btn-down" @click="toList"><text class="eh-btn-t eh-btn-t-ink se-sm-t">回考试列表</text></view>
+							<view class="eh-btn eh-btn-primary se-sm pr-ml8" hover-class="eh-btn-down" @click="loadRep"><text class="eh-btn-t se-sm-t">再试一次</text></view>
+						</view>
+					</view>
+					<view v-else-if="rep == null" class="eh-card se-pad">
+						<view class="pr-skel se-skel" style="width: 45%;" />
+						<view v-for="i in SKEL3" :key="i" class="pr-skel pr-mt12" style="height: 18px;" />
+					</view>
+					<template v-else>
+						<!-- 正在读 -->
+						<view v-if="pending" class="eh-card se-pad se-center">
+							<view class="se-spin" :style="{ transform: 'rotate(' + spin + 'deg)' }" />
+							<text class="eh-h1 se-c pr-mt12">正在读你的卷子…</text>
+							<text class="eh-t-sm eh-c-muted se-c pr-mt4"><text class="eh-t-sm eh-c-muted">已经 </text><text class="se-num">{{ String(waited) }}</text><text class="eh-t-sm eh-c-muted"> 秒 · 一般一两分钟</text></text>
+							<text class="eh-t-sm se-c pr-mt8">可以先去做别的,读好了这里会变成「看看丢分在哪」。读不出来也会告诉你为什么。</text>
+							<view class="eh-btn eh-btn-ghost se-full pr-mt12" hover-class="eh-btn-down" @click="toList"><text class="eh-btn-t eh-btn-t-ink se-sm-t">先去做别的</text></view>
+						</view>
+
+						<!-- 没读出来 -->
+						<view v-if="sheetStatus == 'failed'" class="eh-card se-pad se-center se-mb">
+							<image class="se-art" :src="asset('/eh/art/error.webp')" mode="aspectFit" />
+							<text class="eh-h1 se-c">这份没读出来</text>
+							<text class="eh-t-sm eh-c-muted se-c pr-mt4">{{ str(sheet!['reason']) != '' ? str(sheet!['reason']) : '这份没读出来,再拍一次' }}</text>
+							<view v-if="canUpload" class="se-inset pr-mt8"><text class="eh-t-sm">这次不算数。在下面重新拍,开灯、离近一点。</text></view>
+						</view>
+
+						<!-- 报告 -->
+						<view v-if="showReport" :class="twoCol ? 'eh-row se-split' : ''">
+							<view :class="twoCol ? 'se-main' : ''">
+								<view class="eh-card se-pad-lg se-mb">
+									<template v-if="!hasScore">
+										<text class="eh-h2">分数</text>
+										<text class="eh-t-sm eh-c-muted pr-mt4">还没有分数。拍好卷子传上来,卷子上写了分的会自动读出来。</text>
+									</template>
+									<template v-else>
+										<view class="eh-row se-between">
+											<view>
+												<text class="eh-t-sm eh-c-muted">这次考了</text>
+												<text class="se-big"><text class="se-big">{{ fmt(scoreTotal) }}</text><text class="se-big-s">{{ '/' + fmt(scoreFull) }}</text></text>
+											</view>
+											<image class="se-scoreart" :src="asset('/eh/art/' + scoreArt + '.webp')" mode="aspectFit" />
+										</view>
+										<view v-if="sections.length > 0" class="se-divider" />
+										<view v-for="x in sections" :key="str(x['name'])" class="eh-row se-sec">
+											<text class="se-sec-name">{{ str(x['name']) }}</text>
+											<view :class="secAllRight(x) ? 'se-bar se-bar-green' : 'se-bar'"><view :class="secAllRight(x) ? 'se-bar-i se-bar-i-green' : 'se-bar-i'" :style="{ width: secPct(x) + '%' }" /></view>
+											<text class="se-sec-n">{{ fmt(numOrNull(x['score'])) + '/' + fmt(numOrNull(x['full'])) }}</text>
+											<text v-if="numOrNull(x['lost']) != null && num(x['lost']) > 0" class="se-lost">{{ '丢 ' + fmt(numOrNull(x['lost'])) }}</text>
+											<text v-if="secAllRight(x)" class="se-lost se-zero">全对</text>
+										</view>
+									</template>
+									<view v-if="confirmN > 0" class="se-inset pr-mt12"><text class="eh-t-sm">{{ '有 ' + confirmN + ' 道题看不太清,等老师确认以后再算进来。' }}</text></view>
+								</view>
+
+								<view v-if="wrongItems.length > 0" class="eh-card se-mb se-nopad">
+									<view class="se-wq-head"><text class="eh-h2">{{ '错了的题(' + wrongItems.length + ')' }}</text></view>
+									<view v-for="w in wrongShown" :key="num(w['item_id'])" class="se-wq">
+										<text class="eh-t-sm se-b">{{ (str(w['section']) != '' ? (str(w['section']) + ' ') : '') + (str(w['no']) != '' ? ('第 ' + str(w['no']) + ' 题') : '') }}</text>
+										<text class="se-stem">{{ str(w['stem']) }}</text>
+										<view v-if="str(w['kind']) == 'mc' && arr(w['options']).length > 0" class="eh-row eh-wrap se-opts">
+											<text v-for="(o, oi) in arr(w['options'])" :key="oi" class="se-opt">{{ LETTERS.charAt(oi) + '. ' + str(o) }}</text>
+										</view>
+										<view class="eh-row se-ans"><text class="se-ans-k">你写的</text><text v-if="str(w['given']) != ''" class="se-ans-v se-strike">{{ givenText(w) }}</text><text v-else class="se-ans-v eh-c-muted">(没写)</text></view>
+										<view class="eh-row se-ans"><text class="se-ans-k">正确答案</text><text class="se-ans-v se-green">{{ str(w['answer']) }}</text></view>
+										<text v-if="str(w['why']) != ''" class="se-explain"><text class="se-explain se-b">选它错在: </text><text class="se-explain">{{ str(w['why']) }}</text></text>
+										<text v-if="str(w['explain']) != ''" class="se-explain"><text class="se-explain se-b">讲解: </text><text class="se-explain">{{ str(w['explain']) }}</text></text>
+									</view>
+									<view v-if="wrongItems.length > SHOW_WRONG" class="se-wq-more">
+										<view class="eh-btn eh-btn-ghost se-full" hover-class="eh-btn-down" @click="allWrong = !allWrong"><text class="eh-btn-t eh-btn-t-ink se-sm-t">{{ allWrong ? '收起' : ('再看 ' + (wrongItems.length - SHOW_WRONG) + ' 道') }}</text></view>
+									</view>
+								</view>
+
+								<view v-if="num(rep!['recorded']) > 0 && wrongItems.length == 0" class="eh-card se-pad eh-row se-mb">
+									<image class="se-party" :src="asset('/eh/ico/party.webp')" mode="aspectFit" />
+									<text class="eh-grow pr-ml10 se-okt">{{ '拆出来的 ' + num(rep!['recorded']) + ' 道题都做对了。' }}</text>
+								</view>
+							</view>
+
+							<view :class="twoCol ? 'se-side' : ''">
+								<view v-if="kps.length > 0" class="eh-card se-pad se-mb">
+									<text class="eh-h2">丢分最多的知识点</text>
+									<text class="eh-t-sm eh-c-muted pr-mt4">接下来每天的「今日小卷」会先练这几个。</text>
+									<view v-for="(k, ki) in kps" :key="str(k['kp'])" class="eh-row se-kp">
+										<view class="se-kp-no"><text class="se-kp-no-t">{{ String(ki + 1) }}</text></view>
+										<view class="eh-grow pr-ml10">
+											<text class="eh-h3">{{ str(k['kid']) }}</text>
+											<text class="eh-t-sm eh-c-muted">{{ '错 ' + num(k['wrong']) + ' 题,考了 ' + num(k['total']) + ' 题' + (arr(k['codes']).length > 0 ? (' · 常犯: ' + arr(k['codes']).join(';')) : '') }}</text>
+										</view>
+									</view>
+									<text v-if="arr(rep!['ok_kps']).length > 0" class="eh-t-sm eh-c-muted pr-mt8">{{ '这些考到了都做对了: ' + arr(rep!['ok_kps']).join('、') }}</text>
+								</view>
+								<view v-if="untracked.length > 0" class="eh-card se-pad se-mb">
+									<text class="eh-h3">只能看分数的大题</text>
+									<text class="eh-t-sm pr-mt4">{{ untrackedText }}</text>
+									<text class="eh-t-xs eh-c-muted pr-mt4">这几道大题没有拆成一道道题(听力、完形、阅读、作文这类),只能看出丢了多少分,看不出具体是哪个知识点。</text>
+								</view>
+								<!-- 报告页上也能再拍一次 -->
+								<view v-if="canUpload && !pending" class="eh-card se-pad-lg se-mb">
+									<text class="eh-h2">{{ sheet != null ? '再拍一次' : '拍老师批改过的那份' }}</text>
+									<text class="eh-t-sm eh-c-muted pr-mt4">一页一张,整页摆平、开灯、离近一点。</text>
+									<view class="pr-mt12">
+										<view class="eh-row se-pick">
+											<view :class="busy || full ? 'eh-row eh-btn eh-btn-off eh-grow se-pickbtn' : 'eh-row eh-btn eh-btn-primary eh-grow se-pickbtn'" :hover-class="busy || full ? 'none' : 'eh-btn-down'" @click="pick('camera')">
+												<image class="se-pick-ico" src="/static/icons/camera-white.png" mode="aspectFit" /><text :class="busy || full ? 'eh-btn-t eh-btn-t-off se-sm-t' : 'eh-btn-t se-sm-t'">拍一页</text>
+											</view>
+											<view :class="busy || full ? 'eh-row eh-btn eh-btn-off eh-grow se-pickbtn pr-ml8' : 'eh-row eh-btn eh-btn-ghost eh-grow se-pickbtn pr-ml8'" :hover-class="busy || full ? 'none' : 'eh-btn-down'" @click="pick('album')">
+												<image class="se-pick-ico" src="/static/icons/plus-ink.png" mode="aspectFit" /><text :class="busy || full ? 'eh-btn-t eh-btn-t-off se-sm-t' : 'eh-btn-t eh-btn-t-ink se-sm-t'">从相册选</text>
+											</view>
+										</view>
+										<view v-if="shots.length > 0 || working" class="pr-mt12">
+											<view class="eh-row se-between"><text class="eh-h3">{{ '已经拍了 ' + shots.length + ' 页' }}</text><text class="eh-t-xs eh-c-muted">{{ '最多 ' + maxPages + ' 页' }}</text></view>
+											<view class="eh-row eh-wrap pr-mt8">
+												<view v-for="(s, si) in shots" :key="s" class="se-thumb">
+													<image class="se-thumb-img" :src="s" mode="aspectFill" />
+													<view class="se-pg"><text class="se-pg-t">{{ String(si + 1) }}</text></view>
+													<view v-if="!sending" class="se-x" hover-class="eh-press" @click="removeShot(si)"><image class="se-x-ico" src="/static/icons/close-white.png" mode="aspectFit" /></view>
+												</view>
+												<view v-if="working" class="se-thumb se-thumb-busy"><text class="eh-t-xs eh-c-muted">处理中…</text></view>
+											</view>
+										</view>
+										<view class="eh-row se-inset pr-mt12">
+											<image class="se-lock" :src="asset('/eh/ico/lock.webp')" mode="aspectFit" />
+											<text class="eh-grow eh-t-sm pr-ml8">照片读完就删,不存。卷子上你的名字也会去掉。</text>
+										</view>
+										<view v-if="shots.length > 0" :class="sending || working ? 'eh-btn eh-btn-off pr-lg pr-mt12' : 'eh-btn eh-btn-primary pr-lg pr-mt12'" :hover-class="sending || working ? 'none' : 'eh-btn-down'" @click="send">
+											<text :class="sending || working ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">{{ sending ? '正在传…' : ('传这 ' + shots.length + ' 页') }}</text>
+										</view>
+									</view>
+								</view>
+							</view>
+						</view>
+
+						<!-- 还没报告: 只有拍卷子 -->
+						<view v-else-if="canUpload && !pending" :class="twoCol ? 'eh-row se-split' : ''">
+							<view :class="twoCol ? 'eh-card se-pad-lg se-main' : 'eh-card se-pad-lg'">
+								<text class="eh-h2">{{ sheet != null ? '再拍一次' : '拍老师批改过的那份' }}</text>
+								<text class="eh-t-sm eh-c-muted pr-mt4">一页一张,整页摆平、开灯、离近一点。</text>
+								<view v-if="sheet == null" class="pr-mt12"><eh-phototips :width="tipsW" /></view>
+								<view class="pr-mt12">
+									<view class="eh-row se-pick">
+										<view :class="busy || full ? 'eh-row eh-btn eh-btn-off eh-grow se-pickbtn' : 'eh-row eh-btn eh-btn-primary eh-grow se-pickbtn'" :hover-class="busy || full ? 'none' : 'eh-btn-down'" @click="pick('camera')">
+											<image class="se-pick-ico" src="/static/icons/camera-white.png" mode="aspectFit" /><text :class="busy || full ? 'eh-btn-t eh-btn-t-off se-sm-t' : 'eh-btn-t se-sm-t'">拍一页</text>
+										</view>
+										<view :class="busy || full ? 'eh-row eh-btn eh-btn-off eh-grow se-pickbtn pr-ml8' : 'eh-row eh-btn eh-btn-ghost eh-grow se-pickbtn pr-ml8'" :hover-class="busy || full ? 'none' : 'eh-btn-down'" @click="pick('album')">
+											<image class="se-pick-ico" src="/static/icons/plus-ink.png" mode="aspectFit" /><text :class="busy || full ? 'eh-btn-t eh-btn-t-off se-sm-t' : 'eh-btn-t eh-btn-t-ink se-sm-t'">从相册选</text>
+										</view>
+									</view>
+									<view v-if="shots.length > 0 || working" class="pr-mt12">
+										<view class="eh-row se-between"><text class="eh-h3">{{ '已经拍了 ' + shots.length + ' 页' }}</text><text class="eh-t-xs eh-c-muted">{{ '最多 ' + maxPages + ' 页' }}</text></view>
+										<view class="eh-row eh-wrap pr-mt8">
+											<view v-for="(s, si) in shots" :key="s" class="se-thumb">
+												<image class="se-thumb-img" :src="s" mode="aspectFill" />
+												<view class="se-pg"><text class="se-pg-t">{{ String(si + 1) }}</text></view>
+												<view v-if="!sending" class="se-x" hover-class="eh-press" @click="removeShot(si)"><image class="se-x-ico" src="/static/icons/close-white.png" mode="aspectFit" /></view>
+											</view>
+											<view v-if="working" class="se-thumb se-thumb-busy"><text class="eh-t-xs eh-c-muted">处理中…</text></view>
+										</view>
+									</view>
+									<view class="eh-row se-inset pr-mt12">
+										<image class="se-lock" :src="asset('/eh/ico/lock.webp')" mode="aspectFit" />
+										<text class="eh-grow eh-t-sm pr-ml8">照片读完就删,不存。卷子上你的名字也会去掉。</text>
+									</view>
+									<view v-if="shots.length > 0" :class="sending || working ? 'eh-btn eh-btn-off pr-lg pr-mt12' : 'eh-btn eh-btn-primary pr-lg pr-mt12'" :hover-class="sending || working ? 'none' : 'eh-btn-down'" @click="send">
+										<text :class="sending || working ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">{{ sending ? '正在传…' : ('传这 ' + shots.length + ' 页') }}</text>
+									</view>
+								</view>
+							</view>
+							<view :class="twoCol ? 'eh-card se-pad se-side' : 'eh-card se-pad eh-section'">
+								<text class="eh-h3">拍得清楚,读得才准</text>
+								<text class="eh-t-sm pr-mt8">· 老师打的勾、叉、扣的分都要拍进去</text>
+								<text class="eh-t-sm pr-mt4">· 不要拍到别的同学的卷子</text>
+								<text class="eh-t-sm pr-mt4">· 拍歪了、糊了,点 ✕ 去掉重拍</text>
+							</view>
+						</view>
+
+						<!-- 孩子不能传、也还没有卷子 -->
+						<view v-if="!pending && !canUpload && sheet == null" class="eh-card se-pad-lg se-center">
+							<image class="se-art" :src="asset('/eh/art/exam.webp')" mode="aspectFit" />
+							<text class="eh-h2 se-c">{{ docId > 0 ? ('这次考试由' + teacher + '来传卷子') : (teacher + '还在准备这次考试的题目') }}</text>
+							<text class="eh-t-sm eh-c-muted se-c pr-mt4">{{ docId > 0 ? (teacher + '拍好传上来以后,这里就能看到丢分在哪。') : '题目放进来以后,才能对着你的卷子一道一道看。准备好了就能拍卷子传上来。' }}</text>
+							<view v-if="docId == 0" class="se-inset pr-mt8"><text class="eh-t-sm">先把老师批改过的卷子收好,别弄丢、别折坏。要是这次老师直接录分数,就不用你拍了。</text></view>
+							<view class="eh-btn eh-btn-primary se-wbtn pr-mt12" hover-class="eh-btn-down" @click="toList"><text class="eh-btn-t">回考试列表</text></view>
+						</view>
+					</template>
+				</template>
+			</view>
+		</scroll-view>
+		<!-- 悬浮宠物(网页 FloatingPetWidget): 宽 ≥ 900 才有,手机上网页这页有底部导航、不放 -->
+		<eh-petfloat :bottom="screen.bottomInset" :poke="petPoke" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { get, errText } from '@/common/http'
+	import { asset, apiBase } from '@/common/env'
+	import { go, back } from '@/common/nav'
+	import { getToken } from '@/common/auth'
+	import { num, str, arr } from '@/common/mhText'
+	import { intArg } from '@/common/prModel'
+
+	const petPoke = ref(0)
+	const LETTERS = 'ABCDEF'
+	const SHOW_WRONG = 3
+	const SKEL3: number[] = [0, 1, 2]
+
+	type Look = { tone: string; act: string }
+
+	const examId = ref(0)
+	const list = ref<any | null>(null)
+	const listErr = ref('')
+	const rep = ref<any | null>(null)
+	const repErr = ref('')
+	const sending = ref(false)
+	const working = ref(false)
+	const shots = ref<string[]>([])
+	const allWrong = ref(false)
+	const scrollTop = ref(0)
+	const tick = ref(Date.now())
+	const spin = ref(0)
+	let pollTimer = 0
+	let tickTimer = 0
+	let seenPendingAt = 0
+	let repSeq = 0
+	let alive = true
+
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const twoCol = computed((): boolean => screen.width >= 900)
+	/** 拍卷子那张卡片里四条小提示能用的宽度(两栏时左栏约占六成,卡片左右各 20 内边距) */
+	const tipsW = computed((): number => {
+		const w = innerW.value - pad.value * 2
+		return Math.floor((twoCol.value ? (w - 20) * 0.58 : w) - 40)
+	})
+	const items = computed((): any[] => (list.value != null ? arr(list.value!['items']) : []))
+
+	const exam = computed((): any | null => (rep.value != null ? rep.value!['exam'] : null))
+	const topTitle = computed((): string => (exam.value != null ? str(exam.value!['name']) : '学校考卷'))
+	const topSub = computed((): string => {
+		const e = exam.value
+		if (e != null) {
+			const parts: string[] = []
+			const d = dateText(str(e!['exam_date']))
+			if (d != '') parts.push(d)
+			if (num(e!['full_score']) > 0) parts.push('满分 ' + fmt(num(e!['full_score'])))
+			return parts.join(' · ')
+		}
+		return examId.value > 0 ? '' : '拍老师批改过的卷子,看丢分丢在哪'
+	})
+	const sheet = computed((): any | null => (rep.value != null ? rep.value!['sheet'] : null))
+	const sheetStatus = computed((): string => (sheet.value != null ? str(sheet.value!['status']) : ''))
+	const pending = computed((): boolean => sheetStatus.value == 'pending')
+	const canUpload = computed((): boolean => rep.value != null && rep.value!['can_upload'] === true)
+	const maxPages = computed((): number => (rep.value != null && num(rep.value!['max_pages']) > 0 ? num(rep.value!['max_pages']) : 8))
+	const full = computed((): boolean => shots.value.length >= maxPages.value)
+	const busy = computed((): boolean => working.value || sending.value)
+	const docId = computed((): number => (exam.value != null ? num(exam.value!['doc_id']) : 0))
+	const teacher = computed((): string => (exam.value != null && str(exam.value!['created_by_name']) != '' ? str(exam.value!['created_by_name']) : '老师'))
+
+	const score = computed((): any | null => (rep.value != null ? rep.value!['score'] : null))
+	const sections = computed((): any[] => (score.value != null ? arr(score.value!['sections']) : []))
+	const scoreTotal = computed((): number | null => (score.value != null ? numOrNull(score.value!['total']) : null))
+	const scoreFull = computed((): number | null => (score.value != null ? numOrNull(score.value!['full']) : null))
+	const hasScore = computed((): boolean => scoreTotal.value != null || sections.value.some((x: any): boolean => numOrNull(x['score']) != null))
+	const showReport = computed((): boolean => rep.value != null && (sheetStatus.value == 'done' || scoreTotal.value != null))
+	const confirmN = computed((): number => (sheetStatus.value == 'done' ? num(sheet.value!['confirm']) : 0))
+	const scoreArt = computed((): string => {
+		const t = scoreTotal.value
+		const f = scoreFull.value
+		if (t == null || f == null || f <= 0) return 'exam'
+		const r = t / f
+		return r >= 0.95 ? 'result-great' : (r >= 0.6 ? 'result-good' : 'result-retry')
+	})
+	const wrongItems = computed((): any[] => (rep.value != null ? arr(rep.value!['wrong_items']) : []))
+	const wrongShown = computed((): any[] => (allWrong.value ? wrongItems.value : wrongItems.value.slice(0, SHOW_WRONG)))
+	const kps = computed((): any[] => (rep.value != null ? arr(rep.value!['kps']) : []))
+	const untracked = computed((): any[] => (rep.value != null ? arr(rep.value!['untracked']) : []))
+	const untrackedText = computed((): string => untracked.value.map((u: any): string => str(u['name']) + '丢了 ' + fmt(numOrNull(u['lost'])) + ' 分').join(';') + '。')
+	const waited = computed((): number => {
+		const s = sheet.value
+		const sent = s != null ? parseServerTime(str(s!['created_at'])) : 0
+		const start = sent > 0 && sent <= tick.value ? sent : (seenPendingAt > 0 ? seenPendingAt : tick.value)
+		return Math.max(0, Math.round((tick.value - start) / 1000))
+	})
+
+	function numOrNull(v: any): number | null {
+		if (v == null) return null
+		const n = num(v)
+		return isNaN(n) ? null : n
+	}
+	function fmt(n: number | null): string {
+		if (n == null) return '—'
+		return Math.floor(n) == n ? String(n) : n.toFixed(1)
+	}
+	function trimEnd(s: string): string { return s.replace(/[。.!!]+$/, '') }
+	/** 2026-11-20 → 11 月 20 日(不是这个样子就原样写) */
+	function dateText(d: string): string {
+		if (d == '') return ''
+		const m = d.match(/^\d{4}-(\d{2})-(\d{2})/)
+		return m != null ? (parseInt(m[1] ?? '0') + ' 月 ' + parseInt(m[2] ?? '0') + ' 日') : d
+	}
+	/** 后端时间是 UTC、常常不带时区后缀: 没写就当 UTC */
+	function parseServerTime(s: string): number {
+		if (s == '') return 0
+		const iso = /[zZ]|[+-]\d{2}:?\d{2}$/.test(s) ? s : (s.replace(' ', 'T') + 'Z')
+		const t = new Date(iso).getTime()
+		return isNaN(t) ? 0 : t
+	}
+	function statusOf(e: any): string {
+		const s = e['sheet']
+		if (s == null) return e['can_upload'] === true ? '还没传卷子' : (num(e['doc_id']) > 0 ? '老师来传卷子' : '老师还在准备题目')
+		const st = str(s['status'])
+		if (st == 'pending') return '正在读…'
+		if (st == 'failed') return '没读出来,再拍一次'
+		return '看看丢分在哪'
+	}
+	function lookOf(e: any): Look {
+		const s = e['sheet']
+		if (s == null) return e['can_upload'] === true ? ({ tone: 'todo', act: 'shoot' } as Look) : ({ tone: 'wait', act: 'chev' } as Look)
+		const st = str(s['status'])
+		if (st == 'pending') return { tone: 'reading', act: 'wait' } as Look
+		if (st == 'failed') return { tone: 'fail', act: e['can_upload'] === true ? 'reshoot' : 'chev' } as Look
+		return { tone: 'done', act: 'chev' } as Look
+	}
+	function secPct(x: any): number {
+		const sc = numOrNull(x['score'])
+		const f = numOrNull(x['full'])
+		if (sc == null || f == null || f <= 0) return 0
+		return Math.max(0, Math.min(100, sc / f * 100))
+	}
+	function secAllRight(x: any): boolean { return numOrNull(x['lost']) == 0 && numOrNull(x['score']) != null }
+	/** 选择题孩子写的是字母: 带上那个选项,一眼看出选的是什么 */
+	function givenText(w: any): string {
+		const g = str(w['given']).trim()
+		const opts = arr(w['options'])
+		const i = str(w['kind']) == 'mc' && /^[A-F]$/.test(g) ? LETTERS.indexOf(g) : -1
+		return i >= 0 && i < opts.length && str(opts[i]) != '' ? (g + '. ' + str(opts[i])) : str(w['given'])
+	}
+
+	// ---------------------------------------------------------------- 取数
+	function loadList() {
+		listErr.value = ''
+		get<any>('/student/school-exams').then((r: any) => { list.value = r }).catch((e: any) => { listErr.value = errText(e, '没加载出来') })
+	}
+	function loadRep() {
+		const id = examId.value
+		if (id == 0) return
+		repSeq++
+		const my = repSeq
+		get<any>('/student/school-exams/' + id).then((r: any) => {
+			if (my != repSeq || !alive) return
+			rep.value = r
+			repErr.value = ''
+			syncPending()
+		}).catch((e: any) => {
+			if (my != repSeq || !alive) return
+			// 已经在看报告(读卷时每 4 秒问一次)就只提示一下;还一次都没取到就单独一屏写原因
+			if (rep.value != null) uni.showToast({ title: errText(e, '没加载出来'), icon: 'none' })
+			else repErr.value = errText(e, '没加载出来')
+		})
+	}
+	/** 正在读: 4 秒问一次 + 走秒;读完 / 失败就停 */
+	function syncPending() {
+		if (pending.value) {
+			if (seenPendingAt == 0) seenPendingAt = Date.now()
+			if (pollTimer == 0) pollTimer = setInterval(() => { loadRep() }, 4000)
+			if (tickTimer == 0) tickTimer = setInterval(() => { tick.value = Date.now(); spin.value = (spin.value + 30) % 360 }, 250)
+		} else {
+			seenPendingAt = 0
+			stopTimers()
+		}
+	}
+	function stopTimers() {
+		if (pollTimer != 0) { clearInterval(pollTimer); pollTimer = 0 }
+		if (tickTimer != 0) { clearInterval(tickTimer); tickTimer = 0 }
+	}
+
+	function toTop() { scrollTop.value = scrollTop.value == 0 ? 0.1 : 0 }
+	function openExam(id: number) {
+		examId.value = id
+		rep.value = null
+		repErr.value = ''
+		allWrong.value = false
+		shots.value = []
+		stopTimers()
+		toTop()
+		loadRep()
+	}
+	function toList() {
+		repSeq++
+		examId.value = 0
+		rep.value = null
+		repErr.value = ''
+		shots.value = []
+		stopTimers()
+		toTop()
+		loadList()
+	}
+	function toLearn() { go('/student/learn') }
+	function onBack() {
+		if (examId.value > 0) toList()
+		else back()
+	}
+
+	// ---------------------------------------------------------------- 拍卷子
+	/** 压到长边 2000 左右(服务器还会再压一次);压不了就用原图 */
+	function shrink(src: string, done: (p: string) => void) {
+		uni.getImageInfo({
+			src: src,
+			success: (info: GetImageInfoSuccess) => {
+				const long = Math.max(info.width, info.height)
+				const opts: CompressImageOptions = { src: src, quality: 88, success: (r: CompressImageSuccess) => { done(r.tempFilePath) }, fail: (_: CompressImageFail) => { done(src) } } as CompressImageOptions
+				if (long > 2000) {
+					if (info.width >= info.height) opts.compressedWidth = 2000
+					else opts.compressedHeight = 2000
+				}
+				uni.compressImage(opts)
+			},
+			fail: (_: GetImageInfoFail) => { done(src) },
+		})
+	}
+	function shrinkAll(paths: string[], i: number, out: string[], done: (r: string[]) => void) {
+		if (i >= paths.length) { done(out); return }
+		shrink(paths[i], (p: string) => { out.push(p); shrinkAll(paths, i + 1, out, done) })
+	}
+	function pick(source: string) {
+		if (busy.value) return
+		const room = maxPages.value - shots.value.length
+		if (room <= 0) { uni.showToast({ title: '一次最多 ' + maxPages.value + ' 页', icon: 'none' }); return }
+		uni.chooseImage({
+			count: source == 'album' ? room : 1,
+			sizeType: ['compressed'],
+			sourceType: [source],
+			success: (r: ChooseImageSuccess) => {
+				if (!alive) return
+				let paths = r.tempFilePaths
+				if (paths.length > room) {
+					uni.showToast({ title: '一次最多 ' + maxPages.value + ' 页,多的没加进来', icon: 'none' })
+					paths = paths.slice(0, room)
+				}
+				if (paths.length == 0) return
+				working.value = true
+				shrinkAll(paths, 0, [], (outs: string[]) => {
+					working.value = false
+					if (!alive) return
+					shots.value = shots.value.concat(outs)
+				})
+			},
+			fail: (e: ChooseImageFail) => {
+				const msg = e.errMsg
+				if (msg.indexOf('cancel') >= 0) return
+				uni.showToast({ title: (msg.indexOf('auth') >= 0 || msg.indexOf('permission') >= 0) ? '没有相机 / 相册权限,到手机「设置」里允许这个 App 用相机' : '没拍上,再试一次', icon: 'none', duration: 3000 })
+			},
+		})
+	}
+	function removeShot(i: number) {
+		shots.value = shots.value.filter((_: string, j: number): boolean => j != i)
+	}
+	function send() {
+		if (shots.value.length == 0 || sending.value || working.value || examId.value == 0) return
+		sending.value = true
+		const files: UploadFileOptionFiles[] = shots.value.map((p: string): UploadFileOptionFiles => ({ name: 'files', uri: p } as UploadFileOptionFiles))
+		uni.uploadFile({
+			url: apiBase() + '/student/school-exams/' + examId.value + '/sheets',
+			files: files,
+			header: { Authorization: 'Bearer ' + getToken() },
+			timeout: 180000,
+			success: (res: UploadFileSuccess) => {
+				sending.value = false
+				if (!alive) return
+				if (res.statusCode >= 200 && res.statusCode < 300) {
+					// 传成功了才清掉(传失败照片还在,不用重拍)
+					shots.value = []
+					uni.showToast({ title: '传上去了,一两分钟就读好', icon: 'none' })
+					loadRep()
+					return
+				}
+				let msg = '没传上去'
+				let body: any | null = null
+				try { body = JSON.parse(res.data as string) } catch (e) { body = null }
+				if (body != null) {
+					const d = body!['detail']
+					if (typeof d == 'string' && (d as string) != '') msg = d as string
+					else if (d != null && typeof d == 'object' && typeof (d as any)['message'] == 'string') msg = (d as any)['message'] as string
+				}
+				uni.showToast({ title: msg, icon: 'none', duration: 3000 })
+			},
+			fail: (_: UploadFileFail) => {
+				sending.value = false
+				uni.showToast({ title: '网络连不上,照片还在,网好了再点「传」', icon: 'none', duration: 3000 })
+			},
+		})
+	}
+
+	onLoad((q: OnLoadOptions) => {
+		const id = intArg(q['exam'])
+		if (id > 0) openExam(id)
+		else loadList()
+	})
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+	onUnload(() => {
+		alive = false
+		stopTimers()
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (examId.value > 0) {
+			toList()
+			return true
+		}
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.se-pad { padding: 16px; }
+	.se-pad-lg { padding: 20px; }
+	.se-nopad { padding: 0; overflow: hidden; }
+	.se-mb { margin-bottom: 16px; }
+	.se-acts-c { justify-content: center; padding: 0 16px 18px; }
+	.se-wbtn { height: 48px; min-width: 200px; padding: 0 18px; }
+	.se-sm { height: 42px; padding: 0 14px; }
+	.se-sm-t { font-size: 15px; }
+	.se-full { height: 46px; align-self: stretch; }
+	.se-skel { height: 56px; border-radius: 14px; }
+	.se-split { align-items: flex-start; }
+	.se-main { flex-grow: 1.4; flex-basis: 0px; margin-right: 20px; }
+	.se-side { flex-grow: 1; flex-basis: 0px; }
+	.se-list { padding: 0; overflow: hidden; }
+	.se-exam { align-items: center; padding: 14px; }
+	.se-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.se-ico { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; background-color: $paper2; }
+	.se-ico-todo { background-color: $orange-soft; }
+	.se-ico-reading { background-color: $sky-soft; }
+	.se-ico-fail { background-color: $coral-soft; }
+	.se-ico-done { background-color: $green-soft; }
+	.se-ico-t { font-size: 20px; }
+	.se-meta { align-items: center; margin-top: 4px; }
+	.se-meta-t { font-size: 12px; color: $ink3; margin-right: 8px; }
+	.se-status { padding: 2px 8px; border-radius: 9px; background-color: $paper2; }
+	.se-status-todo { background-color: $orange-soft; }
+	.se-status-reading { background-color: $sky-soft; }
+	.se-status-fail { background-color: $coral-soft; }
+	.se-status-done { background-color: $green-soft; }
+	.se-status-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.se-status-t-todo { color: $orange-deep; }
+	.se-status-t-reading { color: $sky-deep; }
+	.se-status-t-fail { color: $coral-deep; }
+	.se-status-t-done { color: $green-deep; }
+	.se-status-t-wait { color: $ink2; }
+	.se-act { height: 36px; padding: 0 12px; border-radius: 10px; margin-left: 8px; }
+	.se-act-t { font-size: 13px; }
+	.se-chev { width: 16px; height: 16px; opacity: 0.5; margin-left: 8px; }
+	.se-howhead { align-items: center; }
+	.se-howimg { width: 44px; height: 44px; }
+	.se-center { align-items: center; }
+	.se-c { text-align: center; }
+	.se-art { width: 110px; height: 110px; margin-bottom: 6px; }
+	.se-spin { width: 40px; height: 40px; border-radius: 20px; border-width: 4px; border-style: solid; border-color: $sky-soft; border-top-color: $sky; }
+	.se-num { font-family: 'HQNum'; font-weight: 700; font-size: 14px; color: $ink; }
+	.se-inset { padding: 10px 12px; border-radius: 12px; background-color: $paper2; align-self: stretch; }
+	.se-between { align-items: center; justify-content: space-between; }
+	.se-big { font-family: 'HQNum'; font-size: 44px; font-weight: 700; color: $ink; }
+	.se-big-s { font-family: 'HQNum'; font-size: 20px; color: $ink3; }
+	.se-scoreart { width: 84px; height: 84px; }
+	.se-divider { height: 1px; background-color: $line; margin: 14px 0; }
+	.se-sec { align-items: center; margin-top: 10px; }
+	.se-sec-name { width: 84px; font-size: 13px; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.se-bar { flex: 1; height: 8px; border-radius: 4px; background-color: $paper2; overflow: hidden; margin: 0 8px; }
+	.se-bar-i { height: 8px; border-radius: 4px; background-color: $orange; }
+	.se-bar-green { background-color: $green-soft; }
+	.se-bar-i-green { background-color: $green-btn; }
+	.se-sec-n { font-family: 'HQNum'; font-size: 13px; color: $ink2; }
+	.se-lost { font-size: 11px; font-weight: 700; color: $coral-deep; margin-left: 6px; }
+	.se-zero { color: $green-deep; }
+	.se-wq-head { padding: 14px 14px 4px; }
+	.se-wq { padding: 12px 14px; border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.se-b { font-weight: 700; }
+	.se-stem { font-size: 15px; line-height: 22px; color: $ink; margin-top: 4px; }
+	.se-opts { margin-top: 6px; }
+	.se-opt { font-size: 13px; color: $ink2; margin-right: 12px; margin-bottom: 2px; }
+	.se-ans { align-items: flex-start; margin-top: 6px; }
+	.se-ans-k { width: 64px; font-size: 13px; color: $ink3; }
+	.se-ans-v { flex: 1; font-size: 14px; line-height: 20px; color: $ink; }
+	.se-strike { text-decoration-line: line-through; color: $coral-deep; }
+	.se-green { color: $green-deep; font-weight: 700; }
+	.se-explain { font-size: 13px; line-height: 19px; color: $ink2; margin-top: 6px; }
+	.se-wq-more { padding: 0 14px 14px; }
+	.se-party { width: 40px; height: 40px; }
+	.se-okt { font-size: 15px; color: $ink; }
+	.se-kp { align-items: center; margin-top: 12px; }
+	.se-kp-no { width: 30px; height: 30px; border-radius: 10px; background-color: $orange-soft; align-items: center; justify-content: center; }
+	.se-kp-no-t { font-family: 'HQNum'; font-weight: 700; font-size: 14px; color: $orange-deep; }
+	.se-tips { margin-top: 8px; }
+	.se-tip { align-items: flex-start; margin-top: 4px; }
+	.se-tip-dot { font-size: 15px; font-weight: 700; color: $orange-deep; margin-right: 6px; }
+	.se-tip-t { font-size: 14px; line-height: 20px; color: $ink; }
+	.se-pick { align-items: center; }
+	.se-pickbtn { height: 50px; align-items: center; justify-content: center; }
+	.se-pick-ico { width: 18px; height: 18px; margin-right: 6px; }
+	.se-thumb { width: 76px; height: 100px; border-radius: 10px; overflow: hidden; margin-right: 8px; margin-bottom: 8px; background-color: $paper2; }
+	.se-thumb-img { width: 76px; height: 100px; }
+	.se-thumb-busy { align-items: center; justify-content: center; }
+	.se-pg { position: absolute; left: 4px; bottom: 4px; padding: 1px 6px; border-radius: 8px; background-color: rgba(0, 0, 0, 0.5); }
+	.se-pg-t { font-size: 11px; font-weight: 700; color: #FFFFFF; }
+	.se-x { position: absolute; right: 2px; top: 2px; width: 26px; height: 26px; border-radius: 13px; background-color: rgba(0, 0, 0, 0.5); align-items: center; justify-content: center; }
+	.se-x-ico { width: 12px; height: 12px; }
+	.se-lock { width: 28px; height: 28px; }
+</style>

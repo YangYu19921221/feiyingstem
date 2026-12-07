@@ -1,0 +1,53 @@
+<template>
+	<!-- 音标键盘上的一个键(网页 IpaKey skin="eh" + .eh-pp-key): 只印音标,点了读这个音本身。
+	     辅音白键天蓝字,元音橙底橙字;「本课的音」边框橙色 + 右上角一个小圆点;demo = 「怎么打」演示里的键(不可点,pressed 是正在按的那一下)。 -->
+	<view :class="keyClass" :style="{ height: h + 'px' }" :hover-class="(demo || disabled) ? 'none' : 'phk-down'" @click="tap">
+		<view v-if="mine" class="phk-dot" />
+		<text :class="vowel ? 'phk-t phk-t-v' : 'phk-t'" :style="{ fontSize: fs + 'px', lineHeight: (fs + 4) + 'px' }">{{ k }}</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { isVowel } from '@/common/ipaPhonemes'
+
+	const props = withDefaults(defineProps<{
+		k: string
+		mine?: boolean
+		pressed?: boolean
+		disabled?: boolean
+		demo?: boolean
+		/** 电脑 / 大平板上键高 44、字 20(网页 ≥ 900 的 .eh-pp-key),手机 36 / 17 */
+		tall?: boolean
+	}>(), { mine: false, pressed: false, disabled: false, demo: false, tall: false })
+	const emit = defineEmits(['tap'])
+
+	const vowel = computed((): boolean => isVowel(props.k))
+	const h = computed((): number => (props.tall ? 44 : 36))
+	const fs = computed((): number => (props.tall ? 20 : 17))
+	const keyClass = computed((): string => {
+		let c = 'phk-key ' + (vowel.value ? 'phk-v' : 'phk-c')
+		if (props.mine) c += ' phk-m'
+		if (props.pressed) c += ' phk-p'
+		if (props.disabled && !props.demo) c += ' phk-off'
+		return c
+	})
+	function tap() {
+		if (props.disabled || props.demo) return
+		emit('tap')
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.phk-key { flex: 1; align-items: center; justify-content: center; border-radius: 10px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $edge;
+		box-shadow: 0 2px 0 $edge; margin-left: 4px; }
+	.phk-v { background-color: $orange-soft; border-color: #F6CDB6; box-shadow: 0 2px 0 #EFC0A6; }
+	.phk-m { border-color: $orange; }
+	.phk-p { transform: translateY(2px); border-color: $orange; background-color: #FFDCC9; }
+	.phk-off { opacity: 0.42; }
+	.phk-down { transform: translateY(2px); box-shadow: 0 0 0 $edge; }
+	.phk-dot { position: absolute; right: 4px; top: 4px; width: 6px; height: 6px; border-radius: 3px; background-color: $orange; }
+	.phk-t { font-weight: 700; color: $sky-deep; text-align: center; }
+	.phk-t-v { color: $orange-deep; }
+</style>

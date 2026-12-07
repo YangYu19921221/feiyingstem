@@ -1,0 +1,148 @@
+<template>
+	<!-- 第 2 步 连词成句(网页 components/sentence/ArrangeStage.tsx 的 ArrangeCard): 看中文、听录音,把打乱的词块按顺序点出来。
+	     点错不立刻判(孩子会边点边改),点满了才判;错了标出第一个放错的位置,重排。
+	     首答(第一次点满时对不对)进掌握度,stage='arrange'。
+	     single=true 是过关检测里用的(只答一次、点满就交、不重排、没有自己的底部按钮);否则自带一屏「内容 + 底部主按钮」。
+	     每一句换一次(页面 / sr-round 用 :key 重建),所以打乱的顺序只在创建时算一次。 -->
+	<sr-frame :bare="single" :dock="!single">
+		<view :class="wide ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+			<view class="eh-row">
+				<text :class="wide ? 'eh-grow sr-zh-big sr-zh-big-w' : 'eh-grow sr-zh-big'">{{ sentence.chinese }}</text>
+				<view class="sar-spk"><cl-speak :size="36" :disabled="false" :ring="false" @tap="say" /></view>
+			</view>
+			<view class="sr-mt8">
+				<sr-lead :hint="single ? '听一听,按顺序点出词块,点满就交' : '看中文、听录音,把词块按顺序点出来'" :round="round" />
+			</view>
+			<!-- 已排的 -->
+			<view :class="lineClass">
+				<view v-for="(w, k) in pickedWords" :key="k" :class="(k == wrongAt ? 'sr-tile sr-tile-bad' : 'sr-tile sr-tile-on') + (wide ? ' sr-tile-w' : '')">
+					<text :class="(k == wrongAt ? 'sr-tile-t sr-tile-t-bad' : 'sr-tile-t') + (wide ? ' sr-tile-t-w' : '')">{{ w }}</text>
+				</view>
+				<text v-if="picked.length == 0" class="sar-ph">点下面的词块</text>
+			</view>
+			<view v-if="verdict == 'wrong'" class="sr-fb sr-fb-no sr-mt12">
+				<text class="sr-fb-title sr-fb-title-no">{{ '从第 ' + (wrongAt + 1) + ' 个词开始顺序不对' }}</text>
+				<text v-if="!single" class="sr-fb-p sr-mt4"><text class="sr-fb-p">正确的是:</text><text class="sr-fb-ans">{{ correctLine }}</text></text>
+			</view>
+			<view v-if="verdict == 'ok' && !single" class="sr-fb sr-fb-ok sr-mt12">
+				<view class="eh-row"><view class="sr-tick"><text class="sr-tick-t">✓</text></view><text class="sr-fb-title sr-fb-title-ok">排对了!</text></view>
+			</view>
+			<!-- 待选的 -->
+			<view v-if="verdict == ''" class="sar-tray sr-mt12">
+				<view v-for="t in shuffled" :key="t.i" :class="(isPicked(t.i) ? 'sr-tile sr-tile-used' : 'sr-tile') + (wide ? ' sr-tile-w' : '')" :hover-class="isPicked(t.i) ? 'none' : 'sr-tile-down'" @click="pick(t.i)">
+					<text :class="wide ? 'sr-tile-t sr-tile-t-w' : 'sr-tile-t'">{{ t.t }}</text>
+				</view>
+			</view>
+			<view v-if="!single && verdict == ''" class="sar-undo" :hover-class="picked.length == 0 ? 'none' : 'eh-press'" @click="undo">
+				<image class="sar-undo-ico" src="/static/icons/back-ink.png" mode="aspectFit" :style="{ opacity: picked.length == 0 ? 0.4 : 1 }" />
+				<text class="sar-undo-t" :style="{ opacity: picked.length == 0 ? 0.4 : 1 }">退一步</text>
+			</view>
+		</view>
+		<template #dock>
+			<view v-if="verdict == ''" class="eh-btn eh-btn-off sr-btn-lg"><text class="eh-btn-t-off">{{ '还有 ' + left + ' 块没放' }}</text></view>
+			<view v-else-if="verdict == 'wrong'" class="eh-btn eh-btn-primary sr-btn-lg" hover-class="eh-btn-down" @click="retry"><text class="eh-btn-t">照着正确的再排一次</text></view>
+			<view v-else class="eh-btn eh-btn-primary sr-btn-lg" hover-class="eh-btn-down" @click="finish"><text class="eh-btn-t">下一句</text></view>
+		</template>
+	</sr-frame>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { srPlayOnce, srStop } from '@/common/srAudio'
+	import { sentenceText } from '@/common/srModel'
+	import { arrangeChunks, arrangeIsCorrect, compareTokens, shuffleChunks, stripDialogueDash } from '@/common/srCheck'
+	import { createTapGuard } from '@/common/prGuard'
+	import type { LearnSentence } from '@/common/srApi'
+
+	type Tile = { t: string; i: number }
+
+	const props = withDefaults(defineProps<{
+		sentence: LearnSentence
+		single?: boolean
+		round?: number
+	}>(), { single: false, round: 1 })
+	/** isCorrect = 第一次点满时对不对;single 模式下点满即结束 */
+	const emit = defineEmits(['finish'])
+
+	const guard = createTapGuard(350)
+	const wide = computed((): boolean => screen.width >= 900)
+	const chunks: string[] = arrangeChunks(props.sentence.english)
+	// 词块带下标,相同的词(两个 I)也能区分
+	const shuffled = ref<Tile[]>(shuffleChunks(chunks.map((t: string, i: number): Tile => ({ t: t, i: i }))))
+	const picked = ref<number[]>([])
+	/** '' 还没点满 / ok / wrong */
+	const verdict = ref('')
+	let firstVerdict: boolean | null = null
+	let firstAnswer = ''
+	let sayTimer = 0
+
+	const pickedWords = computed((): string[] => picked.value.map((i: number): string => chunks[i]))
+	const left = computed((): number => chunks.length - picked.value.length)
+	const correctLine = computed((): string => stripDialogueDash(props.sentence.english))
+	const lineClass = computed((): string => 'sar-line sr-mt12' + (verdict.value == 'ok' ? ' sar-line-ok' : (verdict.value == 'wrong' ? ' sar-line-no' : '')))
+
+	// 第一个放错的位置(比对口径一致: 标点、大小写不算)
+	const wrongAt = computed((): number => {
+		if (verdict.value != 'wrong') return -1
+		const w = pickedWords.value
+		for (let k = 0; k < w.length; k++) {
+			if (compareTokens(w[k]).join(' ') != compareTokens(chunks[k]).join(' ')) return k
+		}
+		return -1
+	})
+
+	function isPicked(i: number): boolean { return picked.value.indexOf(i) >= 0 }
+	function say() { srPlayOnce(sentenceText(props.sentence)) }
+
+	function judge() {
+		const words = pickedWords.value
+		const ok = arrangeIsCorrect(words, props.sentence.english)
+		verdict.value = ok ? 'ok' : 'wrong'
+		guard.mark()
+		if (firstVerdict == null) { firstVerdict = ok; firstAnswer = words.join(' ') }
+		if (props.single) emit('finish', ok, words.join(' '))
+	}
+
+	function pick(i: number) {
+		if (verdict.value != '' || guard.accidental() || isPicked(i)) return
+		picked.value = picked.value.concat([i])
+		// 点满自动判
+		if (picked.value.length == chunks.length) judge()
+	}
+	function undo() {
+		if (verdict.value == '') picked.value = picked.value.slice(0, picked.value.length - 1)
+	}
+	function retry() {
+		if (guard.accidental()) return
+		picked.value = []
+		verdict.value = ''
+		guard.mark()
+	}
+	function finish() {
+		if (guard.accidental()) return
+		emit('finish', firstVerdict ?? true, firstAnswer)
+	}
+
+	onMounted(() => {
+		guard.mark()
+		sayTimer = setTimeout(() => { sayTimer = 0; say() }, 300)
+	})
+	onUnmounted(() => {
+		if (sayTimer != 0) clearTimeout(sayTimer)
+		srStop()
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.sar-spk { margin-left: 12px; }
+	.sar-line { min-height: 44px; border-radius: 18px; border-width: 2px; border-style: dashed; border-color: $edge; padding: 10px 2px 2px 10px; flex-direction: row; flex-wrap: wrap; align-items: center; }
+	.sar-line-ok { border-color: $green-btn; border-style: solid; background-color: $green-soft; }
+	.sar-line-no { border-color: $coral; border-style: solid; background-color: $coral-soft; }
+	.sar-ph { font-size: 13px; font-weight: 600; color: $ink3; padding: 0 6px 8px 0; }
+	.sar-tray { flex-direction: row; flex-wrap: wrap; justify-content: center; padding: 12px 4px 4px 12px; border-radius: 18px; background-color: $paper2; }
+	.sar-undo { flex-direction: row; align-items: center; justify-content: center; align-self: center; height: 40px; padding: 0 12px; margin-top: 6px; border-radius: 12px; }
+	.sar-undo-ico { width: 16px; height: 16px; margin-right: 4px; }
+	.sar-undo-t { font-size: 14px; font-weight: 700; color: $ink2; }
+</style>

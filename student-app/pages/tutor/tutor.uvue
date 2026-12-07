@@ -1,0 +1,1155 @@
+<template>
+	<!-- 问小鹰老师(网页 pages/StudentTutor.tsx,规则在后端 services/tutor.py):
+	     - 快速(几秒出字,算 1 次)/ 深度思考(更强的模型先想再答,算 deep_cost 次),选择按账号记;思考内容不下发,只显示「在深度思考… N 秒」
+	     - 文字提问边收边显示(common/tutorAsk);带照片 / 文件的要等回答写完一次出来。出字时发送键变「停下」,一个字没出就停下的不算次数
+	     - 次数是每个学生一共几次(不按天清零),用完了「请老师加次数」;次数用完也能「说说心里话」(care=1,不扣次数)
+	     - 同一道题的追问不另算(付过次数那问之后 15 分钟内、快速回答、不带新照片,最多 3 次),回答下面四个快捷回复
+	     - 回答里的英文(天蓝色)点一下就能听;最新一条英文有两段以上给「听全部英文」
+	     - 交了聊天里的练习,不扣次数时自动请小鹰老师点评(中间一行小字);首页「考考你」带 review 进来自动发(一天第一次不扣)
+	     - 从别的页面带 q 进来只填进输入框,不自动发(省次数);欢迎页的建议问题也只填不发
+	     - 「以前的对话」: 手机上从右上角打开底部弹层,宽屏(≥1100)常驻左栏
+	     App 里和网页不一样的: 拍题用系统的拍照 / 相册;「说一句」用 App 录音(wav),转成字填进输入框。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top title="小鹰老师" :sub="topSub" :lined="true">
+			<template #right>
+				<view class="eh-row">
+					<view v-if="tutorOn" class="tu-topbtn" hover-class="eh-press" @click="newConversation"><image class="tu-topbtn-ico" src="/static/icons/plus-ink.png" mode="aspectFit" /></view>
+					<view v-if="status != null && !showSide" class="tu-topbtn" hover-class="eh-press" @click="openHistory"><image class="tu-topbtn-ico" src="/static/icons/history-ink.png" mode="aspectFit" /></view>
+				</view>
+			</template>
+		</eh-top>
+
+		<view :class="showSide ? 'eh-row eh-grow tu-body' : 'eh-grow tu-body'">
+			<!-- 宽屏: 以前的对话常驻左栏 -->
+			<view v-if="showSide" class="tu-side">
+				<scroll-view direction="vertical" class="eh-grow" :show-scrollbar="false">
+					<view class="tu-side-in">
+						<text class="eh-h2 tu-side-h">以前的对话</text>
+						<tu-history :current-id="convId" :reload-key="histReloadKey" :level-signal="levelSignal" @pick="loadConversation" @new="newConversation" @deleted-current="resetToEmpty" />
+					</view>
+				</scroll-view>
+			</view>
+
+			<view class="eh-grow tu-col">
+				<scroll-view id="tu-thread" direction="vertical" class="eh-grow" :scroll-top="scrollTop" :show-scrollbar="false" @scroll="onScroll">
+					<view :style="{ width: threadW + 'px', alignSelf: 'center', paddingTop: '14px', paddingBottom: '16px' }">
+
+						<!-- 打不开 -->
+						<view v-if="statusError != ''" class="eh-card tu-block">
+							<image class="tu-block-art" :src="asset('/eh/art/error.webp')" mode="aspectFit" />
+							<text class="eh-h1 tu-c">小鹰老师这会儿打不开</text>
+							<text class="eh-t-sm eh-c-muted tu-c pr-mt4">{{ trimEnd(statusError) + '。连上网再点一次「再试一次」。' }}</text>
+							<view class="eh-inset tu-full pr-mt12"><text class="eh-t-sm">次数一次都没扣,以前问过的对话也都还在。</text></view>
+							<view class="eh-btn eh-btn-primary pr-lg tu-full pr-mt12" hover-class="eh-btn-down" @click="retryStatus"><text class="eh-btn-t">再试一次</text></view>
+							<view class="tu-textbtn" hover-class="eh-press" @click="back()"><text class="tu-textbtn-t">先回去</text></view>
+						</view>
+
+						<!-- 加载 -->
+						<view v-else-if="status == null" class="tu-loading">
+							<image class="tu-av-big" src="/static/tutor-avatar.jpg" mode="aspectFill" :style="{ transform: 'translateY(' + bob + 'px)' }" />
+							<view class="pr-skel tu-skel1" />
+							<view class="pr-skel tu-skel2" />
+						</view>
+
+						<!-- 没开放 / 用不了 -->
+						<view v-else-if="!tutorOn" class="eh-card tu-block">
+							<template v-if="closed">
+								<image class="tu-block-art" :src="asset('/eh/art/st-tutor-out.webp')" mode="aspectFit" />
+								<text class="eh-h1 tu-c">你们学校还没开放小鹰老师</text>
+								<text class="eh-t-sm eh-c-muted tu-c pr-mt4">{{ trimEnd(reasonText) + '。不是你哪里做错了,等学校开了,这里就能用。' }}</text>
+								<view class="eh-inset tu-full pr-mt12"><text class="eh-t-sm">现在有不会的题,先问你的老师;作业照常交给老师批。</text></view>
+								<view class="eh-btn eh-btn-primary pr-lg tu-full pr-mt12" hover-class="eh-btn-down" @click="go('/student/dashboard')"><text class="eh-btn-t">回今天</text></view>
+							</template>
+							<template v-else>
+								<image class="tu-block-art" :src="asset('/eh/art/error.webp')" mode="aspectFit" />
+								<text class="eh-h1 tu-c">学习助手暂时用不了</text>
+								<text class="eh-t-sm eh-c-muted tu-c pr-mt4">{{ trimEnd(reasonText != '' ? reasonText : '小鹰老师这边还没准备好') + '。' + (reasonText.indexOf('老师') >= 0 ? '不是你弄错了什么。' : '不是你弄错了什么,跟你的老师说一声。') }}</text>
+								<view class="eh-inset tu-full pr-mt12"><text class="eh-t-sm">{{ '你的次数一次都没扣,还是 ' + left + ' 次;以前问过的对话也都还在(右上角能翻)。' }}</text></view>
+								<view class="eh-btn eh-btn-primary pr-lg tu-full pr-mt12" hover-class="eh-btn-down" @click="retryStatus"><text class="eh-btn-t">再试一次</text></view>
+								<view class="tu-textbtn" hover-class="eh-press" @click="go('/student/dashboard')"><text class="tu-textbtn-t">先回今天</text></view>
+							</template>
+						</view>
+
+						<!-- 欢迎 -->
+						<view v-else-if="messages.length == 0" class="tu-welcome">
+							<image class="tu-welcome-art" :src="asset('/eh/art/tu-empty.webp')" mode="aspectFit" />
+							<text class="eh-h1 tu-c pr-mt8">你好,我是小鹰老师</text>
+							<text class="eh-t-sm eh-c-muted tu-c pr-mt8">英语学习上的事都可以问我,作业题我先给你提示,你自己做出来;试过两次还不会,我再讲给你听。</text>
+							<view v-if="review != null" :class="disabled || sending ? 'eh-row eh-card tu-review tu-off' : 'eh-row eh-card tu-review'" hover-class="eh-press" @click="sendReviewNow">
+								<view class="tu-review-ico"><text class="tu-review-ico-t">🧠</text></view>
+								<view class="eh-grow pr-ml10">
+									<text class="eh-h3">{{ str(review!['since']) + '讲过的「' + str(review!['topic']) + '」,10 秒考考你' }}</text>
+									<text class="tu-review-free">这一次不算次数</text>
+								</view>
+								<image class="tu-chev" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+							</view>
+							<!-- 次数用完了(输入框换成「请老师加次数」)就不摆这几个: 点了也填不进去 -->
+							<template v-if="!disabled">
+								<view class="eh-row eh-wrap tu-sugs">
+									<view v-for="(sq, si) in suggestions" :key="sq" class="tu-sug" :style="{ width: sugW + 'px', marginLeft: (si % 2 == 0 ? 0 : 10) + 'px' }" hover-class="eh-press" @click="fillInput(sq)">
+										<text class="tu-sug-t">{{ sq }}</text>
+									</view>
+								</view>
+								<text class="eh-t-xs eh-c-muted pr-mt8">点了只填进下面的输入框,看一眼再发</text>
+							</template>
+							<view class="tu-textbtn" hover-class="eh-press" @click="openLevel"><text class="tu-textbtn-t tu-small">我会按你的年级讲,觉得太难或太简单都能改 →</text></view>
+						</view>
+
+						<!-- 对话 -->
+						<view v-for="m in messages" :key="m.key">
+							<!-- 交了练习、自动请点评的那句: 中间一行小字 -->
+							<view v-if="m.role == 'user' && m.fbScore != ''" class="tu-sys"><text class="tu-sys-t">{{ '交了练习,对了 ' + m.fbScore + ' · 请小鹰老师看看(不算次数)' }}</text></view>
+							<view v-else-if="m.role == 'user'" class="eh-row tu-msg tu-me">
+								<view :class="m.imagePath != '' && m.text == '' && m.file == null ? 'tu-bub-photo' : 'tu-bub tu-bub-me'" :style="{ maxWidth: meMax + 'px' }">
+									<image v-if="m.imagePath != ''" class="tu-photo" :src="m.imagePath" mode="widthFix" :style="{ width: Math.min(200, meMax - 28) + 'px' }" />
+									<text v-if="m.hasImage && m.imagePath == ''" class="tu-me-t tu-me-note">[发了一张题目照片]</text>
+									<view v-if="m.file != null" class="eh-row tu-file tu-file-warm">
+										<image class="tu-file-ico" src="/static/icons/clip-ink.png" mode="aspectFit" />
+										<view class="eh-grow"><text class="tu-file-name">{{ m.file!.name }}</text><text class="tu-file-meta">{{ fileMeta(m.file!) }}</text></view>
+									</view>
+									<text v-if="m.text != ''" :class="m.imagePath != '' || m.file != null ? 'tu-me-t pr-mt8' : 'tu-me-t'">{{ m.text }}</text>
+								</view>
+							</view>
+							<view v-else class="eh-row tu-msg tu-ai">
+								<view class="tu-av" :style="{ transform: isLive(m) && waitingOf(m) ? ('translateY(' + bob + 'px)') : 'none' }">
+									<image class="tu-av-img" src="/static/tutor-avatar.jpg" mode="aspectFill" />
+									<view v-if="isLive(m) && waitingOf(m)" :class="m.mode == 'deep' ? 'tu-av-dot tu-av-dot-deep' : 'tu-av-dot'" />
+								</view>
+								<view :class="m.failed ? 'tu-bub tu-bub-ai tu-bub-failed' : 'tu-bub tu-bub-ai'" :style="bubStyle(m)">
+									<view v-if="m.mode == 'deep' && !m.failed && !waitingOf(m)" class="tu-deep"><text class="tu-deep-t">深度思考</text></view>
+									<!-- 字 -->
+									<text v-if="m.text != '' && m.failed" class="tu-fail-t">{{ m.text }}</text>
+									<text v-else-if="m.text != ''" class="tu-ai-t"><text v-for="(p, pi) in m.parts" :key="pi" :class="p.en ? 'tu-ai-t tu-say' : 'tu-ai-t'" @click="p.en ? speak(p.s) : noop()">{{ p.s }}</text><text v-if="isLive(m) && toolStatus == '' && !stopping" class="tu-ai-t tu-caret">▍</text></text>
+									<text v-else-if="m.stopped" class="tu-stop-t">停下了,这次不算次数</text>
+									<!-- 还没出字 -->
+									<view v-else-if="isLive(m)" class="tu-wait">
+										<text :class="'tu-wait-t tu-wait-t-' + waitKind(m)"><text :class="'tu-wait-t tu-wait-t-' + waitKind(m)">{{ waitLabel(m) }}</text><text v-if="waitKind(m) == 'deep' && thinkSecs > 0" class="tu-wait-t tu-wait-t-deep">{{ ' ' + thinkSecs + ' 秒' }}</text><text :class="'tu-wait-t tu-wait-t-' + waitKind(m)">{{ waitKind(m) == 'tool' ? '' : dots }}</text></text>
+										<text v-if="waitKind(m) == 'deep' && waitHint(m) == ''" class="tu-wait-h">更强的模型先想再答,慢几秒</text>
+										<text v-if="waitHint(m) != ''" class="tu-wait-h">{{ waitHint(m) }}</text>
+									</view>
+									<!-- 说了半句又去查东西: 字下面挂一小行 -->
+									<text v-if="isLive(m) && m.text != '' && (toolStatus != '' || stopping)" class="tu-wait-s">{{ (stopping ? '正在停下…' : toolStatus) + dots }}</text>
+
+									<!-- 卡片 -->
+									<template v-for="(c, ci) in m.cards" :key="ci">
+										<tu-practice v-if="str(c['type']) == 'practice'" :mode="str(c['mode'])" :items="arr(c['items'])" :quiz-id="num(c['quiz_id'])" :result="c['result']" @submitted="onQuizSubmitted" />
+										<tu-quiz v-else-if="str(c['type']) == 'quiz'" :quiz-id="num(c['quiz_id'])" :topic="str(c['topic'])" :items="arr(c['items'])" :result="c['result']" @submitted="onQuizSubmitted" />
+										<tu-picture v-else-if="str(c['type']) == 'picture'" :pic-id="num(c['pic_id'])" :word="str(c['word'])" :word-id="num(c['word_id'])" :status="str(c['status'])" :url="str(c['url'])" :width="aiMax - 52" />
+										<view v-else-if="str(c['type']) == 'link'" class="tu-after">
+											<view class="eh-row eh-btn eh-btn-primary tu-linkbtn" hover-class="eh-btn-down" @click="go(str(c['route']))"><text class="eh-btn-t tu-sm-t">{{ str(c['label']) }}</text><image class="tu-link-ico" src="/static/icons/chevron-white.png" mode="aspectFit" /></view>
+										</view>
+									</template>
+									<text v-if="m.stopped && m.text != ''" class="tu-stopnote">(停下了)</text>
+									<text v-if="isLastBot(m) && !isLive(m) && !m.failed && hasEnglish(m) && !speakHintSeen" class="tu-say-hint">蓝色的英文,点一下就能听发音</text>
+									<view v-if="readAllOf(m).length >= 2 || (m.failed && m.retry != null && !sending && !disabled)" class="eh-row eh-wrap tu-after">
+										<view v-if="readAllOf(m).length >= 2" class="eh-row eh-btn eh-btn-ghost tu-smbtn" hover-class="eh-btn-down" @click="play(readAllOf(m).join('. '), null)">
+											<image class="tu-smbtn-ico" src="/static/icons/speaker-ink.png" mode="aspectFit" /><text class="eh-btn-t eh-btn-t-ink tu-sm-t">听全部英文</text>
+										</view>
+										<view v-if="m.failed && m.retry != null && !sending && !disabled" class="eh-btn eh-btn-ghost tu-smbtn" hover-class="eh-btn-down" @click="retrySend(m)"><text class="eh-btn-t eh-btn-t-ink tu-sm-t">再问一次</text></view>
+									</view>
+								</view>
+							</view>
+						</view>
+
+						<!-- 快捷回复 -->
+						<view v-if="showQuick" class="eh-row eh-wrap tu-quick">
+							<view v-for="qr in QUICK_REPLIES" :key="qr" class="tu-qr" hover-class="eh-press" @click="sendQuick(qr)"><text class="tu-qr-t">{{ qr }}</text></view>
+						</view>
+					</view>
+				</scroll-view>
+
+				<view v-if="awayFromEnd && messages.length > 0" class="eh-row tu-jump" hover-class="eh-press" :style="{ bottom: (composerH + 12) + 'px' }" @click="jumpToEnd">
+					<text class="tu-jump-t">{{ sending ? '看新回答' : '回到最新' }}</text>
+				</view>
+
+				<!-- 输入区 -->
+				<view v-if="showComposer" id="tu-composer" class="tu-composer" :style="{ paddingBottom: composerPad + 'px' }">
+					<view :style="{ width: threadW + 'px', alignSelf: 'center' }">
+						<!-- 次数用完 -->
+						<view v-if="outOfQuota" class="tu-out">
+							<image class="tu-out-art" :src="asset('/eh/art/tu-quota.webp')" mode="aspectFit" />
+							<text class="eh-h3 tu-c">{{ '你的 ' + total + ' 次都用完了' }}</text>
+							<text class="eh-t-sm eh-c-muted tu-c pr-mt4">请老师给你加次数,加好了就能接着问。</text>
+							<view :class="requested || asking ? 'eh-btn eh-btn-off tu-full pr-mt8 tu-outbtn' : 'eh-btn eh-btn-primary tu-full pr-mt8 tu-outbtn'" :hover-class="requested || asking ? 'none' : 'eh-btn-down'" @click="askTeacher">
+								<text :class="requested || asking ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">{{ requested ? '已经告诉老师了,等老师加' : (asking ? '正在告诉老师…' : '请老师加次数') }}</text>
+							</view>
+							<view v-if="!careOpen" class="eh-row tu-carebtn" hover-class="eh-press" @click="careOpen = true">
+								<image class="tu-care-img" :src="asset('/eh/art/tu-care.webp')" mode="aspectFit" />
+								<text class="eh-grow tu-textbtn-t tu-small">心里不开心、被人欺负了?想说说心里话,不用次数 →</text>
+							</view>
+							<view v-else class="eh-row tu-box pr-mt8">
+								<textarea class="eh-grow tu-input" :value="careText" :maxlength="300" :auto-height="true" :focus="careFocus" :adjust-position="false"
+									placeholder="想说什么就写下来,小鹰老师在听" placeholder-class="tu-ph" @input="onCareInput" @focus="onComposerFocus" @blur="onComposerBlur" />
+								<view :class="careText.trim() == '' || sending ? 'tu-send tu-send-off' : 'tu-send'" @click="sendCare"><image class="tu-send-ico" src="/static/icons/send-white.png" mode="aspectFit" /></view>
+							</view>
+						</view>
+						<template v-else>
+							<view v-if="imagePath != ''" class="eh-row tu-pend">
+								<view class="tu-thumb">
+									<image class="tu-thumb-img" :src="imagePath" mode="aspectFill" />
+									<view class="tu-x" hover-class="eh-press" @click="imagePath = ''"><image class="tu-x-ico" src="/static/icons/close-white.png" mode="aspectFit" /></view>
+								</view>
+								<text class="eh-grow tu-pend-t">写一句想问什么,或者直接发</text>
+							</view>
+							<view v-if="docPath != ''" class="eh-row tu-pend">
+								<view class="eh-row tu-file">
+									<image class="tu-file-ico" src="/static/icons/clip-ink.png" mode="aspectFit" />
+									<view class="tu-file-txt"><text class="tu-file-name">{{ docName }}</text><text class="tu-file-meta">{{ docMeta }}</text></view>
+									<view class="tu-file-x" hover-class="eh-press" @click="clearDoc"><image class="tu-x-ico" src="/static/icons/close-ink.png" mode="aspectFit" /></view>
+								</view>
+								<text class="eh-grow tu-pend-t pr-ml8">写一句想问哪里,或者直接发</text>
+							</view>
+							<view v-if="freeNext" class="tu-free"><text class="tu-free-t">{{ '接着问这道题不算次数(还能免费问 ' + followLeft + ' 次)' + (onlyFollowup ? ',次数用完了也能问' : '') }}</text></view>
+							<view v-if="deepEnabled && !onlyFollowup" class="eh-row tu-modes">
+								<view class="eh-row tu-seg">
+									<view :class="effMode == 'fast' ? 'tu-segb tu-segb-on' : 'tu-segb'" @click="pickMode('fast')"><text :class="effMode == 'fast' ? 'tu-segb-t tu-segb-t-fast' : 'tu-segb-t'">快速</text></view>
+									<view :class="effMode == 'deep' ? 'tu-segb tu-segb-on' : (deepUsable ? 'tu-segb' : 'tu-segb tu-segb-off')" @click="pickMode('deep')"><text :class="effMode == 'deep' ? 'tu-segb-t tu-segb-t-deep' : 'tu-segb-t'">深度思考</text></view>
+								</view>
+								<text :class="hintLow ? 'eh-grow tu-hint tu-low' : 'eh-grow tu-hint'">{{ modeHint }}</text>
+							</view>
+							<text v-else-if="low && !freeNext" class="tu-hint tu-low">{{ '还剩 ' + left + ' 次,问完可以请老师加' }}</text>
+							<!-- 输入条: 相机 / 文件 / 说一句 / 文字 / 发送 -->
+							<view :class="effMode == 'deep' ? 'eh-row tu-box tu-box-deep' : 'eh-row tu-box'">
+								<view :class="toolOff ? 'tu-tool tu-tool-off' : 'tu-tool'" :hover-class="toolOff ? 'none' : 'eh-press'" @click="pickImage"><image class="tu-tool-ico" src="/static/icons/camera-ink.png" mode="aspectFit" /></view>
+								<view :class="toolOff ? 'tu-tool tu-tool-off' : 'tu-tool'" :hover-class="toolOff ? 'none' : 'eh-press'" @click="pickDoc"><image class="tu-tool-ico" src="/static/icons/clip-ink.png" mode="aspectFit" /></view>
+								<view v-if="voiceOn && voicePhase == 'rec'" class="eh-row tu-rec" hover-class="eh-press" @click="stopVoice"><view class="tu-rec-sq" /><text class="tu-rec-t">{{ '说完了 ' + Math.floor(rec.ms / 1000) + 's' }}</text></view>
+								<view v-else-if="voiceOn" :class="disabled || sending || voicePhase == 'wait' ? 'tu-tool tu-tool-off' : 'tu-tool'" @click="startVoice">
+									<text v-if="voicePhase == 'wait'" class="tu-tool-wait">{{ dots == '' ? '·' : dots }}</text>
+									<image v-else class="tu-tool-ico" src="/static/icons/mic-orange.png" mode="aspectFit" />
+								</view>
+								<textarea class="eh-grow tu-input" :value="input" :maxlength="maxText" :auto-height="true" :focus="inputFocus" :disabled="disabled" :adjust-position="false"
+									confirm-type="send" :placeholder="disabled ? '' : '想问什么就写下来'" placeholder-class="tu-ph" @input="onInput" @confirm="sendFromInput" @focus="onComposerFocus" @blur="onComposerBlur" />
+								<view v-if="sending" :class="stopping ? 'tu-send tu-stop tu-send-off' : 'tu-send tu-stop'" @click="onStop"><view class="tu-stop-sq" /></view>
+								<view v-else :class="disabled || (input.trim() == '' && imagePath == '' && docPath == '') ? 'tu-send tu-send-off' : (effMode == 'deep' ? 'tu-send tu-send-deep' : 'tu-send')" @click="sendFromInput">
+									<image class="tu-send-ico" src="/static/icons/send-white.png" mode="aspectFit" />
+								</view>
+							</view>
+						</template>
+					</view>
+				</view>
+			</view>
+		</view>
+
+		<eh-sheet v-if="historyOpen && !showSide" title="以前的对话" @close="historyOpen = false">
+			<tu-history :current-id="convId" :reload-key="'open'" :level-signal="levelSignal" @pick="loadConversation" @new="newConversation" @deleted-current="resetToEmpty" />
+		</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { get, post, errText } from '@/common/http'
+	import { asset, apiBase } from '@/common/env'
+	import { go, back } from '@/common/nav'
+	import { getToken, getUser } from '@/common/auth'
+	import { num, str, arr } from '@/common/mhText'
+	import { play, stop as stopAudio } from '@/common/audio'
+	import { rec, startRecording, stopRecording, abortRecording } from '@/common/phRecord'
+	import { askTutorStream, speakParts, englishToRead, cleanAnswer } from '@/common/tutorAsk'
+	import type { TutorAskHandle, TutorAskFail, SpeakPart } from '@/common/tutorAsk'
+
+	type FileInfo = { name: string; kind: string; pages: number; size: number }
+	type Retry = { text: string; imagePath: string; filePath: string; fileName: string; fileSize: number; mode: string; userKey: string; quizId: number; care: boolean; reviewNoteId: number }
+	type ChatMsg = {
+		key: string; role: string; text: string; parts: SpeakPart[]; mode: string; imagePath: string; hasImage: boolean
+		file: FileInfo | null; cards: any[]; failed: boolean; stopped: boolean; retry: Retry | null; fbScore: string
+	}
+	type SendOpts = { fromInput: boolean; text: string; imagePath: string; filePath: string; fileName: string; fileSize: number; mode: string; replace: string[]; quizId: number; care: boolean; reviewNoteId: number }
+	type PendingFb = { quizId: number; score: number; total: number; conv: number }
+
+	/** 回答下面的快捷回复: 孩子卡住时点一下就行(追问不另算) */
+	const QUICK_REPLIES: string[] = ['给我一点提示', '还是不会,讲给我听', '讲简单一点', '再出一道类似的题']
+	const SUGGESTIONS: string[] = ['今天老师布置了什么,我做完了吗?', '我这周学得怎么样,进步了吗?', '用我常错的词考考我']
+	const SUGGESTION_PICTURE = 'elephant 好难记,给我画张记忆图'
+	const SUGGESTION_GRAMMAR = '一般现在时什么时候加 s?'
+	/** 老版 Word 服务器不读(和后端 services/tutor_files.DOC_HINT、网页 utils/tutorFile.DOC_HINT 同一句话) */
+	const DOC_HINT = '老版 Word(.doc)读不了。在 Word 里点「文件 → 另存为」,选 .docx 或 PDF 再发给我'
+	const FILE_MAX_MB = 20
+	const SIDE_W = 300
+
+	const uid = (): string => { const u = getUser(); return u != null ? String(u.id) : '' }
+
+	// ---------------------------------------------------------------- 状态
+	const status = ref<any | null>(null)
+	const statusError = ref('')
+	const left = ref(0)
+	const total = ref(0)
+	const requested = ref(false)
+	const convId = ref(0)
+	const messages = ref<ChatMsg[]>([])
+	const input = ref('')
+	const inputFocus = ref(false)
+	const imagePath = ref('')
+	const docPath = ref('')
+	const docName = ref('')
+	const docSize = ref(0)
+	const mode = ref('fast')
+	const sending = ref(false)
+	const stopping = ref(false)
+	const toolStatus = ref('')
+	const thinkStart = ref(0)
+	const sendStart = ref(0)
+	const now = ref(Date.now())
+	const tickN = ref(0)
+	const historyOpen = ref(false)
+	const levelSignal = ref(0)
+	const asking = ref(false)
+	const careOpen = ref(false)
+	const careText = ref('')
+	const careFocus = ref(false)
+	const followup = ref<any | null>(null)
+	const liveKey = ref('')
+	const awayFromEnd = ref(false)
+	const scrollTop = ref(0)
+	const kbH = ref(0)
+	const composerFocused = ref(false)
+	const composerH = ref(120)
+	const speakHintSeen = ref(false)
+	const voicePhase = ref('idle')
+	const pendingFb = ref<PendingFb | null>(null)
+	const pendingReviewId = ref(0)
+	const pendingReviewTopic = ref('')
+
+	let sendingFlag = false
+	let handle: TutorAskHandle | null = null
+	let handleIsUpload = false
+	let userMsgId = 0
+	let stopWanted = false
+	let frozen = false
+	let abortedByMe = false
+	let session = 0
+	let seq = 0
+	let nearBottom = true
+	let quietUntil = 0
+	let threadViewH = 400
+	let ticker = 0
+	let kbId = 0
+	let scrollPending = 0
+	let alive = true
+
+	// ---------------------------------------------------------------- 尺寸
+	const showSide = computed((): boolean => screen.width >= 1100 && status.value != null && status.value!['enabled'] === true)
+	const colW = computed((): number => (showSide.value ? screen.width - SIDE_W : screen.width))
+	const threadW = computed((): number => Math.min(760, colW.value - pagePad() * 2))
+	const meMax = computed((): number => Math.floor(threadW.value * 0.82))
+	const aiMax = computed((): number => Math.min(576, threadW.value - 42))
+	const sugW = computed((): number => Math.floor((threadW.value - 10) / 2))
+	const composerPad = computed((): number => {
+		const base = 10 + screen.bottomInset
+		return composerFocused.value && kbH.value > 0 ? Math.max(base, kbH.value + 8) : base
+	})
+	const bob = computed((): number => Math.round(Math.sin(tickN.value / 2) * 3))
+	const dots = computed((): string => ['', '.', '..', '...'][tickN.value % 4])
+
+	// ---------------------------------------------------------------- 由状态推出来的
+	const tutorOn = computed((): boolean => status.value != null && status.value!['enabled'] === true)
+	const reasonText = computed((): string => (status.value != null ? str(status.value!['reason']) : ''))
+	const closed = computed((): boolean => status.value != null && !tutorOn.value && reasonText.value.indexOf('没开放') >= 0)
+	const deepEnabled = computed((): boolean => status.value != null && status.value!['deep_enabled'] === true)
+	const deepCost = computed((): number => (status.value != null && num(status.value!['deep_cost']) > 0 ? num(status.value!['deep_cost']) : 2))
+	const deepUsable = computed((): boolean => deepEnabled.value && left.value >= deepCost.value)
+	const effMode = computed((): string => (mode.value == 'deep' && deepUsable.value ? 'deep' : 'fast'))
+	const maxText = computed((): number => (status.value != null && num(status.value!['max_text']) > 0 ? num(status.value!['max_text']) : 500))
+	const voiceOn = computed((): boolean => status.value != null && status.value!['voice_enabled'] === true)
+	const review = computed((): any | null => (status.value != null ? status.value!['review'] : null))
+	const followLeft = computed((): number => {
+		const f = followup.value
+		if (f == null) return 0
+		const until = parseServerTime(str(f!['until']))
+		return until > now.value ? num(f!['left']) : 0
+	})
+	const freeNext = computed((): boolean => followLeft.value > 0 && effMode.value == 'fast' && imagePath.value == '' && docPath.value == '')
+	const outOfQuota = computed((): boolean => tutorOn.value && left.value <= 0 && followLeft.value <= 0)
+	const onlyFollowup = computed((): boolean => tutorOn.value && left.value <= 0 && followLeft.value > 0)
+	const disabled = computed((): boolean => !tutorOn.value || outOfQuota.value)
+	const toolOff = computed((): boolean => disabled.value || sending.value || onlyFollowup.value)
+	const low = computed((): boolean => tutorOn.value && left.value > 0 && left.value <= 3)
+	const showComposer = computed((): boolean => statusError.value == '' && (status.value == null || tutorOn.value))
+	const histReloadKey = computed((): string => (convId.value > 0 ? String(convId.value) : 'new') + '|' + (sending.value ? 'busy' : String(messages.value.length)))
+	const thinkSecs = computed((): number => (thinkStart.value > 0 ? Math.max(1, Math.round((now.value - thinkStart.value) / 1000)) : 0))
+	const waitSecs = computed((): number => (sendStart.value > 0 ? Math.max(0, Math.round((now.value - sendStart.value) / 1000)) : 0))
+	const lastBot = computed((): ChatMsg | null => {
+		const ms = messages.value
+		return ms.length > 0 && ms[ms.length - 1].role == 'assistant' ? ms[ms.length - 1] : null
+	})
+	const showQuick = computed((): boolean => {
+		const b = lastBot.value
+		return !sending.value && !disabled.value && followLeft.value > 0 && b != null && !b.failed && b.text != ''
+	})
+	const topSub = computed((): string => {
+		if (status.value == null) return statusError.value != '' ? '打不开' : ''
+		if (!tutorOn.value) return closed.value ? '你们学校还没开放' : '暂时用不了'
+		if (left.value <= 0) return '次数用完了'
+		return '还能问 ' + left.value + ' 次'
+	})
+	const modeHint = computed((): string => {
+		if (!deepUsable.value && deepEnabled.value) return '深度思考一次要 ' + deepCost.value + ' 次,剩的不够了'
+		if (effMode.value == 'deep') return '更强的模型先想再答,慢几秒,一次算 ' + deepCost.value + ' 次'
+		if (low.value && !freeNext.value) return '还剩 ' + left.value + ' 次,问完可以请老师加'
+		return freeNext.value ? '几秒就回答' : '几秒就回答,一次算 1 次'
+	})
+	const hintLow = computed((): boolean => low.value && effMode.value == 'fast' && !freeNext.value && deepUsable.value)
+	const docMeta = computed((): string => fileMeta({ name: docName.value, kind: fileKindOf(docName.value), pages: 0, size: docSize.value } as FileInfo))
+	const suggestions = computed((): string[] => SUGGESTIONS.concat([status.value != null && status.value!['picture_enabled'] === true ? SUGGESTION_PICTURE : SUGGESTION_GRAMMAR]))
+
+	function noop() {}
+	function trimEnd(s: string): string { return s.replace(/[。.!!]+$/, '') }
+	function parseServerTime(s: string): number {
+		if (s == '') return 0
+		const iso = /[zZ]|[+-]\d{2}:?\d{2}$/.test(s) ? s : (s.replace(' ', 'T') + 'Z')
+		const t = new Date(iso).getTime()
+		return isNaN(t) ? 0 : t
+	}
+	function fileKindOf(name: string): string {
+		const i = name.lastIndexOf('.')
+		const ext = i >= 0 ? name.substring(i + 1).toLowerCase() : ''
+		return ext == 'pdf' || ext == 'docx' || ext == 'doc' || ext == 'txt' ? ext : ''
+	}
+	function fileMeta(f: FileInfo): string {
+		const parts: string[] = []
+		const k = f.kind
+		parts.push(k == 'pdf' ? 'PDF' : (k == 'docx' || k == 'doc' ? 'Word' : (k == 'txt' ? '文本' : '文件')))
+		if (f.pages > 0) parts.push(f.pages + ' 页')
+		if (f.size > 0) parts.push(f.size < 1024 * 1024 ? (Math.max(1, Math.round(f.size / 1024)) + 'KB') : ((f.size / 1024 / 1024).toFixed(1) + 'MB'))
+		return parts.join(' · ')
+	}
+	function isLive(m: ChatMsg): boolean { return sending.value && m.key == liveKey.value }
+	function isLastBot(m: ChatMsg): boolean { const b = lastBot.value; return b != null && b.key == m.key }
+	function waitingOf(m: ChatMsg): boolean { return m.text == '' && !m.stopped && !m.failed }
+	function waitKind(m: ChatMsg): string {
+		if (stopping.value) return 'stopping'
+		if (toolStatus.value != '') return m.mode == 'deep' ? 'deep' : 'tool'
+		return m.mode == 'deep' ? 'deep' : 'think'
+	}
+	function waitLabel(m: ChatMsg): string {
+		if (stopping.value) return '正在停下…'
+		if (toolStatus.value != '') return toolStatus.value
+		return m.mode == 'deep' ? '在深度思考' : '小鹰老师在想'
+	}
+	/** 等得久了换一句安抚话(和网页 TutorChatBits.hintFor 一字不差) */
+	function waitHint(m: ChatMsg): string {
+		const k = waitKind(m)
+		const w = waitSecs.value
+		if (k == 'stopping') return ''
+		if (k == 'deep') return w >= 25 ? '难题想得久一点,快好了' : ''
+		if (w >= 20) return '比平时慢一点。等不及可以点右下角停下,还没出字就停不算次数'
+		if (w >= 8) return '还在想,马上就好'
+		return ''
+	}
+	function bubStyle(m: ChatMsg): string {
+		// 练习卡要地方放输入框,撑满
+		const wide = m.cards.some((c: any): boolean => str(c['type']) == 'practice' || str(c['type']) == 'quiz')
+		return wide ? ('width: ' + aiMax.value + 'px;') : ('max-width: ' + aiMax.value + 'px;')
+	}
+	function hasEnglish(m: ChatMsg): boolean { return m.parts.some((p: SpeakPart): boolean => p.en) }
+	function readAllOf(m: ChatMsg): string[] {
+		if (isLive(m) || m.failed || !isLastBot(m)) return []
+		return englishToRead(cleanAnswer(m.text))
+	}
+	function speak(s: string) {
+		play(s, null)
+		if (!speakHintSeen.value) {
+			speakHintSeen.value = true
+			uni.setStorageSync('tutor_speak_hint_' + uid(), '1')
+		}
+	}
+
+	function newKey(): string { seq++; return 'm' + Date.now() + '_' + seq }
+	function mkMsg(role: string, text: string, m: string): ChatMsg {
+		return { key: newKey(), role: role, text: text, parts: [] as SpeakPart[], mode: m, imagePath: '', hasImage: false, file: null, cards: [] as any[], failed: false, stopped: false, retry: null, fbScore: '' } as ChatMsg
+	}
+	function findMsg(key: string): ChatMsg | null {
+		const ms = messages.value
+		for (let i = 0; i < ms.length; i++) if (ms[i].key == key) return ms[i]
+		return null
+	}
+
+	// ---------------------------------------------------------------- 滚动
+	function scrollToEnd(force: boolean) {
+		if (!force && !nearBottom) return
+		nearBottom = true
+		awayFromEnd.value = false
+		quietUntil = Date.now() + 400
+		// 内容高度要等画出来才知道: 马上滚一次、过一会儿再补一次(练习卡、图片)
+		scrollTop.value = scrollTop.value >= 9999999 ? 9999998 : 9999999
+		if (scrollPending != 0) clearTimeout(scrollPending)
+		scrollPending = setTimeout(() => {
+			scrollPending = 0
+			if (!nearBottom) return
+			quietUntil = Date.now() + 400
+			scrollTop.value = scrollTop.value >= 9999999 ? 9999998 : 9999999
+		}, 160)
+	}
+	function jumpToEnd() { scrollToEnd(true) }
+	function onScroll(e: UniScrollEvent) {
+		if (Date.now() < quietUntil) return
+		const d = e.detail
+		const near = d.scrollHeight - d.scrollTop - threadViewH < 80
+		nearBottom = near
+		if (awayFromEnd.value == near) awayFromEnd.value = !near
+	}
+	function measure() {
+		const el = uni.getElementById('tu-thread')
+		if (el != null) el.getBoundingClientRectAsync().then((r: DOMRect) => { threadViewH = r.height })
+		const c = uni.getElementById('tu-composer')
+		if (c != null) c.getBoundingClientRectAsync().then((r: DOMRect) => { composerH.value = r.height })
+	}
+
+	// ---------------------------------------------------------------- 状态接口
+	function applyStatus(s: any) {
+		status.value = s
+		left.value = num(s['left'])
+		total.value = num(s['total'])
+		requested.value = s['requested'] === true
+		setTimeout(() => { measure() }, 120)
+		maybeSendReview()
+	}
+	function refreshStatus() {
+		get<any>('/student/tutor/status').then((s: any) => { if (alive) applyStatus(s) }).catch((e: any) => { if (alive && status.value == null) statusError.value = errText(e, '学习助手打不开') })
+	}
+	function retryStatus() { statusError.value = ''; refreshStatus() }
+
+	function pickMode(m: string) {
+		if (sending.value) return
+		if (m == 'deep' && !deepUsable.value) return
+		mode.value = m
+		uni.setStorageSync('tutor_mode_' + uid(), m)
+	}
+
+	// ---------------------------------------------------------------- 发
+	function opts(text: string, m: string): SendOpts {
+		return { fromInput: false, text: text, imagePath: '', filePath: '', fileName: '', fileSize: 0, mode: m, replace: [] as string[], quizId: 0, care: false, reviewNoteId: 0 } as SendOpts
+	}
+	function sendFromInput() {
+		const o = opts('', '')
+		o.fromInput = true
+		send(o)
+	}
+	function sendQuick(q: string) { send(opts(q, 'fast')) }
+	function sendCare() {
+		const t = careText.value
+		if (t.trim() == '' || sending.value) return
+		careText.value = ''
+		const o = opts(t, 'fast')
+		o.care = true
+		send(o)
+	}
+	function sendReviewNow() {
+		const r = review.value
+		if (r == null || disabled.value || sending.value) return
+		const o = opts('考考我: ' + str(r!['topic']), 'fast')
+		o.reviewNoteId = num(r!['note_id'])
+		send(o)
+	}
+	function retrySend(m: ChatMsg) {
+		const r = m.retry
+		if (r == null) return
+		const o = opts(r.text, r.mode)
+		o.imagePath = r.imagePath
+		o.filePath = r.filePath
+		o.fileName = r.fileName
+		o.fileSize = r.fileSize
+		o.replace = [m.key, r.userKey]
+		o.quizId = r.quizId
+		o.care = r.care
+		o.reviewNoteId = r.reviewNoteId
+		send(o)
+	}
+
+	function send(o: SendOpts) {
+		const fromInput = o.fromInput
+		const text = (fromInput ? input.value : o.text).trim()
+		const img = fromInput ? imagePath.value : o.imagePath
+		const fpath = fromInput ? docPath.value : o.filePath
+		const fname = fromInput ? docName.value : o.fileName
+		const fsize = fromInput ? docSize.value : o.fileSize
+		const useMode = o.mode != '' ? o.mode : effMode.value
+		// sending 是状态,同一帧里连按两下时它还没变,靠 sendingFlag 挡第二下
+		if (sending.value || sendingFlag || (text == '' && img == '' && fpath == '') || !tutorOn.value) return
+		sendingFlag = true
+		const um = mkMsg('user', text, useMode)
+		um.imagePath = img
+		um.hasImage = img != ''
+		um.file = fpath != '' ? ({ name: fname, kind: fileKindOf(fname), pages: 0, size: fsize } as FileInfo) : null
+		const fb = img == '' && fpath == '' ? text.match(/^我做完了,对了 (\d+)\/(\d+)$/) : null
+		um.fbScore = fb != null ? ((fb[1] ?? '') + '/' + (fb[2] ?? '')) : ''
+		const bot = mkMsg('assistant', '', useMode)
+		const botKey = bot.key
+		messages.value = messages.value.filter((x: ChatMsg): boolean => o.replace.indexOf(x.key) < 0).concat([um, bot])
+		if (fromInput) {
+			input.value = ''
+			imagePath.value = ''
+			clearDoc()
+		}
+		sending.value = true
+		stopping.value = false
+		followup.value = null
+		toolStatus.value = ''
+		thinkStart.value = 0
+		sendStart.value = Date.now()
+		now.value = Date.now()
+		liveKey.value = botKey
+		userMsgId = 0
+		stopWanted = false
+		frozen = false
+		abortedByMe = false
+		scrollToEnd(true)
+
+		let cost = useMode == 'deep' ? deepCost.value : 1
+		const mySession = session
+		const live = (): boolean => session == mySession
+		const retry: Retry = { text: text, imagePath: img, filePath: fpath, fileName: fname, fileSize: fsize, mode: useMode, userKey: um.key, quizId: o.quizId, care: o.care, reviewNoteId: o.reviewNoteId } as Retry
+		handleIsUpload = img != '' || fpath != ''
+		let lastScroll = 0
+		handle = askTutorStream({
+			text: text, conversationId: convId.value, mode: useMode, imagePath: img, filePath: fpath, fileName: fname,
+			quizId: o.quizId, care: o.care, reviewNoteId: o.reviewNoteId,
+		}, (ev: UTSJSONObject) => {
+			const t = str(ev['type'])
+			if (!live()) {
+				// 已经开了新对话: 这次回答不要了,拿到提问 id 就让服务端停下(一个字没出的退回次数)
+				if (t == 'meta') post<any>('/student/tutor/stop', { user_message_id: num(ev['user_message_id']) } as UTSJSONObject).catch((_: any) => {})
+				if (t == 'done' || t == 'error') refreshStatus()
+				return
+			}
+			const b = findMsg(botKey)
+			if (t == 'meta') {
+				convId.value = num(ev['conversation_id'])
+				userMsgId = num(ev['user_message_id'])
+				cost = num(ev['cost'])
+				left.value = num(ev['left'])
+				if (stopWanted) sendStop(userMsgId)
+			} else if (t == 'delta') {
+				if (frozen || b == null) return
+				toolStatus.value = ''
+				b.text = b.text + str(ev['text'])
+				b.parts = speakParts(cleanAnswer(b.text))
+				const n = Date.now()
+				if (n - lastScroll > 150) { lastScroll = n; scrollToEnd(false) }
+			} else if (t == 'thinking') {
+				if (thinkStart.value == 0) thinkStart.value = Date.now()
+			} else if (t == 'status') {
+				toolStatus.value = str(ev['text'])
+			} else if (t == 'card') {
+				if (frozen || b == null) return
+				b.cards = b.cards.concat([ev['card']])
+				scrollToEnd(false)
+			} else if (t == 'done') {
+				followup.value = ev['followup']
+				now.value = Date.now()
+				if (ev['stopped'] === true && b != null) b.stopped = true
+				if (ev['refunded'] === true) left.value = left.value + cost
+				if (o.reviewNoteId > 0) refreshStatus()
+			} else if (t == 'error') {
+				if (b != null) {
+					if (b.text == '') {
+						b.failed = true
+						b.text = str(ev['message'])
+						b.retry = retry
+					}
+				}
+				if (ev['refunded'] === true) left.value = left.value + cost
+			}
+		}, (fail: TutorAskFail | null) => {
+			// 已经换到别的对话: 旧提问出错不提示、也不把字塞回新对话的输入框
+			if (!live()) return
+			if (fail != null) {
+				// 请求被拒(次数用完 / 限速 / 没开放): 撤回刚才那两个气泡,把字放回输入框
+				messages.value = messages.value.filter((x: ChatMsg): boolean => x.key != botKey && x.key != um.key)
+				if (fromInput) {
+					input.value = text
+					if (img != '') imagePath.value = img
+					if (fpath != '') { docPath.value = fpath; docName.value = fname; docSize.value = fsize }
+				}
+				uni.showToast({ title: fail.message, icon: 'none', duration: 3000 })
+				if (fail.status == 429) refreshStatus()
+			} else if (abortedByMe) {
+				const b = findMsg(botKey)
+				if (b != null) b.stopped = true
+				// 带照片的那问停下只能断开: 服务端照样写完存下来,次数按它退不退重新取一次
+				refreshStatus()
+			}
+			sending.value = false
+			stopping.value = false
+			toolStatus.value = ''
+			thinkStart.value = 0
+			sendStart.value = 0
+			liveKey.value = ''
+			handle = null
+			sendingFlag = false
+			scrollToEnd(false)
+			afterSend()
+		})
+	}
+
+	function sendStop(id: number) {
+		post<any>('/student/tutor/stop', { user_message_id: id } as UTSJSONObject).catch((_: any) => {
+			// 停不掉(网断了): 直接断开,服务端照样会把这次回答跑完、存下来
+			abortedByMe = true
+			const h = handle
+			if (h != null) h.abort()
+		})
+	}
+	function onStop() {
+		if (!sending.value || stopping.value) return
+		stopping.value = true
+		frozen = true
+		if (handleIsUpload) {
+			abortedByMe = true
+			const h = handle
+			if (h != null) h.abort()
+			return
+		}
+		if (userMsgId > 0) sendStop(userMsgId)
+		else stopWanted = true
+	}
+
+	/** 回答还在写就要换对话: 让这次回答停下,界面上的「正在回答」状态全部清掉 */
+	function detachAnswer() {
+		if (!sendingFlag) return
+		const id = userMsgId
+		const h = handle
+		if (id > 0) post<any>('/student/tutor/stop', { user_message_id: id } as UTSJSONObject).catch((_: any) => { if (h != null) h.abort() })
+		else if (handleIsUpload && h != null) h.abort()
+		session++
+		sendingFlag = false
+		handle = null
+		userMsgId = 0
+		stopWanted = false
+		frozen = false
+		sending.value = false
+		stopping.value = false
+		toolStatus.value = ''
+		thinkStart.value = 0
+		sendStart.value = 0
+		liveKey.value = ''
+	}
+
+	/** 说完一段以后: 排着的练习点评 / 考考你 */
+	function afterSend() {
+		const p = pendingFb.value
+		if (p != null) {
+			pendingFb.value = null
+			if (p.conv == convId.value) {
+				const o = opts('我做完了,对了 ' + p.score + '/' + p.total, 'fast')
+				o.quizId = p.quizId
+				send(o)
+				return
+			}
+		}
+		maybeSendReview()
+	}
+	function maybeSendReview() {
+		if (pendingReviewId.value <= 0 || !tutorOn.value || sending.value) return
+		const id = pendingReviewId.value
+		const topic = pendingReviewTopic.value
+		pendingReviewId.value = 0
+		const o = opts('考考我: ' + topic, 'fast')
+		o.reviewNoteId = id
+		send(o)
+	}
+
+	/** 交了聊天里的练习: 服务器已经判完分;点评不扣次数(或还在免费追问时间里)才自动请小鹰老师讲 */
+	function onQuizSubmitted(r: UTSJSONObject) {
+		if (r['feedback'] !== true) return
+		const qid = num(r['quizId'])
+		const score = num(r['score'])
+		const tot = num(r['total'])
+		if (r['free'] !== true && followLeft.value <= 0) {
+			uni.showToast({ title: '对了 ' + score + ' / ' + tot + '。想听小鹰老师讲讲,就在下面问一句', icon: 'none', duration: 3000 })
+			return
+		}
+		if (sendingFlag) {
+			pendingFb.value = { quizId: qid, score: score, total: tot, conv: convId.value } as PendingFb
+			return
+		}
+		const o = opts('我做完了,对了 ' + score + '/' + tot, 'fast')
+		o.quizId = qid
+		send(o)
+	}
+
+	// ---------------------------------------------------------------- 照片 / 文件
+	function pickImage() {
+		if (toolOff.value) return
+		uni.chooseImage({
+			count: 1,
+			sizeType: ['compressed'],
+			sourceType: ['camera', 'album'],
+			success: (r: ChooseImageSuccess) => {
+				if (!alive || r.tempFilePaths.length == 0) return
+				const src = r.tempFilePaths[0]
+				uni.getImageInfo({
+					src: src,
+					success: (info: GetImageInfoSuccess) => {
+						const long = Math.max(info.width, info.height)
+						if (long <= 1280) { setImage(src); return }
+						const op: CompressImageOptions = { src: src, quality: 85, success: (c: CompressImageSuccess) => { setImage(c.tempFilePath) }, fail: (_: CompressImageFail) => { setImage(src) } } as CompressImageOptions
+						if (info.width >= info.height) op.compressedWidth = 1280
+						else op.compressedHeight = 1280
+						uni.compressImage(op)
+					},
+					fail: (_: GetImageInfoFail) => { setImage(src) },
+				})
+			},
+			fail: (e: ChooseImageFail) => {
+				if (e.errMsg.indexOf('cancel') >= 0) return
+				uni.showToast({ title: (e.errMsg.indexOf('auth') >= 0 || e.errMsg.indexOf('permission') >= 0) ? '没有相机 / 相册权限,到手机「设置」里允许这个 App 用相机' : '这张照片打不开,换一张试试', icon: 'none', duration: 3000 })
+			},
+		})
+	}
+	function setImage(p: string) {
+		if (!alive) return
+		clearDoc()
+		imagePath.value = p
+	}
+	function clearDoc() { docPath.value = ''; docName.value = ''; docSize.value = 0 }
+	function pickDoc() {
+		if (toolOff.value) return
+		uni.chooseFile({
+			count: 1,
+			type: 'all',
+			extension: ['.pdf', '.docx', '.doc', '.txt'],
+			success: (r: ChooseFileSuccess) => {
+				if (!alive || r.tempFiles.length == 0) return
+				const f = r.tempFiles[0]
+				const kind = fileKindOf(f.name)
+				if (kind == '') { uni.showToast({ title: '只能发 PDF、Word(.docx)或 txt 文件', icon: 'none' }); return }
+				if (kind == 'doc') { uni.showToast({ title: DOC_HINT, icon: 'none', duration: 4000 }); return }
+				if (f.size > FILE_MAX_MB * 1024 * 1024) { uni.showToast({ title: '文件太大了(最大 ' + FILE_MAX_MB + 'MB),拆开发或者只发要问的那几页', icon: 'none', duration: 3000 }); return }
+				imagePath.value = ''
+				docPath.value = f.path
+				docName.value = f.name
+				docSize.value = f.size
+			},
+			fail: (e: ChooseFileFail) => {
+				if (e.errMsg.indexOf('cancel') >= 0) return
+				uni.showToast({ title: '没选上文件,再试一次', icon: 'none' })
+			},
+		})
+	}
+
+	// ---------------------------------------------------------------- 说一句(services/tutor_voice): 转成字填进输入框,不自动发
+	function startVoice() {
+		if (disabled.value || sending.value || voicePhase.value != 'idle') return
+		stopAudio()
+		voicePhase.value = 'rec'
+		startRecording(30000).then((r) => {
+			if (!alive) return
+			if (r == null) {
+				voicePhase.value = 'idle'
+				if (rec.error != '') uni.showToast({ title: rec.error, icon: 'none', duration: 3000 })
+				return
+			}
+			if (r.ms < 600) {
+				voicePhase.value = 'idle'
+				uni.showToast({ title: '太短了,点一下麦克风,说完再点一下', icon: 'none' })
+				return
+			}
+			voicePhase.value = 'wait'
+			uni.uploadFile({
+				url: apiBase() + '/student/tutor/voice',
+				filePath: r.path,
+				name: 'audio',
+				header: { Authorization: 'Bearer ' + getToken() },
+				timeout: 30000,
+				success: (res: UploadFileSuccess) => {
+					let body: any | null = null
+					try { body = JSON.parse(res.data as string) } catch (e) { body = null }
+					if (res.statusCode >= 200 && res.statusCode < 300 && body != null && num(body!['id']) > 0) {
+						pollVoice(num(body!['id']), 0)
+						return
+					}
+					voicePhase.value = 'idle'
+					let msg = '没传上去,再说一次'
+					if (body != null && typeof body!['detail'] == 'string') msg = body!['detail'] as string
+					uni.showToast({ title: msg, icon: 'none', duration: 3000 })
+				},
+				fail: (_: UploadFileFail) => {
+					voicePhase.value = 'idle'
+					uni.showToast({ title: '网络不好,没传上去,再说一次', icon: 'none' })
+				},
+			})
+		})
+	}
+	function stopVoice() { stopRecording() }
+	function pollVoice(id: number, n: number) {
+		if (!alive) return
+		if (n >= 45) { voicePhase.value = 'idle'; uni.showToast({ title: '听写得太久了,打字问吧', icon: 'none' }); return }
+		setTimeout(() => {
+			get<any>('/student/tutor/voice/' + id).then((r: any) => {
+				const s = str(r['status'])
+				if (s == 'done') {
+					voicePhase.value = 'idle'
+					const t = str(r['text']).trim()
+					if (t == '') { uni.showToast({ title: '没听清,再说一次或者打字吧', icon: 'none' }); return }
+					const v = input.value.trim()
+					input.value = (v != '' ? (v + ' ' + t) : t).substring(0, maxText.value)
+					inputFocus.value = false
+					setTimeout(() => { inputFocus.value = true }, 30)
+				} else if (s == 'failed') {
+					voicePhase.value = 'idle'
+					uni.showToast({ title: '没听清,再说一次或者打字吧', icon: 'none' })
+				} else pollVoice(id, n + 1)
+			}).catch((_: any) => { pollVoice(id, n + 1) })
+		}, 1000)
+	}
+
+	// ---------------------------------------------------------------- 输入
+	function onInput(e: UniInputEvent) { input.value = e.detail.value }
+	function onCareInput(e: UniInputEvent) { careText.value = e.detail.value.substring(0, 300) }
+	function onComposerFocus() {
+		composerFocused.value = true
+		setTimeout(() => { scrollToEnd(true) }, 250)
+	}
+	function onComposerBlur() {
+		composerFocused.value = false
+		inputFocus.value = false
+		careFocus.value = false
+	}
+	/** 欢迎页的建议问题: 只填进输入框,孩子看一眼再自己点发送(省次数) */
+	function fillInput(q: string) {
+		input.value = q.substring(0, maxText.value)
+		inputFocus.value = false
+		setTimeout(() => { inputFocus.value = true }, 30)
+	}
+
+	function askTeacher() {
+		if (asking.value || requested.value) return
+		asking.value = true
+		post<any>('/student/tutor/request-more', {}).then((_: any) => {
+			asking.value = false
+			requested.value = true
+			uni.showToast({ title: '已经告诉老师了', icon: 'none' })
+		}).catch((e: any) => {
+			asking.value = false
+			uni.showToast({ title: errText(e, '没发出去,再点一次'), icon: 'none' })
+		})
+	}
+
+	// ---------------------------------------------------------------- 对话记录
+	function openHistory() { historyOpen.value = true }
+	function openLevel() {
+		levelSignal.value = levelSignal.value + 1
+		if (!showSide.value) historyOpen.value = true
+	}
+	function loadConversation(id: number) {
+		get<any>('/student/tutor/conversations/' + id).then((c: any) => {
+			if (!alive) return
+			detachAnswer()
+			convId.value = num(c['id'])
+			followup.value = c['followup']
+			now.value = Date.now()
+			messages.value = arr(c['messages']).map((m: any): ChatMsg => {
+				const role = str(m['role'])
+				const cards = arr(m['cards'])
+				const failed = m['failed'] === true
+				const x = mkMsg(role, failed ? '这次没有回答上来' : str(m['text']), str(m['mode']) != '' ? str(m['mode']) : 'fast')
+				x.key = 's' + num(m['id'])
+				x.hasImage = m['has_image'] === true
+				x.failed = failed
+				x.stopped = m['stopped'] === true
+				x.cards = role == 'user' ? ([] as any[]) : cards
+				const f = cards.find((cd: any): boolean => str(cd['type']) == 'file')
+				x.file = f != null ? ({ name: str(f['name']), kind: str(f['kind']), pages: num(f['pages']), size: 0 } as FileInfo) : null
+				if (role == 'user' && !x.hasImage && x.file == null) {
+					const fb = x.text.match(/^我做完了,对了 (\d+)\/(\d+)$/)
+					x.fbScore = fb != null ? ((fb[1] ?? '') + '/' + (fb[2] ?? '')) : ''
+				}
+				if (role == 'assistant' && !failed) x.parts = speakParts(cleanAnswer(x.text))
+				return x
+			})
+			historyOpen.value = false
+			setTimeout(() => { scrollToEnd(true) }, 60)
+		}).catch((e: any) => {
+			uni.showToast({ title: errText(e, '加载失败'), icon: 'none' })
+		})
+	}
+	function resetToEmpty() {
+		detachAnswer()
+		convId.value = 0
+		messages.value = []
+		followup.value = null
+		awayFromEnd.value = false
+		nearBottom = true
+	}
+	function newConversation() {
+		historyOpen.value = false
+		if (!sendingFlag && messages.value.length == 0 && convId.value == 0) {
+			// 本来就是一段空的新对话: 点了也要有反应,不然孩子以为按钮坏了
+			uni.showToast({ title: '现在就是新对话,直接问吧', icon: 'none' })
+			inputFocus.value = false
+			setTimeout(() => { inputFocus.value = true }, 30)
+			return
+		}
+		resetToEmpty()
+	}
+
+	onLoad((q: OnLoadOptions) => {
+		const m = uni.getStorageSync('tutor_mode_' + uid())
+		mode.value = typeof m == 'string' && (m as string) == 'deep' ? 'deep' : 'fast'
+		const seen = uni.getStorageSync('tutor_speak_hint_' + uid())
+		speakHintSeen.value = typeof seen == 'string' && (seen as string) == '1'
+		// 从别的页面带着问题进来: 只填好,不自动发
+		const pre = q['q']
+		if (pre != null && pre != '') input.value = decodeURIComponent(pre as string).substring(0, 500)
+		// 首页「考考你」: 等状态到了再发(孩子自己点的,一天第一次不扣次数);考哪个点服务器从笔记里拼
+		const rv = q['review']
+		if (rv != null && rv != '') {
+			pendingReviewId.value = parseInt(rv as string)
+			const tp = q['topic']
+			pendingReviewTopic.value = tp != null ? decodeURIComponent(tp as string) : ''
+		}
+		refreshStatus()
+		ticker = setInterval(() => {
+			tickN.value = tickN.value + 1
+			if (sending.value || followup.value != null || voicePhase.value != 'idle' || status.value == null) now.value = Date.now()
+		}, 400)
+		kbId = uni.onKeyboardHeightChange((r: OnKeyboardHeightChangeResult) => {
+			kbH.value = r.height
+			if (r.height > 0 && composerFocused.value) setTimeout(() => { scrollToEnd(true) }, 120)
+		})
+	})
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen(); measure() })
+	onResize(() => { refreshScreen(); setTimeout(() => { measure() }, 120) })
+	onUnload(() => {
+		alive = false
+		if (ticker != 0) { clearInterval(ticker); ticker = 0 }
+		if (scrollPending != 0) { clearTimeout(scrollPending); scrollPending = 0 }
+		if (kbId != 0) uni.offKeyboardHeightChange(kbId)
+		if (voicePhase.value == 'rec') abortRecording()
+		// 关了页面: 断开(服务端照样把这次回答跑完、存下来,回来在「以前的对话」里能看到)
+		const h = handle
+		if (h != null) h.abort()
+		stopAudio()
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (historyOpen.value) { historyOpen.value = false; return true }
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.tu-body { align-items: stretch; }
+	.tu-side { width: 300px; border-right-width: 1px; border-right-style: solid; border-right-color: $line; background-color: $paper; }
+	.tu-side-in { padding: 14px; }
+	.tu-side-h { margin-bottom: 10px; }
+	.tu-col { flex-basis: 0px; }
+	.tu-topbtn { width: 40px; height: 40px; border-radius: 12px; align-items: center; justify-content: center; }
+	.tu-topbtn-ico { width: 20px; height: 20px; }
+	.tu-c { text-align: center; }
+	.tu-full { align-self: stretch; }
+	.tu-block { padding: 20px; align-items: center; }
+	.tu-block-art { width: 110px; height: 110px; margin-bottom: 6px; }
+	.tu-textbtn { padding: 10px 12px; align-self: center; margin-top: 6px; border-radius: 10px; }
+	.tu-textbtn-t { font-size: 14px; font-weight: 700; color: $orange-deep; }
+	.tu-small { font-size: 13px; }
+	.tu-loading { align-items: center; padding-top: 40px; }
+	.tu-av-big { width: 64px; height: 64px; border-radius: 32px; }
+	.tu-skel1 { width: 62%; height: 26px; margin-top: 16px; border-radius: 10px; }
+	.tu-skel2 { width: 80%; height: 16px; margin-top: 10px; border-radius: 8px; }
+	.tu-welcome { align-items: center; padding-top: 14px; }
+	.tu-welcome-art { width: 140px; height: 140px; }
+	.tu-review { align-self: stretch; align-items: center; padding: 12px 14px; margin-top: 14px; }
+	.tu-off { opacity: 0.55; }
+	.tu-review-ico { width: 40px; height: 40px; border-radius: 12px; background-color: #FFF4B8; align-items: center; justify-content: center; }
+	.tu-review-ico-t { font-size: 20px; }
+	.tu-review-free { font-size: 13px; font-weight: 700; color: $green-deep; margin-top: 2px; }
+	.tu-chev { width: 16px; height: 16px; opacity: 0.5; }
+	.tu-sugs { align-self: stretch; margin-top: 12px; }
+	.tu-sug { padding: 10px 14px; border-radius: 16px; background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; box-shadow: 0 2px 0 $edge; margin-bottom: 10px; justify-content: center; }
+	.tu-sug-t { font-size: 14px; line-height: 20px; color: $ink; }
+	.tu-sys { align-self: center; padding: 5px 12px; border-radius: 12px; background-color: $paper2; margin-top: 12px; }
+	.tu-sys-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.tu-msg { margin-top: 12px; align-items: flex-end; }
+	.tu-me { justify-content: flex-end; }
+	.tu-ai { justify-content: flex-start; }
+	.tu-bub { border-radius: 20px; padding: 10px 14px; }
+	.tu-bub-me { background-color: $orange-btn; border-bottom-right-radius: 6px; box-shadow: 0 2px 0 $orange-edge; }
+	.tu-bub-photo { border-radius: 16px; }
+	.tu-bub-ai { background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; border-bottom-left-radius: 6px; margin-left: 8px; }
+	.tu-bub-failed { background-color: $paper; }
+	.tu-me-t { font-size: 16px; line-height: 26px; color: #FFFFFF; }
+	.tu-me-note { font-size: 13px; }
+	.tu-photo { border-radius: 14px; }
+	.tu-ai-t { font-size: 16px; line-height: 26px; color: $ink; }
+	.tu-say { color: $sky-deep; background-color: $sky-soft; font-weight: 700; }
+	.tu-caret { color: $orange; }
+	.tu-fail-t { font-size: 15px; line-height: 22px; color: $coral-deep; }
+	.tu-stop-t { font-size: 14px; color: $ink3; }
+	.tu-stopnote { font-size: 12px; color: $ink3; margin-top: 6px; }
+	.tu-say-hint { font-size: 12px; font-weight: 700; color: $sky-deep; margin-top: 8px; }
+	.tu-deep { align-self: flex-start; height: 22px; padding: 0 8px; border-radius: 11px; background-color: $sky-soft; justify-content: center; margin-bottom: 6px; }
+	.tu-deep-t { font-size: 12px; font-weight: 700; color: $sky-deep; }
+	.tu-av { width: 34px; height: 34px; }
+	.tu-av-img { width: 34px; height: 34px; border-radius: 17px; border-width: 2px; border-style: solid; border-color: $paper; }
+	.tu-av-dot { position: absolute; right: -2px; top: -2px; width: 10px; height: 10px; border-radius: 5px; background-color: $orange; }
+	.tu-av-dot-deep { background-color: $sky; }
+	.tu-wait { min-height: 26px; justify-content: center; }
+	.tu-wait-t { font-size: 15px; font-weight: 700; color: $ink2; }
+	.tu-wait-t-deep { color: $sky-deep; }
+	.tu-wait-t-tool { color: $orange-deep; }
+	.tu-wait-t-stopping { color: $ink3; }
+	.tu-wait-h { font-size: 12px; color: $ink3; margin-top: 3px; }
+	.tu-wait-s { font-size: 13px; font-weight: 700; color: $ink3; margin-top: 8px; }
+	.tu-after { margin-top: 10px; }
+	.tu-linkbtn { height: 40px; padding: 0 12px; align-self: flex-start; align-items: center; }
+	.tu-link-ico { width: 14px; height: 14px; margin-left: 4px; }
+	.tu-smbtn { height: 38px; padding: 0 12px; margin-right: 8px; margin-bottom: 4px; align-items: center; }
+	.tu-smbtn-ico { width: 16px; height: 16px; margin-right: 6px; }
+	.tu-sm-t { font-size: 14px; }
+	.tu-quick { margin-left: 42px; margin-top: 10px; }
+	.tu-qr { height: 40px; padding: 0 14px; border-radius: 20px; background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; justify-content: center; margin-right: 8px; margin-bottom: 8px; }
+	.tu-qr-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.tu-jump { position: absolute; align-self: center; left: 0; right: 0; justify-content: center; }
+	.tu-jump-t { font-size: 13px; font-weight: 700; color: #FFFFFF; background-color: $ink; padding: 8px 14px; border-radius: 16px; }
+	.tu-composer { border-top-width: 1px; border-top-style: solid; border-top-color: $line; background-color: $ground; padding-top: 8px; padding-left: 12px; padding-right: 12px; }
+	.tu-out { align-items: center; padding: 6px 0; }
+	.tu-out-art { width: 72px; height: 72px; }
+	.tu-outbtn { height: 48px; }
+	.tu-carebtn { align-items: center; margin-top: 10px; padding: 6px 10px; border-radius: 12px; }
+	.tu-care-img { width: 32px; height: 32px; margin-right: 8px; }
+	.tu-pend { align-items: center; margin-bottom: 8px; }
+	.tu-pend-t { font-size: 13px; color: $ink3; margin-left: 10px; }
+	.tu-thumb { width: 64px; height: 64px; border-radius: 12px; overflow: hidden; }
+	.tu-thumb-img { width: 64px; height: 64px; }
+	.tu-x { position: absolute; right: 2px; top: 2px; width: 22px; height: 22px; border-radius: 11px; background-color: rgba(0, 0, 0, 0.55); align-items: center; justify-content: center; }
+	.tu-x-ico { width: 10px; height: 10px; }
+	.tu-file { align-items: center; padding: 8px 10px; border-radius: 12px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $edge; max-width: 260px; }
+	.tu-file-warm { background-color: rgba(255, 255, 255, 0.9); border-color: rgba(255, 255, 255, 0.9); }
+	.tu-file-ico { width: 18px; height: 18px; margin-right: 8px; }
+	.tu-file-txt { flex-shrink: 1; }
+	.tu-file-name { font-size: 13px; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.tu-file-meta { font-size: 11px; color: $ink3; }
+	.tu-file-x { width: 26px; height: 26px; align-items: center; justify-content: center; margin-left: 6px; }
+	.tu-free { padding: 6px 10px; border-radius: 10px; background-color: $green-soft; margin-bottom: 8px; }
+	.tu-free-t { font-size: 12px; font-weight: 700; color: $green-deep; }
+	.tu-modes { align-items: center; margin-bottom: 8px; }
+	.tu-seg { padding: 3px; background-color: $paper2; border-radius: 12px; }
+	.tu-segb { height: 34px; padding: 0 12px; border-radius: 9px; justify-content: center; }
+	.tu-segb-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.tu-segb-off { opacity: 0.45; }
+	.tu-segb-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.tu-segb-t-fast { color: $orange-deep; }
+	.tu-segb-t-deep { color: $sky-deep; }
+	.tu-hint { font-size: 12px; line-height: 17px; color: $ink3; margin-left: 8px; }
+	.tu-low { color: $orange-deep; font-weight: 700; }
+	.tu-box { align-items: flex-end; background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; border-radius: 22px; padding: 5px; }
+	.tu-box-deep { border-color: $sky; }
+	.tu-tool { width: 38px; height: 40px; border-radius: 20px; align-items: center; justify-content: center; }
+	.tu-tool-off { opacity: 0.4; }
+	.tu-tool-ico { width: 22px; height: 22px; }
+	.tu-tool-wait { font-size: 18px; font-weight: 700; color: $orange-deep; }
+	.tu-rec { height: 40px; padding: 0 10px; border-radius: 20px; background-color: $rose; align-items: center; }
+	.tu-rec-sq { width: 10px; height: 10px; border-radius: 2px; background-color: #FFFFFF; margin-right: 6px; }
+	.tu-rec-t { font-size: 13px; font-weight: 700; color: #FFFFFF; }
+	.tu-input { min-height: 40px; max-height: 120px; font-size: 16px; line-height: 22px; padding: 9px 8px; color: $ink; background-color: rgba(0, 0, 0, 0); }
+	.tu-ph { color: $ink3; font-size: 15px; }
+	.tu-send { width: 40px; height: 40px; border-radius: 20px; background-color: $orange-btn; align-items: center; justify-content: center; }
+	.tu-send-deep { background-color: $sky; }
+	.tu-send-off { opacity: 0.4; }
+	.tu-send-ico { width: 18px; height: 18px; }
+	.tu-stop { background-color: $ink; }
+	.tu-stop-sq { width: 12px; height: 12px; border-radius: 3px; background-color: #FFFFFF; }
+</style>

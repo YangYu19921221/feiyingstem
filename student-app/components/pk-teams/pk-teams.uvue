@@ -1,0 +1,103 @@
+<template>
+	<!-- 分组赛队伍排名(网页 PkArena 里的 TeamRankingPanel + PkResultBoard 的「队伍成绩」): 按人均分排,每队下面列组内前三。
+	     final = 比完了(写「N 人 · 总分」,组员分写「x 分」);比赛中写在线人数和平均进度。组色只用来区分,不表示好坏。 -->
+	<view class="pkt-card">
+		<view class="eh-row">
+			<text class="eh-grow eh-h3">{{ final ? '队伍成绩' : '队伍排名' }}</text>
+			<text class="pkt-by">按人均分</text>
+		</view>
+		<view v-for="t in items" :key="num(t['team'])" :class="'pkt-row pkt-t-' + toneOf(num(t['team']))">
+			<view class="eh-row">
+				<text class="pkt-no">{{ noText(t) }}</text>
+				<view class="eh-grow pkt-mid">
+					<view class="eh-row"><view :class="'pkt-dot pkt-dot-' + toneOf(num(t['team']))" /><text class="pkt-name">{{ nameOf(t) }}</text></view>
+					<view class="eh-row pkt-subrow">
+						<text class="eh-grow pkt-sub">{{ final ? (num(t['member_count']) + ' 人 · 总分 ' + num(t['points'])) : (num(t['online_count']) + '/' + num(t['member_count']) + ' 人在线') }}</text>
+						<text v-if="!final" class="pkt-pct">{{ prog(t) + '%' }}</text>
+					</view>
+					<view v-if="!final" class="pkt-bar"><view :class="'pkt-fill pkt-dot-' + toneOf(num(t['team']))" :style="{ width: prog(t) + '%' }" /></view>
+				</view>
+				<view class="pkt-pts"><text class="pkt-pts-v">{{ String(num(t['avg_points'])) }}</text><text class="pkt-pts-k">人均分</text></view>
+			</view>
+			<view v-if="topsOf(num(t['team'])).length > 0" class="pkt-tops">
+				<view v-for="(m, i) in topsOf(num(t['team']))" :key="num(m['user_id'])" class="eh-row pkt-top">
+					<text class="pkt-top-n">{{ String(i + 1) }}</text>
+					<text class="eh-grow pkt-top-name">{{ memberName(m) }}</text>
+					<view v-if="num(m['user_id']) == meId" class="pkt-me"><text class="pkt-me-t">我</text></view>
+					<text class="pkt-top-v">{{ final ? (num(m['final_score']) + ' 分') : String(num(m['points'])) }}</text>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { num, str } from '@/common/mhText'
+
+	const TONES: string[] = ['sky', 'rose', 'green', 'amber', 'navy', 'orange']
+	const MEDAL: string[] = ['🥇', '🥈', '🥉']
+
+	const props = withDefaults(defineProps<{ items: any[]; members: any[]; meId: number; final: boolean }>(), { final: false })
+
+	function toneOf(team: number): string { return TONES[Math.max(0, (team - 1)) % TONES.length] }
+	function nameOf(t: any): string {
+		const n = str(t['team_name'])
+		return n != '' ? n : ('第 ' + num(t['team']) + ' 队')
+	}
+	function noText(t: any): string {
+		const r = num(t['rank'])
+		if (props.final) return r <= 3 ? MEDAL[r - 1] : String(r)
+		return r == 1 && num(t['points']) > 0 ? '🏆' : String(r)
+	}
+	function prog(t: any): number { return Math.min(100, Math.max(0, Math.round(num(t['avg_progress']) * 100))) }
+	function memberName(m: any): string {
+		const n = str(m['nickname'])
+		return n != '' ? n : ('用户' + num(m['user_id']))
+	}
+	/** 每队前三(members 已按名次排好,组内按原序截取) */
+	function topsOf(team: number): any[] {
+		const out: any[] = []
+		for (const m of props.members) {
+			if (num(m['team']) == team && out.length < 3) out.push(m)
+		}
+		return out
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pkt-card { padding: 14px; border-radius: 18px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; }
+	.pkt-by { font-size: 11px; color: $ink3; }
+	.pkt-row { margin-top: 8px; padding: 10px; border-radius: 14px; border-width: 1px; border-style: solid; border-color: $line; }
+	.pkt-t-sky { background-color: $sky-soft; }
+	.pkt-t-rose { background-color: $rose-soft; }
+	.pkt-t-green { background-color: $green-soft; }
+	.pkt-t-amber { background-color: $amber-soft; }
+	.pkt-t-navy { background-color: $navy-soft; }
+	.pkt-t-orange { background-color: $orange-soft; }
+	.pkt-no { width: 30px; text-align: center; font-size: 17px; font-weight: 700; color: $ink2; }
+	.pkt-mid { margin-left: 6px; margin-right: 8px; }
+	.pkt-dot { width: 9px; height: 9px; border-radius: 5px; margin-right: 6px; }
+	.pkt-dot-sky { background-color: $sky; }
+	.pkt-dot-rose { background-color: $rose; }
+	.pkt-dot-green { background-color: $green-btn; }
+	.pkt-dot-amber { background-color: #E0A21B; }
+	.pkt-dot-navy { background-color: $navy; }
+	.pkt-dot-orange { background-color: $orange; }
+	.pkt-name { font-size: 15px; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.pkt-subrow { margin-top: 2px; }
+	.pkt-sub { font-size: 11px; color: $ink2; }
+	.pkt-pct { font-size: 11px; font-weight: 700; color: $ink2; }
+	.pkt-bar { height: 5px; border-radius: 3px; background-color: rgba(255, 255, 255, 0.8); overflow: hidden; margin-top: 4px; }
+	.pkt-fill { height: 5px; border-radius: 3px; }
+	.pkt-pts { align-items: flex-end; min-width: 52px; }
+	.pkt-pts-v { font-size: 17px; font-weight: 700; color: $ink; }
+	.pkt-pts-k { font-size: 10px; color: $ink3; }
+	.pkt-tops { margin-top: 8px; padding-top: 6px; border-top-width: 1px; border-top-style: solid; border-top-color: rgba(0, 0, 0, 0.06); }
+	.pkt-top { margin-top: 3px; }
+	.pkt-top-n { width: 20px; font-size: 12px; font-weight: 700; color: $ink3; }
+	.pkt-top-name { font-size: 13px; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.pkt-me { padding: 0 5px; border-radius: 6px; background-color: $orange; margin-left: 4px; margin-right: 6px; }
+	.pkt-me-t { font-size: 10px; font-weight: 700; color: #FFFFFF; }
+	.pkt-top-v { font-size: 13px; font-weight: 700; color: $ink; }
+</style>

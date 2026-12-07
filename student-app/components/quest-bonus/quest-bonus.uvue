@@ -1,0 +1,92 @@
+<template>
+	<!-- 宝箱后面「还想多练(不算今天的任务)」+「明天还有…」,照网页版 .hq-bonus 画。
+	     手机一张一行;≥ 700 宽按每张至少 260 宽排几列(网页版 grid auto-fill minmax(260px, 1fr))。 -->
+	<view v-if="bonus.length > 0 || later.length > 0" class="qb-root">
+		<text v-if="bonus.length > 0" class="qb-h">{{ hasTasks ? '还想多练(不算今天的任务)' : '今天可以练这些' }}</text>
+		<view class="qb-grid">
+			<view v-for="(b, i) in bonus" :key="b.key" :class="b.done ? 'qb-card qb-card-done' : 'qb-card'" :style="cardBox(i)"
+				:hover-class="canTap(b) ? 'eh-press' : 'none'" @click="tap(b)">
+				<view :class="'qb-ico ' + icoBg(b)">
+					<text class="qb-ico-t">{{ b.done ? '✅' : b.icon }}</text>
+				</view>
+				<view class="eh-grow qb-body">
+					<text class="qb-title">{{ b.title }}</text>
+					<text class="qb-sub">{{ b.sub }}</text>
+				</view>
+				<text :class="b.done ? 'qb-go-done' : 'qb-go'">{{ b.done ? (b.doneText ?? '做完了') : '›' }}</text>
+			</view>
+		</view>
+		<text v-if="later.length > 0" class="qb-later">{{ laterLine }}</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import type { QuestNode } from '@/common/questModel'
+
+	const props = defineProps<{
+		bonus: QuestNode[]
+		later: { title: string; when: string }[]
+		hasTasks: boolean
+		/** 这一块能用的宽度 */
+		width: number
+		/** 屏幕宽 ≥ 700 才排几列 */
+		multi: boolean
+		busy: boolean
+	}>()
+	const emit = defineEmits<{ (e: 'run', key: string): void }>()
+
+	const GAP = 8
+	const cols = computed(() => (props.multi ? Math.max(1, Math.floor((props.width + GAP) / (260 + GAP))) : 1))
+	const cardW = computed(() => (props.width - GAP * (cols.value - 1)) / cols.value)
+
+	function cardBox(i: number) {
+		const c = cols.value
+		return {
+			width: cardW.value + 'px',
+			marginLeft: (i % c === 0 ? 0 : GAP) + 'px',
+			marginTop: (i < c ? 0 : GAP) + 'px',
+		}
+	}
+	function icoBg(b: QuestNode): string {
+		const t = b.done ? 'green' : b.tone
+		if (t === 'sky') return 'eh-bg-sky'
+		if (t === 'green') return 'eh-bg-green'
+		if (t === 'navy') return 'eh-bg-navy'
+		if (t === 'yellow') return 'eh-bg-yellow'
+		if (t === 'coral') return 'eh-bg-coral'
+		if (t === 'gray') return 'qb-bg-gray'
+		return 'eh-bg-orange'
+	}
+	function canTap(b: QuestNode): boolean {
+		return !props.busy && !(b.done && b.kind !== 'quiz')
+	}
+	function tap(b: QuestNode) {
+		if (!canTap(b)) return
+		emit('run', b.key)
+	}
+	const laterLine = computed(() => {
+		const l = props.later
+		const head = l.slice(0, 2).map((x) => x.title + '(' + x.when + ')').join('、')
+		return '🔒 ' + head + (l.length > 2 ? ' 等 ' + l.length + ' 件' : '')
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.qb-root { }
+	.qb-h { margin: 0 4px 8px 4px; font-size: 13px; font-weight: 700; color: $ink2; }
+	.qb-grid { flex-direction: row; flex-wrap: wrap; }
+	.qb-card { flex-direction: row; align-items: center; padding: 10px 14px; border-radius: 18px; background-color: rgba(255, 255, 255, 0.7);
+		border-width: 2px; border-style: dashed; border-color: #F6B996; }
+	.qb-card-done { border-style: solid; border-color: #CDEBD2; }
+	.qb-ico { width: 40px; height: 40px; border-radius: 13px; align-items: center; justify-content: center; }
+	.qb-ico-t { font-size: 20px; }
+	.qb-bg-gray { background-color: #EFE6DC; }
+	.qb-body { margin-left: 12px; margin-right: 12px; }
+	.qb-title { font-size: 15px; font-weight: 700; color: $ink; line-height: 20px; }
+	.qb-sub { margin-top: 1px; font-size: 12.5px; color: $ink2; line-height: 18px; }
+	.qb-go { font-size: 20px; font-weight: 700; color: $orange-deep; }
+	.qb-go-done { font-size: 13px; font-weight: 700; color: $green-deep; font-family: 'HQNum'; }
+	.qb-later { margin: 10px 4px 0 4px; font-size: 13px; color: $ink2; line-height: 19px; }
+</style>

@@ -1,0 +1,90 @@
+<template>
+	<!-- 单元考试成绩卡(网页 components/unitExam/ExamCert.tsx + eh.css .eh-cert): 纸、虚线框、大分数、旋转的双线印章、三格数字、右下角小鹰。
+	     成绩页上面一张、「全屏拍照」里一张、「保存成绩卡」那页截图的也是它,长得一样。只在 A / B / C 级出;D 级不出。
+	     双线印章: 网页是 border double,App 不认 double,用外圈 + 里面再套一圈细线。小鹰伸出卡纸右下角,卡纸要 overflow visible。 -->
+	<view class="xc-card" :style="{ width: w + 'px' }">
+		<view class="xc-dash" />
+		<view class="eh-row xc-brandrow">
+			<image class="xc-mark" src="/static/eagle-orange.png" mode="aspectFit" />
+			<text class="xc-brand eh-grow">飞鹰AI英语 · 单元考试</text>
+			<text class="xc-date">{{ date }}</text>
+		</view>
+		<text v-if="name != ''" class="xc-who">{{ name }}</text>
+		<text class="xc-what">{{ what }}</text>
+		<view class="eh-row xc-scorebox">
+			<text :class="'xc-score xc-score-' + tone" :style="{ fontSize: scoreSize + 'px', lineHeight: Math.round(scoreSize * 1.16) + 'px' }">{{ shown }}</text>
+			<text :class="'xc-score-u xc-score-' + tone" :style="{ marginBottom: Math.round(scoreSize * 0.16) + 'px' }">分</text>
+			<view :class="'xc-stamp xc-stamp-' + tone" :style="{ opacity: stampIn ? 1 : 0, transform: stampIn ? 'rotate(-14deg) scale(1)' : 'rotate(-14deg) scale(1.8)' }">
+				<view :class="'xc-stamp-in xc-stamp-' + tone" />
+				<text :class="'xc-stamp-t xc-stamp-t-' + tone">{{ grade + ' 级' }}</text>
+				<text :class="'xc-stamp-s xc-stamp-t-' + tone">{{ gradeText }}</text>
+			</view>
+		</view>
+		<view class="eh-row xc-facts">
+			<view v-for="(f, i) in facts" :key="i" class="xc-fact" :style="{ marginLeft: i > 0 ? '6px' : '0px' }">
+				<text class="xc-fact-v">{{ f[0] }}</text>
+				<text class="xc-fact-k">{{ f[1] }}</text>
+			</view>
+		</view>
+		<view class="xc-foot"><text class="xc-foot-t">{{ foot }}</text></view>
+		<image class="xc-mascot" :src="mascot" mode="aspectFit" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	const props = defineProps<{
+		tone: string
+		name: string
+		what: string
+		/** 卡上显示的分数(成绩页会从 0 数上来) */
+		shown: number
+		grade: string
+		gradeText: string
+		/** 三格: [数, 说明] */
+		facts: string[][]
+		foot: string
+		date: string
+		mascot: string
+		w: number
+		stampIn: boolean
+	}>()
+
+	/** 分数字号: 网页 92;卡窄时跟着缩,别把印章挤到分数上 */
+	const scoreSize = computed((): number => Math.max(64, Math.min(92, Math.round(props.w * 0.24))))
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.xc-card { position: relative; overflow: visible; background-color: $paper; border-radius: 24px; padding: 18px 20px 18px;
+		box-shadow: 0 5px 0 rgba(0, 0, 0, 0.14); }
+	.xc-dash { position: absolute; left: 8px; top: 8px; right: 8px; bottom: 8px; border-width: 2px; border-style: dashed; border-color: $line; border-radius: 18px; }
+	.xc-brandrow { overflow: visible; }
+	.xc-mark { width: 18px; height: 18px; margin-right: 6px; }
+	.xc-brand { font-size: 12px; font-weight: 700; color: $ink2; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+	.xc-date { font-size: 12px; font-weight: 700; color: $ink3; margin-left: 6px; }
+	.xc-who { margin-top: 12px; font-size: 26px; line-height: 30px; font-weight: 700; color: $ink; }
+	.xc-what { margin-top: 4px; font-size: 15px; line-height: 21px; font-weight: 700; color: $ink; padding-right: 8px; }
+	.xc-scorebox { position: relative; overflow: visible; align-items: flex-end; margin-top: 4px; }
+	.xc-score { font-family: 'HQNum'; font-weight: 700; }
+	.xc-score-u { font-family: 'HQNum'; font-size: 28px; line-height: 34px; font-weight: 700; margin-left: 2px; }
+	.xc-score-great { color: $green-deep; }
+	.xc-score-good { color: $orange-deep; }
+	.xc-stamp { position: absolute; right: 2px; top: -6px; width: 96px; height: 96px; border-radius: 48px; border-width: 3px; border-style: solid;
+		background-color: rgba(255, 255, 255, 0.6); align-items: center; justify-content: center;
+		transition-property: opacity, transform; transition-duration: 450ms; transition-timing-function: ease-out; }
+	.xc-stamp-in { position: absolute; left: 3px; top: 3px; width: 84px; height: 84px; border-radius: 42px; border-width: 1.5px; border-style: solid; background-color: rgba(255, 255, 255, 0); }
+	.xc-stamp-great { border-color: $green-btn; }
+	.xc-stamp-good { border-color: $orange-btn; }
+	.xc-stamp-t { font-size: 22px; line-height: 26px; font-weight: 900; letter-spacing: 2px; }
+	.xc-stamp-s { font-size: 10px; line-height: 13px; font-weight: 700; }
+	.xc-stamp-t-great { color: $green-btn; }
+	.xc-stamp-t-good { color: $orange-btn; }
+	.xc-facts { margin-top: 14px; margin-right: 62px; }
+	.xc-fact { flex: 1; background-color: $paper2; border-radius: 12px; padding: 8px 6px; align-items: center; }
+	.xc-fact-v { font-family: 'HQNum'; font-weight: 700; font-size: 20px; line-height: 24px; color: $ink; }
+	.xc-fact-k { font-size: 11px; line-height: 15px; font-weight: 700; color: $ink2; }
+	.xc-foot { margin-top: 12px; padding-top: 10px; padding-right: 70px; border-top-width: 1px; border-top-style: dashed; border-top-color: $line; }
+	.xc-foot-t { font-size: 12px; line-height: 17px; color: $ink2; }
+	.xc-mascot { position: absolute; right: -16px; bottom: -20px; width: 100px; height: 100px; }
+</style>

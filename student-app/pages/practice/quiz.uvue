@@ -1,0 +1,250 @@
+<template>
+	<!-- 测试(选择题,网页 pages/QuizPractice.tsx + styles/pages/practice.css,原型 learn/quiz.html): 看中文选英文,点一个选项就交、当场判。
+	     规矩(和网页一样): 只认点下去的那一个;判完记学习记录、错的进错题本;第 10 题做完自动交作业、去 /student/completion;
+	     换题 / 判完 350ms 内的点击不算(「下一题」和选项在同一片位置);「连对 N」在右上角题号旁边,只换数字不挪版面;答错手机震一下;答完读一遍这个词。
+	     没有的: 键盘 1–4 / A–D 选(App 没键盘)。 -->
+	<view class="eh-screen qz-root" :style="{ height: screen.height + 'px' }" @touchstart="onTouch">
+		<pr-load-error v-if="error != ''" :where="where" title="测试题暂时没准备好" :message="error" @retry="retry" />
+		<pr-layout v-else :where="where" :sub="subText" :total="questions.length" :results="results" :current-index="currentIndex" :wrongs="wrongs"
+			wrongs-title="刚才选错的" :side-note="sideNote" :exit-text="exitText" :asking="asking" :loading="loading || questions.length == 0" loading-text="正在出测试题…"
+			:from-homework="fromHomework" :group="groupIndex" @ask="onAsk" @stay="asking = false" @exit="leave" @touch="onTouch" @speak="onSpeakWrong">
+			<template #right>
+				<view :class="combo >= 2 ? 'qz-combo qz-combo-on' : 'qz-combo'"><text :class="combo >= 2 ? 'qz-combo-t qz-combo-t-on' : 'qz-combo-t'">{{ combo >= 2 ? ('🔥 连对 ' + combo) : ('连对 ' + combo) }}</text></view>
+			</template>
+			<view v-if="currentQuestion != null" :key="'q' + currentIndex" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<view class="qz-prompt">
+					<view class="eh-row eh-wrap qz-meanrow">
+						<text v-if="prompt.pos != ''" class="qz-pos">{{ prompt.pos }}</text>
+						<text class="qz-mean" :style="{ fontSize: (screen.width >= 900 ? 32 : 26) + 'px', lineHeight: (screen.width >= 900 ? 41 : 34) + 'px' }">{{ prompt.text }}</text>
+					</view>
+					<text v-if="prompt.ask != ''" class="qz-ask">{{ prompt.ask }}</text>
+				</view>
+				<view class="eh-row eh-wrap qz-opts">
+					<view v-for="(opt, idx) in currentQuestion!.options" :key="currentIndex + '-' + idx" :class="optClass(opt)" :style="{ width: optW + 'px', marginRight: (twoCol && idx % 2 == 0 ? 10 : 0) + 'px' }" @click="handleSelect(opt)">
+						<view :class="optLetterClass(opt)"><text :class="isChecking && (isRight(opt) || opt == selectedAnswer) ? 'qz-letter-t qz-letter-t-w' : 'qz-letter-t'">{{ letterOf(idx) }}</text></view>
+						<text class="qz-optword eh-grow">{{ opt }}</text>
+						<text v-if="isChecking && isRight(opt)" class="qz-mark qz-mark-ok">✓</text>
+						<text v-else-if="isChecking && opt == selectedAnswer" class="qz-mark qz-mark-no">✗</text>
+					</view>
+				</view>
+			</view>
+
+			<template #dock>
+				<view v-if="currentQuestion != null">
+					<template v-if="isChecking">
+						<pr-feedback :ok="isCorrect" :title="isCorrect ? (combo >= 2 ? ('答对了!连对 ' + combo + ' 题') : '答对了!') : ''"
+							:pick-wrong="isCorrect ? '' : selectedAnswer" :pick-right="isCorrect ? '' : currentQuestion!.correct_answer"
+							:note="isCorrect ? '' : '这个词进了错题本,结算时再看一眼'" :word="currentQuestion!.word" :word-id="currentQuestion!.word_id"
+							:phonetic="phon" :meaning="meaningLine" />
+						<view :class="isCorrect ? 'eh-btn eh-btn-green pr-lg qz-mt8' : 'eh-btn eh-btn-primary pr-lg qz-mt8'" hover-class="eh-btn-down" @click="next">
+							<text class="eh-btn-t">{{ isLast ? '看结算' : '下一题' }}</text>
+						</view>
+					</template>
+					<text v-else class="qz-dockhint">点一个选项就交卷</text>
+				</view>
+			</template>
+		</pr-layout>
+
+		<eh-focus :nudge="nudge && !loading" :block="netIdle && !loading && !hidden" :hidden="hidden" :back-at="backAt" :back-ms="backMs"
+			:nudge-top="screen.topInset + 100" page="/student/units/quiz" @wake="onTouch" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { back } from '@/common/nav'
+	import { play, stop } from '@/common/audio'
+	import { createPractice } from '@/common/prPractice'
+	import { createStageLife } from '@/common/prLife'
+	import { createTapGuard } from '@/common/prGuard'
+	import { quizPrompt, wrapPhonetic, fmtClock, intArg, vibrateWrong, stageBodyW } from '@/common/prModel'
+	import type { PrQuestion, PrSideWord, QuizPrompt } from '@/common/prModel'
+
+	const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F']
+
+	const P = createPractice('quiz', 'AI测试', 'choice', 10)
+	const questions = P.questions
+	const loading = P.loading
+	const error = P.error
+	const currentIndex = P.currentIndex
+	const isChecking = P.isChecking
+	const isCorrect = P.isCorrect
+	const results = P.results
+	const timeSpent = P.timeSpent
+	const guard = createTapGuard(350)
+
+	const unitId = ref(-1)
+	const groupIndex = ref(0)
+	const fromHomework = ref(false)
+	const asking = ref(false)
+	let leaving = false
+
+	const selectedAnswer = ref('')
+	const combo = ref(0)
+	const maxCombo = ref(0)
+	const wrongs = ref<PrSideWord[]>([])
+
+	const currentQuestion = computed((): PrQuestion | null => (currentIndex.value < questions.value.length ? questions.value[currentIndex.value] : null))
+	const prompt = computed((): QuizPrompt => quizPrompt(currentQuestion.value))
+	const isLast = computed((): boolean => currentIndex.value >= questions.value.length - 1)
+	const where = computed((): string => (P.unitName.value != '' ? P.unitName.value : (unitId.value == 0 ? '错题' : '本单元')) + ' · 测试')
+	const phon = computed((): string => (currentQuestion.value != null ? wrapPhonetic(currentQuestion.value!.phonetic) : ''))
+	const meaningLine = computed((): string => {
+		const q = currentQuestion.value
+		if (q == null) return ''
+		const t = prompt.value.text != '' ? prompt.value.text : q.meaning
+		return (prompt.value.pos != '' ? prompt.value.pos + ' ' : '') + t
+	})
+
+	const answered = computed((): number => {
+		let n = 0
+		for (const r of results.value) if (r !== null && r !== undefined) n++
+		return n
+	})
+	const accuracy = computed((): number => (answered.value > 0 ? Math.round((P.score.value / answered.value) * 100) : 0))
+	const subText = computed((): string => (answered.value > 0 ? '正确率 ' + accuracy.value + '% · ' + fmtClock(timeSpent.value) : '用时 ' + fmtClock(timeSpent.value)))
+	const sideNote = computed((): string => (maxCombo.value >= 2 ? '这一轮最多连对 ' + maxCombo.value + ' 题 · 已经答对 ' + P.score.value + ' 题' : ''))
+	const exitText = computed((): string => {
+		const n = questions.value.length
+		if (answered.value > 0) return '做过的 ' + answered.value + ' 题已经记下了,错的进了错题本。下次进来会重新出 ' + n + ' 题' + (fromHomework.value ? ',作业要做完一整轮才交' : '') + '。'
+		return '下次进来会重新出 ' + n + ' 题。'
+	})
+
+	// ---- 选项排版: 宽 ≥ 640 的题卡两列(网页 .eh-opts.eh-two) ----
+	const cardInnerW = computed((): number => stageBodyW(screen.width, true) - 2 - (screen.width >= 900 ? 64 : 36))
+	const twoCol = computed((): boolean => screen.width >= 640)
+	const optW = computed((): number => (twoCol.value ? Math.floor((cardInnerW.value - 10) / 2) : cardInnerW.value))
+
+	function letterOf(idx: number): string {
+		return idx < LETTERS.length ? LETTERS[idx] : String(idx + 1)
+	}
+	function isRight(opt: string): boolean {
+		const q = currentQuestion.value
+		return q != null && opt == q.correct_answer
+	}
+	function optClass(opt: string): string {
+		if (!isChecking.value) return 'eh-row qz-opt'
+		if (isRight(opt)) return 'eh-row qz-opt qz-opt-right'
+		if (opt == selectedAnswer.value) return 'eh-row qz-opt qz-opt-wrong'
+		return 'eh-row qz-opt qz-opt-dim'
+	}
+	function optLetterClass(opt: string): string {
+		if (!isChecking.value) return 'qz-letter'
+		if (isRight(opt)) return 'qz-letter qz-letter-right'
+		if (opt == selectedAnswer.value) return 'qz-letter qz-letter-wrong'
+		return 'qz-letter'
+	}
+
+	function onSpeakWrong(i: number) {
+		if (i < wrongs.value.length) play(wrongs.value[i].word, wrongs.value[i].wordId > 0 ? wrongs.value[i].wordId : null, 1)
+	}
+
+	function handleSelect(answer: string) {
+		const q = currentQuestion.value
+		if (isChecking.value || q == null || guard.accidental()) return
+		selectedAnswer.value = answer
+		const correct = answer == q.correct_answer
+		P.recordAnswer(correct, '')
+		play(q.word, q.word_id > 0 ? q.word_id : null, 1)
+		if (correct) {
+			const n = combo.value + 1
+			combo.value = n
+			if (n > maxCombo.value) maxCombo.value = n
+		} else {
+			combo.value = 0
+			vibrateWrong()
+			wrongs.value = wrongs.value.concat([{
+				key: currentIndex.value + '-' + q.word_id,
+				word: q.word,
+				line: prompt.value.text + ' · 选成了 ' + answer,
+				wordId: q.word_id,
+				speakText: q.word,
+			}])
+		}
+	}
+
+	function next() {
+		if (!isChecking.value || guard.accidental()) return
+		P.goToNext(() => { selectedAnswer.value = '' })
+	}
+
+	function retry() { P.load() }
+
+	// 换题、判完都重新计 350ms(上一下点在同一片位置,会直接点穿下一步)
+	watch([currentIndex, questions], () => { if (currentQuestion.value != null) guard.mark() })
+	watch(isChecking, (v: boolean) => { if (v) guard.mark() })
+
+	// ---- 发呆 / 切出 / 心跳 / 时长 ----
+	const life = createStageLife(P.net, () => ({ unitId: unitId.value, unitName: P.unitName.value, ready: questions.value.length > 0 }), true, true)
+	const nudge = life.nudge
+	const hidden = life.hidden
+	const backAt = life.backAt
+	const backMs = life.backMs
+	const netIdle = computed((): boolean => P.net.idle.value)
+	function onTouch() { life.touch() }
+
+	// ---- 退出 ----
+	function onAsk() { asking.value = true }
+	function leave() {
+		if (leaving) return
+		leaving = true
+		asking.value = false
+		back()
+	}
+
+	onLoad((q) => {
+		const raw = q['unitId']
+		unitId.value = typeof raw === 'string' && !isNaN(parseInt(raw as string)) ? parseInt(raw as string) : -1
+		groupIndex.value = intArg(q['groupIndex'])
+		fromHomework.value = q['fromHomework'] === '1'
+		P.begin(unitId.value, groupIndex.value, intArg(q['assignmentId']), fromHomework.value)
+	})
+	onShow(() => { refreshScreen(); life.show() })
+	onHide(() => { life.hide() })
+	onReady(() => { refreshScreen(); life.ready() })
+	onResize(() => { refreshScreen(); guard.shift() })
+	onUnload(() => {
+		life.unload()
+		P.dispose()
+		stop()
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving || loading.value || error.value != '') return false
+		if (asking.value) { asking.value = false; return true }
+		asking.value = true
+		return true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.qz-root { flex-direction: column; }
+	.qz-mt8 { margin-top: 8px; }
+	.qz-combo { height: 28px; padding: 0 9px; border-radius: 14px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 6px; }
+	.qz-combo-on { background-color: $orange-soft; }
+	.qz-combo-t { font-size: 12px; font-weight: 700; color: $ink3; }
+	.qz-combo-t-on { color: $orange-deep; }
+
+	.qz-prompt { align-items: center; padding-top: 4px; }
+	.qz-meanrow { justify-content: center; align-items: flex-end; }
+	.qz-pos { font-size: 15px; font-weight: 700; color: $ink3; margin-right: 6px; }
+	.qz-mean { font-weight: 700; color: $ink; text-align: center; }
+	.qz-ask { font-size: 14px; font-weight: 600; color: $ink2; margin-top: 10px; }
+
+	.qz-opts { margin-top: 16px; }
+	.qz-opt { padding: 10px 14px; margin-bottom: 10px; border-radius: 16px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 3px 0 $edge; }
+	.qz-opt-right { border-color: $green-btn; background-color: $green-soft; box-shadow: 0 3px 0 #BFE8C6; }
+	.qz-opt-wrong { border-color: $coral; background-color: $coral-soft; box-shadow: 0 3px 0 #F6C2C2; }
+	.qz-opt-dim { opacity: 0.5; }
+	.qz-letter { width: 30px; height: 30px; border-radius: 10px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 12px; }
+	.qz-letter-right { background-color: $green-btn; }
+	.qz-letter-wrong { background-color: $coral; }
+	.qz-letter-t { font-family: 'HQNum'; font-weight: 700; font-size: 15px; color: $ink2; }
+	.qz-letter-t-w { color: #FFFFFF; }
+	.qz-optword { font-family: 'BoardWord'; font-weight: 700; font-size: 18px; color: $ink; }
+	.qz-mark { font-weight: 700; font-size: 18px; margin-left: 8px; }
+	.qz-mark-ok { color: $green-deep; }
+	.qz-mark-no { color: $coral-deep; }
+	.qz-dockhint { text-align: center; font-size: 12px; color: $ink3; }
+</style>

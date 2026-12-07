@@ -1,0 +1,132 @@
+<template>
+	<!-- 新功能公告(网页 components/WhatsNewNudge.tsx): 学生首页打开时弹一次,说清多了什么、在哪儿点。
+	     条目来自 common/whatsNewData.ts(脚本从网页版 data/whatsNew.ts 抄学生那几条,别手改)。
+	     已读按 id 存在这台设备上,永不重弹;第一次用的设备只看近 30 天的;一次最多 3 条。
+	     gate = tutor / paper 的条目先问这个孩子能不能用(本校开了小鹰老师 / 试卷库),能用才弹,不能用也不记已读。
+	     学习页都是单独的页面,这里只挂在首页,所以不用像网页那样判「正在答题不打断」。
+	     「去看看」只在 App 里有那一页时才给(网页地址经 common/nav 换成 App 页面)。 -->
+	<eh-sheet v-if="pending.length > 0" title="有新功能可以用了" @close="dismiss">
+		<text class="eh-t-xs eh-c-faint wn-sub">{{ pending.length > 1 ? (pending.length + ' 项更新') : '看看在哪儿用' }}</text>
+		<view v-for="(e, i) in pending" :key="e.id" :class="i > 0 ? 'wn-item wn-line' : 'wn-item'">
+			<text class="eh-h3">{{ e.title }}</text>
+			<text class="eh-t-sm wn-desc">{{ e.desc }}</text>
+			<view class="eh-row-top wn-where">
+				<text class="wn-pin">📍</text>
+				<text class="eh-grow wn-where-t"><text class="wn-where-k">在哪儿用：</text><text class="wn-where-v">{{ e.where }}</text></text>
+			</view>
+			<view v-if="canGo(e)" class="eh-row eh-btn eh-btn-primary eh-btn-sm wn-go" hover-class="eh-btn-down" @click="goTo(e)">
+				<text class="eh-btn-t-sm">去看看 ›</text>
+			</view>
+		</view>
+		<view class="eh-btn eh-btn-ghost wn-ok" hover-class="eh-press" @click="dismiss"><text class="eh-btn-t-ink">知道了</text></view>
+	</eh-sheet>
+</template>
+
+<script setup lang="ts">
+	import { get } from '@/common/http'
+	import { go, isPorted } from '@/common/nav'
+	import { WHATS_NEW_STUDENT, WHATS_NEW_GRACE_DAYS } from '@/common/whatsNewData'
+	import type { WhatsNewItem } from '@/common/whatsNewData'
+
+	const SEEN_KEY = 'whats_new_seen_v1'
+	const INIT_KEY = 'whats_new_initialized_v1'
+	const MAX_SHOWN = 3
+
+	const seen = ref<string[]>([])
+	const ready = ref(false)
+	const gateTutor = ref(-1)   // -1 还没问 / 0 不能用 / 1 能用
+	const gatePaper = ref(-1)
+
+	function readSeen(): string[] {
+		const raw = uni.getStorageSync(SEEN_KEY)
+		if (typeof raw != 'string' || raw == '') return []
+		try {
+			const list = JSON.parse(raw as string)
+			const out: string[] = []
+			if (Array.isArray(list)) {
+				for (const x of (list as any[])) { if (typeof x == 'string') out.push(x as string) }
+			}
+			return out
+		} catch (e) {
+			return []
+		}
+	}
+	function writeSeen(ids: string[]) {
+		const keep = ids.length > 200 ? ids.slice(ids.length - 200) : ids
+		uni.setStorageSync(SEEN_KEY, JSON.stringify(keep))
+	}
+	/** 这台设备第一次用: 30 天前的老条目直接记成看过,别一次弹一堆历史功能 */
+	function initOnce() {
+		const done = uni.getStorageSync(INIT_KEY)
+		if (done == '1') return
+		const cutoff = Date.now() - WHATS_NEW_GRACE_DAYS * 86400000
+		const list = readSeen()
+		for (const e of WHATS_NEW_STUDENT) {
+			const t = new Date(e.date + 'T00:00:00+08:00').getTime()
+			if (!isNaN(t) && t < cutoff && list.indexOf(e.id) < 0) list.push(e.id)
+		}
+		writeSeen(list)
+		uni.setStorageSync(INIT_KEY, '1')
+	}
+	function gateOk(e: WhatsNewItem): boolean {
+		if (e.gate == '') return true
+		if (e.gate == 'tutor') return gateTutor.value == 1
+		if (e.gate == 'paper') return gatePaper.value == 1
+		return false
+	}
+
+	const pending = computed((): WhatsNewItem[] => {
+		const out: WhatsNewItem[] = []
+		if (!ready.value) return out
+		for (const e of WHATS_NEW_STUDENT) {
+			if (out.length >= MAX_SHOWN) break
+			if (seen.value.indexOf(e.id) >= 0) continue
+			if (!gateOk(e)) continue
+			out.push(e)
+		}
+		return out
+	})
+
+	function canGo(e: WhatsNewItem): boolean { return e.route != '' && isPorted(e.route) }
+	function dismiss() {
+		const ids = seen.value.slice(0)
+		for (const e of pending.value) { if (ids.indexOf(e.id) < 0) ids.push(e.id) }
+		writeSeen(ids)
+		seen.value = ids
+	}
+	function goTo(e: WhatsNewItem) {
+		const r = e.route
+		dismiss()
+		go(r)
+	}
+
+	onMounted(() => {
+		initOnce()
+		seen.value = readSeen()
+		let needTutor = false
+		let needPaper = false
+		for (const e of WHATS_NEW_STUDENT) {
+			if (seen.value.indexOf(e.id) >= 0) continue
+			if (e.gate == 'tutor') needTutor = true
+			if (e.gate == 'paper') needPaper = true
+		}
+		if (needTutor) get<any>('/student/tutor/status').then((r: any) => { gateTutor.value = r['enabled'] === true ? 1 : 0 }).catch((_: any) => { gateTutor.value = 0 })
+		if (needPaper) get<any>('/student/paper-quiz/status').then((r: any) => { gatePaper.value = r['enabled'] === true ? 1 : 0 }).catch((_: any) => { gatePaper.value = 0 })
+		ready.value = true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.wn-sub { margin-bottom: 2px; }
+	.wn-item { padding-top: 12px; padding-bottom: 12px; }
+	.wn-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.wn-desc { margin-top: 4px; }
+	.wn-where { margin-top: 8px; padding: 8px 10px; border-radius: 12px; background-color: $paper2; }
+	.wn-pin { font-size: 13px; margin-right: 4px; }
+	.wn-where-t { font-size: 13px; line-height: 19px; color: $ink2; }
+	.wn-where-k { font-size: 13px; font-weight: 700; color: $ink; }
+	.wn-where-v { font-size: 13px; color: $ink2; }
+	.wn-go { align-self: flex-start; margin-top: 10px; }
+	.wn-ok { margin-top: 8px; }
+</style>

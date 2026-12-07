@@ -1,0 +1,143 @@
+<template>
+	<!-- 家长分享图那一页的外壳(网页 components/report/ShareImageDialog: 画图 → 分享图片 / 保存图片 / 复制文字版)。
+	     网页是先在 canvas 上画好再转成图;App 上图就是一棵 view,点「保存图片」时用 takeSnapshot 把它截成图片存相册,
+	     「分享图片」截完交给系统分享面板(能直接发微信)。截的是 slot 里那一整张(不受屏幕外面那截影响,真机上要再看一眼)。
+	     ready = 图已经摆好了(数据到了);没摆好时保存 / 分享是灰的,文字版有字就能复制。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top :title="title" :lined="true" />
+		<scroll-view direction="vertical" class="eh-grow">
+			<view class="ss-body" :style="{ paddingBottom: '20px' }">
+				<text v-if="ready" class="eh-t-sm ss-hint" :style="{ width: imgW + 'px' }">点下面「保存图片」存进相册,再发给家长</text>
+				<!-- 外面两层只管屏幕上好看(圆角 + 投影),截图只截最里面那层(直角,和网页导出的图一样) -->
+				<view class="ss-shadow" :style="{ width: imgW + 'px' }">
+					<view class="ss-clip">
+						<view ref="shotRef" class="ss-shot">
+							<slot></slot>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+		<!-- 还没图(在加载 / 任务没做完 / 出错)时不摆三个灰按钮,只看中间那句原因 -->
+		<view v-if="ready || text != ''" class="ss-dock" :style="{ paddingBottom: (12 + screen.bottomInset) + 'px' }">
+			<view :style="{ width: imgW + 'px' }">
+				<view v-if="canShare" :class="ready && !busy ? 'eh-btn eh-btn-primary eh-row' : 'eh-btn eh-btn-off eh-row'" hover-class="eh-btn-down" @click="share">
+					<image class="ss-ico" src="/static/icons/hx-share-white.png" mode="aspectFit" />
+					<text :class="ready && !busy ? 'eh-btn-t' : 'eh-btn-t-off'">{{ busy && busyKind == 'share' ? '正在准备…' : '分享图片' }}</text>
+				</view>
+				<view class="eh-row ss-two">
+					<view :class="ready && !busy ? 'eh-btn eh-btn-ghost eh-row eh-grow' : 'eh-btn eh-btn-off eh-row eh-grow'" hover-class="eh-press" @click="save">
+						<image class="ss-ico" :src="ready && !busy ? '/static/icons/hx-download-ink.png' : '/static/icons/hx-download-off.png'" mode="aspectFit" />
+						<text :class="ready && !busy ? 'eh-btn-t-ink' : 'ss-off-t'">{{ busy && busyKind == 'save' ? '正在保存…' : '保存图片' }}</text>
+					</view>
+					<view :class="text != '' ? 'eh-btn eh-btn-ghost eh-row eh-grow ss-ml10' : 'eh-btn eh-btn-off eh-row eh-grow ss-ml10'" hover-class="eh-press" @click="copyText">
+						<image class="ss-ico" src="/static/icons/hx-copy-ink.png" mode="aspectFit" />
+						<text :class="text != '' ? 'eh-btn-t-ink' : 'ss-off-t'">复制文字版</text>
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+
+	const props = defineProps<{ title: string; text: string; ready: boolean; imgW: number }>()
+
+	const shotRef = ref<UniElement | null>(null)
+	const busy = ref(false)
+	const busyKind = ref('')
+	let canShareFlag = false
+	// #ifdef APP
+	canShareFlag = true
+	// #endif
+	const canShare = canShareFlag
+
+	/** 截图: 等一帧让图摆稳,截完把临时文件路径交出去;截不了给 '' */
+	function snap(done: (path: string) => void) {
+		const el = shotRef.value
+		if (el == null) { done(''); return }
+		setTimeout(() => {
+			let handled = false
+			// #ifdef APP
+			handled = true
+			el.takeSnapshot({
+				success: (res: TakeSnapshotSuccess) => { done(res.tempFilePath) },
+				fail: () => { done('') },
+			})
+			// #endif
+			if (!handled) done('')
+		}, 80)
+	}
+
+	function save() {
+		if (!props.ready || busy.value) return
+		busy.value = true
+		busyKind.value = 'save'
+		snap((path: string) => {
+			if (path == '') {
+				busy.value = false
+				uni.showToast({ title: '图没截下来,可以先点「复制文字版」发给家长', icon: 'none', duration: 3000 })
+				return
+			}
+			uni.saveImageToPhotosAlbum({
+				filePath: path,
+				success: () => { busy.value = false; uni.showToast({ title: '存好了,在相册里,发给家长吧', icon: 'none' }) },
+				fail: () => { busy.value = false; uni.showToast({ title: '没存进相册: 要在系统设置里允许 App 用相册。也可以先复制文字版', icon: 'none', duration: 3000 }) },
+			})
+		})
+	}
+
+	function share() {
+		if (!props.ready || busy.value) return
+		busy.value = true
+		busyKind.value = 'share'
+		snap((path: string) => {
+			if (path == '') {
+				busy.value = false
+				uni.showToast({ title: '图没截下来,可以先点「复制文字版」发给家长', icon: 'none', duration: 3000 })
+				return
+			}
+			// #ifdef APP
+			try {
+				uni.shareWithSystem({
+					type: 'image',
+					imageUrl: path,
+					success: () => { busy.value = false },
+					fail: () => { busy.value = false; uni.showToast({ title: '没有分享成功,可以先保存图片再发', icon: 'none' }) },
+				})
+			} catch (e) {
+				// 这台设备 / 这个基座没有系统分享: 不卡住按钮,让孩子改用保存图片
+				busy.value = false
+				uni.showToast({ title: '这台设备分享不了,可以先保存图片再发', icon: 'none' })
+			}
+			// #endif
+		})
+	}
+
+	function copyText() {
+		if (props.text == '') return
+		uni.setClipboardData({
+			data: props.text,
+			success: () => { uni.showToast({ title: '文字版已复制,去微信粘贴发送', icon: 'none' }) },
+			fail: () => { uni.showToast({ title: '没复制上,截个屏也能发', icon: 'none' }) },
+		})
+	}
+
+	onMounted(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.ss-body { align-items: center; padding-top: 12px; }
+	.ss-hint { margin-bottom: 10px; }
+	.ss-shadow { border-radius: 14px; box-shadow: 0 6px 18px rgba(110, 62, 18, 0.16); background-color: $ground; }
+	.ss-clip { border-radius: 14px; overflow: hidden; }
+	.ss-shot { background-color: $ground; }
+	.ss-dock { align-items: center; padding-top: 12px; background-color: $ground; border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.ss-two { margin-top: 10px; }
+	.ss-ml10 { margin-left: 10px; }
+	.ss-ico { width: 18px; height: 18px; margin-right: 6px; }
+	.ss-off-t { font-size: 15px; font-weight: 700; color: #9C8B7B; }
+</style>

@@ -1,0 +1,385 @@
+<template>
+	<!-- 选词填空(网页 pages/FillBlankPractice.tsx + styles/pages/practice.css,原型 learn/fillblank.html): 一个词库 + 6 句话,每空一词、每词只用一次,填满一起交。
+	     规矩(和网页一样): 句子和词表按组作业只取这一组;交卷时每句记一条学习记录(错的进错题本),时长按净活动时长平摊;
+	     词库里的词是句子要的那个样子(helps / went),不是原形,错了的旁边写原形;交卷时交作业;去结算页用 redirectTo。
+	     点已经填了的空,词退回词库,下面出一条「撤销」;交卷后不自动跳走,结果一直留在屏幕上,看完自己点「看结算」(判完 350ms 内的点击不算)。
+	     词库: 手机和小平板钉在主按钮上面,大平板(≥ 1100)放进右边侧栏。
+	     没有的: 键盘回车提交、填一个词后把选中的空自动滚进屏幕(要自己往下滑)。 -->
+	<view class="eh-screen fb-root" :style="{ height: screen.height + 'px' }" @touchstart="onTouch">
+		<pr-load-error v-if="error != ''" :where="where" title="选词填空暂时没准备好" :message="error" @retry="retry" />
+		<pr-status v-else-if="phase == 'loading' || data == null" kind="loading" :where="where" loading-text="正在准备选词填空…" />
+		<pr-status v-else-if="data!.items.length == 0" kind="empty" :where="where" title="这一组还出不了选词填空"
+			message="选词填空要用单词的例句来出题,这里的单词还没有能挖空的例句。先去练听写或测试吧。" />
+		<pr-stage v-else :where="where" :count="countText" :count-tone="checked ? 'green' : ''" :steps="steps" :dock="true" :side="true"
+			:exit-text="exitText" :asking="asking" @ask="onAsk" @stay="asking = false" @exit="leave" @touch="onTouch">
+			<text v-if="!checked" class="fb-lead">先点一个空,再点词库里的词填进去。每个词只能用一次。</text>
+			<view :class="screen.width >= 900 ? 'pr-qcard fb-list fb-list-w' : 'pr-qcard fb-list'">
+				<pr-sentence v-for="(it, i) in data!.items" :key="i" :index="i" :sentence="it.sentence" :translation="it.translation" :answer="it.answer" :meaning="it.meaning"
+					:fill-word="wordOf(fills[i])" :active="activeIndex == i && phase == 'filling'" :checked="checked" :correct="isItemCorrect(i)" @tap="handleBlankClick(i)" />
+			</view>
+
+			<template #dock>
+				<template v-if="checked">
+					<view class="fb-sum">
+						<text class="fb-sum-big">{{ correctCount }}/{{ total }}</text>
+						<view class="eh-grow">
+							<text class="fb-sum-title">{{ correctCount == total ? '全对,太棒了!' : ('答对 ' + correctCount + ' 个') }}</text>
+							<text class="eh-t-sm">{{ correctCount == total ? '每一句都填对了,去结算页看看成绩' : ('错的 ' + wrongAnswers + ' 进了错题本,上面写着正确答案') }}</text>
+						</view>
+					</view>
+					<view class="eh-btn eh-btn-primary pr-lg fb-mt8" hover-class="eh-btn-down" @click="goResult"><text class="eh-btn-t">看结算</text></view>
+				</template>
+				<template v-else>
+					<template v-if="!wide">
+						<view v-if="undo != null" class="eh-row fb-undo">
+							<text class="fb-undo-t eh-grow">{{ undoText }}</text>
+							<view class="fb-undo-btn" hover-class="eh-press" @click="handleUndo"><text class="fb-undo-btn-t">撤销</text></view>
+						</view>
+						<pr-cloze :bank="data!.bank" :used-ids="usedIds" :disabled="phase != 'filling'" variant="dock"
+							:head0="allFilled ? '词库 · 全部填好了' : ('词库 · 现在填第 ' + (activeIndex + 1) + ' 句')"
+							:head1="allFilled ? '点句子里的词能换' : ('还剩 ' + (data!.bank.length - usedIds.length) + ' 个词')" @pick="handlePick" />
+					</template>
+					<view :class="allFilled ? 'eh-btn eh-btn-primary pr-lg fb-mt8' : 'eh-btn eh-btn-off pr-lg fb-mt8'" hover-class="eh-btn-down" @click="handleCheck">
+						<text :class="allFilled ? 'eh-btn-t' : 'eh-btn-t-off'">{{ allFilled ? '提交答案' : ('还差 ' + left + ' 个空') }}</text>
+					</view>
+				</template>
+			</template>
+
+			<template #side>
+				<pr-side v-if="checked" :cells="mapCells" :map-title="total + ' 个空'" :map-small="'对 ' + correctCount + ' · 错 ' + (total - correctCount)" :legend="noLegend"
+					:wrongs="sideWrongs" wrongs-title="填错的" :tips="noTips" @speak="onSpeakWrong" />
+				<pr-side v-else :cells="mapCells" :map-title="total + ' 个空'" :map-small="'填了 ' + filledCount + ' 个'" :legend="legend" :wrongs="noWrongs"
+					tips-title="怎么填" :tips="tips">
+					<template #top>
+						<view class="fb-bankcard">
+							<view class="eh-row fb-bank-h">
+								<text class="fb-bank-h3 eh-grow">词库</text>
+								<text class="fb-bank-small">{{ allFilled ? '全部填好了' : ('现在填第 ' + (activeIndex + 1) + ' 句 · 还剩 ' + (data!.bank.length - usedIds.length) + ' 个') }}</text>
+							</view>
+							<pr-cloze :bank="data!.bank" :used-ids="usedIds" :disabled="phase != 'filling'" variant="side" head0="" head1="" @pick="handlePick" />
+							<view v-if="undo != null" class="eh-row fb-undo fb-undo-side">
+								<text class="fb-undo-t eh-grow">{{ undoText }}</text>
+								<view class="fb-undo-btn" hover-class="eh-press" @click="handleUndo"><text class="fb-undo-btn-t">撤销</text></view>
+							</view>
+						</view>
+					</template>
+				</pr-side>
+			</template>
+		</pr-stage>
+
+		<eh-focus :nudge="nudge && phase == 'filling'" :block="netIdle && phase == 'filling' && !hidden" :hidden="hidden" :back-at="backAt" :back-ms="backMs"
+			:nudge-top="screen.topInset + 100" page="/student/units/fillblank" @wake="onTouch" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { back, pageFor } from '@/common/nav'
+	import { play, stop } from '@/common/audio'
+	import { createNetTimer } from '@/common/netTime'
+	import { createStageLife } from '@/common/prLife'
+	import { createTapGuard } from '@/common/prGuard'
+	import { createHomeworkSubmit } from '@/common/prHomework'
+	import { generateUnitCloze } from '@/common/prApi'
+	import { startLearning, createRecords } from '@/common/learnApi'
+	import type { RecordItem } from '@/common/learnApi'
+	import { toCloze, isInflected, intArg, saveCompletion } from '@/common/prModel'
+	import type { PrCloze, PrCompletion, PrWeak, PrLegend, PrSideWord } from '@/common/prModel'
+
+	const BLANK_COUNT = 6
+
+	const net = createNetTimer()
+	const hw = createHomeworkSubmit()
+	const guard = createTapGuard(350)
+
+	const unitId = ref(-1)
+	const groupIndex = ref(0)
+	const assignmentId = ref(0)
+	const fromHomework = ref(false)
+	const asking = ref(false)
+	let leaving = false
+
+	const data = ref<PrCloze | null>(null)
+	const unitName = ref('')
+	const totalUnitWords = ref(0)
+	/** loading / filling / checked */
+	const phase = ref('loading')
+	const error = ref('')
+	// 每个句子 → 填入的 word_id(-1 = 空着);activeIndex 是当前选中的空格
+	const fills = ref<number[]>([])
+	const activeIndex = ref(0)
+	// 刚从哪一空拿回词库的词(给「撤销」用);再填一个词 / 再点一个空就作废
+	const undo = ref<any | null>(null)
+	let navState: PrCompletion | null = null
+	let checkedOnce = false
+	let loadSeq = 0
+
+	const noLegend: PrLegend[] = []
+	const noTips: string[] = []
+	const noWrongs: PrSideWord[] = []
+	const legend: PrLegend[] = [
+		{ swatch: '#FFE8DC', text: '填了' },
+		{ swatch: '#FFF3E6', text: '空着' },
+		{ swatch: 'cur', text: '正在填' },
+	]
+	const tips: string[] = [
+		'先点一个空,再点上面词库里的词',
+		'点填好的词,它回到词库(能撤销)',
+		'每个词只能用一次,填满了点「提交答案」',
+	]
+
+	const wide = computed((): boolean => screen.width >= 1100)
+	const checked = computed((): boolean => phase.value == 'checked')
+	const where = computed((): string => (unitName.value != '' ? unitName.value : (data.value != null && data.value!.unit_name != '' ? data.value!.unit_name : '本单元')) + ' · 选词填空')
+	const total = computed((): number => (data.value != null ? data.value!.items.length : 0))
+	const usedIds = computed((): number[] => {
+		const out: number[] = []
+		for (const f of fills.value) if (f >= 0) out.push(f)
+		return out
+	})
+	const filledCount = computed((): number => usedIds.value.length)
+	const allFilled = computed((): boolean => total.value > 0 && filledCount.value == total.value)
+	const left = computed((): number => total.value - filledCount.value)
+
+	function wordOf(wordId: number): string {
+		if (wordId == null || wordId < 0 || data.value == null) return ''
+		for (const b of data.value!.bank) if (b.word_id == wordId) return b.word
+		return ''
+	}
+	function isItemCorrect(i: number): boolean {
+		return data.value != null && i < fills.value.length && fills.value[i] == data.value!.items[i].word_id
+	}
+	const correctCount = computed((): number => {
+		let n = 0
+		for (let i = 0; i < total.value; i++) if (isItemCorrect(i)) n++
+		return n
+	})
+	const wrongAnswers = computed((): string => {
+		const out: string[] = []
+		if (data.value != null) for (let i = 0; i < total.value; i++) if (!isItemCorrect(i)) out.push(data.value!.items[i].answer)
+		return out.join('、')
+	})
+	const countText = computed((): string => (checked.value ? correctCount.value + '/' + total.value + ' 对' : filledCount.value + '/' + total.value))
+	const undoText = computed((): string => (undo.value != null ? '把 ' + wordOf(Number(undo.value!['wordId'])) + ' 从第 ' + (Number(undo.value!['index']) + 1) + ' 句拿回词库了' : ''))
+
+	const steps = computed((): string[] => {
+		const out: string[] = []
+		for (let i = 0; i < total.value; i++) {
+			if (checked.value) out.push(isItemCorrect(i) ? 'done' : 'miss')
+			else if (fills.value[i] >= 0) out.push('fill')
+			else out.push(i == activeIndex.value ? 'now' : 'todo')
+		}
+		return out
+	})
+	const mapCells = computed((): string[] => {
+		const out: string[] = []
+		for (let i = 0; i < total.value; i++) {
+			if (checked.value) out.push(isItemCorrect(i) ? 'ok' : 'no')
+			else if (i == activeIndex.value) out.push('cur')
+			else out.push(fills.value[i] >= 0 ? 'a' : '')
+		}
+		return out
+	})
+	const sideWrongs = computed((): PrSideWord[] => {
+		const out: PrSideWord[] = []
+		if (data.value == null) return out
+		for (let i = 0; i < total.value; i++) {
+			if (isItemCorrect(i)) continue
+			const it = data.value!.items[i]
+			out.push({
+				key: String(it.word_id), word: it.answer,
+				line: (isInflected(it) ? '原形 ' + it.base + ' · ' : '') + (it.meaning != '' ? it.meaning + ' · ' : '') + '第 ' + (i + 1) + ' 句该填它',
+				// 变了形的读句子里这个样子(按 word_id 读的是原形)
+				wordId: isInflected(it) ? 0 : it.word_id, speakText: it.answer,
+			})
+		}
+		return out
+	})
+	const exitText = computed((): string => {
+		if (checked.value) return ''
+		if (filledCount.value > 0) return '已经填了 ' + filledCount.value + ' 个空,还没交卷。退出后这一页不保留,下次重新出 ' + total.value + ' 句。'
+		return '退出后下次重新出 ' + total.value + ' 句。'
+	})
+
+	// ---- 取题 ----
+	function load() {
+		const my = ++loadSeq
+		phase.value = 'loading'
+		error.value = ''
+		if (unitId.value < 0) {
+			error.value = '没有找到这个单元，请返回单元列表重新进入。'
+			return
+		}
+		const cp = generateUnitCloze(unitId.value, BLANK_COUNT, groupIndex.value, assignmentId.value)
+		const up: Promise<any> = startLearning(unitId.value, 'fillblank', groupIndex.value, assignmentId.value).catch((e: any) => null)
+		Promise.all([cp, up]).then((arr: any[]) => {
+			if (my != loadSeq) return
+			const cloze = toCloze(arr[0])
+			const unitData = arr[1]
+			if (unitData != null) {
+				const info = unitData['unit_info']
+				unitName.value = info != null ? String(info['name'] ?? '') : ''
+				const ws = unitData['words']
+				totalUnitWords.value = Array.isArray(ws) ? (ws as any[]).length : 0
+			}
+			data.value = cloze
+			fills.value = new Array<number>(cloze.items.length).fill(-1)
+			activeIndex.value = 0
+			undo.value = null
+			phase.value = 'filling'
+		}).catch((e: any) => {
+			if (my != loadSeq) return
+			error.value = '题目暂时没有生成出来，请检查网络后重试。'
+		})
+	}
+	function retry() { load() }
+
+	// ---- 填空 ----
+	function firstEmpty(arr: number[]): number {
+		for (let i = 0; i < arr.length; i++) if (arr[i] < 0) return i
+		return -1
+	}
+	// 点词库里的词 → 填入当前空格,并自动跳到下一个未填的空
+	function handlePick(wordId: number) {
+		if (data.value == null || phase.value != 'filling') return
+		undo.value = null
+		const next = fills.value.slice()
+		next[activeIndex.value] = wordId
+		fills.value = next
+		const ne = firstEmpty(next)
+		if (ne != -1) activeIndex.value = ne
+	}
+	// 点已填的空 → 取回那个词;点空的空 → 选中它
+	function handleBlankClick(index: number) {
+		if (phase.value != 'filling') return
+		const taken = fills.value[index]
+		undo.value = taken >= 0 ? { index: index, wordId: taken } : null
+		if (taken >= 0) {
+			const next = fills.value.slice()
+			next[index] = -1
+			fills.value = next
+		}
+		activeIndex.value = index
+	}
+	// 撤销: 把刚拿回来的词放回原来那一空(那一空还空着、词还没被别处用掉才放得回去)
+	function handleUndo() {
+		if (data.value == null || undo.value == null || phase.value != 'filling') return
+		const index = Number(undo.value!['index'])
+		const wordId = Number(undo.value!['wordId'])
+		undo.value = null
+		if (fills.value[index] >= 0 || usedIds.value.indexOf(wordId) >= 0) return
+		const next = fills.value.slice()
+		next[index] = wordId
+		fills.value = next
+		const ne = firstEmpty(next)
+		activeIndex.value = ne != -1 ? ne : index
+	}
+
+	// ---- 交卷: 判分、写学习记录(错的进错题集)、交作业、结果留在屏幕上,点「看结算」再去成绩页 ----
+	function handleCheck() {
+		const d = data.value
+		if (d == null || unitId.value <= 0 || checkedOnce || !allFilled.value || guard.accidental()) return
+		checkedOnce = true
+		phase.value = 'checked'
+		undo.value = null
+		guard.mark()
+		// 净活动时长(已扣发呆 / 切屏)
+		const timeSpent = net.takeDelta()
+		const recs: RecordItem[] = []
+		const weak: PrWeak[] = []
+		let right = 0
+		for (let i = 0; i < d.items.length; i++) {
+			const it = d.items[i]
+			const ok = isItemCorrect(i)
+			if (ok) right++
+			else weak.push({ word: it.answer, meaning: it.meaning, attempts: 1 })
+			recs.push({ word_id: it.word_id, is_correct: ok, time_spent: Math.round((timeSpent * 1000) / d.items.length), learning_mode: 'fillblank', user_answer: null, stuck: false })
+		}
+		createRecords(unitId.value, 'fillblank', recs, timeSpent).catch(() => {})
+		// 作业: 交卷就交(百分制)
+		hw.submit({ score: (right / Math.max(d.items.length, 1)) * 100, timeSpent: timeSpent, correct: right, total: d.items.length }).catch(() => {})
+		navState = {
+			mode: 'fillblank', modeName: '选词填空', score: right, total: d.items.length, timeSpent: timeSpent, weakWords: weak,
+			unitId: unitId.value, unitName: unitName.value, totalUnitWords: totalUnitWords.value,
+		}
+	}
+	function goResult() {
+		if (navState == null || guard.accidental()) return
+		saveCompletion(navState!)
+		// redirectTo: 结算页「返回」要回到孩子来的地方,退回这一页会重新出一组题,看着像出不去
+		uni.redirectTo({ url: pageFor('/student/completion') })
+	}
+
+	function onSpeakWrong(i: number) {
+		if (i >= sideWrongs.value.length) return
+		const w = sideWrongs.value[i]
+		play(w.speakText, w.wordId > 0 ? w.wordId : null, 1)
+	}
+
+	// ---- 发呆 / 切出(这页网页没接心跳,交卷时一次报完时长) ----
+	const life = createStageLife(net, () => ({ unitId: unitId.value, unitName: unitName.value, ready: false }), false, false)
+	const nudge = life.nudge
+	const hidden = life.hidden
+	const backAt = life.backAt
+	const backMs = life.backMs
+	const netIdle = computed((): boolean => net.idle.value)
+	function onTouch() { life.touch() }
+
+	// ---- 退出 ----
+	function onAsk() { asking.value = true }
+	function leave() {
+		if (leaving) return
+		leaving = true
+		asking.value = false
+		back()
+	}
+
+	onLoad((q) => {
+		const raw = q['unitId']
+		unitId.value = typeof raw === 'string' && !isNaN(parseInt(raw as string)) ? parseInt(raw as string) : -1
+		fromHomework.value = q['fromHomework'] === '1'
+		groupIndex.value = fromHomework.value ? intArg(q['groupIndex']) : 0
+		assignmentId.value = fromHomework.value ? intArg(q['assignmentId']) : 0
+		hw.init(unitId.value, 'fillblank', intArg(q['assignmentId']), fromHomework.value)
+		load()
+	})
+	onShow(() => { refreshScreen(); life.show() })
+	onHide(() => { life.hide() })
+	onReady(() => { refreshScreen(); life.ready() })
+	onResize(() => { refreshScreen(); guard.shift() })
+	onUnload(() => {
+		life.unload()
+		stop()
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving || error.value != '' || phase.value != 'filling') return false
+		if (asking.value) { asking.value = false; return true }
+		asking.value = true
+		return true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.fb-root { flex-direction: column; }
+	.fb-mt8 { margin-top: 8px; }
+	.fb-lead { font-size: 13px; color: $ink2; margin-bottom: 12px; }
+	.fb-list { padding: 6px 16px; }
+	.fb-list-w { padding: 10px 28px; }
+
+	.fb-sum { flex-direction: row; align-items: center; padding: 14px 16px; border-radius: 22px; background-color: $green-soft; border-width: 2px; border-style: solid; border-color: #BFE8C6; }
+	.fb-sum-big { font-family: 'HQNum'; font-weight: 700; font-size: 30px; line-height: 34px; color: $green-deep; margin-right: 12px; }
+	.fb-sum-title { font-size: 16px; font-weight: 700; color: $green-deep; }
+
+	.fb-undo { padding: 6px 6px 6px 12px; border-radius: 12px; background-color: $ink; margin-bottom: 8px; }
+	.fb-undo-side { margin-top: 10px; margin-bottom: 0px; }
+	.fb-undo-t { font-size: 13px; font-weight: 600; color: #FFFFFF; }
+	.fb-undo-btn { height: 36px; padding: 0 12px; border-radius: 10px; background-color: rgba(255, 255, 255, 0.16); align-items: center; justify-content: center; margin-left: 8px; }
+	.fb-undo-btn-t { font-size: 13px; font-weight: 700; color: #FFFFFF; }
+
+	.fb-bankcard { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 16px; margin-bottom: 14px; }
+	.fb-bank-h { margin-bottom: 10px; }
+	.fb-bank-h3 { font-size: 15px; font-weight: 700; color: $ink; }
+	.fb-bank-small { font-size: 12px; font-weight: 700; color: $ink3; }
+</style>

@@ -1,0 +1,485 @@
+<template>
+	<!-- 例句跟读(网页 pages/ReadAloudPractice.tsx): 单词单元「基础巩固 → 跟读」/ 老师布置的「例句跟读」作业。
+	     一轮 8 句: 看例句 → 自动放原声 → 点大圆钮跟读 → 说完先放自己的录音、再放原声对比 → 下一句。
+	     当场只判「真的开口、说够时长」(开口背同一套: 录完量 wav 里的人声,common/srVad.ts),孩子看不到对错 —— 对错先只给老师看。
+	     录音保留 14 天,本班老师能回放(页面上写明「老师会听」)。不发金币、不进掌握度。
+	     录不了音(没权限 / 被占用)时不卡人: 写明原因,改成「跟着念一遍」后继续,不上传。
+	     没听清时多一个「这句先跳过」: 跳过的不算读过、不上传,结束时标出来。一轮读完没有分数,就地列出每一句读没读。
+	     和网页的区别: App 的录音管理器没有逐帧音量,「读完自动停」和跟着音量跳的音量条做不了 —— 孩子点一下停(或到时间自动停),音量条只是看着在听。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+	<pr-status v-if="loading" kind="loading" :where="where" loading-text="正在准备句子…" />
+	<pr-load-error v-else-if="error != '' || round == null" title="跟读没打开" :message="error != '' ? error : '请稍后重试'" :where="where" @retry="load" />
+	<pr-status v-else-if="items.length == 0" kind="empty" :where="where" title="这个单元还没有能跟读的例句" message="先去练分类或听写吧。" />
+
+	<!-- 一轮读完 -->
+	<pr-stage v-else-if="done" :where="where" :count="total + '/' + total" :steps="stepStates" :task="taskStrip" :dock="true" @exit="leave" @touch="net.touch()">
+		<view :class="wide ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+			<view class="eh-row ra-donehead">
+				<image class="ra-done-art" :src="asset('/eh/art/result-sentence-good.webp')" mode="aspectFit" />
+				<view class="eh-grow pr-ml12">
+					<text class="eh-h1 ra-done-h">这一轮读完了!</text>
+					<text class="eh-t-sm eh-c-muted pr-mt4">{{ doneHead + skipNote }}</text>
+				</view>
+			</view>
+			<view class="pr-mt12">
+				<view v-for="(it, i) in items" :key="it.word_id" :class="i > 0 ? 'eh-row ra-rl ra-rl-line' : 'eh-row ra-rl'">
+					<view :class="rowOk(it.word_id, i) ? 'ra-c' : 'ra-c ra-c-no'"><text :class="rowOk(it.word_id, i) ? 'ra-c-t' : 'ra-c-t ra-c-t-no'">{{ rowOk(it.word_id, i) ? '✓' : '–' }}</text></view>
+					<text :class="rowOk(it.word_id, i) ? 'eh-grow ra-rl-t' : 'eh-grow ra-rl-t ra-rl-t-no'"><text :class="rowOk(it.word_id, i) ? 'ra-rl-t' : 'ra-rl-t ra-rl-t-no'">{{ partsOf(it)[0] }}</text><text :class="rowOk(it.word_id, i) ? 'ra-rl-t ra-hl' : 'ra-rl-t ra-rl-t-no'">{{ partsOf(it)[1] }}</text><text :class="rowOk(it.word_id, i) ? 'ra-rl-t' : 'ra-rl-t ra-rl-t-no'">{{ partsOf(it)[2] }}</text><text class="ra-rl-s">{{ skippedHas(it.word_id) ? ' (跳过了)' : '' }}</text></text>
+				</view>
+			</view>
+			<view v-if="readCount > 0" class="eh-row ra-privacy">
+				<text class="ra-privacy-t">{{ '🔒 老师会听你的录音,保留 ' + keepDays + ' 天后自动删除' }}</text>
+			</view>
+		</view>
+		<template v-slot:dock>
+			<view class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="again"><text class="eh-btn-t">再读一轮</text></view>
+			<view class="pr-textbtn pr-mt8" hover-class="eh-press" @click="leave"><text class="pr-textbtn-t">返回单元</text></view>
+		</template>
+	</pr-stage>
+
+	<!-- 读一句 -->
+	<pr-stage v-else :where="where" :count="(idx + 1) + '/' + total" :steps="stepStates" :task="taskStrip" :dock="true" :side="true"
+		:exit-text="exitText" :asking="asking" @ask="asking = true" @stay="asking = false" @exit="leave" @touch="net.touch()">
+		<view v-if="cur != null" :key="'s' + cur!.word_id" :class="wide ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+			<view class="eh-row ra-head">
+				<view class="pr-chip pr-chip-orange ra-wchip"><text class="pr-chip-t-orange ra-wchip-t">{{ '📖 ' + cur!.word }}</text></view>
+				<view class="eh-grow" />
+				<view class="eh-row ra-three">
+					<view v-for="(s, i) in STEPS" :key="s" class="eh-row ra-st-w">
+						<view :class="i < step ? 'ra-st ra-st-ok' : (i == step ? 'ra-st ra-st-on' : 'ra-st')">
+							<text :class="i < step ? 'ra-st-t ra-st-t-ok' : (i == step ? 'ra-st-t ra-st-t-on' : 'ra-st-t')">{{ (i < step ? '✓' : String(i + 1)) + ' ' + s }}</text>
+						</view>
+						<text v-if="i < STEPS.length - 1" class="ra-st-sep">›</text>
+					</view>
+				</view>
+			</view>
+
+			<text :class="wide ? 'ra-sent ra-sent-w' : 'ra-sent'"><text :class="wide ? 'ra-sent ra-sent-w' : 'ra-sent'">{{ curParts[0] }}</text><text :class="wide ? 'ra-sent ra-sent-w ra-hl' : 'ra-sent ra-hl'">{{ curParts[1] }}</text><text :class="wide ? 'ra-sent ra-sent-w' : 'ra-sent'">{{ curParts[2] }}</text></text>
+			<text v-if="cur!.translation != ''" class="ra-zh">{{ cur!.translation }}</text>
+
+			<view class="ra-now">
+				<text v-if="srSound.playing && phase != 'recording'" class="ra-now-t">正在放原声…</text>
+			</view>
+
+			<view class="eh-row ra-pills">
+				<view :class="phase == 'recording' ? 'eh-row ra-pill ra-pill-sky ra-pill-off' : 'eh-row ra-pill ra-pill-sky'" :hover-class="phase == 'recording' ? 'none' : 'eh-press'" @click="playOriginal">
+					<image class="ra-pill-ico" src="/static/icons/speaker-sky.png" mode="aspectFit" />
+					<text class="ra-pill-t ra-pill-t-sky">听原声</text>
+				</view>
+				<view v-if="phase == 'heard'" class="eh-row ra-pill ra-pill-mine pr-ml8" hover-class="eh-press" @click="toggleMine">
+					<image class="ra-pill-ico" src="/static/icons/play-ink.png" mode="aspectFit" />
+					<text class="ra-pill-t">{{ minePlaying ? '正在放我读的' : '听我读的' }}</text>
+				</view>
+			</view>
+
+			<view v-if="micBroken" class="eh-row ra-warn">
+				<image class="ra-warn-art" :src="asset('/eh/art/perm-mic.webp')" mode="aspectFit" />
+				<view class="eh-grow">
+					<text class="ra-warn-t">{{ '录不了音: ' + micError + '。' }}</text>
+					<text class="ra-warn-s">这次先跟着原声大声念一遍,再往下。</text>
+				</view>
+			</view>
+		</view>
+
+		<template v-slot:dock>
+			<!-- 底部固定一块,按阶段换内容(拆掉带按下效果的按钮,安卓上同一位置的新按钮第一下会点不动) -->
+			<view v-show="micBroken" class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="next"><text class="eh-btn-t">{{ '念完了,' + nextLabel }}</text></view>
+			<view v-show="!micBroken && phase == 'heard'">
+				<view class="eh-row ra-heardok"><text class="ra-heardok-b">✓</text><text class="ra-heardok-t">读完啦!先放你读的,再放原声,听听哪里不一样</text></view>
+				<view class="eh-row pr-mt8">
+					<view class="eh-row eh-btn eh-btn-ghost ra-again" hover-class="eh-btn-down" @click="start">
+						<image class="ra-again-ico" src="/static/icons/history-ink.png" mode="aspectFit" />
+						<text class="eh-btn-t eh-btn-t-ink">再读</text>
+					</view>
+					<view class="eh-btn eh-btn-primary pr-lg eh-grow pr-ml8" hover-class="eh-btn-down" @click="next"><text class="eh-btn-t">{{ nextLabel }}</text></view>
+				</view>
+			</view>
+			<view v-show="!micBroken && phase != 'heard'" class="ra-micwrap">
+				<view class="eh-row ra-meter" :style="{ opacity: phase == 'recording' ? 1 : 0 }">
+					<view v-for="(h, i) in meterBars" :key="i" class="ra-m" :style="{ height: h + 'px' }" />
+				</view>
+				<view :class="phase == 'recording' ? 'ra-mic ra-mic-rec' : 'ra-mic'" hover-class="ra-mic-down" @click="onMic">
+					<view v-show="phase == 'recording'" class="ra-stop" />
+					<image v-show="phase != 'recording'" class="ra-mic-ico" src="/static/icons/mic-white.png" mode="aspectFit" />
+				</view>
+				<text class="ra-miclabel">{{ phase == 'recording' ? ('在听你读… 读完点一下(已录 ' + recSec + ' 秒)') : (phase == 'tooShort' ? '再读一次' : '按一下,大声读') }}</text>
+				<text :class="phase == 'tooShort' ? 'ra-micsub ra-micsub-warn' : 'ra-micsub'">{{ phase == 'recording' ? '读完点一下就停,到时间也会自己停' : (phase == 'tooShort' ? '没听清,声音大一点,把整句读完' : ('你的录音会给老师听,保留 ' + keepDays + ' 天后自动删除')) }}</text>
+				<view class="pr-textbtn" :style="{ opacity: phase == 'tooShort' ? 1 : 0 }" :hover-class="phase == 'tooShort' ? 'eh-press' : 'none'" @click="skip"><text class="pr-textbtn-t">这句先跳过</text></view>
+			</view>
+		</template>
+
+		<template v-slot:side>
+			<pr-side :cells="mapCells" :map-title="'这一轮 ' + total + ' 句'" :map-small="'读了 ' + readCount + ' 句'" :legend="legend" note="只看有没有大声读完,不打分" />
+		</template>
+	</pr-stage>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { get, errText } from '@/common/http'
+	import { asset, apiBase } from '@/common/env'
+	import { back } from '@/common/nav'
+	import { getToken } from '@/common/auth'
+	import { num, str, arr } from '@/common/mhText'
+	import { intArg } from '@/common/prModel'
+	import type { PrLegend } from '@/common/prModel'
+	import { createTapGuard } from '@/common/prGuard'
+	import { createNetTimer } from '@/common/netTime'
+	import { reportStudyTime } from '@/common/learnApi'
+	import { findBlankRange } from '@/common/blankSentence'
+	import { minSpeechMs } from '@/common/srCheck'
+	import { analyseSpeech } from '@/common/srVad'
+	import { srSound, srPlayOnce, srStop } from '@/common/srAudio'
+	import { sound, playLocalSound, stopSound } from '@/common/phSound'
+	import { rec, startRecording, stopRecording, abortRecording } from '@/common/phRecord'
+
+	type RaItem = { word_id: number; word: string; sentence: string; translation: string }
+
+	const STEPS: string[] = ['听原声', '大声读', '对比']
+	/** 录音时音量条: 几根高低不一的竖条跟着时间涨落(只是看着在听) */
+	const BARS: number[] = [0.3, 0.7, 1, 0.55, 0.8, 0.4, 0.25]
+
+	const guard = createTapGuard(350)
+	const net = createNetTimer()
+	const unitId = ref(0)
+	const assignmentId = ref(0)
+	const round = ref<any | null>(null)
+	const items = ref<RaItem[]>([])
+	const error = ref('')
+	const loading = ref(true)
+	const idx = ref(0)
+	/** ready / recording / tooShort / heard */
+	const phase = ref('ready')
+	const done = ref(false)
+	const readIds = ref<number[]>([])
+	const skippedIds = ref<number[]>([])
+	const micError = ref('')
+	const asking = ref(false)
+	const myPath = ref('')
+	let autoTimer = 0
+	let alive = true
+	let leaving = false
+
+	const wide = computed((): boolean => screen.width >= 900)
+	const where = computed((): string => (round.value != null && str(round.value!['unit_name']) != '' ? str(round.value!['unit_name']) : '本单元') + ' · 例句跟读')
+	const total = computed((): number => items.value.length)
+	const keepDays = computed((): number => (round.value != null && num(round.value!['keep_days']) > 0 ? num(round.value!['keep_days']) : 14))
+	const cur = computed((): RaItem | null => (idx.value < items.value.length ? items.value[idx.value] : null))
+	const readCount = computed((): number => readIds.value.length)
+	const micBroken = computed((): boolean => micError.value != '')
+	const minePlaying = computed((): boolean => sound.playing && sound.key == 'ra-mine')
+	const recSec = computed((): number => Math.floor(rec.ms / 1000))
+	const taskStrip = computed((): string => (assignmentId.value > 0 ? ('老师布置的例句跟读 · 读满 ' + total.value + ' 句就算完成') : ''))
+	const last = computed((): boolean => idx.value + 1 >= total.value)
+	const nextLabel = computed((): string => (last.value ? '读完这一轮' : '下一句'))
+	/** 录不了音时原声已经放过,现在该跟着念(第 2 步) */
+	const step = computed((): number => (phase.value == 'heard' ? 2 : (phase.value == 'ready' && !micBroken.value ? 0 : 1)))
+	const meterBars = computed((): number[] => {
+		const t = Math.floor(rec.ms / 200)
+		return BARS.map((b: number, i: number): number => Math.max(6, Math.round(26 * b * (0.45 + 0.55 * Math.abs(Math.sin((t + i * 2) * 1.3))))))
+	})
+
+	function readHas(id: number): boolean { return readIds.value.indexOf(id) >= 0 }
+	function skippedHas(id: number): boolean { return skippedIds.value.indexOf(id) >= 0 }
+	/** 这一句算不算念过: 录上了;录不了音时跟着念、往下走了的也算 */
+	function wasRead(id: number, i: number): boolean {
+		return readHas(id) || (!skippedHas(id) && micBroken.value && (done.value || i < idx.value))
+	}
+	function rowOk(id: number, i: number): boolean { return !skippedHas(id) && wasRead(id, i) }
+
+	/** 例句里把这个单词标出来(变形也认得: helps / went),找不到就原样: [前, 词, 后] */
+	function partsOf(it: RaItem): string[] {
+		const r = findBlankRange(it.sentence, it.word)
+		if (r == null) return [it.sentence, '', '']
+		return [it.sentence.substring(0, r.start), it.sentence.substring(r.start, r.end), it.sentence.substring(r.end)]
+	}
+	const curParts = computed((): string[] => (cur.value != null ? partsOf(cur.value!) : ['', '', '']))
+
+	const stepStates = computed((): string[] => items.value.map((it: RaItem, i: number): string => {
+		if (skippedHas(it.word_id)) return 'skip'
+		if (readHas(it.word_id) || (!done.value && i < idx.value) || (done.value && wasRead(it.word_id, i))) return 'done'
+		if (!done.value && i == idx.value) return 'now'
+		return 'todo'
+	}))
+	const mapCells = computed((): string[] => items.value.map((it: RaItem, i: number): string => {
+		if (i == idx.value) return 'cur'
+		if (skippedHas(it.word_id)) return 'mid'
+		if (readHas(it.word_id) || (micBroken.value && i < idx.value)) return 'a'
+		return ''
+	}))
+	const legend = computed((): PrLegend[] => {
+		const out: PrLegend[] = [{ swatch: '#FFE8DC', text: '读过' } as PrLegend]
+		if (skippedIds.value.length > 0) out.push({ swatch: '#FFF5CC', text: '跳过' } as PrLegend)
+		out.push({ swatch: '#FFF3E6', text: '还没读' } as PrLegend)
+		out.push({ swatch: 'cur', text: '现在' } as PrLegend)
+		return out
+	})
+
+	const exitText = computed((): string => {
+		if (readCount.value > 0) {
+			return '已经读过的 ' + readCount.value + ' 句录音传给老师了。' + (assignmentId.value > 0 ? ('作业要读满 ' + total.value + ' 句才算完成,') : '') + '下次进来会先给你没读过的句子。'
+		}
+		return micBroken.value ? '这一轮没有录音,退出后下次从头读。' : '这一轮还没读,现在退出不会留下录音。'
+	})
+	const skippedNums = computed((): number[] => {
+		const out: number[] = []
+		items.value.forEach((it: RaItem, i: number) => { if (skippedHas(it.word_id)) out.push(i + 1) })
+		return out
+	})
+	const allSkipped = computed((): boolean => readCount.value == 0 && skippedNums.value.length == total.value)
+	const doneHead = computed((): string => {
+		if (allSkipped.value) return total.value + ' 句都先跳过了,换个安静点的地方再读一轮吧'
+		if (micBroken.value && readCount.value == 0) return '跟着原声念了 ' + (total.value - skippedNums.value.length) + ' 句'
+		return '大声读了 ' + readCount.value + ' 句'
+	})
+	const skipNote = computed((): string => {
+		const n = skippedNums.value
+		if (n.length == 0 || allSkipped.value) return ''
+		return n.length <= 3 ? (' · 第 ' + n.join('、') + ' 句跳过了') : (' · ' + n.length + ' 句跳过了')
+	})
+
+	// ---------------------------------------------------------------- 取一轮
+	function load() {
+		loading.value = true
+		error.value = ''
+		const q: Record<string, string | number | boolean | null> = {}
+		if (assignmentId.value > 0) q['assignment_id'] = assignmentId.value
+		get<any>('/student/units/' + unitId.value + '/read-aloud', { query: q }).then((r: any) => {
+			round.value = r
+			items.value = arr(r['items']).map((x: any): RaItem => ({
+				word_id: num(x['word_id']), word: str(x['word']), sentence: str(x['sentence']), translation: str(x['translation']),
+			} as RaItem))
+			idx.value = 0
+			phase.value = 'ready'
+			done.value = false
+			readIds.value = []
+			skippedIds.value = []
+			myPath.value = ''
+			enter()
+		}).catch((e: any) => {
+			error.value = errText(e, '跟读暂时没有加载出来')
+		}).finally(() => { loading.value = false })
+	}
+
+	/** 换句: 自动放一遍原声(先听再读) */
+	function enter() {
+		guard.mark()
+		if (autoTimer != 0) clearTimeout(autoTimer)
+		autoTimer = setTimeout(() => {
+			autoTimer = 0
+			const c = cur.value
+			if (c != null && !done.value) { stopSound(); srPlayOnce(c!.sentence) }
+		}, 300)
+	}
+
+	// ---------------------------------------------------------------- 声音
+	function playOriginal() {
+		const c = cur.value
+		if (c == null || phase.value == 'recording') return
+		stopSound()
+		srPlayOnce(c!.sentence)
+	}
+	/** 放孩子自己的录音;then 为 true 就接着放原声对比 */
+	function playMine(then: boolean) {
+		if (myPath.value == '') return
+		srStop()
+		const c = cur.value
+		playLocalSound(myPath.value, 'ra-mine', () => {
+			if (!alive || !then || c == null || cur.value !== c || phase.value != 'heard') return
+			setTimeout(() => { if (alive && cur.value === c && phase.value == 'heard') srPlayOnce(c!.sentence) }, 300)
+		})
+	}
+	function toggleMine() {
+		if (minePlaying.value) stopSound()
+		else playMine(false)
+	}
+
+	// ---------------------------------------------------------------- 录音
+	function upload(wordId: number, path: string) {
+		const fd: Record<string, string> = { word_id: String(wordId) }
+		if (assignmentId.value > 0) fd['assignment_id'] = String(assignmentId.value)
+		try {
+			uni.uploadFile({
+				url: apiBase() + '/student/units/' + unitId.value + '/read-aloud',
+				filePath: path,
+				name: 'audio',
+				formData: fd,
+				header: { Authorization: 'Bearer ' + getToken() },
+				timeout: 20000,
+				success: (_: any) => {},
+				fail: (_: any) => {},
+			})
+		} catch (e) { /* 上传失败静默: 孩子不等结果 */ }
+	}
+
+	async function start() {
+		const c = cur.value
+		if (c == null || phase.value == 'recording' || guard.accidental()) return
+		srStop()     // 先掐掉原声,不然麦克风把它收进去(录到两遍)
+		stopSound()
+		myPath.value = ''
+		phase.value = 'recording'
+		const maxMs = Math.max(8000, minSpeechMs(c!.sentence) * 4)
+		const r = await startRecording(maxMs)
+		if (!alive) return
+		if (r == null) {
+			micError.value = rec.error != '' ? rec.error : '没录上音'
+			phase.value = 'ready'
+			return
+		}
+		const info = await analyseSpeech(r.path, r.ms)
+		if (!alive || cur.value !== c) return
+		if (info.hadSpeech && info.speechMs >= minSpeechMs(c!.sentence)) {
+			phase.value = 'heard'
+			guard.mark()
+			if (!readHas(c!.word_id)) readIds.value = readIds.value.concat([c!.word_id])
+			// 之前跳过、这次又回来读上了: 去掉跳过标记
+			if (skippedHas(c!.word_id)) skippedIds.value = skippedIds.value.filter((x: number): boolean => x != c!.word_id)
+			upload(c!.word_id, r.path)
+			myPath.value = r.path
+			playMine(true)
+		} else {
+			phase.value = 'tooShort'
+		}
+	}
+	function onMic() {
+		if (phase.value == 'recording') stopRecording()
+		else start()
+	}
+
+	// ---------------------------------------------------------------- 往下走
+	function reportTime() {
+		const sec = net.takeDelta()
+		if (sec > 0) reportStudyTime(sec).catch((): any => null)
+	}
+	function advance() {
+		srStop()
+		stopSound()
+		myPath.value = ''
+		if (idx.value + 1 >= total.value) {
+			done.value = true
+			guard.mark()   // 「再读一轮」和最后一句的「下一句」在同一个位置
+			reportTime()
+		} else {
+			phase.value = 'ready'
+			idx.value = idx.value + 1
+			enter()
+		}
+	}
+	function next() {
+		if (round.value == null || phase.value == 'recording' || guard.accidental()) return
+		advance()
+	}
+	/** 没听清时这句先跳过: 不算读过、不上传 */
+	function skip() {
+		const c = cur.value
+		if (c == null || phase.value != 'tooShort' || guard.accidental()) return
+		if (!skippedHas(c!.word_id)) skippedIds.value = skippedIds.value.concat([c!.word_id])
+		advance()
+	}
+	function again() {
+		if (guard.accidental()) return
+		load()
+	}
+
+	function leave() {
+		if (leaving) return
+		leaving = true
+		asking.value = false
+		back()
+	}
+
+	onLoad((q: OnLoadOptions) => {
+		unitId.value = intArg(q['unitId'])
+		assignmentId.value = intArg(q['assignmentId'])
+		load()
+	})
+	onShow(() => { refreshScreen(); net.show() })
+	onHide(() => {
+		net.hide()
+		if (phase.value == 'recording') stopRecording()
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen(); guard.shift() })
+	onUnload(() => {
+		alive = false
+		if (autoTimer != 0) clearTimeout(autoTimer)
+		abortRecording()
+		srStop()
+		stopSound()
+		reportTime()
+		net.stop()
+	})
+	// 系统返回键 / iOS 侧滑: 读到一半先问一句
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving || loading.value || error.value != '' || done.value || items.value.length == 0) return false
+		if (asking.value) { asking.value = false; return true }
+		asking.value = true
+		return true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.ra-head { align-items: center; flex-wrap: wrap; }
+	.ra-wchip { height: 34px; padding: 0 12px; border-radius: 17px; }
+	.ra-wchip-t { font-size: 15px; font-family: 'BoardWord'; }
+	.ra-three { align-items: center; margin-top: 6px; }
+	.ra-st-w { align-items: center; }
+	.ra-st { padding: 3px 8px; border-radius: 10px; background-color: $paper2; }
+	.ra-st-ok { background-color: $green-soft; }
+	.ra-st-on { background-color: $orange-soft; }
+	.ra-st-t { font-size: 12px; font-weight: 700; color: $ink3; }
+	.ra-st-t-ok { color: $green-deep; }
+	.ra-st-t-on { color: $orange-deep; }
+	.ra-st-sep { font-size: 13px; color: $ink3; margin: 0 4px; }
+	.ra-sent { font-size: 22px; line-height: 32px; font-weight: 700; color: $ink; margin-top: 16px; }
+	.ra-sent-w { font-size: 28px; line-height: 40px; }
+	.ra-hl { color: $orange-deep; background-color: $orange-soft; }
+	.ra-zh { font-size: 15px; line-height: 22px; color: $ink2; margin-top: 8px; }
+	.ra-now { height: 22px; margin-top: 8px; justify-content: center; }
+	.ra-now-t { font-size: 13px; font-weight: 700; color: $sky-deep; }
+	.ra-pills { flex-wrap: wrap; align-items: center; margin-top: 6px; }
+	.ra-pill { align-items: center; height: 40px; padding: 0 14px; border-radius: 20px; background-color: $paper2; }
+	.ra-pill-sky { background-color: $sky-soft; }
+	.ra-pill-mine { background-color: $orange-soft; }
+	.ra-pill-off { opacity: 0.45; }
+	.ra-pill-ico { width: 18px; height: 18px; margin-right: 6px; }
+	.ra-pill-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.ra-pill-t-sky { color: $sky-deep; }
+	.ra-warn { align-items: center; margin-top: 14px; padding: 10px 12px; border-radius: 14px; background-color: $amber-soft; }
+	.ra-warn-art { width: 44px; height: 44px; margin-right: 10px; }
+	.ra-warn-t { font-size: 13px; line-height: 19px; font-weight: 700; color: $ink; }
+	.ra-warn-s { font-size: 12px; line-height: 18px; color: $ink2; margin-top: 2px; }
+	.ra-heardok { align-items: center; padding: 8px 12px; border-radius: 12px; background-color: $green-soft; }
+	.ra-heardok-b { font-size: 15px; font-weight: 700; color: $green-deep; margin-right: 6px; }
+	.ra-heardok-t { font-size: 13px; line-height: 19px; font-weight: 700; color: $green-deep; flex: 1; }
+	.ra-again { height: 58px; padding: 0 16px; align-items: center; }
+	.ra-again-ico { width: 18px; height: 18px; margin-right: 6px; }
+	.ra-micwrap { align-items: center; }
+	.ra-meter { align-items: flex-end; justify-content: center; height: 26px; margin-bottom: 8px; }
+	.ra-m { width: 6px; border-radius: 3px; background-color: $coral; margin-left: 2px; margin-right: 2px; }
+	.ra-mic { width: 84px; height: 84px; border-radius: 42px; background-color: $orange-btn; align-items: center; justify-content: center; box-shadow: 0 5px 0 $orange-edge; }
+	.ra-mic-rec { background-color: $coral; box-shadow: 0 5px 0 $coral-deep; }
+	.ra-mic-down { transform: translateY(3px); }
+	.ra-mic-ico { width: 36px; height: 36px; }
+	.ra-stop { width: 26px; height: 26px; border-radius: 6px; background-color: #FFFFFF; }
+	.ra-miclabel { font-size: 15px; font-weight: 700; color: $ink; margin-top: 10px; text-align: center; }
+	.ra-micsub { font-size: 12px; line-height: 17px; color: $ink3; margin-top: 4px; text-align: center; }
+	.ra-micsub-warn { color: $orange-deep; font-weight: 700; }
+	.ra-donehead { align-items: center; }
+	.ra-done-art { width: 84px; height: 84px; }
+	.ra-done-h { font-size: 22px; line-height: 28px; }
+	.ra-rl { align-items: flex-start; padding: 10px 0; }
+	.ra-rl-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.ra-c { width: 24px; height: 24px; border-radius: 12px; background-color: $green-soft; align-items: center; justify-content: center; margin-right: 10px; margin-top: 1px; }
+	.ra-c-no { background-color: $paper2; }
+	.ra-c-t { font-size: 13px; font-weight: 700; color: $green-deep; }
+	.ra-c-t-no { color: $ink3; }
+	.ra-rl-t { font-size: 15px; line-height: 22px; color: $ink; }
+	.ra-rl-t-no { color: $ink3; }
+	.ra-rl-s { font-size: 12px; color: $ink3; }
+	.ra-privacy { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background-color: $paper2; }
+	.ra-privacy-t { font-size: 13px; line-height: 19px; color: $ink2; }
+</style>

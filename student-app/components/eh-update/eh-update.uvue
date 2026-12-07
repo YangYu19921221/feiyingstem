@@ -1,0 +1,66 @@
+<template>
+	<!-- 新版本提示(网页 components/UpdateNudge.tsx;规则见 common/appUpdate.ts):
+	     有新版 → 底部一条深色提示「✨ 有新版本 · 点一下去更新」,右边 ✕ 先关掉(下次打开 App 再出);
+	     版本太旧(低于 min)→ 盖住首页的弹层,关不掉,只能去更新。 -->
+	<view class="up-root">
+	<view v-if="u.level == 'soft' && !closed" class="up-pill" :style="{ bottom: (bottom + 12) + 'px', left: pillLeft + 'px', width: pillW + 'px' }">
+		<view class="eh-row up-main" hover-class="up-down" @click="go">
+			<text class="up-t">{{ u.url != '' ? '✨ 有新版本 · 点一下去更新' : '✨ 有新版本 · 到应用商店搜「飞鹰AI英语」更新' }}</text>
+		</view>
+		<view class="up-x" hover-class="up-down" @click="closed = true"><text class="up-x-t">✕</text></view>
+	</view>
+	<eh-sheet v-if="u.level == 'force'" title="要更新一下才能接着用" :dismissible="false">
+		<text class="eh-t-sm">这台设备上的飞鹰AI英语是 {{ u.current }} 版,太旧了,有的功能已经用不了。更新到 {{ u.latest != '' ? u.latest : '新版' }} 就好了,学习记录都在,不会丢。</text>
+		<text v-if="u.notes != ''" class="eh-t-sm up-notes">{{ u.notes }}</text>
+		<view v-if="u.url != ''" class="eh-btn eh-btn-primary up-btn" hover-class="eh-btn-down" @click="go"><text class="eh-btn-t">去更新</text></view>
+		<text v-else class="eh-t-sm up-hint">到手机上的应用商店搜「飞鹰AI英语」,点更新。</text>
+	</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { checkAppUpdate, openUpdate } from '@/common/appUpdate'
+	import type { AppUpdate } from '@/common/appUpdate'
+
+	/** bottom: 底部导航占的高度,提示条站在它上面;tick: 主页面每次回到前台 +1,隔够 30 分钟再查一次 */
+	const props = withDefaults(defineProps<{ bottom?: number; tick?: number }>(), { bottom: 0, tick: 0 })
+
+	const CHECK_EVERY = 30 * 60000
+	const u = ref<AppUpdate>({ level: 'none', current: '', latest: '', notes: '', url: '' } as AppUpdate)
+	const closed = ref(false)
+	let lastCheck = 0
+	const pillW = computed((): number => Math.min(screen.width - 32, 420))
+	const pillLeft = computed((): number => Math.round((screen.width - pillW.value) / 2))
+
+	function check() {
+		lastCheck = Date.now()
+		checkAppUpdate().then((r: AppUpdate) => { u.value = r })
+	}
+	function go() {
+		if (!openUpdate(u.value)) uni.showToast({ title: '到应用商店搜「飞鹰AI英语」更新', icon: 'none' })
+	}
+
+	watch((): number => props.tick, () => {
+		if (Date.now() - lastCheck >= CHECK_EVERY) check()
+	})
+	onMounted(() => {
+		// 和网页一样避开刚打开的那几秒(首页在取数据),3 秒后查
+		setTimeout(() => { check() }, 3000)
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.up-root { }
+	.up-pill { position: fixed; z-index: 55; flex-direction: row; align-items: center; border-radius: 22px;
+		background-color: rgba(17, 24, 39, 0.92); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25); }
+	.up-main { flex: 1; padding: 10px 4px 10px 18px; justify-content: center; }
+	.up-t { font-size: 14px; line-height: 20px; font-weight: 600; color: #ffffff; text-align: center; }
+	.up-x { width: 40px; height: 40px; align-items: center; justify-content: center; }
+	.up-x-t { font-size: 14px; color: rgba(255, 255, 255, 0.7); }
+	.up-down { opacity: 0.75; }
+	.up-notes { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background-color: $paper2; }
+	.up-btn { margin-top: 16px; }
+	.up-hint { margin-top: 14px; font-weight: 700; color: $ink; }
+</style>

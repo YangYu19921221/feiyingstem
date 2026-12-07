@@ -1,0 +1,222 @@
+<template>
+	<!-- 出招(网页 components/battle/BattleActions.tsx): 重击 / 攻击 / 防守 三选一,手里有大招时念咒语(把一个词拼出来)。
+	     倍率、扣多少血都在后端,按钮下面那行带数字的小字是后端给的(hints),没给用不带数字的兜底说法。
+	     平台把「出招三选一」关了只剩一个「普通攻击」;把「念咒语」关了大招点一下就放。
+	     选招和念咒语两块用 v-show 切换,不拆元素(安卓上拆掉带 hover-class 的按钮后,同一位置新出来的按钮会吞掉第一下点击)。 -->
+	<view>
+		<!-- 念咒语 -->
+		<view v-show="casting" class="pba-cast">
+			<text class="pba-cast-k">{{ '念咒语放大招: 把这个词拼出来' + (spellBonus != '' ? (' · ' + spellBonus) : '') }}</text>
+			<text class="pba-cast-m">{{ spellMeaning }}</text>
+			<view class="eh-row eh-wrap pba-slots">
+				<view v-for="i in slotIdx" :key="i" :class="i < picked.length ? 'pba-slot pba-slot-on' : 'pba-slot'">
+					<text :class="i < picked.length ? 'pba-slot-t' : 'pba-slot-t pba-slot-t-off'">{{ i < picked.length ? letters[picked[i]] : '·' }}</text>
+				</view>
+				<view :class="picked.length > 0 ? 'pba-del' : 'pba-del pba-dim'" :hover-class="picked.length > 0 ? 'eh-press' : 'none'" @click="backspace">
+					<text class="pba-del-t">⌫</text>
+				</view>
+			</view>
+			<view class="eh-row eh-wrap pba-tiles">
+				<view v-for="(ch, i) in letters" :key="i" :class="picked.includes(i) ? 'pba-tile pba-tile-used' : (full ? 'pba-tile pba-dim' : 'pba-tile')"
+					:hover-class="picked.includes(i) || full ? 'none' : 'eh-press'" @click="pick(i)">
+					<text :class="picked.includes(i) ? 'pba-tile-t pba-tile-t-used' : 'pba-tile-t'">{{ ch }}</text>
+				</view>
+			</view>
+			<view class="eh-row pba-cast-row">
+				<view :class="full ? 'pba-btn pba-btn-ult eh-grow' : 'pba-btn pba-btn-off eh-grow'" :hover-class="full ? 'eh-btn-down' : 'none'" @click="cast">
+					<text :class="full ? 'pba-btn-t' : 'pba-btn-t pba-btn-t-off'">⚡ 放大招!</text>
+				</view>
+				<view class="pba-btn pba-btn-quiet pba-ml8" hover-class="eh-press" @click="cancel">
+					<text class="pba-quiet-t">不放了</text>
+				</view>
+			</view>
+			<text class="pba-cast-tip">拼错了只算一记普通攻击,大招还留着,下回合换个词再试。</text>
+		</view>
+
+		<!-- 选招 -->
+		<view v-show="!casting">
+			<view class="eh-row eh-between pba-skill">
+				<view class="eh-grow">
+					<text class="pba-skill-t">{{ charges > 0 ? (skillName + ' 攒好了') : '连对 3 题攒一格大招' }}</text>
+					<view class="eh-row pba-steps">
+						<view v-for="s in steps" :key="s" :class="s <= skillProgress ? 'pba-step pba-step-on' : 'pba-step'" />
+					</view>
+				</view>
+				<text class="pba-skill-n">{{ charges + ' 格' }}</text>
+			</view>
+
+			<view v-if="stances" class="eh-row">
+				<view v-for="(s, si) in STANCES" :key="s.key" :class="btnClass(s.cls) + (si > 0 ? ' pba-ml6' : '')"
+					:hover-class="selected != '' ? 'eh-btn-down' : 'none'" @click="act(s.key)">
+					<text class="pba-st-name">{{ (s.key == 'guard' ? '🛡 ' : '⚔ ') + s.name }}</text>
+					<text class="pba-st-hint">{{ hintOf(s.key, s.hint) }}</text>
+				</view>
+			</view>
+			<view v-else :class="selected != '' ? 'pba-btn pba-btn-normal' : 'pba-btn pba-btn-normal pba-dim'" :hover-class="selected != '' ? 'eh-btn-down' : 'none'" @click="act('normal')">
+				<text class="pba-btn-t">⚔ 普通攻击</text>
+			</view>
+
+			<view v-show="charges > 0" :class="selected != '' ? 'pba-btn pba-btn-ult pba-mt8' : 'pba-btn pba-btn-off pba-mt8'"
+				:hover-class="selected != '' ? 'eh-btn-down' : 'none'" @click="startUltimate">
+				<text :class="selected != '' ? 'pba-btn-t' : 'pba-btn-t pba-btn-t-off'">{{ '⚡ 放大招 · ' + skillName + (needSpell ? '(要念咒语)' : '') }}</text>
+			</view>
+			<text v-show="selected == ''" class="pba-tip">先选答案,再选怎么出招</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { num, str } from '@/common/mhText'
+
+	type StanceDef = { key: string; name: string; hint: string; cls: string }
+
+	const props = withDefaults(defineProps<{
+		round: number
+		selected: string
+		charges: number
+		skillName: string
+		skillProgress: number
+		spell: any | null
+		stances: boolean
+		spellOn: boolean
+		hints: any | null
+		spellBonus?: string
+	}>(), { spellBonus: '' })
+
+	const emit = defineEmits<{
+		(e: 'act', stance: string, ultimate: boolean, spell: string): void
+		(e: 'casting', on: boolean): void
+	}>()
+
+	// 兜底说法故意不带数字: 倍率在后端,写死数字后端一调就成了假话
+	const STANCES: StanceDef[] = [
+		{ key: 'heavy', name: '重击', hint: '伤害高 · 答错扣得多', cls: 'pba-st-heavy' } as StanceDef,
+		{ key: 'normal', name: '攻击', hint: '稳稳打一下', cls: 'pba-st-normal' } as StanceDef,
+		{ key: 'guard', name: '防守', hint: '少挨打 · 答错不掉血', cls: 'pba-st-guard' } as StanceDef,
+	]
+	const steps: number[] = [1, 2, 3]
+
+	const casting = ref(false)
+	const picked = ref<number[]>([])
+
+	const needSpell = computed(() => props.spellOn && props.spell != null)
+	const letters = computed((): string[] => {
+		if (props.spell == null) return []
+		const out: string[] = []
+		const raw = props.spell!['letters']
+		if (Array.isArray(raw)) for (const x of (raw as any[])) out.push(str(x))
+		return out
+	})
+	const spellLen = computed(() => (props.spell != null ? num(props.spell!['length']) : 0))
+	const spellMeaning = computed(() => (props.spell != null ? str(props.spell!['meaning']) : ''))
+	const full = computed(() => props.spell != null && picked.value.length >= spellLen.value)
+	const slotIdx = computed((): number[] => {
+		const out: number[] = []
+		for (let i = 0; i < spellLen.value; i++) out.push(i)
+		return out
+	})
+
+	function setCasting(on: boolean) {
+		casting.value = on
+		emit('casting', on)
+	}
+
+	function btnClass(cls: string): string {
+		return 'pba-st eh-grow ' + cls + (props.selected != '' ? '' : ' pba-dim')
+	}
+	function hintOf(key: string, fallback: string): string {
+		if (props.hints != null) {
+			const h = props.hints![key]
+			if (typeof h == 'string' && (h as string) != '') return h as string
+		}
+		return fallback
+	}
+
+	function act(stance: string) {
+		if (props.selected == '') return
+		emit('act', stance, false, '')
+	}
+	function startUltimate() {
+		if (props.selected == '' || props.charges < 1) return
+		if (needSpell.value) {
+			picked.value = []
+			setCasting(true)
+		} else {
+			emit('act', '', true, '')
+		}
+	}
+	function pick(i: number) {
+		if (picked.value.includes(i) || picked.value.length >= spellLen.value) return
+		const next = picked.value.slice()
+		next.push(i)
+		picked.value = next
+	}
+	function backspace() {
+		if (picked.value.length == 0) return
+		picked.value = picked.value.slice(0, picked.value.length - 1)
+	}
+	function cast() {
+		if (!full.value) return
+		const word = picked.value.map((i: number): string => letters.value[i]).join('')
+		emit('act', '', true, word)
+	}
+	function cancel() {
+		picked.value = []
+		setCasting(false)
+	}
+
+	// 一直挂着不拆(见上面模板的说明),换了一题就把念到一半的咒语清掉
+	watch(() => props.round, () => {
+		picked.value = []
+		if (casting.value) setCasting(false)
+	})
+	onUnmounted(() => { emit('casting', false) })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pba-ml6 { margin-left: 6px; }
+	.pba-ml8 { margin-left: 8px; }
+	.pba-mt8 { margin-top: 8px; }
+	.pba-dim { opacity: 0.45; }
+	.pba-skill { background-color: #F8FAFC; border-radius: 10px; padding: 7px 12px; margin-bottom: 8px; }
+	.pba-skill-t { font-size: 12px; font-weight: 700; color: #334155; }
+	.pba-skill-n { font-size: 12px; font-weight: 700; color: #B45309; margin-left: 12px; }
+	.pba-steps { margin-top: 5px; }
+	.pba-step { width: 32px; height: 6px; border-radius: 3px; background-color: #E2E8F0; margin-right: 6px; }
+	.pba-step-on { background-color: #F59E0B; }
+	.pba-st { min-height: 54px; border-radius: 10px; align-items: center; justify-content: center; padding: 5px 4px; }
+	.pba-st-heavy { background-color: #C2410C; }
+	.pba-st-normal { background-color: #FF6B35; }
+	.pba-st-guard { background-color: #0E8FB0; }
+	.pba-st-name { font-size: 15px; font-weight: 700; color: #FFFFFF; line-height: 20px; }
+	.pba-st-hint { font-size: 10px; font-weight: 700; color: rgba(255, 255, 255, 0.88); line-height: 13px; margin-top: 2px; text-align: center; }
+	.pba-btn { min-height: 48px; border-radius: 10px; align-items: center; justify-content: center; padding: 0 12px; }
+	.pba-btn-normal { background-color: #FF6B35; }
+	.pba-btn-ult { background-color: #F59E0B; }
+	.pba-btn-off { background-color: #CBD5E1; }
+	.pba-btn-quiet { background-color: rgba(0, 0, 0, 0.06); }
+	.pba-btn-t { font-size: 16px; font-weight: 700; color: #FFFFFF; lines: 1; text-overflow: ellipsis; }
+	.pba-btn-t-off { color: #64748B; }
+	.pba-quiet-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.pba-tip { margin-top: 6px; font-size: 11px; color: #6B7280; text-align: center; }
+	.pba-cast { border-width: 2px; border-style: solid; border-color: #FFD23F; background-color: #FFFAF0; border-radius: 12px; padding: 12px; }
+	.pba-cast-k { font-size: 12px; font-weight: 700; color: #B45309; text-align: center; }
+	.pba-cast-m { margin-top: 2px; font-size: 21px; font-weight: 700; color: $ink; text-align: center; line-height: 28px; }
+	.pba-slots { margin-top: 8px; justify-content: center; align-items: center; }
+	.pba-slot { width: 28px; height: 36px; border-radius: 6px; background-color: rgba(0, 0, 0, 0.04); border-bottom-width: 3px; border-bottom-style: solid; border-bottom-color: rgba(0, 0, 0, 0.2);
+		align-items: center; justify-content: center; margin: 0 2px 4px 2px; }
+	.pba-slot-on { background-color: #FFFFFF; border-bottom-color: #FF6B35; }
+	.pba-slot-t { font-family: 'HQNum'; font-size: 18px; font-weight: 700; color: $ink; padding-top: 2px; }
+	.pba-slot-t-off { color: rgba(0, 0, 0, 0.25); }
+	.pba-del { width: 36px; height: 36px; border-radius: 6px; align-items: center; justify-content: center; margin-left: 4px; margin-bottom: 4px; }
+	.pba-del-t { font-size: 20px; color: $ink2; }
+	.pba-tiles { margin-top: 6px; justify-content: center; }
+	.pba-tile { width: 40px; height: 44px; border-radius: 8px; border-width: 2px; border-style: solid; border-color: #E0A800; background-color: #FFE38A;
+		align-items: center; justify-content: center; margin: 0 3px 6px 3px; }
+	.pba-tile-used { background-color: rgba(0, 0, 0, 0.04); border-color: rgba(0, 0, 0, 0); }
+	.pba-tile-t { font-family: 'HQNum'; font-size: 20px; font-weight: 700; color: #5C3D00; padding-top: 2px; }
+	.pba-tile-t-used { color: rgba(0, 0, 0, 0); }
+	.pba-cast-row { margin-top: 8px; }
+	.pba-cast-tip { margin-top: 6px; font-size: 11px; line-height: 16px; color: $ink2; text-align: center; }
+</style>

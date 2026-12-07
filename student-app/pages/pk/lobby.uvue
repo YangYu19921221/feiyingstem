@@ -1,0 +1,313 @@
+<template>
+	<!-- PK 竞技场大厅(学生版,网页 pages/PkLobby.tsx 里 !isTeacher 那一段 + styles/pages/pk.css): 输入老师给的 6 位邀请码 → 加入对战 / 观战;
+	     老师办的晋级赛有要打的对局时排在最上面「开始对局」。加入不了时分开写原因 + 下一步能做什么(同网页 JOIN_ERROR_HINT)。
+	     建房只有老师能做(App 只给学生,没有建房)。晋级赛对局每 20 秒刷一次(对手先开好房后才拿得到邀请码)。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top title="PK 竞技场" :lined="true" />
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: '14px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<view :class="twoCol ? 'eh-row-top' : ''">
+					<view :class="twoCol ? 'eh-grow pl-main' : ''">
+						<!-- 晋级赛(手机上放在最上面,醒目) -->
+						<view v-if="!twoCol && matches.length > 0" class="eh-card eh-pad pl-mb">
+							<text class="eh-h3">{{ '晋级赛 · 你有 ' + matches.length + ' 场要打' }}</text>
+							<view v-for="m in matches" :key="num(m['match_id'])" class="pl-mrow">
+								<view class="eh-row">
+									<view class="eh-grow">
+										<text class="eh-b pl-mname">{{ str(m['tournament_name']) }}</text>
+										<text class="eh-t-sm eh-c-muted">{{ stageName(str(m['stage'])) + ' · 对阵 ' + str(m['opponent_name']) }}</text>
+									</view>
+									<view v-if="str(m['invite_code']) != ''" class="eh-chip eh-chip-orange"><text class="eh-chip-t-orange">对手在等你</text></view>
+								</view>
+								<view :class="entering == num(m['match_id']) ? 'eh-btn eh-btn-off pl-mt8' : 'eh-btn eh-btn-primary pl-mt8'" hover-class="eh-btn-down" @click="enterMatch(m)">
+									<text :class="entering == num(m['match_id']) ? 'eh-btn-t-off' : 'eh-btn-t'">{{ entering == num(m['match_id']) ? '进入中…' : '开始对局' }}</text>
+								</view>
+							</view>
+						</view>
+
+						<view class="pl-hero">
+							<image class="pl-mascot" :src="asset('/eh/art/pk.webp')" mode="aspectFit" />
+							<text class="eh-h1 pl-hero-h">和同学同场背单词比快</text>
+							<text class="pl-hero-s">掌握得越多、完成得越快,分数越高。答错不扣分。</text>
+							<view class="eh-row eh-wrap pl-tags">
+								<view v-for="t in HIGHLIGHTS" :key="t" class="pl-tag"><text class="pl-tag-t">{{ t }}</text></view>
+							</view>
+						</view>
+
+						<view class="eh-card eh-pad-lg pl-join">
+							<text class="eh-h3 pl-center">输入老师给的 6 位邀请码</text>
+							<input :class="joinError != '' ? 'pl-codein pl-codein-bad' : 'pl-codein'" type="text" :value="code" :maxlength="6" placeholder="ABC123"
+								confirm-type="go" :adjust-position="true" @input="onCode" @confirm="join" />
+							<view v-if="joinError != ''" class="pl-err">
+								<text class="pl-err-h">{{ errInfo.title }}</text>
+								<text class="eh-t-sm pl-err-s">{{ errInfo.hint }}</text>
+							</view>
+							<text v-else class="eh-t-xs eh-c-faint pl-center pl-mt8">{{ code.length < 6 ? ('还差 ' + (6 - code.length) + ' 位 · 字母不分大小写') : '6 位齐了,点「加入对战」' }}</text>
+							<view class="eh-row pl-mt12">
+								<view :class="action != '' ? 'eh-grow eh-btn eh-btn-off' : 'eh-grow eh-btn eh-btn-ghost'" hover-class="eh-press" @click="spectate">
+									<text :class="action != '' ? 'eh-btn-t-off pl-btn-t' : 'eh-btn-t-ink'">{{ action == 'spectate' ? '正在进入…' : '观战' }}</text>
+								</view>
+								<view :class="action != '' ? 'eh-grow eh-btn eh-btn-off pl-ml10' : 'eh-grow eh-btn eh-btn-primary pl-ml10'" hover-class="eh-btn-down" @click="join">
+									<text :class="action != '' ? 'eh-btn-t-off pl-btn-t' : 'eh-btn-t'">{{ action == 'join' ? '正在加入…' : '加入对战' }}</text>
+								</view>
+							</view>
+							<text class="eh-t-xs eh-c-faint pl-mt12">满员了或已经开始了,也能点「观战」进去看 · 没有邀请码?等老师建好房间发给你</text>
+						</view>
+					</view>
+
+					<view :class="twoCol ? 'pl-side' : 'pl-mt16'">
+						<view v-if="twoCol && matches.length > 0" class="eh-card eh-pad pl-mb">
+							<text class="eh-h3">{{ '晋级赛 · 你有 ' + matches.length + ' 场要打' }}</text>
+							<view v-for="m in matches" :key="num(m['match_id'])" class="pl-mrow">
+								<view class="eh-row">
+									<view class="eh-grow">
+										<text class="eh-b pl-mname">{{ str(m['tournament_name']) }}</text>
+										<text class="eh-t-sm eh-c-muted">{{ stageName(str(m['stage'])) + ' · 对阵 ' + str(m['opponent_name']) }}</text>
+									</view>
+									<view v-if="str(m['invite_code']) != ''" class="eh-chip eh-chip-orange"><text class="eh-chip-t-orange">对手在等你</text></view>
+								</view>
+								<view :class="entering == num(m['match_id']) ? 'eh-btn eh-btn-off pl-mt8' : 'eh-btn eh-btn-primary pl-mt8'" hover-class="eh-btn-down" @click="enterMatch(m)">
+									<text :class="entering == num(m['match_id']) ? 'eh-btn-t-off' : 'eh-btn-t'">{{ entering == num(m['match_id']) ? '进入中…' : '开始对局' }}</text>
+								</view>
+							</view>
+						</view>
+						<view class="eh-card eh-pad">
+							<view class="eh-row">
+								<text class="eh-grow eh-h3">怎么玩</text>
+								<view class="pl-textbtn" hover-class="eh-press" @click="rulesOpen = true"><text class="pl-textbtn-t">详细规则</text></view>
+							</view>
+							<view v-for="s in STEPS" :key="s.n" class="eh-row-top pl-step">
+								<view class="pl-n"><text class="pl-n-t">{{ s.n }}</text></view>
+								<view class="eh-grow pl-ml10">
+									<text class="eh-b pl-step-h">{{ s.title }}</text>
+									<text class="eh-t-sm eh-c-muted">{{ s.desc }}</text>
+								</view>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<eh-sheet v-if="rulesOpen" title="详细规则" @close="rulesOpen = false">
+				<view v-for="r in RULES" :key="r.n" :class="r.key ? 'eh-row-top pl-rule pl-rule-key' : 'eh-row-top pl-rule'">
+					<view class="pl-n"><text class="pl-n-t">{{ r.n }}</text></view>
+					<view class="eh-grow pl-ml10">
+						<text class="eh-b pl-rule-h">{{ r.title }}</text>
+						<text v-for="(p, i) in r.lines" :key="i" class="eh-t-sm pl-rule-p">{{ p }}</text>
+					</view>
+				</view>
+			<view class="eh-btn eh-btn-primary pl-mt12" hover-class="eh-btn-down" @click="rulesOpen = false"><text class="eh-btn-t">知道了</text></view>
+		</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { get, post, errText } from '@/common/http'
+	import { num, str, arr } from '@/common/mhText'
+
+	type Step = { n: string; title: string; desc: string }
+	type Rule = { n: string; title: string; lines: string[]; key: boolean }
+	type ErrHint = { title: string; hint: string }
+
+	const HIGHLIGHTS: string[] = ['只考自己学过的词', '不会的词继续巩固', '掌握更多,得分更高']
+	const STEPS: Step[] = [
+		{ n: '1', title: '输入邀请码', desc: '加入老师创建的房间' } as Step,
+		{ n: '2', title: '完成三关', desc: '分类、听写、过关检测' } as Step,
+		{ n: '3', title: '争取高分', desc: '掌握更多，完成更快' } as Step,
+	]
+	/** 学生版详细规则(网页 StudentRules,一字不差,按段拆开) */
+	const RULES: Rule[] = [
+		{ n: '1', title: '加入老师的房间', key: false, lines: ['输入老师发你的 6 位邀请码,点「加入对战」。房满或已开局也能点「观战」看比赛。分组赛进去后先点一个组名加入,不选组老师开不了赛;想换组再点别的组名。'] } as Rule,
+		{ n: '2', title: '大家做的是同一张卷子', key: false, lines: [
+			'一般比赛(同题模式)里,题目从你们所有人都背过的单词里出(老师可能划定了范围,比如只考某几个单元),而且每个人拿到的词、顺序、题型、选项都一模一样——就像考试发同一张试卷。你多想了几轮、多抄了几遍,后面的题也不会变。不会考你没学过的词;词不够多时同一个词可能考不止一次,认真答就好。',
+			'满分人人一样:词数 × 100(考 10 个词满分就是 1000)。所以比的只有一件事:谁掌握得好、谁完成得快。',
+			'老师也可能设成「各考各的」:每人考自己背过的词,题量和满分还是一样。如果你背过的词不到 4 个,老师开不了局——先去学习模式多背一些。',
+		] } as Rule,
+		{ n: '3', title: '单词 10 个一组,每组闯 3 关', key: false, lines: [
+			'🗂️ 分类(每题 20 秒):给每个词标「熟悉 / 夹生 / 陌生」。标夹生或陌生的词会再出现,直到你把它们都标成熟悉。到时间没标算陌生。',
+			'✍️ 听写(每题 60 秒):听发音拼出来。拼错了要照着连续抄对 3 遍(抄错重来),第一次拼错的词最后还会再考你一遍。',
+			'🏁 过关检测(每题 30 秒):这组词换个顺序再考一遍,四种题型轮着来:英译中、中译英、听音拼写、看义拼写。答对 60% 以上过关,进下一组;不够就整组重考。',
+			'每道题超时都算答错,比赛不会停下来等你。你答完一题立刻进下一题,不用等别人。全部组过关就是完成!',
+		] } as Rule,
+		{ n: '4', title: '🏁 怎么赢(重点)', key: true, lines: [
+			'· 分数最高的人赢,榜上柱子最高的就是第一名。分数 = 掌握分 + 速度分。',
+			'· 掌握分:背到哪儿分到哪儿,每过一关分数就涨;全部背完拿满分(词数 × 100)。',
+			'· 速度分:全部做完才有的奖励,最多再加满分的 30%。做完越早加得越多,拖到最后一秒完成也有分,但只有一点点。',
+			'· 所以:先做完的人分数一定比后做完的高——第一个背完的就是第一名,没有例外。',
+			'· 答错不扣分,但错词要抄 3 遍、过关不到 60% 要重考,时间就没了。认真答对一遍过,就是最快的打法。',
+			'· 大家都完成了就马上出成绩;时间到了还没做完,按当时的分数排名。万一分数一样,谁先完成谁在前。',
+		] } as Rule,
+		{ n: '5', title: '这些小聪明都没用', key: false, lines: [
+			'· 乱按瞎选?错的词会一直回来找你,还要抄 3 遍,比认真答慢得多。',
+			'· 反复刷题攒分?分数封顶就是满分,刷不出来。',
+			'· 偷看同学的?同题比赛里他的题和你的一模一样,但你们进度不同步,他答他的、你答你的,看他的屏幕只会浪费你的时间。',
+		] } as Rule,
+		{ n: '6', title: '掉线了怎么办', key: false, lines: ['别慌,90 秒内回到页面就能接着答刚才那道题,已经答的分都在。但比赛时间照走,断线越久越吃亏——网不稳就别中途退出 App。'] } as Rule,
+		{ n: '7', title: '分组赛:和组员一起冲', key: false, lines: ['比赛时看「队伍榜」哪个组领先——按组内人均得分算,组里人多不占便宜。你的每一分都直接抬高全组的平均分,别摸鱼。'] } as Rule,
+	]
+	const JOIN_ERROR_HINT = new Map<string, ErrHint>([
+		['请输入完整的 6 位邀请码', { title: '邀请码还没输完', hint: '邀请码是 6 位,对照老师给的码补齐再点。' } as ErrHint],
+		['邀请码无效', { title: '这个邀请码不对', hint: '再看一下老师给的码(注意数字 0 和字母 O、数字 1 和字母 I)。' } as ErrHint],
+		['该房间的 PK 已结束', { title: '这场 PK 已经结束了', hint: '等老师开下一场再来。' } as ErrHint],
+		['房间已满，可以点“观战”进入比赛', { title: '房间已经满了', hint: '可以点「观战」进去看大家比。' } as ErrHint],
+		['房间已开始，可以点“观战”进入比赛', { title: '这场已经开始了', hint: '中途不能加入,可以点「观战」;下一场让老师再发码。' } as ErrHint],
+		['你已在另一个 PK 房间中', { title: '你已经在另一个 PK 房间里', hint: '先回那个房间,或者在那里点「退出房间」。' } as ErrHint],
+		['观众席满啦(30 人)', { title: '观众席满了(最多 30 人)', hint: '等比完了问同学结果吧。' } as ErrHint],
+	])
+	const JOIN_MAP = new Map<string, string>([
+		['ROOM_NOT_FOUND', '邀请码无效'],
+		['ROOM_FINISHED', '该房间的 PK 已结束'],
+		['ROOM_FULL', '房间已满，可以点“观战”进入比赛'],
+		['ROOM_ALREADY_STARTED', '房间已开始，可以点“观战”进入比赛'],
+		['USER_ALREADY_IN_ROOM', '你已在另一个 PK 房间中'],
+	])
+	const SPECTATE_MAP = new Map<string, string>([
+		['ROOM_NOT_FOUND', '邀请码无效'],
+		['ROOM_FINISHED', '该房间的 PK 已结束'],
+		['SPECTATORS_FULL', '观众席满啦(30 人)'],
+	])
+
+	const code = ref('')
+	const joinError = ref('')
+	const action = ref('')
+	const matches = ref<any[]>([])
+	const entering = ref(0)
+	const rulesOpen = ref(false)
+	let timer = 0
+
+	const twoCol = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => (screen.width >= 900 ? 24 : 16))
+	const innerW = computed((): number => Math.min(screen.width, twoCol.value ? 1080 : 640))
+	const errInfo = computed((): ErrHint => JOIN_ERROR_HINT.get(joinError.value) ?? ({ title: '没进去', hint: joinError.value } as ErrHint))
+
+	function stageName(s: string): string { return s == 'group' ? '小组赛' : (s == 'ko' ? '淘汰赛' : '黑马组') }
+
+	/** 只留字母和数字、转大写(网页 replace(/[^a-zA-Z0-9]/g, '')) */
+	function cleanCode(v: string): string {
+		let out = ''
+		const up = v.toUpperCase()
+		for (let i = 0; i < up.length; i++) {
+			const c = up.charAt(i)
+			if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) out += c
+		}
+		return out.substring(0, 6)
+	}
+	function onCode(e: UniInputEvent) {
+		code.value = cleanCode(e.detail.value)
+		if (joinError.value != '') joinError.value = ''
+	}
+	/** 服务器给的 detail 是英文码 → 换成中文;别的话原样当说明 */
+	function detailText(e: any, map: Map<string, string>, fallback: string): string {
+		const d = errText(e, '')
+		if (d == '') return fallback
+		return map.get(d) ?? d
+	}
+
+	function toArena(roomId: number, spectateCode: string) {
+		uni.navigateTo({ url: '/pages/pk/arena?id=' + roomId + (spectateCode != '' ? ('&spectate=' + spectateCode) : '') })
+	}
+
+	function join() {
+		if (action.value != '') return
+		joinError.value = ''
+		const c = code.value.trim().toUpperCase()
+		if (c.length != 6) { joinError.value = '请输入完整的 6 位邀请码'; return }
+		action.value = 'join'
+		post<any>('/pk/rooms/by-code/' + c + '/join', {}).then((d: any) => {
+			action.value = ''
+			toArena(num(d['room_id']), '')
+		}).catch((e: any) => {
+			joinError.value = detailText(e, JOIN_MAP, '加入失败')
+			action.value = ''
+		})
+	}
+	function spectate() {
+		if (action.value != '') return
+		joinError.value = ''
+		const c = code.value.trim().toUpperCase()
+		if (c.length != 6) { joinError.value = '请输入完整的 6 位邀请码'; return }
+		action.value = 'spectate'
+		post<any>('/pk/rooms/by-code/' + c + '/spectate', {}).then((d: any) => {
+			action.value = ''
+			// 带上邀请码: 竞技场第一条连接没连稳就断了时要用它重新登记观战
+			toArena(num(d['room_id']), c)
+		}).catch((e: any) => {
+			joinError.value = detailText(e, SPECTATE_MAP, '观战失败')
+			action.value = ''
+		})
+	}
+
+	function loadMatches() {
+		get<any>('/pk/tournaments/my-matches').then((d: any) => { matches.value = arr(d) }).catch((_: any) => { /* 没有就不显示 */ })
+	}
+	function enterMatch(m: any) {
+		const id = num(m['match_id'])
+		if (entering.value != 0) return
+		entering.value = id
+		post<any>('/pk/tournament-matches/' + id + '/enter', {}).then((d: any) => {
+			entering.value = 0
+			toArena(num(d['room_id']), '')
+		}).catch((e: any) => {
+			const d = errText(e, '进入对局失败')
+			uni.showToast({ title: d == 'MATCH_ALREADY_FINISHED' ? '这场对局已结束' : d, icon: 'none', duration: 2500 })
+			entering.value = 0
+			loadMatches()
+		})
+	}
+
+	onLoad((_: OnLoadOptions) => { refreshScreen() })
+	onShow(() => {
+		refreshScreen()
+		loadMatches()
+		if (timer == 0) timer = setInterval(() => { loadMatches() }, 20000)
+	})
+	onHide(() => { if (timer != 0) { clearInterval(timer); timer = 0 } })
+	onUnload(() => { if (timer != 0) { clearInterval(timer); timer = 0 } })
+	onResize(() => { refreshScreen() })
+	onBackPress((_: OnBackPressOptions): boolean | null => {
+		if (rulesOpen.value) { rulesOpen.value = false; return true }
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.pl-main { margin-right: 20px; }
+	.pl-side { width: 360px; }
+	.pl-mb { margin-bottom: 14px; }
+	.pl-mt8 { margin-top: 8px; }
+	.pl-mt12 { margin-top: 12px; }
+	.pl-mt16 { margin-top: 16px; }
+	.pl-ml10 { margin-left: 10px; }
+	.pl-center { text-align: center; }
+	.pl-hero { padding: 20px 18px; border-radius: 26px; background-color: $sky-soft; align-items: center; }
+	.pl-mascot { width: 120px; height: 120px; }
+	.pl-hero-h { margin-top: 6px; text-align: center; }
+	.pl-hero-s { font-size: 14px; line-height: 21px; color: $sky-deep; margin-top: 6px; text-align: center; }
+	.pl-tags { justify-content: center; margin-top: 10px; }
+	.pl-tag { height: 28px; padding: 0 10px; border-radius: 14px; background-color: $paper; margin: 3px; justify-content: center; }
+	.pl-tag-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.pl-join { margin-top: 14px; }
+	.pl-codein { height: 64px; margin-top: 12px; border-radius: 16px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper;
+		font-size: 30px; font-weight: 700; text-align: center; color: $ink; letter-spacing: 6px; }
+	.pl-codein-bad { border-color: $coral; }
+	.pl-err { margin-top: 10px; padding: 10px 12px; border-radius: 14px; background-color: $coral-soft; }
+	.pl-err-h { font-size: 15px; font-weight: 700; color: $coral-deep; }
+	.pl-err-s { color: $coral-deep; margin-top: 2px; }
+	.pl-btn-t { font-size: 15px; }
+	.pl-mrow { margin-top: 12px; padding-top: 12px; border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.pl-mname { font-size: 15px; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.pl-textbtn { padding: 6px 4px; }
+	.pl-textbtn-t { font-size: 14px; font-weight: 700; color: $sky-deep; }
+	.pl-step { margin-top: 12px; }
+	.pl-step-h { font-size: 15px; color: $ink; }
+	.pl-n { width: 26px; height: 26px; border-radius: 13px; background-color: $orange-soft; align-items: center; justify-content: center; }
+	.pl-n-t { font-size: 13px; font-weight: 700; color: $orange-deep; }
+	.pl-rule { padding: 10px 0; }
+	.pl-rule-key { padding: 10px; border-radius: 14px; background-color: $orange-soft; }
+	.pl-rule-h { font-size: 15px; color: $ink; }
+	.pl-rule-p { margin-top: 4px; color: $ink2; }
+</style>

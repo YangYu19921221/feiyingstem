@@ -1,0 +1,53 @@
+<template>
+	<!-- 一本书里「这本书里老师布置的」一行(网页 UnitSelector.tsx renderTasks + book.css .eh-bk-task)。
+	     手机上在单元列表上面、电脑上在右栏,两处用同一个。点「去做 / 继续做」发 start,由页面去开作业。 -->
+	<view :class="line ? 'eh-row ubt-row ubt-line' : 'eh-row ubt-row'">
+		<view class="eh-tile-ico" :style="{ backgroundColor: tileBg(tone) }"><text class="ubt-ico">{{ emoji }}</text></view>
+		<view class="eh-grow ubt-mid">
+			<view class="eh-row eh-wrap">
+				<text class="eh-h3 ubt-name">{{ t['title'] }}</text>
+				<view class="ubt-modechip"><text class="ubt-modechip-t">{{ label }}</text></view>
+			</view>
+			<view class="eh-row eh-wrap ubt-m">
+				<text class="ubt-mt">{{ t['unit_name'] }}</text>
+				<text v-if="teacher != ''" class="ubt-mt">{{ teacher }}</text>
+				<text class="ubt-mt">目标 {{ t['target_score'] }} 分</text>
+				<text v-if="deadline != null" :class="overdue ? 'ubt-mt ubt-mt-hot' : 'ubt-mt'">{{ overdue ? '已逾期' : ('截止 ' + monthDaySlash(deadline!)) }}</text>
+				<text v-if="tried" class="ubt-mt">已试 {{ t['attempts_count'] }}/{{ t['max_attempts'] }} 次</text>
+			</view>
+		</view>
+		<view class="eh-btn eh-btn-sm eh-btn-ghost ubt-pill" hover-class="eh-press" @click="emit('start', t)"><text class="ubt-pill-t">{{ t['status'] == 'in_progress' ? '继续做' : '去做' }}</text></view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { MODE_LABELS, MODE_EMOJI, MODE_TONE, tileBg, parseLocal, monthDaySlash } from '@/common/ubModel'
+
+	const props = withDefaults(defineProps<{ t: any; line?: boolean }>(), { line: false })
+	const emit = defineEmits(['start'])
+
+	const mode = computed((): string => String(props.t['learning_mode'] ?? ''))
+	const tone = computed((): string => MODE_TONE[mode.value] ?? 'orange')
+	const emoji = computed((): string => MODE_EMOJI[mode.value] ?? '📘')
+	const label = computed((): string => MODE_LABELS[mode.value] ?? mode.value)
+	const teacher = computed((): string => String(props.t['teacher_name'] ?? ''))
+	const deadline = computed((): Date | null => parseLocal(props.t['deadline']))
+	const overdue = computed((): boolean => deadline.value != null && deadline.value!.getTime() < Date.now())
+	const tried = computed((): boolean => Number(props.t['attempts_count'] ?? 0) > 0)
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.ubt-row { padding: 12px 14px; min-height: 40px; align-items: center; }
+	.ubt-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.ubt-ico { font-size: 22px; }
+	.ubt-mid { margin-left: 12px; min-width: 0; }
+	.ubt-name { margin-right: 8px; }
+	.ubt-modechip { height: 24px; padding: 0 8px; border-radius: 12px; background-color: $paper2; align-items: center; justify-content: center; }
+	.ubt-modechip-t { font-size: 11px; font-weight: 700; color: $ink2; }
+	.ubt-m { margin-top: 3px; }
+	.ubt-mt { font-size: 12px; line-height: 17px; color: $ink2; margin-right: 10px; }
+	.ubt-mt-hot { color: $coral-deep; font-weight: 700; }
+	.ubt-pill { margin-left: 8px; padding: 0 12px; }
+	.ubt-pill-t { font-size: 14px; font-weight: 700; color: $ink; }
+</style>

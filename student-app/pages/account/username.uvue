@@ -1,0 +1,117 @@
+<template>
+	<!-- 修改用户名(网页 components/ChangeUsernameModal.tsx,「我的」页里弹出来的那个)。App 里单开一页,字和判断照网页:
+	     新用户名去掉首尾空格不能为空、不能和现在一样;要输当前密码确认本人;PUT /auth/change-username。
+	     成功后把本机存的 user.username 换成新的(登录态 token 不变,后端按 id 认人),1.2 秒后回上一页。
+	     密码输错后端回 400「密码错误」,15 分钟错 8 次回 429,都原样显示后端那句话。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top title="修改用户名" />
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: pageTop() + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<view class="eh-card eh-pad-lg" :style="{ width: boxW + 'px', alignSelf: 'center' }">
+					<view v-if="success" class="ac-done">
+						<view class="ac-done-ring"><text class="ac-done-ck">✓</text></view>
+						<text class="ac-done-t">用户名修改成功</text>
+					</view>
+					<view v-else>
+						<view v-if="error != ''" class="ac-err"><text class="ac-err-t">{{ error }}</text></view>
+
+						<text v-if="current != ''" class="ac-cur"><text class="ac-cur">当前用户名:</text><text class="ac-cur ac-cur-b">{{ current }}</text></text>
+
+						<text class="ac-label">新用户名</text>
+						<view :class="focus == 'u' ? 'eh-row ac-field ac-field-on' : 'eh-row ac-field'">
+							<input class="ac-input" v-model="newUsername" placeholder="请输入新用户名" placeholder-class="ac-ph"
+								:maxlength="50" :disabled="loading" confirm-type="next" @focus="focus = 'u'" @blur="focus = ''" />
+						</view>
+
+						<text class="ac-label">当前密码</text>
+						<view :class="focus == 'p' ? 'eh-row ac-field ac-field-on' : 'eh-row ac-field'">
+							<input class="ac-input" v-model="password" :password="true" placeholder="输入密码确认本人操作" placeholder-class="ac-ph"
+								:disabled="loading" confirm-type="done" @focus="focus = 'p'" @blur="focus = ''" @confirm="submit" />
+						</view>
+
+						<view :class="loading ? 'eh-btn eh-btn-off ac-btn' : 'eh-btn eh-btn-primary ac-btn'" :hover-class="loading ? 'none' : 'eh-btn-down'" @click="submit">
+							<text :class="loading ? 'eh-btn-t-off' : 'eh-btn-t'">{{ loading ? '提交中...' : '确认修改' }}</text>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad, pageTop, contentWidth } from '@/common/screen'
+	import { request, errText } from '@/common/http'
+	import { getUser, getToken, saveAuth } from '@/common/auth'
+	import { back } from '@/common/nav'
+	import { str } from '@/common/mhText'
+
+	const newUsername = ref('')
+	const password = ref('')
+	const error = ref('')
+	const loading = ref(false)
+	const success = ref(false)
+	const focus = ref('')
+	const current = ref('')
+	let timer = 0
+
+	const side = computed((): number => pagePad() + Math.max(0, (contentWidth() - 1180) / 2))
+	// 网页弹窗 max-w-sm(384)
+	const boxW = computed((): number => Math.min(440, screen.width - side.value * 2))
+
+	function submit() {
+		if (loading.value) return
+		error.value = ''
+		const trimmed = newUsername.value.trim()
+		if (trimmed == '') { error.value = '用户名不能为空'; return }
+		if (trimmed == current.value) { error.value = '新用户名与当前用户名相同'; return }
+		// 网页 <input required>: 没填密码浏览器自己拦,这里替它说一句
+		if (password.value == '') { error.value = '请输入当前密码'; return }
+		loading.value = true
+		request<any>('PUT', '/auth/change-username', { new_username: trimmed, password: password.value }).then((d) => {
+			const fromServer = d != null ? str(d['username']) : ''
+			const name = fromServer != '' ? fromServer : trimmed
+			// 更新本机存的用户信息(token 不变)
+			const u = getUser()
+			if (u != null) {
+				u.username = name
+				saveAuth(getToken(), u)
+			}
+			current.value = name
+			success.value = true
+			timer = setTimeout(() => { back() }, 1200)
+		}).catch((e) => {
+			error.value = errText(e, '修改用户名失败')
+		}).finally(() => { loading.value = false })
+	}
+
+	onLoad(() => {
+		const u = getUser()
+		current.value = u != null ? str(u.username) : ''
+	})
+	onUnload(() => { if (timer != 0) clearTimeout(timer) })
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.ac-err { background-color: $coral-soft; border-width: 1px; border-style: solid; border-color: #FBC4C4; border-radius: 12px;
+		padding: 8px 12px; margin-bottom: 14px; }
+	.ac-err-t { font-size: 14px; line-height: 20px; color: $coral-deep; }
+	.ac-cur { font-size: 14px; line-height: 20px; color: $ink2; margin-bottom: 14px; }
+	.ac-cur-b { font-weight: 700; color: $ink; }
+	.ac-label { font-size: 14px; font-weight: 700; color: $ink2; margin-bottom: 6px; }
+	.ac-field { height: 52px; border-radius: 14px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper2;
+		margin-bottom: 16px; }
+	.ac-field-on { border-color: $orange; background-color: $paper; }
+	.ac-input { flex: 1; height: 48px; font-size: 16px; color: $ink; padding-left: 14px; padding-right: 14px; }
+	.ac-ph { color: $ink3; }
+	.ac-btn { margin-top: 6px; }
+	.ac-done { align-items: center; padding: 28px 0; }
+	.ac-done-ring { width: 64px; height: 64px; border-radius: 32px; background-color: $green-soft; align-items: center; justify-content: center; margin-bottom: 12px; }
+	.ac-done-ck { font-size: 32px; line-height: 38px; font-weight: 700; color: $green-deep; }
+	.ac-done-t { font-size: 16px; font-weight: 700; color: $ink; }
+</style>

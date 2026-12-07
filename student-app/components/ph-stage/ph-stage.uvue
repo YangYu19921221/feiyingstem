@@ -1,0 +1,619 @@
+<template>
+	<!-- 授课舞台(网页 components/phonetics/LessonStage.tsx + useWatchHeartbeat + MovingWatermark + useMaterialPages):视频 + 老师的讲义同屏看。
+	     ⚠️ <video> 永远在树里同一个位置,换布局只改它外面那块的位置和大小(重挂就是视频从头放): 竖屏 = 视频在上、讲义在下;横屏 = 讲义在左、视频缩在右上角。
+	     网页是两块可以随意拖放的浮窗,App 里改成固定摆法(不可拖),竖屏和横屏各一种。
+	     播放地址 = 只能播这一个视频的两小时票据(不是整站会话);看了多久 / 停在哪每 30 秒和暂停时报一次(只算真在播的秒数,拖进度条不算);
+	     水印每 6–10 秒换个位置,带名字 + ID + 时间,录屏裁一个角裁不掉。App 里视频原生全屏会丢水印,所以关掉原生全屏按钮,用自己的「全屏」(水印还在)。 -->
+	<view class="phs-stage" :style="{ width: width + 'px', height: stageH + 'px' }">
+		<!-- ===== 视频块 ===== -->
+		<view class="phs-vblock" :style="{ left: vr.x + 'px', top: vr.y + 'px', width: vr.w + 'px', height: vr.h + 'px' }">
+			<video v-if="src != ''" :key="videoKey" id="phvid" class="phs-video" :style="{ width: vr.w + 'px', height: vr.h + 'px' }" :src="src" :controls="true" :autoplay="autoOn" :initial-time="startAt"
+				:show-fullscreen-btn="false" :show-center-play-btn="true" :page-gesture="false" :show-mute-btn="false" object-fit="contain"
+				@play="onPlay" @pause="onPause" @ended="onEnded" @timeupdate="onTimeUpdate" @waiting="onWaiting" @error="onVideoError" />
+			<view v-else class="phs-wait"><text class="phs-wait-t">{{ srcError != '' ? '' : '正在准备视频…' }}</text></view>
+
+			<!-- 水印: 飞鹰教育 · 姓名 · ID · 月-日 时:分,每 6–10 秒换一格(画面分 3×3,正中间不去 —— 那里是老师的口型) -->
+			<text class="phs-wm" :style="wmStyle">{{ wmText }}</text>
+
+			<!-- 左上: 全屏 / 倍速 / 画质 -->
+			<view class="eh-row phs-tools">
+				<view v-if="!viewing" class="phs-pill" hover-class="phs-pill-down" @click="emit('toggle-fs')"><text class="phs-pill-t">{{ fs ? '退出全屏' : '全屏' }}</text></view>
+				<view class="phs-pill phs-pill-ml" hover-class="phs-pill-down" @click="rateOpen = !rateOpen"><text class="phs-pill-t">{{ rate == 1 ? '1.0x' : rate + 'x' }}</text></view>
+				<view v-if="canLite" class="phs-pill phs-pill-ml" hover-class="phs-pill-down" @click="pickQuality(useLite ? 'hd' : 'lite', 'manual')"><text class="phs-pill-t">{{ useLite ? '流畅' : '高清' }}</text></view>
+			</view>
+			<view v-if="rateOpen" class="phs-menu">
+				<view v-for="r in RATES" :key="r" class="phs-menu-i" hover-class="phs-pill-down" @click="pickRate(r)">
+					<text :class="r == rate ? 'phs-menu-t phs-menu-t-on' : 'phs-menu-t'">{{ r == 1 ? '1.0x 正常' : (r < 1 ? r + 'x 慢速跟读' : r + 'x') }}</text>
+				</view>
+			</view>
+
+			<!-- 续播提示 -->
+			<view v-if="resumedAt > 0" class="eh-row phs-note phs-note-resume">
+				<text class="phs-note-t">{{ '接着上次 ' + fmtClock(resumedAt) + ' 继续放' }}</text>
+				<view class="phs-note-btn" hover-class="phs-pill-down" @click="restartFromBeginning"><text class="phs-note-btn-t">从头看</text></view>
+			</view>
+			<view v-if="slow && !ended" class="eh-row phs-note phs-note-mid" :style="{ top: Math.round(vr.h / 2 - 16) + 'px' }">
+				<text class="phs-note-t">网络有点慢,正在缓冲…</text>
+				<view v-if="canLite && !useLite" class="phs-note-btn phs-note-btn-o" hover-class="phs-pill-down" @click="pickQuality('lite', 'manual')"><text class="phs-note-btn-t">换流畅</text></view>
+			</view>
+			<view v-if="autoNotice && useLite" class="eh-row phs-note phs-note-bot">
+				<text class="phs-note-t">网络有点卡,已换成流畅画质</text>
+				<view class="phs-note-btn" hover-class="phs-pill-down" @click="pickQuality('hd', 'manual')"><text class="phs-note-btn-t">换回高清</text></view>
+			</view>
+
+			<!-- 看完了: 下一节倒计时 / 下一节锁着 / 这是最后一节 -->
+			<view v-if="ended" class="phs-ended">
+				<template v-if="nextVideo != null">
+					<text class="phs-ended-s">{{ countdown != null ? (countdown + ' 秒后播放下一节') : '下一节' }}</text>
+					<text class="phs-ended-h">{{ nextVideo.title }}</text>
+					<view class="eh-row phs-ended-row">
+						<view class="phs-ebtn" hover-class="phs-pill-down" @click="cancelAutoNext"><text class="phs-ebtn-t">{{ countdown != null ? '取消' : '关闭' }}</text></view>
+						<view class="phs-ebtn phs-ebtn-o" hover-class="phs-pill-down" @click="playNextNow"><text class="phs-ebtn-t">{{ nextVideo.locked ? '🔒 这一节需要开通' : '立即播放' }}</text></view>
+					</view>
+				</template>
+				<template v-else>
+					<text class="phs-ended-h">这一组都看完了 🎉</text>
+					<view class="eh-row phs-ended-row">
+						<view class="phs-ebtn" hover-class="phs-pill-down" @click="cancelAutoNext"><text class="phs-ebtn-t">关闭</text></view>
+						<view class="phs-ebtn phs-ebtn-o" hover-class="phs-pill-down" @click="restartFromBeginning"><text class="phs-ebtn-t">再看一遍</text></view>
+					</view>
+				</template>
+			</view>
+			<text v-if="srcError != ''" class="phs-err">{{ srcError }}</text>
+		</view>
+
+		<!-- ===== 讲义块 ===== -->
+		<view v-if="viewing != null && !fs" class="phs-mblock" :style="{ left: mr.x + 'px', top: mr.y + 'px', width: mr.w + 'px', height: mr.h + 'px' }">
+			<view class="eh-row phs-mhead">
+				<text class="phs-mtitle eh-grow">{{ landscape ? (pageNo + ' / ' + totalPages) : viewing.title }}</text>
+				<view v-if="materials.length > 1" class="phs-mbtn" hover-class="phs-pill-down" @click="nextMaterial"><text class="phs-mbtn-t">换讲义</text></view>
+				<view class="phs-mbtn phs-mbtn-ml" hover-class="phs-pill-down" @click="zoomed = !zoomed"><text class="phs-mbtn-t">{{ zoomed ? '还原' : '放大' }}</text></view>
+				<view class="phs-mbtn phs-mbtn-ml" hover-class="phs-pill-down" @click="emit('viewing', null)"><text class="phs-mbtn-t">收起</text></view>
+			</view>
+			<view class="phs-mpage" :style="{ width: mr.w + 'px', height: pageH + 'px' }" @touchstart="onMTouchStart" @touchend="onMTouchEnd">
+				<text v-if="pageLoading" class="phs-mmsg">正在取这一页…</text>
+				<view v-else-if="pageError != ''" class="phs-mmsgbox">
+					<text class="phs-mmsg">{{ pageError }}</text>
+					<view class="phs-mbtn phs-mbtn-retry" hover-class="phs-pill-down" @click="loadPage"><text class="phs-mbtn-t">重试</text></view>
+				</view>
+				<template v-else-if="pageUrl != ''">
+					<scroll-view v-if="zoomed" direction="all" class="phs-zoom" :style="{ width: mr.w + 'px', height: pageH + 'px' }">
+						<image :src="pageUrl" mode="widthFix" :style="{ width: (mr.w * 2) + 'px' }" />
+					</scroll-view>
+					<image v-else :src="pageUrl" mode="aspectFit" :style="{ width: mr.w + 'px', height: pageH + 'px' }" />
+				</template>
+			</view>
+			<view class="eh-row phs-mfoot">
+				<view :class="pageNo <= 1 ? 'phs-mbtn phs-mbtn-off' : 'phs-mbtn'" hover-class="phs-pill-down" @click="goPage(-1)"><text class="phs-mbtn-t">‹ 上一页</text></view>
+				<text class="phs-mpg">{{ pageNo + ' / ' + totalPages }}</text>
+				<view :class="pageNo >= totalPages ? 'phs-mbtn phs-mbtn-off' : 'phs-mbtn'" hover-class="phs-pill-down" @click="goPage(1)"><text class="phs-mbtn-t">下一页 ›</text></view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { fmtClock, readPref, savePref } from '@/common/phIpa'
+	import { fetchVideoTicket, mediaUrl, reportWatchProgress, WATCH_HEARTBEAT_SEC, type PhVideo, type PhMaterial } from '@/common/phApi'
+	import { errCode } from '@/common/http'
+	import { apiBase } from '@/common/env'
+	import { getToken, getUser } from '@/common/auth'
+	import { nextSpot, maskLongDigits, clock, type Spot } from '@/common/phWatermark'
+
+	const props = defineProps<{
+		video: PhVideo
+		materials: PhMaterial[]
+		viewing: PhMaterial | null
+		nextVideo: PhVideo | null
+		/** 舞台宽(播放面板里能用的宽) */
+		width: number
+		/** 讲义打开 / 全屏时舞台的高(只看视频时高度按 16:9 算,这个值不用) */
+		height: number
+		fs: boolean
+		/** 页面被切到后台 / 离开: 数字变了就暂停视频并把攒着的时长报掉 */
+		hideTick: number
+	}>()
+	const emit = defineEmits(['toggle-fs', 'viewing', 'completed', 'progress', 'getter', 'next'])
+
+	/**
+	 * 倍速档位。不给 2x: 音标要看口型、听清发音,太快没用;0.75 跟读最有用。
+	 * 「看完」按视频内容的秒数判(心跳累计播放进度的差值),1.5x 看完照样算看完
+	 */
+	const RATES: number[] = [0.5, 0.75, 1, 1.25, 1.5]
+	/** 看完后几秒自动播下一节 */
+	const AUTO_NEXT_SEC = 5
+	/** 缓冲超过这么久才提示「网络有点慢」—— 一两秒的小卡顿不提示 */
+	const SLOW_HINT_MS = 2500
+	/** 2 分钟内卡顿 2 次自动换流畅;孩子自己选过高清就不再自动换 */
+	const AUTO_LITE_STALLS = 2
+	const AUTO_LITE_WINDOW_MS = 120000
+	const AUTO_LITE_NOTICE_MS = 8000
+	const RESUME_HINT_MS = 8000
+	/** 单次 timeupdate 差值的上限(秒)。超过就是拖进度条,不是真看了那么久 */
+	const MAX_STEP = 3
+	const WATERMARK_BRAND = '飞鹰教育'
+	const MOVE_MIN_MS = 6000
+	const MOVE_MAX_MS = 10000
+
+	// ---------------- 布局 ----------------
+	const landscape = computed((): boolean => props.width > props.height && props.height > 0)
+	const viewingNow = computed((): boolean => props.viewing != null && !props.fs)
+	const vidFullH = computed((): number => Math.round(props.width * 9 / 16))
+	const stageH = computed((): number => {
+		if (props.fs) return props.height
+		if (props.viewing != null) return props.height
+		return vidFullH.value
+	})
+	/** 视频块的位置和大小 */
+	const vr = computed((): { x: number; y: number; w: number; h: number } => {
+		const W = props.width
+		if (props.fs) {
+			// 全屏: 视频框按画面比例(16:9)算出能放下的最大尺寸、在舞台里居中
+			const H = props.height
+			let w = W
+			let h = Math.round(W * 9 / 16)
+			if (h > H) { h = H; w = Math.round(H * 16 / 9) }
+			return { x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w: w, h: h }
+		}
+		if (props.viewing == null) return { x: 0, y: 0, w: W, h: vidFullH.value }
+		if (landscape.value) {
+			const vw = Math.max(260, Math.round(W * 0.34))
+			return { x: W - vw, y: 0, w: vw, h: Math.round(vw * 9 / 16) }
+		}
+		let vh = vidFullH.value
+		const cap = Math.round(props.height * 0.4)
+		if (vh > cap) vh = cap
+		const vw = Math.round(vh * 16 / 9)
+		return { x: Math.round((W - vw) / 2), y: 0, w: vw, h: vh }
+	})
+	/** 讲义块的位置和大小 */
+	const mr = computed((): { x: number; y: number; w: number; h: number } => {
+		const W = props.width
+		const H = props.height
+		if (landscape.value) return { x: 0, y: 0, w: W - vr.value.w - 8, h: H }
+		return { x: 0, y: vr.value.h, w: W, h: H - vr.value.h }
+	})
+	const pageH = computed((): number => Math.max(60, mr.value.h - 44 - 44))
+
+	// ---------------- 水印 ----------------
+	let wmSpot: Spot = nextSpot(-1)
+	const wmText = ref('')
+	const wmTick = ref(0)
+	let wmTimer = 0
+	let wmLabel = ''
+	function viewerLabel(): string {
+		const u = getUser()
+		if (u == null) return WATERMARK_BRAND
+		// 用户名常是手机号: 画面会被录走,长串数字中间打码(ID 仍能对上是谁)
+		const name = maskLongDigits((u.full_name != null && u.full_name != '' ? u.full_name : u.username).trim())
+		return [WATERMARK_BRAND, name, 'ID' + u.id].filter((x: string): boolean => x != '').join(' · ')
+	}
+	function refreshWm() {
+		wmText.value = wmLabel + ' · ' + clock()
+		wmTick.value = wmTick.value + 1
+	}
+	function stepWm() {
+		wmSpot = nextSpot(wmSpot.cell)
+		refreshWm()
+		wmTimer = setTimeout(stepWm, MOVE_MIN_MS + Math.random() * (MOVE_MAX_MS - MOVE_MIN_MS))
+	}
+	/** 字号跟着视频框宽度走(录屏压缩后还要认得出),12–20px;位置按文字估算的宽高落在 3×3 的格子上 */
+	const wmStyle = computed((): any => {
+		const tick = wmTick.value
+		const bw = vr.value.w
+		const bh = vr.value.h
+		let fs = Math.round(bw * 0.02)
+		if (fs < 12) fs = 12
+		if (fs > 20) fs = 20
+		// 文字估宽: 汉字一个字宽 = 字号,英文数字约 0.55 倍
+		let tw = 0
+		const t = wmText.value
+		for (let i = 0; i < t.length; i++) { tw += t.charCodeAt(i) > 255 ? fs : fs * 0.58 }
+		const maxW = Math.round(bw * 0.92)
+		const lines = Math.max(1, Math.ceil(tw / maxW))
+		if (tw > maxW) tw = maxW
+		const th = lines * Math.round(fs * 1.4)
+		let x = Math.round((wmSpot.x / 100) * (bw - tw))
+		let y = Math.round((wmSpot.y / 100) * (bh - th))
+		if (x < 2) x = 2
+		if (y < 2) y = 2
+		return { left: x + 'px', top: y + 'px', width: Math.ceil(tw) + 'px', fontSize: fs + 'px', lineHeight: Math.round(fs * 1.4) + 'px' }
+	})
+
+	// ---------------- 播放票据 / 画质 / 倍速 ----------------
+	const baseSrc = ref('')
+	const srcError = ref('')
+	let ticketExp = 0
+	const videoKey = ref(0)
+	const startAt = ref(0)
+	const autoOn = ref(true)
+	const quality = ref(readPref('quality') == 'lite' ? 'lite' : 'hd')
+	const liteBroken = ref(-1)
+	const canLite = computed((): boolean => props.video.has_lite == true && liteBroken.value != props.video.id)
+	const useLite = computed((): boolean => quality.value == 'lite' && canLite.value)
+	const src = computed((): string => (baseSrc.value == '' ? '' : (useLite.value ? baseSrc.value + '&q=lite' : baseSrc.value)))
+	let manualQuality = false
+	const autoNotice = ref(false)
+	let autoNoticeTimer = 0
+	const rate = ref(readRate())
+	const rateOpen = ref(false)
+	let rateApplied = false
+
+	function readRate(): number {
+		const r = parseFloat(readPref('rate') ?? '1')
+		return RATES.indexOf(r) >= 0 ? r : 1
+	}
+	function ctx(): VideoContext | null {
+		try { return uni.createVideoContext('phvid') } catch (e) { return null }
+	}
+	function applyRate() {
+		const c = ctx()
+		if (c != null) { try { c!.playbackRate(rate.value) } catch (e) { /* 老版本没有倍速 */ } }
+		rateApplied = true
+	}
+	function pickRate(r: number) {
+		rate.value = r
+		rateOpen.value = false
+		savePref('rate', String(r))
+		applyRate()
+	}
+	/** 重新装一个播放器: 位置接着原处、倍速补回(换地址会让原生播放器重置) */
+	function reinit(at: number, play: boolean) {
+		startAt.value = at
+		autoOn.value = play
+		rateApplied = false
+		videoKey.value = videoKey.value + 1
+	}
+	function pickQuality(q: string, how: string) {
+		if (q == quality.value) return
+		reinit(Math.floor(position), playing)
+		quality.value = q
+		if (how == 'manual') {
+			manualQuality = true
+			autoNotice.value = false
+			savePref('quality', q)
+		} else {
+			// 自动换的不记: 下次打开还是高清,网络好了就是好画面
+			autoNotice.value = true
+			if (autoNoticeTimer != 0) clearTimeout(autoNoticeTimer)
+			autoNoticeTimer = setTimeout(() => { autoNotice.value = false }, AUTO_LITE_NOTICE_MS)
+		}
+	}
+
+	function loadTicket(resumeAt: number) {
+		fetchVideoTicket(props.video.id).then((tk: any) => {
+			ticketExp = tk['expires_at'] as number
+			baseSrc.value = mediaUrl(tk['url'] as string)
+			srcError.value = ''
+			if (resumeAt >= 0) reinit(resumeAt, true)
+		}).catch((e: any) => {
+			srcError.value = errCode(e) == 'classroom_only'
+				? '音标视频只能在电教室看,你现在连的不是电教室的网络'
+				: '视频地址获取失败,请退出再进来重试'
+		})
+	}
+	/** 票据两小时过期: 暂停放着超过两小时再点播会出错。只在票据确实到期时换票(不是到期的错误不重试,免死循环),并从原进度继续 */
+	function onVideoError() {
+		if (Date.now() / 1000 >= ticketExp - 30) {
+			loadTicket(Math.floor(position))
+			return
+		}
+		// 流畅版播不了(文件刚被删 / 列表里的 has_lite 是旧的,后端回 404): 退回高清,接着原处放
+		if (useLite.value) {
+			liteBroken.value = props.video.id
+			reinit(Math.floor(position), true)
+			return
+		}
+		srcError.value = '视频没播出来,检查一下网络,退出再进来重试'
+	}
+
+	// ---------------- 观看心跳: 看了多久 / 停在哪 / 看完没有 ----------------
+	let pending = 0
+	let lastT = 0
+	let position = 0
+	let duration: number | null = null
+	let completedFlag = false
+	let hbId = 0
+	let hbTimer = 0
+	let playing = false
+	const ended = ref(false)
+	const countdown = ref<number | null>(null)
+	const slow = ref(false)
+	const resumedAt = ref(0)
+	let resumeTimer = 0
+	let slowTimer = 0
+	let waitAt = 0
+	let stallTimes: number[] = []
+	let resumedOnce = false
+
+	function flushFor(id: number) {
+		const secs = Math.round(pending)
+		// 位置要报(续播用),所以 secs 为 0 也可能值得报 —— 但只在真有东西时报,免得暂停着的页面每 30 秒打一发空请求
+		if (secs <= 0 && position <= 0) return
+		pending = 0
+		const pos = Math.round(position)
+		// 本地先记一笔: 关掉再点开同一节,续播位置是新的
+		emit('progress', id, pos)
+		reportWatchProgress(id, secs, pos, duration).then((r: any) => {
+			// 看完只通知一次
+			if (r != null && r['completed'] == true && !completedFlag) {
+				completedFlag = true
+				emit('completed', id)
+			}
+		}).catch((_: any) => { /* 统计不重要到可以打断孩子看视频,失败静默 */ })
+	}
+	function flush() { flushFor(hbId) }
+	function resetHb(id: number) {
+		pending = 0
+		lastT = 0
+		position = 0
+		duration = null
+		completedFlag = false
+		hbId = id
+		playing = false
+	}
+
+	function onTimeUpdate(e: UniVideoTimeUpdateEvent) {
+		const t = e.detail.currentTime
+		const d = e.detail.duration
+		const step = t - lastT
+		lastT = t
+		position = t
+		// 只认小步前进: 负数是往回拖,大步是往前拖,都不是「看了这么久」
+		if (step > 0 && step <= MAX_STEP) pending += step
+		if (d > 0 && isFinite(d)) duration = Math.round(d)
+		if (!rateApplied) applyRate()
+		// 播起来了就收「网络慢」提示
+		if (slowTimer != 0 || slow.value) { if (t > waitAt + 0.3) clearSlow() }
+		// 首次加载: 距结尾不到 15 秒的当作看到头了,从头放(只做一次)
+		if (!resumedOnce) {
+			resumedOnce = true
+			const pos = props.video.my_position_seconds || 0
+			if (startAt.value >= 10 && pos >= 10) {
+				const dur = d > 0 ? d : 0
+				if (!(dur > 0 && pos > dur - 15)) showResume(pos)
+			}
+		}
+	}
+	function showResume(pos: number) {
+		resumedAt.value = pos
+		if (resumeTimer != 0) clearTimeout(resumeTimer)
+		resumeTimer = setTimeout(() => { resumedAt.value = 0 }, RESUME_HINT_MS)
+	}
+	function restartFromBeginning() {
+		const c = ctx()
+		if (c != null) { try { c!.seek(0); c!.play() } catch (e) { /* 忽略 */ } }
+		resumedAt.value = 0
+		ended.value = false
+		countdown.value = null
+		lastT = 0
+	}
+	function onPlay() {
+		playing = true
+		ended.value = false
+		countdown.value = null
+		if (!rateApplied) applyRate()
+		if (hbTimer == 0) hbTimer = setInterval(() => { if (playing) flush() }, WATCH_HEARTBEAT_SEC * 1000)
+	}
+	function onPause() {
+		playing = false
+		flush()
+	}
+	function onEnded() {
+		playing = false
+		flush()
+		ended.value = true
+		// 讲义开着时不自动跳(孩子可能还在翻讲义);下一节锁着也不跳,只给「去开通」
+		if (props.nextVideo != null && !props.nextVideo!.locked && props.viewing == null) countdown.value = AUTO_NEXT_SEC
+	}
+	function cancelAutoNext() { countdown.value = null; ended.value = false }
+	function playNextNow() { countdown.value = null; emit('next') }
+	let cdTimer = 0
+	watch(countdown, (v: number | null) => {
+		if (cdTimer != 0) { clearTimeout(cdTimer); cdTimer = 0 }
+		if (v == null) return
+		if (v <= 0) { countdown.value = null; emit('next'); return }
+		cdTimer = setTimeout(() => { cdTimer = 0; if (countdown.value != null) countdown.value = countdown.value! - 1 }, 1000)
+	})
+
+	// ---------------- 网络慢提示: 缓冲超过 SLOW_HINT_MS 才出,播起来就收;卡得多就自动换流畅 ----------------
+	function onWaiting() {
+		if (slowTimer != 0) return
+		waitAt = position
+		slowTimer = setTimeout(() => { slowTimer = 0; onStall() }, SLOW_HINT_MS)
+	}
+	function onStall() {
+		slow.value = true
+		const now = Date.now()
+		stallTimes = stallTimes.filter((t: number): boolean => now - t < AUTO_LITE_WINDOW_MS)
+		stallTimes.push(now)
+		if (quality.value == 'hd' && canLite.value && !manualQuality && stallTimes.length >= AUTO_LITE_STALLS) {
+			stallTimes = []
+			pickQuality('lite', 'auto')
+		}
+	}
+	function clearSlow() {
+		if (slowTimer != 0) { clearTimeout(slowTimer); slowTimer = 0 }
+		slow.value = false
+	}
+
+	// ---------------- 换视频 / 页面隐藏 ----------------
+	function startVideo() {
+		baseSrc.value = ''
+		srcError.value = ''
+		ended.value = false
+		countdown.value = null
+		resumedAt.value = 0
+		slow.value = false
+		resumedOnce = false
+		stallTimes = []
+		rateApplied = false
+		// 续播: 上次退出的位置(服务端记的,换设备也接得上)。太靠前(< 10s)没必要跳;看完的也续播
+		const pos = props.video.my_position_seconds || 0
+		startAt.value = pos >= 10 ? pos : 0
+		autoOn.value = true
+		videoKey.value = videoKey.value + 1
+		loadTicket(-1)
+	}
+	watch(() => props.video.id, (nv: number, ov: number) => {
+		// 换节前先把上一节攒着的时长报掉,再清零(否则会记到下一个头上)
+		flushFor(ov)
+		resetHb(nv)
+		startVideo()
+	})
+	watch(() => props.hideTick, () => {
+		const c = ctx()
+		if (c != null) { try { c!.pause() } catch (e) { /* 忽略 */ } }
+		flush()
+	})
+	// 全屏 / 关讲义: 位置不动,视频继续放
+
+	// ---------------- 讲义分页: 取页 / 缓存 / 预取 ----------------
+	const pageNo = ref(1)
+	const zoomed = ref(false)
+	const pageUrl = ref('')
+	const pageLoading = ref(false)
+	const pageError = ref('')
+	const totalPages = computed((): number => (props.viewing != null ? props.viewing!.page_count : 0))
+	const pageCache = new Map<string, string>()
+	let loadSeq = 0
+	let touchX = -1
+
+	function pageFile(mid: number, n: number, done: (path: string | null, status: number) => void) {
+		const key = mid + ':' + n
+		const hit = pageCache.get(key)
+		if (hit != null) { done(hit, 200); return }
+		uni.downloadFile({
+			url: apiBase() + '/phonetics/materials/' + mid + '/page/' + n,
+			header: { Authorization: 'Bearer ' + getToken() },
+			filePath: uni.env.CACHE_PATH + 'eh-phmat-' + mid + '-' + n + '.png',
+			success: (res: DownloadFileSuccess) => {
+				if (res.statusCode != 200) { done(null, res.statusCode); return }
+				pageCache.set(key, res.tempFilePath)
+				// 淘汰最早的,别让一份 200 页的讲义把缓存吃满
+				if (pageCache.size > 40) {
+					const first = pageCache.keys().next().value
+					if (first != null) pageCache.delete(first as string)
+				}
+				done(res.tempFilePath, 200)
+			},
+			fail: (_: DownloadFileFail) => { done(null, 0) },
+		})
+	}
+	function loadPage() {
+		const m = props.viewing
+		if (m == null) { pageUrl.value = ''; pageLoading.value = false; pageError.value = ''; return }
+		const my = ++loadSeq
+		pageLoading.value = true
+		pageError.value = ''
+		const n = pageNo.value
+		pageFile(m.id, n, (path: string | null, status: number) => {
+			if (my !== loadSeq) return
+			pageLoading.value = false
+			if (path == null) {
+				// 429(翻太快被限速)给一句能照着做的话;别的错才用兜底文案
+				pageError.value = status == 429 ? '翻得太快了,稍等一下再翻' : '这一页加载失败,请重试或告诉老师'
+				return
+			}
+			pageUrl.value = path
+			// 课件是连着看的,预取下一页(失败不报错)
+			if (n < m.page_count) pageFile(m.id, n + 1, (_: string | null, __: number) => {})
+		})
+	}
+	function goPage(d: number) {
+		const n = pageNo.value + d
+		if (n < 1 || n > totalPages.value) return
+		pageNo.value = n
+		zoomed.value = false
+	}
+	function nextMaterial() {
+		const list = props.materials
+		if (list.length < 2 || props.viewing == null) return
+		let i = 0
+		for (let k = 0; k < list.length; k++) { if (list[k].id == props.viewing!.id) { i = k; break } }
+		emit('viewing', list[(i + 1) % list.length])
+	}
+	/** 手机滑动翻页。放大状态下不接管(那时滑动是拖着看局部) */
+	function onMTouchStart(e: TouchEvent) { touchX = zoomed.value ? -1 : e.touches[0].clientX }
+	function onMTouchEnd(e: TouchEvent) {
+		if (touchX < 0) return
+		const dx = e.changedTouches[0].clientX - touchX
+		touchX = -1
+		if (Math.abs(dx) < 50) return   // 小位移当误触
+		goPage(dx < 0 ? 1 : -1)
+	}
+	watch(() => props.viewing != null ? props.viewing!.id : 0, () => { pageNo.value = 1; zoomed.value = false; pageUrl.value = ''; loadPage() })
+	watch(pageNo, () => { loadPage() })
+
+	onMounted(() => {
+		wmLabel = viewerLabel()
+		refreshWm()
+		wmTimer = setTimeout(stepWm, MOVE_MIN_MS + Math.random() * (MOVE_MAX_MS - MOVE_MIN_MS))
+		// 把「现在播到第几秒」的读法交给父组件(提问时带位置用): 给的是函数不是数值,位置每秒都在变
+		emit('getter', (): number => Math.floor(position))
+		resetHb(props.video.id)
+		startVideo()
+		if (props.viewing != null) loadPage()
+	})
+	onUnmounted(() => {
+		// 关播放器那一下也要把最后一段报掉(这是最常见的退出方式: 孩子看完点关闭,不 flush 就丢掉最后不到 30 秒 + 最终位置)
+		flush()
+		if (hbTimer != 0) { clearInterval(hbTimer); hbTimer = 0 }
+		if (wmTimer != 0) { clearTimeout(wmTimer); wmTimer = 0 }
+		if (slowTimer != 0) clearTimeout(slowTimer)
+		if (resumeTimer != 0) clearTimeout(resumeTimer)
+		if (autoNoticeTimer != 0) clearTimeout(autoNoticeTimer)
+		if (cdTimer != 0) clearTimeout(cdTimer)
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.phs-stage { position: relative; background-color: #000000; overflow: hidden; }
+	.phs-vblock { position: absolute; background-color: #000000; overflow: hidden; }
+	.phs-video { position: absolute; left: 0; top: 0; }
+	.phs-wait { position: absolute; left: 0; top: 0; right: 0; bottom: 0; align-items: center; justify-content: center; }
+	.phs-wait-t { font-size: 13px; color: rgba(255, 255, 255, 0.7); }
+	.phs-wm { position: absolute; color: rgba(255, 255, 255, 0.6); font-weight: 500; text-shadow: 0 0 2px rgba(0, 0, 0, 0.75); z-index: 5; }
+	.phs-tools { position: absolute; left: 8px; top: 8px; z-index: 20; }
+	.phs-pill { height: 28px; padding: 0 10px; border-radius: 8px; background-color: rgba(0, 0, 0, 0.5); align-items: center; justify-content: center; }
+	.phs-pill-ml { margin-left: 4px; }
+	.phs-pill-down { background-color: rgba(255, 255, 255, 0.25); }
+	.phs-pill-t { font-size: 12px; font-weight: 700; color: #FFFFFF; }
+	.phs-menu { position: absolute; left: 8px; top: 40px; padding: 4px 0; border-radius: 8px; background-color: rgba(0, 0, 0, 0.88); z-index: 25; }
+	.phs-menu-i { height: 36px; padding: 0 16px; justify-content: center; }
+	.phs-menu-t { font-size: 13px; color: #FFFFFF; }
+	.phs-menu-t-on { font-weight: 800; color: #FDBA74; }
+	.phs-note { position: absolute; left: 8px; align-items: center; padding: 4px 6px 4px 12px; border-radius: 16px; background-color: rgba(0, 0, 0, 0.72); z-index: 15; }
+	.phs-note-resume { top: 44px; }
+	.phs-note-mid { left: 24px; }
+	.phs-note-bot { bottom: 56px; }
+	.phs-note-t { font-size: 12px; color: #FFFFFF; }
+	.phs-note-btn { height: 24px; padding: 0 10px; border-radius: 12px; background-color: rgba(255, 255, 255, 0.2); align-items: center; justify-content: center; margin-left: 8px; }
+	.phs-note-btn-o { background-color: #F97316; }
+	.phs-note-btn-t { font-size: 12px; font-weight: 700; color: #FFFFFF; }
+	.phs-ended { position: absolute; left: 0; top: 0; right: 0; bottom: 0; align-items: center; justify-content: center; padding: 16px; background-color: rgba(0, 0, 0, 0.72); z-index: 30; }
+	.phs-ended-s { font-size: 12px; color: rgba(255, 255, 255, 0.7); }
+	.phs-ended-h { font-size: 14px; font-weight: 700; color: #FFFFFF; margin-top: 4px; text-align: center; lines: 2; }
+	.phs-ended-row { margin-top: 12px; }
+	.phs-ebtn { height: 34px; padding: 0 14px; border-radius: 10px; background-color: rgba(255, 255, 255, 0.15); align-items: center; justify-content: center; margin: 0 4px; }
+	.phs-ebtn-o { background-color: #F97316; }
+	.phs-ebtn-t { font-size: 12px; font-weight: 700; color: #FFFFFF; }
+	.phs-err { position: absolute; left: 12px; right: 12px; bottom: 8px; font-size: 12px; text-align: center; color: #FDA4AF; }
+
+	.phs-mblock { position: absolute; background-color: #0F172A; overflow: hidden; }
+	.phs-mhead { height: 44px; padding: 0 8px; }
+	.phs-mtitle { font-size: 12px; font-weight: 700; color: #FFFFFF; lines: 1; text-overflow: ellipsis; }
+	.phs-mbtn { height: 32px; padding: 0 10px; border-radius: 8px; background-color: rgba(255, 255, 255, 0.12); align-items: center; justify-content: center; }
+	.phs-mbtn-ml { margin-left: 6px; }
+	.phs-mbtn-off { opacity: 0.3; }
+	.phs-mbtn-retry { margin-top: 10px; }
+	.phs-mbtn-t { font-size: 12px; font-weight: 700; color: #FFFFFF; }
+	.phs-mpage { background-color: rgba(0, 0, 0, 0.4); align-items: center; justify-content: center; }
+	.phs-zoom { background-color: rgba(0, 0, 0, 0.4); }
+	.phs-mmsg { font-size: 13px; color: #CBD5E1; text-align: center; }
+	.phs-mmsgbox { align-items: center; padding: 0 16px; }
+	.phs-mfoot { height: 44px; justify-content: center; }
+	.phs-mpg { min-width: 64px; text-align: center; font-size: 14px; color: #CBD5E1; margin: 0 14px; }
+</style>

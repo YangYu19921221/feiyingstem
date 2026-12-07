@@ -1,0 +1,118 @@
+<template>
+	<!-- 一句选词填空(网页 components/practice/SentenceCard + practice.css .eh-pr-sl):
+	     把句子按 ______ 切开,空格处是可以点的填空位(几句放在同一张题卡里,一句一行)。
+	     filling: 点空格选中 / 把填好的词拿回词库;checked: 按对错着色,错的写出正确答案。
+	     App 没有「文字里夹按钮」的排法,句子按词切开排成一行行(词和词之间的空格留成间距),空格位夹在中间。 -->
+	<view :class="index > 0 ? 'eh-row-top sn-row sn-line' : 'eh-row-top sn-row'">
+		<text class="sn-n" :style="{ width: (wideNum ? 28 : 22) + 'px' }">{{ index + 1 }}</text>
+		<view class="eh-grow">
+			<view class="eh-row eh-wrap sn-en">
+				<template v-for="(t, i) in tokens" :key="i">
+					<text v-if="t.kind == 'w'" class="sn-w" :style="{ fontSize: fs + 'px', lineHeight: lh + 'px', marginRight: t.mr + 'px' }">{{ t.text }}</text>
+					<view v-else :class="blankClass" @click="onBlank"><text :class="blankTextClass">{{ blankText }}</text></view>
+				</template>
+			</view>
+			<text v-if="translation != ''" class="sn-zh">{{ translation }}</text>
+			<view v-if="checked && !correct" class="eh-row eh-wrap sn-fix">
+				<text class="sn-fix-t">正确答案:</text>
+				<text class="sn-fix-w">{{ answer }}</text>
+				<text v-if="meaning != ''" class="sn-fix-t">({{ meaning }})</text>
+			</view>
+		</view>
+		<text v-if="checked" :class="correct ? 'sn-mk sn-mk-ok' : 'sn-mk sn-mk-no'">{{ correct ? '✓' : '✗' }}</text>
+		<view v-else class="sn-mk-gap" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+
+	type Tok = { kind: string; text: string; mr: number }
+
+	const props = defineProps<{
+		/** 第几句(从 0 数) */
+		index: number
+		/** 含 ______ 的英文句 */
+		sentence: string
+		translation: string
+		/** 正确答案(句子里那个词形) */
+		answer: string
+		meaning: string
+		/** 填进去的词,没填是空串 */
+		fillWord: string
+		/** 现在选中的是这一空 */
+		active: boolean
+		/** true = 已交卷,按对错着色 */
+		checked: boolean
+		correct: boolean
+	}>()
+	const emit = defineEmits(['tap'])
+
+	const wideNum = computed((): boolean => screen.width >= 900)
+	const fs = computed((): number => (screen.width >= 900 ? 20 : 17))
+	const lh = computed((): number => (screen.width >= 900 ? 44 : 37))
+
+	/** 句子切成「词」和「空」的一串;词后面原文里有空格才留 5px 间距(空格后面紧跟的标点贴着空格位) */
+	const tokens = computed((): Tok[] => {
+		const out: Tok[] = []
+		const parts = props.sentence.split('______')
+		for (let p = 0; p < parts.length; p++) {
+			const part = parts[p]
+			const words = part.split(' ').filter((x: string): boolean => x != '')
+			const endsSpace = part.length > 0 && part.charAt(part.length - 1) == ' '
+			for (let i = 0; i < words.length; i++) {
+				const last = i == words.length - 1
+				out.push({ kind: 'w', text: words[i], mr: (!last || endsSpace || p == parts.length - 1) ? 5 : 0 })
+			}
+			if (p < parts.length - 1) out.push({ kind: 'b', text: '', mr: 0 })
+		}
+		return out
+	})
+
+	const blankClass = computed((): string => {
+		if (props.checked) return props.correct ? 'sn-b sn-b-ok' : 'sn-b sn-b-no'
+		if (props.fillWord != '') return props.active ? 'sn-b sn-b-filled sn-b-active' : 'sn-b sn-b-filled'
+		return props.active ? 'sn-b sn-b-active' : 'sn-b'
+	})
+	const blankTextClass = computed((): string => {
+		if (props.checked) return props.correct ? 'sn-bt sn-bt-ok' : 'sn-bt sn-bt-no'
+		if (props.fillWord != '') return 'sn-bt sn-bt-filled'
+		return props.active ? 'sn-bt sn-bt-active' : 'sn-bt'
+	})
+	const blankText = computed((): string => (props.fillWord != '' ? props.fillWord : '?'))
+
+	function onBlank() {
+		if (props.checked) return
+		emit('tap')
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.sn-row { padding-top: 14px; padding-bottom: 14px; }
+	.sn-line { border-top-width: 1px; border-top-style: dashed; border-top-color: $line; }
+	.sn-n { font-family: 'HQNum'; font-weight: 700; font-size: 14px; color: $ink3; padding-top: 8px; }
+	.sn-en { align-items: center; }
+	.sn-w { color: $ink; }
+	.sn-zh { font-size: 12px; color: $ink2; }
+	.sn-fix { margin-top: 2px; }
+	.sn-fix-t { font-size: 13px; font-weight: 700; color: $coral-deep; }
+	.sn-fix-w { font-family: 'BoardWord'; font-size: 15px; font-weight: 700; color: $coral-deep; }
+	.sn-mk { font-weight: 700; font-size: 18px; padding-top: 8px; margin-left: 8px; }
+	.sn-mk-ok { color: $green-deep; }
+	.sn-mk-no { color: $coral-deep; }
+	.sn-mk-gap { width: 8px; }
+
+	.sn-b { min-width: 78px; min-height: 40px; padding: 0 12px; margin: 0 3px; border-radius: 12px; border-width: 2px; border-style: dashed; border-color: $edge;
+		background-color: $paper2; align-items: center; justify-content: center; }
+	.sn-b-filled { border-style: solid; background-color: $orange-soft; }
+	.sn-b-active { border-style: solid; border-color: $orange; background-color: $paper; box-shadow: 0 0 0 4px rgba(255, 107, 53, 0.16); }
+	.sn-b-ok { border-style: solid; border-color: $green-btn; background-color: $green-soft; }
+	.sn-b-no { border-style: solid; border-color: $coral; background-color: $coral-soft; }
+	.sn-bt { font-weight: 700; font-size: 16px; color: $ink3; }
+	.sn-bt-filled { font-family: 'BoardWord'; color: $orange-deep; }
+	.sn-bt-active { color: $orange-deep; }
+	.sn-bt-ok { font-family: 'BoardWord'; color: $green-deep; }
+	.sn-bt-no { font-family: 'BoardWord'; color: $coral-deep; text-decoration-line: line-through; }
+</style>

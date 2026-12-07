@@ -1,0 +1,719 @@
+<template>
+	<!-- 对战大厅(网页 pages/PetBattleHallPage.tsx + styles/pages/pet.css「对战大厅」那几段)。
+	     三个标签: 对战大厅 / 对战记录 / 战绩(网页 ?tab=history|stats,App 用 onLoad 的 tab 参数,在页面里切;返回先回上一个标签)。
+	     大厅: 别人发来的挑战(倒计时)→ 闯关地图 → 同学的影子;右边(手机接在下面): 今天还能打几场 → 学习增益 → 全班打大怪 → 和同学真人对战。
+	     真人对战: 我发出的挑战被接受了 → 自动进场(每 3 秒问一次 /battles/ready),别人发来的邀请每 5 秒问一次;页面不在前台时都停。
+	     三个标签的内容用 v-show 切(不拆掉),「看战绩」「回对战大厅」点完原地不会少一个按钮(安卓上拆掉带按下效果的按钮会吞掉下一下点击)。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top title="对战大厅" :sub="topSub" lined custom-back @back="onBack" />
+
+		<scroll-view direction="vertical" class="eh-grow" :show-scrollbar="false">
+			<!-- 三个标签 -->
+			<view :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: (split ? 16 : 10) + 'px' }">
+				<view class="eh-row pb-tabs" :style="{ width: tabsW + 'px' }">
+					<view v-for="(t, ti) in TABS" :key="t.key" :class="tabClass(t.key, ti)" @click="tapTab(t.key)">
+						<text :class="tab == t.key ? 'pb-tab-t pb-tab-t-on' : 'pb-tab-t'">{{ t.label }}</text>
+					</view>
+				</view>
+			</view>
+
+			<view :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: pageTop() + 'px', paddingBottom: ((split ? 48 : 28) + screen.bottomInset) + 'px' }">
+
+				<!-- ======== 大厅 ======== -->
+				<view v-show="tab == 'hall'" :class="split ? 'eh-row-top' : ''">
+					<view :style="{ width: mainW + 'px' }">
+						<!-- 别人发来的挑战 -->
+						<view v-for="inv in liveInvites" :key="inv['id']" class="eh-card eh-pad pb-invite pb-mb16">
+							<view class="eh-row">
+								<image class="pb-inv-img" :src="petImg(inv['player1_pet'])" mode="aspectFit" />
+								<view class="eh-grow pb-ml12">
+									<text class="eh-h3">{{ inv['player1_username'] + ' 向你发起挑战' }}</text>
+									<text class="pb-muted">{{ inviteMeta(inv) }}</text>
+								</view>
+							</view>
+							<view :class="small ? 'pb-mt12' : 'eh-row pb-mt12'">
+								<view :class="small ? '' : 'eh-grow'">
+									<text v-if="cdOf(inv) >= 0" class="pb-ink"><text class="pb-cd">{{ cdOf(inv) }}</text><text class="pb-ink">{{ ' 秒后过期' }}</text></text>
+								</view>
+								<view :class="small ? 'eh-row pb-mt8' : 'eh-row'">
+									<view :class="(cancelBusy ? 'eh-btn eh-btn-sm eh-btn-off' : 'eh-btn eh-btn-sm eh-btn-ghost') + (small ? ' eh-grow' : '')"
+										:hover-class="cancelBusy ? 'none' : 'eh-press'" @click="reject(inv)">
+										<text :class="cancelBusy ? 'pb-btn-t-off' : 'pb-btn-t-ink'">拒绝</text>
+									</view>
+									<view :class="(acceptBusy ? 'eh-btn eh-btn-sm eh-btn-off pb-ml8' : 'eh-btn eh-btn-sm eh-btn-primary pb-ml8') + (small ? ' eh-grow' : '')"
+										:hover-class="acceptBusy ? 'none' : 'eh-btn-down'" @click="accept(inv)">
+										<text :class="acceptBusy ? 'pb-btn-t-off' : 'eh-btn-t-sm'">{{ acceptBusy ? '正在进场…' : (ticketsOn ? '接受,用 1 场' : '接受') }}</text>
+									</view>
+								</view>
+							</view>
+						</view>
+
+						<!-- 闯关地图 -->
+						<view v-if="trial != null" class="pb-mb16">
+							<pb-trial :data="trial" :width="mainW" :starting="trialStarting" :block-reason="blockReason" :error="trialError" @start="startTrial" />
+						</view>
+
+						<!-- 同学的影子 -->
+						<view v-if="shadows != null && shadows['enabled'] === true" class="pb-mb16">
+							<pb-shadow :data="shadows" :starting="shadowStarting" :block-reason="blockReason" :error="shadowError" @start="startShadow" />
+						</view>
+					</view>
+
+					<view :style="{ width: sideW + 'px', marginLeft: split ? '24px' : '0px' }">
+						<view v-if="ticketsOn" class="pb-mb16"><pe-tickets :tickets="tickets" /></view>
+						<view v-if="buffsShown" class="pb-mb16"><pb-buffs :data="buffs" /></view>
+						<view v-if="bossShown" class="pb-mb16"><pb-boss :data="boss" @reload="loadBoss" /></view>
+
+						<!-- 和同学真人对战 -->
+						<view class="eh-card eh-pad">
+							<view class="eh-row">
+								<view class="eh-tile-ico eh-bg-rose"><image class="eh-tile-img" :src="asset('/eh/ico/glove.webp')" mode="aspectFit" /></view>
+								<view class="eh-grow pb-ml12">
+									<text class="eh-h3">和同学真人对战</text>
+									<text class="pb-muted">{{ blockReason != '' ? blockReason : '发出去,对方接受了自动开打' }}</text>
+								</view>
+							</view>
+							<view v-if="waiting" class="eh-inset pb-mt12">
+								<text class="pb-ink"><text class="pb-ink pb-b">挑战已发出,等对方接受…</text><text class="pb-ink">{{ ' 接受了会自动进场,别离开这个页面。' }}</text></text>
+							</view>
+							<view class="eh-btn eh-btn-primary pb-mt12" hover-class="eh-btn-down" @click="openInvite">
+								<text class="eh-btn-t">{{ waiting ? '再挑战一位同学' : '发起挑战' }}</text>
+							</view>
+							<view v-if="sv('total_battles') > 0" class="eh-row pb-src pb-mt8" hover-class="eh-press" @click="setView('stats')">
+								<text class="eh-grow pb-muted"><text class="pb-muted">打了 </text><text class="pb-num-b">{{ sv('total_battles') }}</text><text class="pb-muted"> 场 · 赢了 </text><text class="pb-num-b">{{ sv('win_rate') + '%' }}</text><text class="pb-muted">{{ sv('current_win_streak') > 0 ? ' · 正在连赢 ' : '' }}</text><text class="pb-num-b">{{ sv('current_win_streak') > 0 ? sv('current_win_streak') : '' }}</text><text class="pb-muted">{{ sv('current_win_streak') > 0 ? ' 场' : '' }}</text></text>
+								<text class="pb-got-orange">看战绩</text>
+							</view>
+						</view>
+					</view>
+				</view>
+
+				<!-- ======== 对战记录 ======== -->
+				<view v-show="tab == 'history'" :style="{ width: histW + 'px', alignSelf: 'center' }">
+					<view v-if="history == null && historyErr == ''" class="eh-card pb-list">
+						<view v-for="i in 4" :key="i" :class="i > 1 ? 'eh-row pb-hrow pb-line' : 'eh-row pb-hrow'">
+							<view class="pb-skel" :style="{ width: '48px', height: '28px', borderRadius: '14px' }" />
+							<view class="pb-skel eh-grow pb-ml12" :style="{ height: '34px' }" />
+						</view>
+					</view>
+					<eh-state v-else-if="history == null" kind="error" title="对战记录没取到" :desc="historyErr + '。记录不会丢。'">
+						<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="retryHistory"><text class="eh-btn-t">再试一次</text></view>
+					</eh-state>
+					<eh-state v-else-if="historyList.length == 0" kind="empty" art="/eh/art/em-battle.webp" title="还没有对战记录" desc="去闯一关,或者挑战同学的影子,打完就记在这里。">
+						<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="setView('hall')"><text class="eh-btn-t">回对战大厅</text></view>
+					</eh-state>
+					<view v-else class="eh-card pb-list">
+						<view v-for="(b, bi) in historyList" :key="b['id']" :class="bi > 0 ? 'eh-row pb-hrow pb-line' : 'eh-row pb-hrow'"
+							:hover-class="b['status'] == 'active' ? 'eh-press' : 'none'" @click="openHistory(b)">
+							<view :class="'pb-res pb-res-' + resOf(b).k"><text :class="'pb-res-t pb-res-t-' + resOf(b).k">{{ resOf(b).t }}</text></view>
+							<view class="eh-grow pb-ml12">
+								<text class="eh-h3">{{ 'VS ' + b['opponent_username'] + ' 的 ' + b['opponent_pet_name'] }}</text>
+								<text class="pb-muted">{{ whenText(b['created_at']) + ' · ' + (b['mode'] == 'casual' ? '休闲' : '排位') + (b['status'] == 'pending' ? ' · 等对方接受' : '') }}</text>
+							</view>
+							<view v-if="b['status'] == 'active'" class="eh-btn eh-btn-sm eh-btn-primary pb-ml12"><text class="eh-btn-t-sm">接着打</text></view>
+						</view>
+					</view>
+				</view>
+
+				<!-- ======== 战绩 ======== -->
+				<view v-show="tab == 'stats'">
+					<eh-state v-if="stats == null && statsErr == ''" kind="loading" title="正在取战绩…" />
+					<eh-state v-else-if="stats == null" kind="error" title="战绩没取到" :desc="statsErr + '。'">
+						<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="retryStats"><text class="eh-btn-t">再试一次</text></view>
+					</eh-state>
+					<view v-else :class="split ? 'eh-row-top' : ''">
+						<view :style="{ width: mainW + 'px' }">
+							<view class="eh-row-top">
+								<view v-for="(c, ci) in STAT4" :key="c.k" class="pb-stat" :style="{ width: statW + 'px', marginLeft: ci > 0 ? '8px' : '0px' }">
+									<text :class="c.k == 'wins' ? 'pb-stat-v pb-stat-v-green' : 'pb-stat-v'">{{ sv(c.k) }}</text>
+									<text class="pb-stat-k">{{ c.label }}</text>
+								</view>
+							</view>
+							<view class="eh-card eh-pad pb-mt16">
+								<text class="eh-h3">打得怎么样</text>
+								<view class="pb-mt12">
+									<view class="eh-row">
+										<text class="pb-srow-k">胜率</text>
+										<view class="pb-bar"><view class="pb-bar-fill pb-bar-green" :style="{ width: pctBar(sv('win_rate')) + '%' }" /></view>
+										<text class="pb-srow-v">{{ sv('win_rate') + '%' }}</text>
+									</view>
+									<view class="eh-row pb-mt10">
+										<text class="pb-srow-k">答对率</text>
+										<view class="pb-bar"><view class="pb-bar-fill pb-bar-sky" :style="{ width: pctBar(sv('accuracy')) + '%' }" /></view>
+										<text class="pb-srow-v">{{ sv('accuracy') + '%' }}</text>
+									</view>
+								</view>
+								<view class="eh-row-top pb-mt12">
+									<view class="eh-inset" :style="{ width: mainG2W + 'px' }">
+										<text class="pb-xs">一共打出伤害</text>
+										<text class="pb-xl">{{ thousands(sv('total_damage_dealt')) }}</text>
+									</view>
+									<view class="eh-inset" :style="{ width: mainG2W + 'px', marginLeft: '12px' }">
+										<text class="pb-xs">放大招</text>
+										<text class="pb-xl">{{ sv('ultimates_used') + ' 次' }}</text>
+									</view>
+								</view>
+							</view>
+						</view>
+						<view :style="{ width: sideW + 'px', marginLeft: split ? '24px' : '0px', marginTop: split ? '0px' : '16px' }">
+							<view class="eh-card eh-pad eh-row-top">
+								<view :style="{ width: sideG2W + 'px' }">
+									<text class="pb-xs">现在连赢</text>
+									<text class="pb-2xl">{{ sv('current_win_streak') }}</text>
+								</view>
+								<view :style="{ width: sideG2W + 'px', marginLeft: '12px' }">
+									<text class="pb-xs">最多连赢</text>
+									<text class="pb-2xl">{{ sv('max_win_streak') }}</text>
+								</view>
+							</view>
+							<view class="eh-card eh-pad eh-row-top pb-mt12">
+								<view :style="{ width: sideG2W + 'px' }">
+									<text class="pb-xs">一个没错就赢</text>
+									<text class="pb-2xl">{{ sv('perfect_wins') }}</text>
+								</view>
+								<view :style="{ width: sideG2W + 'px', marginLeft: '12px' }">
+									<text class="pb-xs">快输时翻盘</text>
+									<text class="pb-2xl">{{ sv('comeback_wins') }}</text>
+								</view>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 发起挑战: 选一位同学(同机构、已有出战宠物) -->
+		<eh-sheet :open="showInvite" title="挑战哪位同学?" @close="closeInvite">
+			<view class="eh-row pb-search">
+				<text class="pb-search-ico">🔍</text>
+				<input class="pb-search-in eh-grow" type="text" value="" placeholder="搜同学的名字" placeholder-class="pb-ph"
+					confirm-type="send" @input="onOppInput" @confirm="onOppConfirm" />
+			</view>
+			<scroll-view direction="vertical" class="pb-picklist" :style="{ maxHeight: listMaxH + 'px' }">
+				<view v-if="oppLoading">
+					<view v-for="i in 3" :key="i" :class="i > 1 ? 'eh-row pb-pick pb-mt4' : 'eh-row pb-pick'">
+						<view class="pb-skel" :style="{ width: '44px', height: '44px', borderRadius: '12px' }" />
+						<view class="pb-skel eh-grow pb-ml12" :style="{ height: '30px' }" />
+					</view>
+				</view>
+				<view v-else-if="opponents.length == 0" class="pb-nomatch pb-mt4">
+					<image v-if="oppQ == ''" class="pb-nomatch-art" :src="asset('/eh/art/pg-battlehall.webp')" mode="aspectFit" />
+					<text class="pb-nomatch-t">{{ oppQ != '' ? '没找到这位同学,换个字搜搜' : '暂时没有可挑战的同学(对手要先领养宠物)' }}</text>
+				</view>
+				<view v-else>
+					<view v-for="(o, oi) in opponents" :key="o['user_id']" :class="pickClass(o, oi)" @click="pickOpp(o)">
+						<image class="pb-pick-img" :src="asset(getPetImage(o['pet_species'] as string, num(o['pet_evolution_stage'])))" mode="aspectFit" />
+						<view class="eh-grow pb-ml12">
+							<text class="eh-h3">{{ oppName(o) }}</text>
+							<text class="pb-muted">{{ o['pet_name'] + ' · Lv.' + num(o['pet_level']) }}</text>
+						</view>
+						<text v-if="isPicked(o)" class="pb-pick-got">✓</text>
+					</view>
+				</view>
+			</scroll-view>
+			<view class="eh-inset pb-mt12">
+				<text class="pb-ink"><text class="pb-ink">{{ picked != null ? '已选: ' : '先点一位同学' }}</text><text class="pb-ink pb-b">{{ picked != null ? oppName(picked) : '' }}</text><text class="pb-ink">{{ picked != null ? (' 的 ' + picked!['pet_name'] + (ticketsOn ? ' · 用掉 1 场' : '')) : '' }}</text></text>
+			</view>
+			<view :class="sendOff ? 'eh-btn eh-btn-off pb-mt12' : 'eh-btn eh-btn-primary pb-mt12'" :hover-class="sendOff ? 'none' : 'eh-btn-down'" @click="handleCreateBattle">
+				<text :class="sendOff ? 'eh-btn-t-off' : 'eh-btn-t'">{{ creating ? '正在发送…' : '发送挑战' }}</text>
+			</view>
+			<view class="pb-textbtn" @click="closeInvite"><text class="pb-textbtn-t">取消</text></view>
+		</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad, pageTop } from '@/common/screen'
+	import { get, post, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { getPetImage } from '@/common/petSpecies'
+	import { ticketBlockReason } from '@/common/peModel'
+	import { thousands, num } from '@/common/mhText'
+	import { whenText, secondsLeft } from '@/common/pbHall'
+
+	type HallTab = 'hall' | 'history' | 'stats'
+	type TabItem = { key: HallTab; label: string }
+	const TABS: TabItem[] = [
+		{ key: 'hall', label: '对战大厅' },
+		{ key: 'history', label: '对战记录' },
+		{ key: 'stats', label: '战绩' },
+	]
+	type StatItem = { k: string; label: string }
+	const STAT4: StatItem[] = [
+		{ k: 'total_battles', label: '打了' },
+		{ k: 'wins', label: '赢了' },
+		{ k: 'losses', label: '输了' },
+		{ k: 'draws', label: '平局' },
+	]
+	type ResTag = { k: string; t: string }
+
+	// ---------------- 排版 ----------------
+	const pad = computed((): number => pagePad())
+	const side = computed((): number => pad.value + Math.max(0, (screen.width - 1180) / 2))
+	const inner = computed((): number => Math.min(1180, screen.width) - pad.value * 2)
+	const split = computed((): boolean => screen.width >= 900)
+	const small = computed((): boolean => screen.width <= 420)
+	const mainW = computed((): number => (split.value ? Math.floor(((inner.value - 24) * 1.45) / 2.45) : inner.value))
+	const sideW = computed((): number => (split.value ? Math.floor((inner.value - 24) / 2.45) : inner.value))
+	const tabsW = computed((): number => (split.value ? Math.min(480, inner.value) : inner.value))
+	const histW = computed((): number => Math.min(720, inner.value))
+	const statW = computed((): number => (mainW.value - 24) / 4)
+	/** 卡片里两格并排: 去掉卡片的内边距(16×2)和边框(1×2),中间空 12 */
+	const mainG2W = computed((): number => (mainW.value - 34 - 12) / 2)
+	const sideG2W = computed((): number => (sideW.value - 34 - 12) / 2)
+	const listMaxH = computed((): number => Math.min(320, Math.round(screen.height * 0.42)))
+
+	// ---------------- 标签(网页 ?tab=,换标签记进历史: 返回先回上一个标签) ----------------
+	const tab = ref<HallTab>('hall')
+	const tabStack: HallTab[] = []
+	function setView(t: HallTab) {
+		if (tab.value == t) return
+		tabStack.push(tab.value)
+		tab.value = t
+	}
+	function tapTab(t: HallTab) { if (tab.value != t) setView(t) }
+	function tabClass(key: HallTab, ti: number): string {
+		return 'pb-tab' + (ti > 0 ? ' pb-tab-gap' : '') + (tab.value == key ? ' pb-tab-on' : '')
+	}
+	function leave() {
+		const pages = getCurrentPages()
+		if (pages.length > 1) { uni.navigateBack({}); return }
+		go('/student/pet')
+	}
+	function onBack() {
+		if (tabStack.length > 0) { tab.value = tabStack.pop()!; return }
+		leave()
+	}
+
+	function toast(msg: string) {
+		uni.showToast({ title: msg, icon: 'none', duration: msg.length > 16 ? 3000 : 2000 })
+	}
+
+	// ---------------- 数据 ----------------
+	const invites = ref<any[]>([])
+	const history = ref<any[] | null>(null)
+	const historyErr = ref('')
+	const stats = ref<any | null>(null)
+	const statsErr = ref('')
+	const tickets = ref<any | null>(null)
+	const trial = ref<any | null>(null)
+	const buffs = ref<any | null>(null)
+	const shadows = ref<any | null>(null)
+	const boss = ref<any | null>(null)
+
+	const historyList = computed((): any[] => (history.value != null ? history.value! : []))
+	const ticketsOn = computed((): boolean => tickets.value != null && tickets.value!['enabled'] === true)
+	/** 今天没场数了时按钮旁边那句话;能打是 '' */
+	const blockReason = computed((): string => ticketBlockReason(tickets.value))
+	const topSub = computed((): string => {
+		if (!ticketsOn.value) return '和同学切磋,在答题中一起进步'
+		const left = tickets.value!['left'] != null ? num(tickets.value!['left']) : 0
+		return left > 0 ? ('今天还能打 ' + left + ' 场') : '今天的场数用完了'
+	})
+	const buffsShown = computed((): boolean => {
+		const b = buffs.value
+		if (b == null || b['enabled'] !== true) return false
+		const items = b['items']
+		return Array.isArray(items) && (items as any[]).length > 0
+	})
+	const bossShown = computed((): boolean => {
+		const b = boss.value
+		return b != null && b['enabled'] === true && b['has_class'] === true && b['boss'] != null
+	})
+	function sv(k: string): number {
+		return stats.value != null ? num(stats.value![k]) : 0
+	}
+	function pctBar(v: number): number { return Math.max(0, Math.min(100, v)) }
+
+	function loadInvites() {
+		get<any>('/student/battles/invites').then((r) => { invites.value = Array.isArray(r) ? (r as any[]) : [] }).catch(() => { /* 取不到照旧显示上一份 */ })
+	}
+	function loadHistory() {
+		if (history.value == null) historyErr.value = ''
+		get<any>('/student/battles/my', { query: { limit: 20 } }).then((r) => {
+			history.value = Array.isArray(r) ? (r as any[]) : []
+			historyErr.value = ''
+		}).catch((e: any) => {
+			// 已经有记录时(回到这一页顺手重取)没取到就留着原来的,不盖成出错页
+			if (history.value == null) historyErr.value = errText(e, '网络好像不太顺')
+		})
+	}
+	function retryHistory() { history.value = null; loadHistory() }
+	function loadStats() {
+		if (stats.value == null) statsErr.value = ''
+		get<any>('/student/battles/stats').then((r) => {
+			stats.value = r
+			statsErr.value = ''
+		}).catch((e: any) => {
+			if (stats.value == null) statsErr.value = errText(e, '网络好像不太顺')
+		})
+	}
+	function retryStats() { stats.value = null; loadStats() }
+	// 下面几个老后端没有接口时不显示,不报错
+	function loadTickets() { get<any>('/student/battles/tickets').then((r) => { tickets.value = r }).catch(() => {}) }
+	function loadTrial() { get<any>('/student/battle/trial').then((r) => { trial.value = r }).catch(() => {}) }
+	function loadBuffs() { get<any>('/student/battles/buffs').then((r) => { buffs.value = r }).catch(() => {}) }
+	function loadShadows() { get<any>('/student/battle/shadows').then((r) => { shadows.value = r }).catch(() => {}) }
+	function loadBoss() { get<any>('/student/battle/class-boss').then((r) => { boss.value = r }).catch(() => {}) }
+
+	/** 被后端拦下(没场数 / 宠物受伤…)时: 显示原因 + 重取场数(页面开着过了半夜、或另一台设备刚打完) */
+	function onBattleError(e: any, fallback: string) {
+		toast(errText(e, fallback))
+		loadTickets()
+	}
+
+	// ---------------- 我发出的挑战被接受了 → 自动进场 ----------------
+	// 对方点「接受」就直接进了对战页,在那等我 30 秒;没有这个的话我这边毫不知情,对方等满 30 秒被踢出
+	const hasPendingOutgoing = computed((): boolean => historyList.value.some((b: any): boolean => b['status'] == 'pending'))
+	/** 刚发出挑战后的 70 秒内(邀请 60 秒过期)都要问 */
+	const awaitingAccept = ref(false)
+	const waiting = computed((): boolean => awaitingAccept.value || hasPendingOutgoing.value)
+	let awaitTimer = 0
+	function markAwaiting() {
+		if (awaitingAccept.value) return
+		awaitingAccept.value = true
+		awaitTimer = setTimeout(() => { awaitingAccept.value = false; awaitTimer = 0 }, 70000)
+	}
+	let shown = false
+	let readyBusy = false
+	/** 已经进过的那一场(回到这一页 30 秒内再问还会给它,别再进一次) */
+	let handledReady = 0
+	function loadReady() {
+		if (readyBusy) return
+		readyBusy = true
+		get<any>('/student/battles/ready').then((r) => {
+			readyBusy = false
+			const id = r != null ? num(r['battle_id']) : 0
+			if (id <= 0 || id == handledReady || !shown) return
+			handledReady = id
+			const name = r['opponent_name']
+			toast(((typeof name == 'string' && (name as string) != '') ? (name as string) : '对方') + '接受了挑战，进入对战！')
+			go('/student/pet/battle/' + id)
+		}).catch(() => { readyBusy = false })
+	}
+
+	// ---------------- 别人发来的挑战(倒计时)----------------
+	const now = ref(Date.now())
+	const liveInvites = computed((): any[] => invites.value.filter((inv: any): boolean => {
+		const s = secondsLeft(inv['expires_at'], now.value)
+		return s < 0 || s > 0
+	}))
+	function cdOf(inv: any): number { return secondsLeft(inv['expires_at'], now.value) }
+	function petImg(p: any): string {
+		if (p == null) return ''
+		return asset(getPetImage(p['species'] as string, num(p['evolution_stage'])))
+	}
+	function inviteMeta(inv: any): string {
+		const p = inv['player1_pet']
+		const name = p != null ? String(p['name'] ?? '') : ''
+		const level = p != null ? num(p['level']) : 0
+		return name + ' Lv.' + level + ' · 最多 ' + num(inv['max_rounds']) + ' 回合 · ' + (inv['mode'] == 'casual' ? '休闲' : '排位')
+	}
+	const acceptBusy = ref(false)
+	const cancelBusy = ref(false)
+	function accept(inv: any) {
+		if (acceptBusy.value) return
+		acceptBusy.value = true
+		post<any>('/student/battle/' + num(inv['id']) + '/accept', null).then((b) => {
+			// 进了对战页才放开(onShow 里),免得进场那一下再点一次
+			loadInvites()
+			go('/student/pet/battle/' + num(b['id']))
+		}).catch((e: any) => {
+			acceptBusy.value = false
+			onBattleError(e, '接受对战失败')
+		})
+	}
+	function reject(inv: any) {
+		if (cancelBusy.value) return
+		cancelBusy.value = true
+		post<any>('/student/battle/' + num(inv['id']) + '/cancel', null).then(() => {
+			cancelBusy.value = false
+			loadHistory()
+			toast('已取消对战')
+		}).catch(() => { cancelBusy.value = false })
+	}
+
+	// ---------------- 轮询(页面在前台才问) ----------------
+	let inviteTimer = 0
+	let readyTimer = 0
+	let clockTimer = 0
+	function startPolling() {
+		stopPolling()
+		inviteTimer = setInterval(() => { loadInvites() }, 5000)
+		// 刚发出挑战、或记录里还有等待中的挑战时才问;都没有就不问
+		readyTimer = setInterval(() => { if (waiting.value) loadReady() }, 3000)
+		// 邀请倒计时: 有邀请时每秒走一下
+		clockTimer = setInterval(() => { if (invites.value.length > 0) now.value = Date.now() }, 1000)
+	}
+	function stopPolling() {
+		if (inviteTimer != 0) { clearInterval(inviteTimer); inviteTimer = 0 }
+		if (readyTimer != 0) { clearInterval(readyTimer); readyTimer = 0 }
+		if (clockTimer != 0) { clearInterval(clockTimer); clockTimer = 0 }
+	}
+
+	// ---------------- 闯关 / 影子(打一场吃一场对战场数) ----------------
+	const trialStarting = ref(-1)
+	const trialError = ref('')
+	function startTrial(stage: number) {
+		if (trialStarting.value >= 0) return
+		trialError.value = ''
+		trialStarting.value = stage
+		post<any>('/student/battle/trial/' + stage + '/start', null).then((b) => {
+			// 进了对战页才放开(onShow 里): 进场那一下再点会多吃一场
+			go('/student/pet/battle/' + num(b['id']))
+		}).catch((e: any) => {
+			// detail 可能是对象({code, message}: 没场数 / 宠物受伤 / 这一关还没开),errText 取里面那句话
+			trialError.value = errText(e, '没进去,稍后再试')
+			trialStarting.value = -1
+			loadTickets()
+			loadTrial()
+		})
+	}
+	const shadowStarting = ref(-1)
+	const shadowError = ref('')
+	function startShadow(userId: number) {
+		if (shadowStarting.value >= 0) return
+		shadowError.value = ''
+		shadowStarting.value = userId
+		post<any>('/student/battle/shadow/' + userId + '/start', null).then((b) => {
+			go('/student/pet/battle/' + num(b['id']))
+		}).catch((e: any) => {
+			shadowError.value = errText(e, '没进去,稍后再试')
+			shadowStarting.value = -1
+			loadTickets()
+			loadShadows()
+		})
+	}
+
+	// ---------------- 对战记录 ----------------
+	function resOf(b: any): ResTag {
+		const st = b['status']
+		const r = b['result']
+		if (st == 'finished' && typeof r == 'string' && (r as string) != '') {
+			if (r == 'win') return { k: 'win', t: '胜' }
+			if (r == 'lose') return { k: 'lose', t: '负' }
+			return { k: 'draw', t: '平' }
+		}
+		if (st == 'active') return { k: 'live', t: '进行中' }
+		if (st == 'pending') return { k: 'wait', t: '等待' }
+		return { k: 'wait', t: '没打成' }
+	}
+	function openHistory(b: any) {
+		if (b['status'] != 'active') return
+		go('/student/pet/battle/' + num(b['id']))
+	}
+
+	// ---------------- 发起挑战(选同学) ----------------
+	const showInvite = ref(false)
+	const oppQ = ref('')
+	let oppQDebounced = ''
+	const picked = ref<any | null>(null)
+	const opponents = ref<any[]>([])
+	const oppLoading = ref(false)
+	const creating = ref(false)
+	const sendOff = computed((): boolean => creating.value || picked.value == null)
+	const oppCache = new Map<string, any[]>()
+	let oppSeq = 0
+	let oppTimer = 0
+	function oppName(o: any): string {
+		const f = o['full_name']
+		return typeof f == 'string' && (f as string) != '' ? (f as string) : String(o['username'] ?? '')
+	}
+	function isPicked(o: any): boolean {
+		return picked.value != null && num(picked.value!['user_id']) == num(o['user_id'])
+	}
+	function pickClass(o: any, oi: number): string {
+		return 'eh-row pb-pick' + (oi > 0 ? ' pb-mt4' : '') + (isPicked(o) ? ' pb-pick-on' : '')
+	}
+	function pickOpp(o: any) { picked.value = o }
+	/** 可挑战的同学(同机构、已有出战宠物)。同一个搜索词取过就先显示上一次的,后台再刷一遍 */
+	function fetchOpp(q: string) {
+		oppSeq = oppSeq + 1
+		const seq = oppSeq
+		const cached = oppCache.get(q)
+		if (cached != null) { opponents.value = cached; oppLoading.value = false } else { oppLoading.value = true }
+		get<any>('/student/battle/search-opponents', { query: { q: q, limit: 30 } }).then((r) => {
+			const list = Array.isArray(r) ? (r as any[]) : []
+			oppCache.set(q, list)
+			if (seq != oppSeq) return
+			opponents.value = list
+			oppLoading.value = false
+		}).catch(() => {
+			if (seq != oppSeq) return
+			if (cached == null) opponents.value = []
+			oppLoading.value = false
+		})
+	}
+	/** 输入时防抖 300ms(输入框的 value 不跟着改,安卓输入法组字不会被打断) */
+	function onOppInput(e: UniInputEvent) {
+		oppQ.value = e.detail.value
+		if (oppTimer != 0) clearTimeout(oppTimer)
+		oppTimer = setTimeout(() => {
+			oppTimer = 0
+			const q = oppQ.value.trim()
+			if (q != oppQDebounced) { oppQDebounced = q; fetchOpp(q) }
+		}, 300)
+	}
+	function onOppConfirm() {
+		if (picked.value != null) handleCreateBattle()
+	}
+	function openInvite() {
+		if (blockReason.value != '') { toast(blockReason.value); return }
+		showInvite.value = true
+		oppQDebounced = oppQ.value.trim()
+		fetchOpp(oppQDebounced)
+	}
+	function closeInvite() {
+		showInvite.value = false
+		picked.value = null
+		oppQ.value = ''
+		oppQDebounced = ''
+		if (oppTimer != 0) { clearTimeout(oppTimer); oppTimer = 0 }
+	}
+	function handleCreateBattle() {
+		if (picked.value == null) { toast('请先选择要挑战的同学'); return }
+		if (creating.value) return
+		creating.value = true
+		post<any>('/student/battle/create', { opponent_id: num(picked.value!['user_id']), mode: 'casual', max_rounds: 10 }).then(() => {
+			creating.value = false
+			loadHistory()
+			markAwaiting()
+			toast('挑战已发出，对方接受后会自动进入对战，别离开这个页面')
+			closeInvite()
+		}).catch((e: any) => {
+			creating.value = false
+			onBattleError(e, '创建对战失败')
+		})
+	}
+
+	function loadAll() {
+		loadInvites()
+		loadHistory()
+		loadStats()
+		loadTickets()
+		loadTrial()
+		loadBuffs()
+		loadShadows()
+		loadBoss()
+		// 和网页一样: 只有在等对方接受时才问(记录还没回来时由每 3 秒那个定时器接着问)
+		if (waiting.value) loadReady()
+	}
+
+	onLoad((q) => {
+		const t = q['tab']
+		if (t == 'history' || t == 'stats') tab.value = t as HallTab
+	})
+	onShow(() => {
+		refreshScreen()
+		shown = true
+		// 从对战页回来: 进场时锁住的按钮放开,数据全部重取(孩子去做完作业再回来要马上看到加了场数)
+		trialStarting.value = -1
+		shadowStarting.value = -1
+		acceptBusy.value = false
+		now.value = Date.now()
+		loadAll()
+		startPolling()
+	})
+	onHide(() => {
+		shown = false
+		stopPolling()
+	})
+	onUnload(() => {
+		shown = false
+		stopPolling()
+		if (awaitTimer != 0) { clearTimeout(awaitTimer); awaitTimer = 0 }
+		if (oppTimer != 0) { clearTimeout(oppTimer); oppTimer = 0 }
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+	onBackPress((): boolean => {
+		if (showInvite.value) { closeInvite(); return true }
+		if (tabStack.length > 0) { tab.value = tabStack.pop()!; return true }
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pb-mb16 { margin-bottom: 16px; }
+	.pb-mt4 { margin-top: 4px; }
+	.pb-mt8 { margin-top: 8px; }
+	.pb-mt10 { margin-top: 10px; }
+	.pb-mt12 { margin-top: 12px; }
+	.pb-mt16 { margin-top: 16px; }
+	.pb-ml8 { margin-left: 8px; }
+	.pb-ml12 { margin-left: 12px; }
+	.pb-ink { font-size: 13px; line-height: 20px; color: $ink; }
+	.pb-muted { font-size: 13px; line-height: 20px; color: $ink2; }
+	.pb-b { font-weight: 700; }
+	.pb-num-b { font-family: 'HQNum'; font-size: 13px; font-weight: 700; color: $ink; }
+	.pb-xs { font-size: 12px; line-height: 18px; color: $ink2; }
+	.pb-xl { font-family: 'HQNum'; font-size: 20px; line-height: 26px; font-weight: 700; color: $ink; }
+	.pb-2xl { font-family: 'HQNum'; font-size: 24px; line-height: 30px; font-weight: 700; color: $ink; }
+	.pb-btn-t-ink { font-size: 14px; font-weight: 700; color: $ink; }
+	.pb-btn-t-off { font-size: 14px; font-weight: 700; color: #9C8B7B; }
+	.pb-skel { background-color: #F3E9DE; border-radius: 14px; }
+
+	/* 三个标签(网页 eh-pill-tabs) */
+	.pb-tabs { padding: 4px; background-color: $paper2; border-radius: 14px; }
+	.pb-tab { flex: 1; height: 38px; padding: 0 14px; border-radius: 11px; align-items: center; justify-content: center; }
+	.pb-tab-gap { margin-left: 6px; }
+	.pb-tab-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.pb-tab-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.pb-tab-t-on { color: $ink; }
+
+	/* 别人发来的挑战 */
+	.pb-invite { border-width: 2px; border-color: $orange; }
+	.pb-inv-img { width: 64px; height: 64px; }
+	.pb-cd { font-family: 'HQNum'; font-size: 13px; font-weight: 700; color: $orange-deep; }
+
+	/* 和同学真人对战 → 看战绩 */
+	.pb-src { padding: 10px 0; min-height: 36px; }
+	.pb-got-orange { font-size: 13px; font-weight: 700; color: $orange-deep; margin-left: 10px; }
+
+	/* 对战记录 */
+	.pb-list { overflow: hidden; }
+	.pb-hrow { padding: 12px 14px; min-height: 40px; }
+	.pb-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.pb-res { min-width: 60px; height: 28px; padding: 0 10px; border-radius: 14px; align-items: center; justify-content: center; }
+	.pb-res-win { background-color: $green-soft; }
+	.pb-res-lose { background-color: $paper2; }
+	.pb-res-draw { background-color: $sky-soft; }
+	.pb-res-live { background-color: $orange-soft; }
+	.pb-res-wait { background-color: $paper2; }
+	.pb-res-t { font-size: 13px; font-weight: 700; }
+	.pb-res-t-win { color: $green-deep; }
+	.pb-res-t-lose { color: $ink2; }
+	.pb-res-t-draw { color: $sky-deep; }
+	.pb-res-t-live { color: $orange-deep; }
+	.pb-res-t-wait { color: $ink3; }
+
+	/* 战绩 */
+	.pb-stat { padding: 10px 8px; border-radius: 16px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line;
+		box-shadow: 0 2px 0 $edge; align-items: center; }
+	.pb-stat-v { font-family: 'HQNum'; font-size: 24px; line-height: 27px; font-weight: 700; color: $ink; text-align: center; }
+	.pb-stat-v-green { color: $green-deep; }
+	.pb-stat-k { font-size: 12px; font-weight: 700; color: $ink2; text-align: center; }
+	.pb-srow-k { width: 72px; font-size: 13px; font-weight: 700; color: $ink; }
+	.pb-bar { flex: 1; height: 10px; border-radius: 5px; background-color: #F2E6D9; overflow: hidden; margin-left: 10px; margin-right: 10px; }
+	.pb-bar-fill { height: 10px; border-radius: 5px; }
+	.pb-bar-green { background-color: $green-btn; }
+	.pb-bar-sky { background-color: $sky; }
+	.pb-srow-v { width: 52px; font-family: 'HQNum'; font-size: 13px; font-weight: 700; color: $ink; text-align: right; }
+
+	/* 发起挑战 */
+	.pb-search { height: 46px; border-radius: 14px; border-width: 1.5px; border-style: solid; border-color: $edge; background-color: $paper; padding-left: 14px; padding-right: 14px; }
+	.pb-search-ico { font-size: 15px; opacity: 0.55; margin-right: 10px; }
+	.pb-search-in { height: 44px; font-size: 16px; color: $ink; }
+	.pb-ph { color: #A8988A; }
+	.pb-picklist { margin-top: 10px; }
+	.pb-pick { padding: 8px 12px; border-radius: 14px; min-height: 40px; border-width: 2px; border-style: solid; border-color: rgba(0, 0, 0, 0); }
+	.pb-pick-on { border-color: $orange; background-color: #FFF5EF; }
+	.pb-pick-img { width: 44px; height: 44px; }
+	.pb-pick-got { font-size: 18px; font-weight: 700; color: $orange-deep; margin-left: 10px; }
+	.pb-nomatch { padding: 22px 12px; border-radius: 16px; border-width: 1.5px; border-style: dashed; border-color: $line; align-items: center; }
+	.pb-nomatch-art { width: 96px; height: 96px; margin-bottom: 6px; }
+	.pb-nomatch-t { font-size: 14px; line-height: 21px; color: $ink2; text-align: center; }
+	.pb-textbtn { height: 44px; align-items: center; justify-content: center; margin-top: 4px; }
+	.pb-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+</style>

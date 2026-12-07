@@ -1,0 +1,513 @@
+<template>
+	<!-- 读音标(网页 pages/PhoneticReading.tsx + styles/pages/phonetic-practice.css eh-pp-read / eh-pp-cur / eh-pp-mic)。
+	     一页全部音标,读对变绿自动跳下一个: 中间一张大卡(大号彩色音标 + 听标准音 + 反馈),底下一个圆的「按这里读」;这一节的格子手机在卡片上面、大平板在右边一栏。
+	     判定走服务端(按音标比对,不按拼写;两道门 + 讯飞复核):颜色来自后端 grade,过不过关看 verdict。判不准一律当「没听清,再读一遍」,不说「你读错了」,也不拦路(可以跳过)。
+	     「我读对了」被拦 3 次才出现(录不了音 / 判定没判出来的格子马上有),点了记到最后那条录音上,格子标黄(机器没确认,绿色只留给机器认可的)。
+	     ⚠️ 录音上传会调讯飞(收费): 只在孩子真读完一次后调一次。 -->
+	<view class="pd-root">
+		<pr-status v-if="phase == 'loading'" kind="loading" :where="whereBase" loading-text="正在取这一节…" />
+		<pr-status v-else-if="phase == 'empty'" kind="empty" :where="whereBase" title="这一节还没有题目" message="老师还没往这一节放词,先回目录练别的节。" back-text="回目录" />
+		<pr-status v-else-if="phase == 'error'" kind="error" :where="whereBase" title="这一页没打开" :message="error" back-text="返回" @retry="load" />
+
+		<pr-stage v-else :where="whereBase" :count="doneCount + '/' + total" exit-text="读过的录音都交上去了。退出以后再进来,格子要从头读一遍。" :asking="asking"
+			:steps="noSteps" :dock="true" :side="true" @ask="asking = true" @stay="asking = false" @exit="leave">
+			<!-- 手机 / 平板: 这一节的格子排在卡片上面(大平板在右边一栏) -->
+			<view v-if="!wideSide" class="pd-cells">
+				<ph-cells :items="lessonItems" :status="status" :active="active" :width="cellsW" :max-h="cellsMaxH" :wide="false" @pick="pick" />
+				<view class="eh-row eh-card pd-phones"><image class="pd-phones-art" :src="asset('/eh/art/headphones.webp')" mode="aspectFit" /><text class="eh-t-sm eh-grow">有耳机就戴上读,机器听得更准</text></view>
+			</view>
+
+			<view v-if="rec.error != ''" class="pd-fb pd-fb-near"><text class="pd-fbt">{{ rec.error }}</text></view>
+
+			<view v-if="allDone" class="eh-card eh-pad eh-row pd-done">
+				<image class="pd-done-art" :src="asset('/eh/art/result-phonetic-good.webp')" mode="aspectFit" />
+				<view class="eh-grow">
+					<text class="eh-h2">这节读完了</text>
+					<text class="eh-t-sm">{{ (yellowCount + redCount > 0) ? '点上面黄色、红色的格子可以再读一次,争取变绿;读够了就点下面「完成」。' : '全都读对了,点下面「完成」回目录。' }}</text>
+				</view>
+			</view>
+
+			<view :class="'pd-card pd-card-' + curTone">
+				<view class="pd-top">
+					<view v-if="chip.kind != ''" :class="'pd-chip pd-chip-' + chip.kind"><text :class="'pd-chip-t pd-chip-t-' + chip.kind">{{ chip.text }}</text></view>
+					<text v-else class="pd-chip-plain">{{ chip.text }}</text>
+				</view>
+				<!-- 读音标页不显示中文: 看着中文容易猜词,而这里练的是照音标读 -->
+				<view class="pd-big"><ph-ipa v-if="item != null" :text="item.phonetic" :size="bigSize" :center="true" /></view>
+				<!-- 读过了(绿 / 黄)才把单词翻出来 -->
+				<text v-if="passed && item != null" class="pd-reveal">{{ item.word_reveal }}</text>
+				<view v-if="!rec.recording" class="pd-listen" hover-class="eh-press" @click="playStd">
+					<image class="pd-listen-ico" src="/static/icons/speaker-sky.png" mode="aspectFit" />
+					<text class="pd-listen-t">听标准音</text>
+				</view>
+				<text v-if="rec.recording" class="pd-hint">在录音… 读完点下面的按钮,不点也会自己停</text>
+
+				<!-- 反馈只有几种会露面:没听到、没判出来、读得不像、念成了别的词。判不准一律静默放过 -->
+				<view v-if="feedback != null && !judging" :class="'pd-fb ' + fbTone">
+					<view v-for="(para, pi) in fbParas" :key="pi" :class="pi > 0 ? 'eh-row eh-wrap pd-fbp pd-fbp2' : 'eh-row eh-wrap pd-fbp'">
+						<template v-for="(pt, k) in para" :key="k">
+							<ph-ipa v-if="pt.k == 'ipa'" :text="pt.v" :size="15" />
+							<text v-else-if="pt.k == 'word'" class="pd-fbt pd-fbt-word">{{ pt.v }}</text>
+							<text v-else-if="pt.k == 'b'" class="pd-fbt pd-fbt-b">{{ pt.v }}</text>
+							<text v-else class="pd-fbt">{{ pt.v }}</text>
+						</template>
+					</view>
+				</view>
+
+				<view v-if="myPath != '' && !rec.recording" class="eh-row eh-wrap pd-cmp">
+					<view class="pd-cmpb" hover-class="eh-press" @click="playCompare"><image class="pd-cmpb-ico" src="/static/icons/speaker-sky.png" mode="aspectFit" /><text class="pd-cmpb-t">对比听:标准 → 你的 → 标准</text></view>
+					<view class="pd-cmpb" hover-class="eh-press" @click="playMine"><image class="pd-cmpb-ico" src="/static/icons/play-ink.png" mode="aspectFit" /><text class="pd-cmpb-t">只听我读的</text></view>
+				</view>
+
+				<!-- 同一个词读了两次还想再读,主动提示先听标准音 -->
+				<text v-if="tries[active] >= STD_HINT_AFTER_TRIES && !isPassed(status[active])" class="pd-hint">先点上面「听标准音」听两遍,再跟着读</text>
+			</view>
+
+			<template #dock>
+				<view class="pd-dock">
+					<template v-if="allDone">
+						<view class="eh-btn eh-btn-green pd-lg" hover-class="eh-btn-down" @click="leave"><text class="eh-btn-t">完成</text></view>
+						<view class="pd-dockrow">
+							<view :class="(judging && !rec.recording) ? 'eh-btn eh-btn-sm eh-btn-off' : 'eh-btn eh-btn-sm eh-btn-ghost'" hover-class="eh-btn-down" @click="onMic">
+								<text :class="(judging && !rec.recording) ? 'eh-btn-t-off' : 'eh-btn-t-ink'">{{ rec.recording ? '读完了' : (judging ? '正在听…' : '这一个再读一次') }}</text>
+							</view>
+						</view>
+					</template>
+					<view v-else class="pd-micwrap">
+						<text v-if="rec.recording" class="pd-timer">{{ recSecs + ' 秒' }}</text>
+						<view :class="micClass" :style="{ width: micSize + 'px', height: micSize + 'px', borderRadius: (micSize / 2) + 'px' }" :hover-class="judging && !rec.recording ? 'none' : 'pd-mic-down'" @click="onMic">
+							<text v-if="judging && !rec.recording" class="pd-mic-dots">···</text>
+							<image v-else class="pd-mic-ico" :src="rec.recording ? '/static/icons/mic-white.png' : '/static/icons/mic-white.png'" mode="aspectFit" :style="{ width: Math.round(micSize * 0.43) + 'px', height: Math.round(micSize * 0.43) + 'px' }" />
+						</view>
+						<text :class="judging ? 'pd-miclab pd-miclab-mute' : 'pd-miclab'">{{ rec.recording ? '读完了点一下' : (judging ? '正在听你读的…' : '按这里读') }}</text>
+					</view>
+
+					<view v-if="!allDone" class="eh-row pd-dockrow">
+						<view :class="(rec.recording || judging) ? 'pd-textbtn pd-off' : 'pd-textbtn'" hover-class="eh-press" @click="reread"><text class="pd-textbtn-t">重读</text></view>
+						<view class="pd-textbtn" hover-class="eh-press" @click="skip"><text class="pd-textbtn-t">先跳过</text></view>
+					</view>
+
+					<!-- 「我读对了」自评按钮: 录音不可用的设备也能推进 / 判定判错时孩子有出口。一直摆着就成了乱读的后门,所以被拦 3 次才出现 -->
+					<text v-if="!isPassed(status[active]) && misses[active] >= SELF_PASS_AFTER_MISSES && rec.error == ''" class="pd-selfnote">{{ '读了 ' + misses[active] + ' 次还没过?实在读不过可以点下面「我读对了」' }}</text>
+					<view v-if="canSelfPass" class="eh-btn eh-btn-ghost pd-self" hover-class="eh-btn-down" @click="markSelfDone"><text class="eh-btn-t-ink">我读对了</text></view>
+				</view>
+			</template>
+
+			<!-- 大平板(≥ 1100)右边 -->
+			<template #side>
+				<ph-cells :items="lessonItems" :status="status" :active="active" :width="316" :max-h="0" :wide="true" @pick="pick" />
+				<view class="eh-row eh-card pd-phones pd-phones-w"><image class="pd-phones-art" :src="asset('/eh/art/headphones.webp')" mode="aspectFit" /><text class="eh-t-sm eh-grow">有耳机就戴上读,机器听得更准</text></view>
+			</template>
+		</pr-stage>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { back } from '@/common/nav'
+	import { errText } from '@/common/http'
+	import { fetchReadingLesson, markSelfPass, type PhReadLesson, type PhReadItem, type PhJudge } from '@/common/phApi'
+	import { playWordSound, playRawSound, playLocalSound, stopSound } from '@/common/phSound'
+	import { rec, startRecording, stopRecording, abortRecording, judgeRecording } from '@/common/phRecord'
+	import { segmentIpa } from '@/common/ipaPhonemes'
+
+	/**
+	 * 格子状态 = 颜色。颜色来自后端 JudgeResult.grade,过不过关仍看 verdict:
+	 *   green  过了,没挑出毛病
+	 *   yellow 过了,但接近: 词尾多带了一个音 / 自己点的「我读对了」—— 揭示单词、算读过,再读一次能变绿
+	 *   near   没过,但差一点(黄色,不揭示单词)
+	 *   red    没过,差得多(红色)
+	 * 没声音 / 没判出来不改颜色: 那不是对读音的判断
+	 */
+	const STD_HINT_AFTER_TRIES = 2   // 同一个词读这么多次还没绿,主动提示听标准音
+	const SELF_PASS_AFTER_MISSES = 3 // 被判定拦了这么多次,才给「我读对了」
+	const MAX_RECORD_MS = 5000
+
+	type FbPart = { k: string; v: string }
+
+	const lessonId = ref(0)
+	const lesson = ref<PhReadLesson | null>(null)
+	/** loading / empty / error / play */
+	const phase = ref('loading')
+	const error = ref('')
+	const status = ref<string[]>([])
+	const active = ref(0)
+	const feedback = ref<PhJudge | null>(null)
+	/** 刚录的那条的本机路径(「只听我读的」「对比听」用) */
+	const myPath = ref('')
+	const tries = ref<number[]>([])
+	/** 被判定拦下的次数(没声音不算: 那是麦克风 / 离得远,不是读得不对) */
+	const misses = ref<number[]>([])
+	/** 最近一次判定没判出来(off)的格子。这些格子马上给「我读对了」,不用等被拦 3 次 */
+	const judgeDown = ref<boolean[]>([])
+	/** 判定在路上(录完到出结果之间)。这段时间不给再录,避免两次判定串结果 */
+	const judging = ref(false)
+	const asking = ref(false)
+	const noSteps: string[] = []
+	/** 每一格最后那条录音的 id,「我读对了」记在它上面 */
+	const lastReading: Record<number, number> = {}
+	let leaving = false
+	let cmpSeq = 0
+
+	const item = computed((): PhReadItem | null => (lesson.value != null && active.value < lesson.value!.items.length ? lesson.value!.items[active.value] : null))
+	const lessonItems = computed((): any[] => (lesson.value != null ? lesson.value!.items : []))
+	const total = computed((): number => (lesson.value != null ? lesson.value!.items.length : 0))
+	const whereBase = computed((): string => (lesson.value != null ? lesson.value!.title : '音标') + ' · 读音标')
+	const doneCount = computed((): number => status.value.filter((s: string): boolean => isPassed(s)).length)
+	const yellowCount = computed((): number => status.value.filter((s: string): boolean => s == 'yellow' || s == 'near').length)
+	const redCount = computed((): number => status.value.filter((s: string): boolean => s == 'red').length)
+	const allDone = computed((): boolean => lesson.value != null && doneCount.value == lesson.value!.items.length)
+
+	function isPassed(s: string | undefined): boolean { return s == 'green' || s == 'yellow' }
+
+	// ---------------- 布局 ----------------
+	const wideSide = computed((): boolean => screen.width >= 1100)
+	const cellsW = computed((): number => Math.min(760, screen.width) - 32)
+	const cellsMaxH = computed((): number => Math.floor(screen.height * 0.26))
+	const bigSize = computed((): number => {
+		const long = ipaLen(item.value != null ? item.value!.phonetic : '') > 7
+		if (wideSide.value) return long ? 56 : 80
+		return long ? 40 : 54
+	})
+	const micSize = computed((): number => (screen.width < 1100 && screen.height <= 880 ? 80 : 92))
+	function ipaLen(t: string): number {
+		let n = 0
+		for (const s of segmentIpa(t)) { if (s.kind != 'other') n += s.text.length }
+		return n
+	}
+
+	// ---------------- 取数 ----------------
+	function load() {
+		if (lessonId.value <= 0) { error.value = '没有找到这一节'; phase.value = 'error'; return }
+		phase.value = 'loading'
+		fetchReadingLesson(lessonId.value).then((d: PhReadLesson) => {
+			if (d.items == null || d.items.length == 0) { phase.value = 'empty'; return }
+			lesson.value = d
+			status.value = d.items.map((_: any): string => 'todo')
+			tries.value = d.items.map((_: any): number => 0)
+			misses.value = d.items.map((_: any): number => 0)
+			judgeDown.value = d.items.map((_: any): boolean => false)
+			active.value = 0
+			phase.value = 'play'
+		}).catch((e: any) => {
+			error.value = errText(e, '加载失败,请检查网络后重试')
+			phase.value = 'error'
+		})
+	}
+
+	/** 跳到下一个还没读的 */
+	function gotoNextTodo(from: number, st: string[]): number {
+		for (let i = from + 1; i < st.length; i++) { if (!isPassed(st[i])) return i }
+		for (let i = 0; i <= from; i++) { if (!isPassed(st[i])) return i }
+		return -1
+	}
+	function setStatus(i: number, v: string) {
+		status.value = status.value.map((s: string, k: number): string => (k == i ? v : s))
+	}
+	function bump(list: number[], i: number): number[] {
+		return list.map((n: number, k: number): number => (k == i ? n + 1 : n))
+	}
+
+	// ---------------- 录音 + 判定 ----------------
+	/**
+	 * 录一次 → 等判定 → 只有判定认可才变绿。
+	 * 顺序很关键: 先等判定再变色(上一版先变绿再异步取判定,格子早绿了、700ms 后已经跳走,判定回来时想拦也拦不住)。
+	 */
+	async function doRecord() {
+		const it = item.value
+		if (it == null || rec.recording || judging.value) return
+		feedback.value = null
+		// 开录前把标准音 / 回放掐掉: 孩子常常在标准音还在放的时候就点了「按这里读」,那段声音会被麦克风收进去。
+		// App 的录音开不了回声消除,这一道是唯一的防线(页面上也提示戴耳机)
+		cmpSeq++
+		stopSound()
+		const idx = active.value
+		const res = await startRecording(MAX_RECORD_MS)
+		if (res == null) return    // 权限 / 麦克风问题,rec.error 已经设好
+		myPath.value = res.path
+		tries.value = bump(tries.value, idx)
+		// App 拿不到逐帧音量,「有没有人声」按录音时长兜底;真正的静音 / 乱读由服务端判
+		if (res.ms < 500) {
+			feedback.value = { verdict: 'silent', heard: null, error_code: null, error_hint: null, grade: null, reason: null, reading_id: null }
+			return
+		}
+		// 判定期间锁住当前格,防止孩子连点录音把两次判定的结果串到一起
+		judging.value = true
+		const r = await judgeRecording(it.id, res.path, res.ms)
+		judging.value = false
+		// 判定期间孩子可能已经手动点了别的格子,那就别改现在这一格
+		if (idx != active.value) return
+
+		if (r.reading_id != null) lastReading[idx] = r.reading_id
+		judgeDown.value = judgeDown.value.map((b: boolean, k: number): boolean => (k == idx ? r.verdict == 'off' : b))
+
+		// 判定没判出来 / 没声音: 不改颜色(不能替孩子判过),也不算被拦(不是他读得不对)
+		if (r.verdict == 'off' || r.verdict == 'silent') { feedback.value = r; return }
+
+		// 拦: 读得不像这个音标 / 明显读成了别的词。旧值 not_speech 也拦。差一点的标黄,差得多的标红(旧后端没有 grade 一律红)
+		if (r.verdict == 'not_close' || r.verdict == 'wrong_word' || r.verdict == 'not_speech') {
+			setStatus(idx, r.grade == 'yellow' ? 'near' : 'red')
+			misses.value = bump(misses.value, idx)
+			feedback.value = r
+			return
+		}
+		// pass / uncertain / confused → 过了,跳下一个。颜色: 词尾多带了一个音的标黄,其余绿。
+		// 有话要说就多停一会儿(3.2 秒),否则提示一闪而过等于没给
+		const hasFeedback = (r.error_hint != null && r.error_hint != '') || r.verdict == 'confused' || r.grade == 'yellow'
+		if (hasFeedback) feedback.value = r
+		markDone(idx, hasFeedback ? 3200 : 700, r.grade == 'yellow' ? 'yellow' : 'green')
+	}
+
+	/** 标记这一格读对了 → 自动跳下一个。录音成功和「我读对了」自评都走这里,保证两条路径的表现一致 */
+	function markDone(idx: number, holdMs: number, tone: string) {
+		const next = status.value.map((s: string, k: number): string => (k == idx ? tone : s))
+		status.value = next
+		const to = gotoNextTodo(idx, next)
+		if (to >= 0) {
+			setTimeout(() => {
+				// 这几百毫秒里孩子可能已经自己点了别的格子,那就不再替他跳
+				if (active.value != idx) return
+				active.value = to
+				feedback.value = null
+				myPath.value = ''
+			}, holdMs)
+		}
+	}
+	function markSelfDone() {
+		const rid = lastReading[active.value]
+		// 记下来就行,失败不挡孩子
+		if (rid != null) markSelfPass(rid).catch((_: any) => {})
+		// 自己认的标黄: 机器没确认读对,绿色只留给机器认可的
+		markDone(active.value, 700, 'yellow')
+	}
+
+	function onMic() {
+		if (rec.recording) { stopRecording(); return }
+		if (!judging.value) doRecord()
+	}
+	function reread() {
+		if (rec.recording || judging.value) return
+		feedback.value = null
+		myPath.value = ''
+		doRecord()
+	}
+	function skip() {
+		const to = gotoNextTodo(active.value, status.value)
+		if (to >= 0) { active.value = to; feedback.value = null; myPath.value = '' }
+	}
+	function pick(i: number) {
+		active.value = i
+		feedback.value = null
+		myPath.value = ''
+	}
+
+	// ---------------- 声音 ----------------
+	/** 标准音走现有 edge-tts(英式女声,与全 App 单词发音同一个声音);老师给这个词指定了发音(cede 读 seed)就逐字合成那段文字 */
+	function stdPlay(done: (() => void) | null) {
+		const it = item.value
+		if (it == null) return
+		if (it.tts_text != null && it.tts_text != '') playRawSound(it.tts_text, 'std', done)
+		else playWordSound(it.word_reveal, null, 'std', 1, done)
+	}
+	function playStd() { cmpSeq++; stdPlay(null) }
+	function playMine() { if (myPath.value != '') { cmpSeq++; playLocalSound(myPath.value, 'mine', null) } }
+	/** 对比回放: 标准 → 你的 → 标准。判定不可用时这就是唯一反馈 */
+	function playCompare() {
+		if (myPath.value == '') return
+		const my = ++cmpSeq
+		stdPlay(() => {
+			if (my !== cmpSeq) return
+			setTimeout(() => {
+				if (my !== cmpSeq) return
+				playLocalSound(myPath.value, 'mine', () => {
+					if (my !== cmpSeq) return
+					setTimeout(() => { if (my === cmpSeq) stdPlay(null) }, 300)
+				})
+			}, 300)
+		})
+	}
+
+	// ---------------- 显示 ----------------
+	const cur = computed((): string => (active.value < status.value.length ? status.value[active.value] : 'todo'))
+	const passed = computed((): boolean => isPassed(cur.value))
+	/** 这次没判出来 / 没听到声音: 格子颜色照旧不动(不能替孩子判),卡片框和顶上那一行也不拿上一次的颜色说话 */
+	const unjudged = computed((): boolean => !rec.recording && !judging.value && feedback.value != null && (feedback.value!.verdict == 'off' || feedback.value!.verdict == 'silent'))
+	const curTone = computed((): string => {
+		if (unjudged.value) return 'n'
+		const c = cur.value
+		if (c == 'green') return 'g'
+		if (c == 'yellow' || c == 'near') return 'y'
+		if (c == 'red') return 'r'
+		return 'n'
+	})
+	const canSelfPass = computed((): boolean => !isPassed(status.value[active.value]) && (misses.value[active.value] >= SELF_PASS_AFTER_MISSES || judgeDown.value[active.value] == true || rec.error != ''))
+	const recSecs = computed((): number => Math.floor(rec.ms / 1000))
+	const micClass = computed((): string => {
+		if (judging.value && !rec.recording) return 'pd-mic pd-mic-off'
+		return rec.recording ? 'pd-mic pd-mic-rec' : 'pd-mic'
+	})
+
+	/** 卡片顶上那一行: 现在是第几个 / 刚判完是什么颜色 */
+	const chip = computed((): { kind: string; text: string } => {
+		if (rec.recording) return { kind: 'coral', text: '在录音…' }
+		if (judging.value) return { kind: 'sky', text: '正在听你读的…' }
+		if (unjudged.value) return { kind: 'sky', text: feedback.value!.verdict == 'off' ? '这次没判出来' : '没听到声音' }
+		const c = cur.value
+		const m = misses.value[active.value]
+		if (c == 'green') return { kind: 'green', text: '读对了' }
+		if (c == 'yellow') return { kind: 'yellow', text: '接近 · 算读过了' }
+		if (c == 'near') return { kind: 'yellow', text: '差一点' + (m > 0 ? ' · 第 ' + m + ' 次' : '') }
+		if (c == 'red') return { kind: 'coral', text: '差得多' + (m > 0 ? ' · 第 ' + m + ' 次' : '') }
+		return { kind: '', text: '第 ' + (active.value + 1) + ' 个 · 看音标读出来' }
+	})
+
+	/** 反馈块的颜色: 没听到 / 没判出来 = 蓝(不是读得不对);差一点 / 接近 = 黄;差得多 / 读成别的词 = 红 */
+	const fbTone = computed((): string => {
+		const f = feedback.value
+		if (f == null) return ''
+		if (f.verdict == 'silent' || f.verdict == 'off') return 'pd-fb-info'
+		if (f.error_hint != null && f.error_hint != '') return f.grade == 'red' ? 'pd-fb-no' : 'pd-fb-near'
+		if (f.verdict == 'wrong_word') return 'pd-fb-no'
+		if (f.verdict == 'not_close' || f.verdict == 'not_speech') return f.grade == 'yellow' ? 'pd-fb-near' : 'pd-fb-no'
+		if (f.verdict == 'confused') return 'pd-fb-info'
+		return 'pd-fb-near'
+	})
+	/** 反馈的文字,按段(每段由文字 / 彩色音标 / 加粗 / 单词拼成) */
+	const fbParas = computed((): FbPart[][] => {
+		const f = feedback.value
+		const it = item.value
+		const out: FbPart[][] = []
+		if (f == null || it == null) return out
+		const ph = it.phonetic
+		if (f.verdict == 'silent') out.push([{ k: 't', v: '没听到声音,离麦克风近一点再读一次' }])
+		if (f.verdict == 'off') out.push([{ k: 't', v: '这次没判出来(网络慢或服务器忙),再读一次;读得有把握可以点下面「我读对了」' }])
+		const hint = f.error_hint != null && f.error_hint != ''
+		if (f.verdict == 'not_speech' || (f.verdict == 'not_close' && !hint)) {
+			// 读得不像这个音标。不说「你读错了」—— 也可能是声音太小、离麦克风远
+			if (f.grade == 'yellow') out.push([{ k: 't', v: '差一点了!再听一遍标准音,跟着 ' }, { k: 'ipa', v: ph }, { k: 't', v: ' 一个音一个音读' }])
+			else out.push([{ k: 't', v: '听着不太像 ' }, { k: 'ipa', v: ph }, { k: 't', v: ',先点上面「听标准音」,跟着一个音一个音读' }])
+		}
+		if (f.verdict == 'wrong_word') {
+			// 读成了本节另一个词: 把那个词的音标摆出来对比,比只说单词有用(孩子看的是音标)
+			let other: string = f.heard != null ? f.heard : ''
+			if (lesson.value != null) {
+				for (const x of lesson.value!.items) { if (x.word_reveal == f.heard) { other = x.phonetic; break } }
+			}
+			out.push([{ k: 't', v: '听着像在读 ' }, { k: 'ipa', v: other }, { k: 't', v: ',这一个是 ' }, { k: 'ipa', v: ph }, { k: 't', v: ',听一下标准音再读' }])
+		}
+		// 有具体错误类型就说具体的 —— 「词尾多带了个音」孩子能照着改。已经变绿时口吻要变成「读对了,不过…」
+		const pass = isPassed(status.value[active.value])
+		if (hint) {
+			const p: FbPart[] = []
+			if (pass) p.push({ k: 'b', v: '差一点就全对了。' })
+			p.push({ k: 't', v: f.error_hint! + (pass ? '。再读一次能变绿' : '') })
+			out.push(p)
+		} else if (f.grade == 'yellow' && pass) {
+			// 靠口音放宽才过的: 过了,但跟标准音比还有差距
+			out.push([{ k: 'b', v: '过了!' }, { k: 't', v: '跟标准音比还有点口音,点下面「对比听」听听差在哪,再读一次能变绿' }])
+		} else if (f.verdict == 'confused') {
+			// 说不出具体错在哪时的兜底。只是参考,格子已经绿了
+			out.push([{ k: 't', v: '机器听着更像 ' }, { k: 'word', v: f.heard != null ? f.heard : '' }, { k: 't', v: ',可以点下面对比听一下(仅供参考,不影响过关)' }])
+		}
+		return out
+	})
+
+	function leave() {
+		if (leaving) return
+		leaving = true
+		asking.value = false
+		abortRecording()
+		stopSound()
+		back()
+	}
+
+	onLoad((q: any) => {
+		const n = parseInt(String(q['lessonId'] ?? '0'))
+		lessonId.value = isNaN(n) ? 0 : n
+		load()
+	})
+	onShow(() => { refreshScreen() })
+	onHide(() => { abortRecording(); stopSound() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+	onUnload(() => { abortRecording(); stopSound() })
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving || phase.value != 'play') return false
+		if (asking.value) { asking.value = false; return true }
+		asking.value = true
+		return true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.pd-root { flex: 1; }
+	.pd-cells { margin-bottom: 10px; }
+	.pd-phones { padding: 10px 14px; margin-top: 8px; }
+	.pd-phones-w { margin-top: 12px; }
+	.pd-phones-art { width: 52px; height: 52px; margin-right: 12px; }
+	.pd-done { margin-bottom: 12px; }
+	.pd-done-art { width: 84px; height: 84px; margin-right: 12px; }
+
+	/* 中间那张大卡 */
+	.pd-card { align-items: center; padding: 16px 16px 18px; border-radius: 26px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; }
+	.pd-card-g { border-color: $green-btn; }
+	.pd-card-y { border-color: #E0A800; }
+	.pd-card-r { border-color: $coral; }
+	.pd-top { min-height: 28px; align-items: center; justify-content: center; margin-bottom: 10px; }
+	.pd-chip { height: 26px; padding: 0 10px; border-radius: 13px; align-items: center; justify-content: center; background-color: $paper2; }
+	.pd-chip-coral { background-color: $coral-soft; }
+	.pd-chip-sky { background-color: $sky-soft; }
+	.pd-chip-green { background-color: $green-soft; }
+	.pd-chip-yellow { background-color: $yellow-soft; }
+	.pd-chip-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.pd-chip-t-coral { color: $coral-deep; }
+	.pd-chip-t-sky { color: $sky-deep; }
+	.pd-chip-t-green { color: $green-deep; }
+	.pd-chip-t-yellow { color: $yellow-deep; }
+	.pd-chip-plain { font-size: 12px; font-weight: 700; color: $ink2; }
+	.pd-big { align-items: center; justify-content: center; max-width: 100%; margin-bottom: 8px; }
+	.pd-reveal { font-family: 'BoardWord'; font-size: 24px; line-height: 29px; font-weight: 700; color: $ink; margin-bottom: 8px; }
+	.pd-listen { flex-direction: row; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 22px; background-color: $sky-soft; margin-top: 4px; }
+	.pd-listen-ico { width: 20px; height: 20px; margin-right: 8px; }
+	.pd-listen-t { font-size: 15px; font-weight: 800; color: $sky-deep; }
+	.pd-hint { font-size: 13px; line-height: 19px; color: $ink2; margin-top: 10px; text-align: center; }
+
+	/* 反馈块 */
+	.pd-fb { width: 100%; margin-top: 12px; padding: 11px 14px; border-radius: 18px; border-width: 2px; border-style: solid; border-color: #F2DC8C; background-color: $yellow-soft; }
+	.pd-fb-info { background-color: $sky-soft; border-color: #BFE3F6; }
+	.pd-fb-near { background-color: $yellow-soft; border-color: #F2DC8C; }
+	.pd-fb-no { background-color: $coral-soft; border-color: #F6C2C2; }
+	.pd-fbp { align-items: center; }
+	.pd-fbp2 { margin-top: 4px; }
+	.pd-fbt { font-size: 14px; line-height: 22px; color: $ink; }
+	.pd-fbt-b { font-weight: 800; }
+	.pd-fbt-word { font-family: 'BoardWord'; font-weight: 700; }
+
+	.pd-cmp { justify-content: center; margin-top: 12px; }
+	.pd-cmpb { flex-direction: row; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 14px; background-color: $paper2; margin: 0 4px 6px; }
+	.pd-cmpb-ico { width: 18px; height: 18px; margin-right: 6px; }
+	.pd-cmpb-t { font-size: 14px; font-weight: 700; color: $ink; }
+
+	/* 底部: 话筒 */
+	.pd-dock { align-items: center; }
+	.pd-lg { width: 100%; height: 58px; }
+	.pd-micwrap { align-items: center; }
+	.pd-timer { font-size: 15px; line-height: 30px; font-weight: 800; color: $coral-deep; font-family: 'HQNum'; }
+	.pd-mic { background-color: $orange-btn; align-items: center; justify-content: center; box-shadow: 0 6px 0 $orange-edge; }
+	.pd-mic-rec { background-color: $coral; box-shadow: 0 6px 0 $coral-deep; }
+	.pd-mic-off { background-color: $paper2; box-shadow: 0 6px 0 $edge; }
+	.pd-mic-down { transform: translateY(4px); box-shadow: 0 2px 0 $orange-edge; }
+	.pd-mic-ico { width: 40px; height: 40px; }
+	.pd-mic-dots { font-size: 30px; line-height: 34px; font-weight: 800; color: $ink3; }
+	.pd-miclab { font-size: 16px; font-weight: 800; color: $ink; margin-top: 8px; }
+	.pd-miclab-mute { color: $ink2; }
+	.pd-dockrow { flex-direction: row; align-items: center; justify-content: center; margin-top: 4px; }
+	.pd-textbtn { height: 44px; padding: 0 12px; align-items: center; justify-content: center; margin: 0 6px; }
+	.pd-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+	.pd-off { opacity: 0.5; }
+	.pd-selfnote { font-size: 12px; text-align: center; color: $ink2; margin-top: 4px; }
+	.pd-self { width: 100%; margin-top: 8px; }
+</style>

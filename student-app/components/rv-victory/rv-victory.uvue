@@ -1,0 +1,97 @@
+<template>
+	<!-- 错题闯关满分通关的全屏庆祝(网页 components/challenge-fx/FullscreenVictory.tsx): 约 4 秒,
+	     背景图慢慢推近 → 金色光雨往下飘 → 这关最后拼对的词 + 「满分通关」从下面浮上来 → 自动走,点一下也走。
+	     出来 500ms 内的点击不算(交卷那一下会点穿过来)。走的时候发 done。 -->
+	<view class="vf-root" :style="{ width: screen.width + 'px', height: screen.height + 'px' }" @click="onTap">
+		<image class="vf-bg" :src="asset('/fx-victory.jpeg')" mode="aspectFill"
+			:style="{ width: screen.width + 'px', height: screen.height + 'px', opacity: on ? 1 : 0, transform: on ? 'scale(1)' : 'scale(1.1)' }" />
+		<view class="vf-shade" :style="{ width: screen.width + 'px', height: screen.height + 'px' }" />
+		<view v-for="p in bits" :key="p.key" class="vf-bit"
+			:style="{ left: p.left + 'px', width: p.w + 'px', height: p.h + 'px', backgroundColor: p.color,
+				transitionDuration: p.dur + 'ms', transitionDelay: p.delay + 'ms',
+				transform: on ? ('translate(' + p.drift + 'px,' + (screen.height + 80) + 'px) rotate(' + p.spin + 'deg)') : 'translate(0px,0px) rotate(0deg)' }" />
+		<view class="vf-text" :style="{ width: screen.width + 'px', paddingBottom: (screen.width >= 700 ? 80 : 48) + screen.bottomInset + 'px' }">
+			<text v-if="word != ''" class="vf-word" :style="{ opacity: on ? 0.8 : 0, transform: on ? 'translateY(0px) scale(1)' : 'translateY(40px) scale(0.8)' }">{{ '“' + word + '”' }}</text>
+			<text class="vf-h1" :style="{ fontSize: (screen.width >= 700 ? 72 : 56) + 'px', lineHeight: (screen.width >= 700 ? 86 : 68) + 'px', opacity: on ? 1 : 0, transform: on ? 'translateY(0px)' : 'translateY(60px)' }">满分通关</text>
+			<text class="vf-sub" :style="{ opacity: on ? 0.85 : 0, transform: on ? 'translateY(0px)' : 'translateY(30px)' }">一题不错,真正的高手</text>
+			<text class="vf-tip" :style="{ opacity: on ? 0.45 : 0 }">点击继续</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { asset } from '@/common/env'
+
+	type Bit = { key: number; left: number; w: number; h: number; color: string; dur: number; delay: number; drift: number; spin: number }
+
+	const props = withDefaults(defineProps<{ word?: string }>(), { word: '' })
+	const emit = defineEmits(['done'])
+
+	const COLORS: string[] = ['#F2B227', '#EE6A2C', '#F7C766']
+	const on = ref(false)
+	const bits = ref<Bit[]>([])
+	let doneSent = false
+	let shownAt = 0
+	let startTimer = 0
+	let endTimer = 0
+
+	function makeBits(): Bit[] {
+		const out: Bit[] = []
+		const W = screen.width
+		for (let i = 0; i < 30; i++) {
+			const size = 6 + Math.random() * 8
+			out.push({
+				key: i,
+				left: Math.round(Math.random() * W),
+				w: Math.round(size),
+				h: Math.round(size * 1.6),
+				color: COLORS[i % 3],
+				dur: Math.round(3000 + Math.random() * 2000),
+				delay: Math.round(Math.random() * 2000),
+				drift: Math.round((Math.random() - 0.5) * W * 0.2),
+				spin: Math.round(360 + Math.random() * 360),
+			})
+		}
+		return out
+	}
+
+	function finish() {
+		if (doneSent) return
+		doneSent = true
+		emit('done')
+	}
+	function onTap() {
+		if (Date.now() - shownAt < 500) return
+		finish()
+	}
+
+	onMounted(() => {
+		shownAt = Date.now()
+		bits.value = makeBits()
+		// 先画出起点再改终点,过渡才动得起来
+		startTimer = setTimeout(() => { startTimer = 0; on.value = true }, 60)
+		endTimer = setTimeout(() => { endTimer = 0; finish() }, 4000)
+	})
+	onUnmounted(() => {
+		if (startTimer != 0) clearTimeout(startTimer)
+		if (endTimer != 0) clearTimeout(endTimer)
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.vf-root { position: absolute; left: 0; top: 0; background-color: #1A120C; overflow: hidden; }
+	.vf-bg { position: absolute; left: 0; top: 0; transition-property: opacity, transform; transition-duration: 4000ms; transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+	.vf-shade { position: absolute; left: 0; top: 0; background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.7)); }
+	.vf-bit { position: absolute; top: -40px; border-radius: 2px; transition-property: transform; transition-timing-function: linear; }
+	.vf-text { position: absolute; left: 0; bottom: 0; align-items: center; padding-left: 32px; padding-right: 32px; }
+	.vf-word { font-family: 'BoardWord'; font-weight: 700; font-style: italic; font-size: 26px; line-height: 34px; color: #FFFFFF; margin-bottom: 12px; text-align: center; padding-left: 6px; padding-right: 8px;
+		text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6); transition-property: opacity, transform; transition-duration: 700ms; transition-delay: 600ms; transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+	.vf-h1 { font-weight: 900; color: #FFFFFF; letter-spacing: 2px; text-align: center; text-shadow: 0 0 24px rgba(242, 178, 39, 0.6);
+		transition-property: opacity, transform; transition-duration: 800ms; transition-delay: 900ms; transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+	.vf-sub { margin-top: 14px; font-size: 16px; line-height: 22px; color: #FFFFFF; text-align: center; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+		transition-property: opacity, transform; transition-duration: 600ms; transition-delay: 1400ms; transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+	.vf-tip { margin-top: 30px; font-size: 12px; color: #FFFFFF; text-align: center; transition-property: opacity; transition-duration: 400ms; transition-delay: 2500ms; }
+</style>

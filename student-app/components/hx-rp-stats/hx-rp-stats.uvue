@@ -1,0 +1,31 @@
+<template>
+	<!-- 成绩卡下面三格小数字(网页 canvasKit drawStats): 数值(Baloo)+ 单位 + 说明。尺寸按 750 宽写、乘 k;
+	     cells 是 [数值, 单位, 说明] 三个一组拍平的数组(App 端二维数组当 prop 不好写类型) -->
+	<view class="eh-row" :style="{ paddingLeft: px(28), paddingRight: px(28) }">
+		<view v-for="i in count" :key="i" class="rt-cell"
+			:style="{ width: px(cellW), height: px(100), borderRadius: px(20), marginLeft: px(i > 1 ? 14 : 0), paddingTop: px(12) }">
+			<view class="eh-row rt-vrow">
+				<text class="rt-v" :style="{ fontSize: px(42), lineHeight: px(50) }">{{ cells[(i - 1) * 3] }}</text>
+				<text v-if="cells[(i - 1) * 3 + 1] != ''" class="rt-u" :style="{ fontSize: px(22), lineHeight: px(30), marginBottom: px(6) }">{{ cells[(i - 1) * 3 + 1] }}</text>
+			</view>
+			<text class="rt-k" :style="{ fontSize: px(21), lineHeight: px(28), width: px(cellW - 16) }">{{ cells[(i - 1) * 3 + 2] }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	const props = defineProps<{ k: number; cells: string[] }>()
+	function px(v: number): string { return (v * props.k) + 'px' }
+	const count = computed((): number => Math.floor(props.cells.length / 3))
+	// 卡片内容宽 670,左右各留 28,格子之间 14
+	const cellW = computed((): number => (670 - 56 - 14 * (count.value - 1)) / Math.max(1, count.value))
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.rt-cell { background-color: $paper2; align-items: center; }
+	.rt-vrow { align-items: flex-end; justify-content: center; }
+	.rt-v { font-family: 'HQNum'; font-weight: 700; color: $ink; }
+	.rt-u { font-weight: 700; color: $ink2; }
+	.rt-k { font-weight: 700; color: $ink2; text-align: center; lines: 1; text-overflow: ellipsis; }
+</style>

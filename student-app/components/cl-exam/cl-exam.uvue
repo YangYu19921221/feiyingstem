@@ -1,0 +1,564 @@
+<template>
+	<!-- 分类记忆第三步「过关检测」(网页 components/classify/GroupExamPhase.tsx + styles/pages/classify-steps.css 过关检测那段)。
+	     一组每个词一道题: 英译中 3 成、中译英 3 成、听音写 2 成、看中文写 2 成(出题在 common/classify.ts generateQuestions);
+	     每题 15 秒、整卷一起倒计时,切出 App 时不走表,到 0 自己交卷;听音题最多听 3 次(真出声了才算一次);
+	     当场不说对错,交了卷一起看(成绩页是外壳里的 cl-victory)。换题 / 键盘弹出收起 350ms 内的点击不算。 -->
+	<view class="ce-root" :style="{ flexDirection: sideOn ? 'row' : 'column', justifyContent: sideOn ? 'center' : 'flex-start' }" @touchstart="emit('touch')">
+		<view class="ce-col" :style="{ width: colW + 'px', flex: sideOn ? 'none' : '1' }">
+			<scroll-view class="ce-scroll" :style="{ width: colW + 'px', flex: sideOn ? '0 1 auto' : '1' }" direction="vertical" :show-scrollbar="false">
+				<view class="ce-inner" :style="{ width: colW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px', paddingTop: (sideOn ? 12 : 6) + 'px' }">
+					<view v-if="cur != null" :key="'q' + q.id" class="ce-card" :style="{ padding: cardPad }">
+						<view class="eh-row ce-qhead">
+							<view :class="'ce-chip ce-chip-' + chipTone"><text :class="'ce-chip-t ce-chip-t-' + chipTone">{{ chipLabel }}</text></view>
+							<view class="eh-grow" />
+							<view :class="low ? 'eh-row ce-clock ce-clock-low' : 'eh-row ce-clock'">
+								<view class="ce-clk" :style="{ borderColor: low ? '#C62828' : '#2B2118' }">
+									<view class="ce-clk-h" :style="{ backgroundColor: low ? '#C62828' : '#2B2118' }" />
+									<view class="ce-clk-m" :style="{ backgroundColor: low ? '#C62828' : '#2B2118' }" />
+								</view>
+								<text :class="low ? 'ce-clock-t ce-clock-t-low' : 'ce-clock-t'">{{ clockText }}</text>
+							</view>
+						</view>
+
+						<!-- 选择题 -->
+						<template v-if="isChoice">
+							<view class="ce-prompt">
+								<template v-if="q.type == 'en_to_cn'">
+									<text class="ce-bigword" :style="{ fontSize: bigSize + 'px', lineHeight: Math.round(bigSize * 1.1) + 'px' }">{{ q.prompt }}</text>
+									<view class="ce-mt4"><cl-ipa :phonetic="q.word.phonetic" mode="line" :size="17" :center="true" /></view>
+								</template>
+								<text v-else class="ce-cn eh-text-center" :style="{ fontSize: cnSize + 'px', lineHeight: Math.round(cnSize * 1.3) + 'px' }"><text v-if="qMean.pos != ''" class="ce-cnpos" :style="{ fontSize: Math.round(cnSize * 0.62) + 'px' }">{{ qMean.pos + ' ' }}</text><text class="ce-cn" :style="{ fontSize: cnSize + 'px', lineHeight: Math.round(cnSize * 1.3) + 'px' }">{{ qMean.text }}</text></text>
+							</view>
+							<view :class="twoCol ? 'eh-row eh-wrap ce-opts' : 'ce-opts'">
+								<view v-for="(o, i) in optViews" :key="o.key" :class="o.picked ? 'eh-row ce-opt ce-opt-pick' : 'eh-row ce-opt'"
+									:style="optStyle(i)" hover-class="eh-press" @click="tapSelect(o.raw)">
+									<view :class="o.picked ? 'ce-letter ce-letter-pick' : 'ce-letter'"><text :class="o.picked ? 'ce-letter-t ce-letter-t-pick' : 'ce-letter-t'">{{ o.letter }}</text></view>
+									<text v-if="q.type == 'cn_to_en'" class="ce-opt-en eh-grow">{{ o.text }}</text>
+									<text v-else class="ce-opt-t eh-grow"><text v-if="o.pos != ''" class="ce-opt-pos">{{ o.pos + ' ' }}</text><text class="ce-opt-t">{{ o.text }}</text></text>
+								</view>
+							</view>
+						</template>
+
+						<!-- 听音写单词 -->
+						<template v-else-if="q.type == 'listening'">
+							<view class="ce-listen">
+								<cl-speak :size="84" :disabled="playCount >= MAX_PLAYS" :ring="true" @tap="tapPlay" />
+								<text v-if="playsLeft > 0" class="ce-plays ce-mt8"><text class="ce-plays">还能听 </text><text class="ce-plays ce-plays-b">{{ playsLeft }}</text><text class="ce-plays"> 次</text></text>
+								<text v-else class="ce-plays ce-mt8">{{ MAX_PLAYS }} 次都听完了,凭记忆写</text>
+							</view>
+							<view :class="inputOn ? 'ce-ansbox ce-ansbox-on' : 'ce-ansbox'">
+								<input :id="'ce-in-' + q.id" :key="'in-' + q.id" class="ce-answer" type="text" :value="inputValue" :focus="focusOn" confirm-type="next"
+									placeholder="写下听到的单词" placeholder-style="font-size: 16px; color: #7A6655; font-weight: 600; text-align: center;" :adjust-position="true" :hold-keyboard="true"
+									@input="onInput" @confirm="tapInputNext" @focus="onFocus" @blur="onBlur" />
+							</view>
+						</template>
+
+						<!-- 看中文写单词 -->
+						<template v-else>
+							<view class="ce-prompt">
+								<text class="ce-cn eh-text-center" :style="{ fontSize: cnSize + 'px', lineHeight: Math.round(cnSize * 1.3) + 'px' }"><text v-if="qMean.pos != ''" class="ce-cnpos" :style="{ fontSize: Math.round(cnSize * 0.62) + 'px' }">{{ qMean.pos + ' ' }}</text><text class="ce-cn" :style="{ fontSize: cnSize + 'px', lineHeight: Math.round(cnSize * 1.3) + 'px' }">{{ qMean.text }}</text></text>
+								<text class="ce-hint ce-mt4"><text class="ce-hint-w">{{ q.word.word.charAt(0) }}</text><text class="ce-hint"> 开头 · {{ hintRest }}</text></text>
+							</view>
+							<view :class="inputOn ? 'ce-ansbox ce-ansbox-on' : 'ce-ansbox'">
+								<input :id="'ce-in-' + q.id" :key="'in-' + q.id" class="ce-answer" type="text" :value="inputValue" :focus="focusOn" confirm-type="next"
+									placeholder="在这里写" placeholder-style="font-size: 16px; color: #7A6655; font-weight: 600; text-align: center;" :adjust-position="true" :hold-keyboard="true"
+									@input="onInput" @confirm="tapInputNext" @focus="onFocus" @blur="onBlur" />
+							</view>
+						</template>
+					</view>
+				</view>
+			</scroll-view>
+
+			<!-- 主按钮(手机上贴屏幕底,拇指够得着) -->
+			<view v-if="cur != null" class="ce-dock" :style="{ width: colW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px', paddingTop: (sideOn ? 14 : 10) + 'px', paddingBottom: (sideOn ? 32 : (14 + bottomInset)) + 'px' }">
+				<view v-if="isLast && remaining > 0" class="eh-row eh-wrap ce-dockline">
+					<text class="ce-dockline-t"><text class="ce-dockline-t">还有 </text><text class="ce-dockline-t ce-b">{{ remaining }}</text><text class="ce-dockline-t"> 题没做{{ firstTodo < 0 ? '(就是这一题)' : '' }}</text></text>
+					<view v-if="firstTodo >= 0" class="ce-gobtn" hover-class="eh-press" @click="jumpTo(firstTodo)"><text class="ce-gobtn-t">去第 {{ firstTodo + 1 }} 题</text></view>
+				</view>
+				<view class="eh-row">
+					<view v-if="!sideOn" class="eh-btn eh-btn-ghost ce-lg ce-sheetbtn" hover-class="eh-press" @click="openSheet">
+						<text class="ce-bt-ink">题号 </text><text class="ce-sheetbtn-n">{{ doneCount }}/{{ total }}</text>
+					</view>
+					<view v-if="isLast" class="eh-btn eh-btn-green ce-lg eh-grow" hover-class="eh-btn-down" @click="submitNow"><text class="eh-btn-t">交卷</text></view>
+					<view v-else-if="isChoice" :class="curAnswered ? 'eh-btn eh-btn-primary ce-lg eh-grow' : 'eh-btn eh-btn-ghost ce-lg eh-grow'" :hover-class="curAnswered ? 'eh-btn-down' : 'eh-press'" @click="jumpTo(index + 1)">
+						<text :class="curAnswered ? 'eh-btn-t' : 'ce-bt-ink'">{{ curAnswered ? '下一题' : '先跳过这题' }}</text>
+					</view>
+					<view v-else class="eh-btn eh-btn-primary ce-lg eh-grow" hover-class="eh-btn-down" @click="tapInputNext"><text class="eh-btn-t">下一题</text></view>
+				</view>
+			</view>
+		</view>
+
+		<!-- 宽屏右边: 题号一直摆着、能点;交卷 -->
+		<view v-if="sideOn && cur != null" class="ce-side" :style="{ width: sideW + 'px', marginLeft: gapW + 'px' }">
+			<cl-rank />
+			<view class="ce-sidecard">
+				<view class="eh-row ce-sidehead">
+					<text class="ce-sideh eh-grow">做了 {{ doneCount }} 题</text>
+					<text class="ce-sidesm">{{ remaining > 0 ? ('还有 ' + remaining + ' 题') : '都做完了' }}</text>
+				</view>
+				<view class="eh-row eh-wrap">
+					<view v-for="(c, i) in mapCells" :key="'s' + i" :class="'ce-qc ' + c.cls" :style="{ width: sideCell + 'px', height: '34px', marginLeft: (i % 5 == 0) ? '0px' : '6px' }" @click="jumpTo(i)">
+						<text :class="'ce-qct ' + c.tcls">{{ i + 1 }}</text>
+					</view>
+				</view>
+				<view class="eh-row eh-wrap ce-legend">
+					<view class="eh-row ce-lg1"><view class="ce-lgdot ce-lgdot-a" /><text class="ce-lgt">做了</text></view>
+					<view class="eh-row ce-lg1"><view class="ce-lgdot ce-lgdot-e" /><text class="ce-lgt">没做</text></view>
+					<view class="eh-row ce-lg1"><view class="ce-lgdot ce-lgdot-c" /><text class="ce-lgt">现在</text></view>
+				</view>
+				<text class="ce-note">点题号跳过去。不当场说对错,交了卷一起看。</text>
+				<view v-if="!isLast" class="eh-btn eh-btn-ghost ce-mt12" hover-class="eh-press" @click="submitNow"><text class="eh-btn-t-ink">交卷</text></view>
+			</view>
+		</view>
+
+		<!-- 手机 / 竖着的平板: 题号弹层 -->
+		<view v-if="sheetOpen" class="ce-mask" @click="closeSheet">
+			<view class="ce-sheet" :style="{ width: sheetW + 'px', paddingBottom: (18 + bottomInset) + 'px' }" @click.stop="noop">
+				<view class="ce-grab" />
+				<view class="eh-row ce-sheethead">
+					<text class="eh-h2 eh-grow">{{ remaining > 0 ? ('做了 ' + doneCount + ' 题,还有 ' + remaining + ' 题') : (total + ' 题都做了') }}</text>
+					<view class="ce-ibtn" hover-class="eh-press" @click="closeSheet"><image class="ce-ibtn-ico" src="/static/icons/close-ink.png" mode="aspectFit" /></view>
+				</view>
+				<view class="eh-row eh-wrap">
+					<view v-for="(c, i) in mapCells" :key="'w' + i" :class="'ce-qc ' + c.cls" :style="{ width: wideCell + 'px', height: wideCell + 'px', marginLeft: (i % 10 == 0) ? '0px' : '6px' }" @click="jumpAndClose(i)">
+						<text :class="'ce-qct ' + c.tcls">{{ i + 1 }}</text>
+					</view>
+				</view>
+				<view class="eh-row eh-wrap ce-legend">
+					<view class="eh-row ce-lg1"><view class="ce-lgdot ce-lgdot-a" /><text class="ce-lgt">做了</text></view>
+					<view class="eh-row ce-lg1"><view class="ce-lgdot ce-lgdot-e" /><text class="ce-lgt">没做</text></view>
+					<view class="eh-row ce-lg1"><view class="ce-lgdot ce-lgdot-c" /><text class="ce-lgt">现在</text></view>
+				</view>
+				<text class="ce-note ce-mt8">点题号就跳过去。交了卷就不能改了。</text>
+				<view class="eh-row ce-mt12">
+					<view v-if="firstTodo >= 0" class="eh-btn eh-btn-ghost eh-grow" hover-class="eh-press" @click="jumpAndClose(firstTodo)"><text class="eh-btn-t-ink">去第 {{ firstTodo + 1 }} 题</text></view>
+					<view v-else class="eh-btn eh-btn-ghost eh-grow" hover-class="eh-press" @click="closeSheet"><text class="eh-btn-t-ink">接着看这题</text></view>
+					<view class="eh-btn eh-btn-green eh-grow ce-ml10" hover-class="eh-btn-down" @click="submitNow"><text class="eh-btn-t">交卷</text></view>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { type Word, type ExamQuestion, type ExamResult, type ExamWrong, type MeanParts, generateQuestions, meaningOf, meaningParts, fmtClock } from '@/common/classify'
+	import { normalizeAnswer } from '@/common/normalizeAnswer'
+	import { screen } from '@/common/screen'
+	import { isDevBuild } from '@/common/env'
+	import { playCounted, stop } from '@/common/audio'
+	// #ifdef APP
+	import { noSuggest } from '@/uni_modules/eh-no-suggest'
+	// #endif
+
+	const props = defineProps<{
+		words: Word[]
+		/** 切出 App 时 true: 倒计时不走 */
+		hidden: boolean
+		areaW: number
+		areaH: number
+		bottomInset: number
+	}>()
+	const emit = defineEmits(['finish', 'report', 'touch'])
+
+	/** 听音写单词每题能听几次(含自动放的那一次) */
+	const MAX_PLAYS = 3
+	const PER_QUESTION = 15
+	const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F']
+
+	type OptView = { key: string; letter: string; pos: string; text: string; raw: string; picked: boolean }
+	type CellView = { cls: string; tcls: string }
+
+	// ---- 排版(和听写同一套: 这块宽 ≥ 860 时题目卡 ≤720 + 侧栏 264–316) ----
+	const contW = computed((): number => Math.min(props.areaW, props.areaW >= 1100 ? 1064 : 896))
+	const sideOn = computed((): boolean => contW.value >= 860)
+	const sideW = computed((): number => Math.max(264, Math.min(316, Math.round(contW.value * 0.3))))
+	const gapW = computed((): number => Math.max(20, Math.min(28, Math.round(contW.value * 0.026))))
+	const colW = computed((): number => (sideOn.value ? Math.min(720, contW.value - sideW.value - gapW.value) : Math.min(props.areaW, 760)))
+	const padX = computed((): number => (sideOn.value ? 0 : 16))
+	const cardW = computed((): number => colW.value - padX.value * 2)
+	const cardWide = computed((): boolean => cardW.value >= 640 || contW.value >= 640)
+	const cardPad = computed((): string => (cardWide.value ? '26px 32px 28px' : '20px 18px'))
+	const cardInnerW = computed((): number => cardW.value - (cardWide.value ? 64 : 36) - 2)
+	/** 选项两列: 网页 @media (min-width: 640px) 按屏幕宽 */
+	const twoCol = computed((): boolean => screen.width >= 640)
+	const bigSize = computed((): number => (cardWide.value ? 48 : 40))
+	const cnSize = computed((): number => (cardWide.value ? 28 : 24))
+	const sideCell = computed((): number => Math.floor((sideW.value - 34 - 24) / 5))  // 34 = 卡片左右内边距 16+16 + 边框 1+1
+	const sheetW = computed((): number => Math.min(560, screen.width))
+	const wideCell = computed((): number => Math.max(26, Math.floor((sheetW.value - 36 - 54) / 10)))
+
+	// ---- 状态 ----
+	const questions = ref<ExamQuestion[]>(generateQuestions(props.words))
+	const index = ref(0)
+	const answers = ref<Map<number, string>>(new Map<number, string>())
+	const inputValue = ref('')
+	const timeLeft = ref(props.words.length * PER_QUESTION)
+	const playCount = ref(0)
+	const sheetOpen = ref(false)
+	const focusOn = ref(false)
+	const inputOn = ref(false)
+	const finished = ref(false)
+
+	let shownAt = Date.now()
+	let shiftAt = 0
+	let clockTimer = 0
+	let pickTimer = 0
+	let autoTimer = 0
+	let focusTimer = 0
+	/** 听音次数的真源(点的那一刻要读到最新值,连点两下不能双双放行) */
+	let plays = 0
+
+	const total = computed((): number => questions.value.length)
+	const cur = computed((): ExamQuestion | null => (index.value < questions.value.length ? questions.value[index.value] : null))
+	const q = computed((): ExamQuestion => cur.value ?? questions.value[0])
+	const isChoice = computed((): boolean => cur.value != null && (q.value.type == 'en_to_cn' || q.value.type == 'cn_to_en'))
+	const isLast = computed((): boolean => index.value == total.value - 1)
+	const curAnswered = computed((): boolean => cur.value != null && answers.value.has(q.value.id))
+	const pendingHere = computed((): boolean => !isChoice.value && inputValue.value.trim() != '')
+	const low = computed((): boolean => timeLeft.value <= 30)
+	const clockText = computed((): string => fmtClock(timeLeft.value))
+	const playsLeft = computed((): number => Math.max(MAX_PLAYS - playCount.value, 0))
+	const qMean = computed((): MeanParts => meaningParts(q.value.word))
+	const chipLabel = computed((): string => {
+		const t = q.value.type
+		if (t == 'en_to_cn') return '看英文选中文'
+		if (t == 'cn_to_en') return '看中文选英文'
+		if (t == 'listening') return '听音写单词'
+		return '看中文写单词'
+	})
+	const chipTone = computed((): string => (q.value.type == 'listening' ? 'sky' : (q.value.type == 'spelling' ? 'navy' : 'orange')))
+	const hintRest = computed((): string => {
+		const w = q.value.word.word.trim()
+		const parts = w.split(' ').filter((s: string): boolean => s != '')
+		const letters = w.replace(/\s+/g, '').length
+		return (parts.length > 1 ? (parts.length + ' 个词,') : '') + letters + ' 个字母'
+	})
+
+	function isDone(i: number): boolean {
+		return answers.value.has(questions.value[i].id) || (i == index.value && pendingHere.value)
+	}
+	const doneCount = computed((): number => {
+		let n = 0
+		for (let i = 0; i < questions.value.length; i++) if (isDone(i)) n++
+		return n
+	})
+	const remaining = computed((): number => total.value - doneCount.value)
+	const firstTodo = computed((): number => {
+		for (let i = 0; i < questions.value.length; i++) if (i != index.value && !isDone(i)) return i
+		return -1
+	})
+	const mapCells = computed((): CellView[] => {
+		const out: CellView[] = []
+		for (let i = 0; i < questions.value.length; i++) {
+			const a = answers.value.has(questions.value[i].id)
+			const c = i == index.value
+			let cls = a ? 'ce-qc-a' : 'ce-qc-e'
+			if (c) cls = cls + ' ce-qc-cur'
+			out.push({ cls: cls, tcls: a ? 'ce-qct-a' : (c ? 'ce-qct-cur' : '') })
+		}
+		return out
+	})
+
+	/** 看英文选中文: 选项是「n. 苹果」这串,按它找回那个词,好把词性排浅一点(显示的字不变) */
+	const optViews = computed((): OptView[] => {
+		const out: OptView[] = []
+		if (cur.value == null) return out
+		const picked = answers.value.get(q.value.id) ?? ''
+		const opts = q.value.options
+		for (let i = 0; i < opts.length; i++) {
+			const o = opts[i]
+			let pos = ''
+			let text = o
+			if (q.value.type == 'en_to_cn') {
+				for (const w of props.words) {
+					if (meaningOf(w) == o) {
+						const p = meaningParts(w)
+						if (p.pos != '') { pos = p.pos; text = p.text }
+						break
+					}
+				}
+			}
+			out.push({ key: i + '-' + o, letter: i < LETTERS.length ? LETTERS[i] : '', pos: pos, text: text, raw: o, picked: picked == o })
+		}
+		return out
+	})
+	function optStyle(i: number): any {
+		if (!twoCol.value) return { marginTop: i > 0 ? '10px' : '0px' }
+		const w = Math.floor((cardInnerW.value - 10) / 2)
+		return { width: w + 'px', marginLeft: (i % 2 == 1) ? '10px' : '0px', marginTop: i >= 2 ? '10px' : '0px', minHeight: (cardWide.value ? 42 : 36) + 'px' }
+	}
+
+	// ---- 防误触 ----
+	function tooSoon(): boolean {
+		const now = Date.now()
+		return now - shownAt < 350 || now - shiftAt < 350
+	}
+	/** 关掉输入法联想和自动大写(网页 imeSafeInputProps 同一个目的): 联想栏会直接给出答案,iOS 会把 nice 改成 Nice 判错 */
+	function guardInput() {
+		if (cur.value == null || isChoice.value) return
+		// #ifdef APP
+		noSuggest('ce-in-' + q.value.id)
+		// #endif
+	}
+	function onFocus() { inputOn.value = true; focusOn.value = true; shiftAt = Date.now(); guardInput() }
+	// 失焦不算「布局刚动过」: 失焦往往就是孩子点了「交卷 / 下一题」那一下引起的(iOS 先失焦再收到点击),
+	// 记成刚动过会把这一下吞掉,要点两次才有反应
+	function onBlur() { inputOn.value = false; focusOn.value = false }
+	function noop() {}
+
+	// ---- 上报给外壳(顶栏写第几题、步骤条走进度) ----
+	function report() {
+		if (total.value == 0) return
+		emit('report', { count: (index.value + 1) + '/' + total.value, progress: doneCount.value / total.value })
+	}
+
+	// ---- 作答 ----
+	function setAnswer(id: number, v: string) {
+		const m = new Map<number, string>()
+		answers.value.forEach((val: string, k: number) => { m.set(k, val) })
+		m.set(id, v)
+		answers.value = m
+	}
+	function saveInput() {
+		if (cur.value == null || isChoice.value) return
+		const v = inputValue.value.trim()
+		if (v != '') setAnswer(q.value.id, v)
+	}
+	function onInput(e: UniInputEvent) {
+		emit('touch')
+		inputValue.value = e.detail.value
+	}
+	/** 换到第 i 题。换题时刻和输入框里的字当场换掉,不等 watch:
+	 *  安卓键盘按一下「下一项」会连着来两个 confirm(间隔 1ms),等 watch 跑的话第二个会把上一题的字存进新题再跳一题 */
+	function goTo(i: number) {
+		if (i < 0 || i >= total.value || i == index.value) return
+		shownAt = Date.now()
+		inputValue.value = answers.value.get(questions.value[i].id) ?? ''
+		index.value = i
+	}
+	function tapSelect(opt: string) {
+		if (cur.value == null || finished.value || tooSoon()) return
+		setAnswer(q.value.id, opt)
+		if (pickTimer != 0) clearTimeout(pickTimer)
+		const from = index.value
+		pickTimer = setTimeout(() => {
+			pickTimer = 0
+			if (index.value == from && index.value < total.value - 1) goTo(index.value + 1)
+		}, 300)
+	}
+	function jumpTo(i: number): boolean {
+		if (tooSoon() || finished.value) return false
+		if (i < 0 || i >= total.value) return false
+		saveInput()
+		goTo(i)
+		return true
+	}
+	function jumpAndClose(i: number) { if (jumpTo(i)) sheetOpen.value = false }
+	function tapInputNext() {
+		if (tooSoon() || finished.value) return
+		saveInput()
+		if (index.value < total.value - 1) goTo(index.value + 1)
+	}
+	function openSheet() {
+		focusOn.value = false
+		uni.hideKeyboard()
+		sheetOpen.value = true
+	}
+	function closeSheet() { sheetOpen.value = false }
+
+	// ---- 听音 ----
+	function cancelAuto() { if (autoTimer != 0) { clearTimeout(autoTimer); autoTimer = 0 } }
+	function heard() {
+		plays = Math.min(plays + 1, MAX_PLAYS)
+		playCount.value = plays
+	}
+	function tapPlay() {
+		if (cur.value == null || plays >= MAX_PLAYS) return
+		// 手点了就把待发的自动播放撤掉,否则 400ms 后又响一遍(听着是两遍)
+		cancelAuto()
+		const w = q.value.word
+		playCounted(w.word, w.id, 1, heard)
+	}
+
+	// ---- 交卷 ----
+	function finish() {
+		if (finished.value) return
+		saveInput()
+		finished.value = true
+		sheetOpen.value = false
+		focusOn.value = false
+		uni.hideKeyboard()
+		if (clockTimer != 0) { clearInterval(clockTimer); clockTimer = 0 }
+		cancelAuto()
+		stop()
+		let right = 0
+		const wrong: ExamWrong[] = []
+		for (const one of questions.value) {
+			const ua = answers.value.get(one.id) ?? ''
+			// 拼写 / 听写严格相等(区分大小写、保留空格),选择题本来就是原样的字
+			const ok = normalizeAnswer(ua) == normalizeAnswer(one.correctAnswer)
+			if (ok) right++
+			else wrong.push({ id: one.id, word: one.word.word, syllables: one.word.syllables, correctAnswer: one.correctAnswer, userAnswer: ua })
+		}
+		const n = questions.value.length
+		const score = n > 0 ? Math.round((right / n) * 100) : 0
+		const result: ExamResult = { score: score, correct: right, total: n, seconds: Math.max(0, n * PER_QUESTION - timeLeft.value), wrong: wrong }
+		emit('finish', result)
+	}
+	function submitNow() {
+		if (tooSoon()) return
+		finish()
+	}
+
+	// ---- 换题 ----
+	function onQuestion() {
+		shownAt = Date.now()
+		plays = 0
+		playCount.value = 0
+		cancelAuto()
+		if (focusTimer != 0) { clearTimeout(focusTimer); focusTimer = 0 }
+		if (cur.value == null) return
+		inputValue.value = answers.value.get(q.value.id) ?? ''
+		const t = q.value.type
+		if (t == 'listening' || t == 'spelling') {
+			// 自动弹键盘(和网页一样);由此引起的布局位移误触由 tooSoon 挡
+			focusOn.value = false
+			focusTimer = setTimeout(() => { focusTimer = 0; guardInput(); if (!sheetOpen.value && !finished.value) focusOn.value = true }, 100)
+		} else {
+			// 选择题不用打字: 上一题弹出来的键盘收掉(不收的话题目被顶上去,点的位置和看到的对不上)
+			focusOn.value = false
+			uni.hideKeyboard()
+		}
+		if (t == 'listening' && !finished.value) {
+			const w = q.value.word
+			autoTimer = setTimeout(() => { autoTimer = 0; playCounted(w.word, w.id, 1, heard) }, 400)
+		}
+	}
+
+	function startClock() {
+		clockTimer = setInterval(() => {
+			if (finished.value || props.hidden) return
+			if (timeLeft.value <= 1) {
+				timeLeft.value = 0
+				finish()
+				return
+			}
+			timeLeft.value = timeLeft.value - 1
+		}, 1000)
+	}
+
+	// ---- 监听(函数要先定义) ----
+	watch(index, () => { onQuestion() }, { immediate: true })
+	// 开发用(上线前删): 把卷子打到日志里,自动化测试照着答
+	if (isDevBuild()) {
+		const lines: string[] = []
+		for (const one of questions.value) lines.push(one.type + '|' + one.correctAnswer + '|' + one.options.join('~'))
+		console.log('EXAMDUMP ' + lines.join(' ## '))
+	}
+	watch([index, answers, inputValue], () => { report() }, { immediate: true })
+	startClock()
+
+	onUnmounted(() => {
+		if (clockTimer != 0) clearInterval(clockTimer)
+		if (pickTimer != 0) clearTimeout(pickTimer)
+		if (focusTimer != 0) clearTimeout(focusTimer)
+		cancelAuto()
+		stop()
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.ce-root { flex: 1; }
+	.ce-col { flex-direction: column; align-items: center; }
+	.ce-scroll { flex: 1; }
+	.ce-inner { flex-direction: column; padding-bottom: 4px; }
+	.ce-mt4 { margin-top: 4px; }
+	.ce-mt8 { margin-top: 8px; }
+	.ce-mt12 { margin-top: 12px; }
+	.ce-ml10 { margin-left: 10px; }
+	.ce-b { font-weight: 700; color: $ink; }
+
+	.ce-card { background-color: $paper; border-radius: 26px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 20px 18px; }
+	.ce-qhead { }
+	.ce-chip { flex-direction: row; align-items: center; height: 28px; padding: 0 10px; border-radius: 14px; }
+	.ce-chip-orange { background-color: $orange-soft; }
+	.ce-chip-sky { background-color: $sky-soft; }
+	.ce-chip-navy { background-color: $navy-soft; }
+	.ce-chip-t { font-size: 12px; font-weight: 700; }
+	.ce-chip-t-orange { color: $orange-deep; }
+	.ce-chip-t-sky { color: $sky-deep; }
+	.ce-chip-t-navy { color: $navy-deep; }
+	.ce-clock { height: 32px; padding: 0 12px; border-radius: 16px; background-color: $paper2; }
+	.ce-clock-low { background-color: $coral-soft; }
+	.ce-clock-t { font-family: 'HQNum'; font-size: 15px; font-weight: 700; color: $ink; margin-left: 6px; }
+	.ce-clock-t-low { color: $coral-deep; }
+	.ce-clk { width: 15px; height: 15px; border-radius: 8px; border-width: 2px; border-style: solid; margin-top: 1px; }
+	.ce-clk-h { position: absolute; width: 2px; height: 5px; left: 4.5px; top: 1.5px; border-radius: 1px; }
+	.ce-clk-m { position: absolute; width: 3.5px; height: 2px; left: 5px; top: 5px; border-radius: 1px; }
+
+	.ce-prompt { align-items: center; padding-top: 14px; padding-bottom: 10px; margin-top: 14px; }
+	.ce-bigword { font-family: 'BoardWord'; font-weight: 700; color: $ink; text-align: center; }
+	.ce-cn { font-weight: 700; color: $ink; }
+	.ce-cnpos { font-weight: 700; color: $ink3; }
+	.ce-hint { font-size: 14px; font-weight: 600; color: $ink2; }
+	.ce-hint-w { font-family: 'BoardWord'; font-size: 18px; font-weight: 700; color: $navy-deep; }
+
+	.ce-opts { margin-top: 14px; }
+	.ce-opt { min-height: 36px; padding: 10px 14px; border-radius: 16px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 3px 0 $edge; }
+	.ce-opt-pick { border-color: $orange; background-color: #FFF5EF; }
+	.ce-letter { width: 30px; height: 30px; border-radius: 10px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 12px; }
+	.ce-letter-pick { background-color: $orange; }
+	.ce-letter-t { font-family: 'HQNum'; font-size: 15px; font-weight: 700; color: $ink2; }
+	.ce-letter-t-pick { color: #FFFFFF; }
+	.ce-opt-t { font-size: 17px; line-height: 23px; font-weight: 600; color: $ink; }
+	.ce-opt-pos { font-size: 13px; font-weight: 600; color: $ink3; }
+	.ce-opt-en { font-family: 'BoardWord'; font-size: 19px; line-height: 24px; font-weight: 700; color: $ink; }
+
+	.ce-listen { align-items: center; padding-top: 6px; margin-top: 14px; }
+	.ce-plays { font-size: 13px; font-weight: 600; color: $ink2; }
+	.ce-plays-b { font-weight: 700; color: $ink; font-family: 'HQNum'; }
+	/* 边框画在外面这层: iOS 上输入框自己换 class(聚焦变橙)会把边框和字的样式弄丢,打的字只显示第一个 */
+	.ce-ansbox { height: 60px; margin-top: 14px; border-radius: 16px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper; }
+	.ce-ansbox-on { border-color: $orange; }
+	.ce-answer { flex: 1; text-align: center; font-family: 'BoardWord'; font-size: 24px; font-weight: 700; color: $ink; padding: 0 14px; }
+
+	.ce-dock { flex-direction: column; }
+	.ce-lg { height: 58px; }
+	.ce-sheetbtn { padding: 0 16px; margin-right: 8px; }
+	.ce-bt-ink { font-size: 17px; font-weight: 700; color: $ink; }
+	.ce-sheetbtn-n { font-family: 'HQNum'; font-size: 14px; font-weight: 700; color: $ink2; }
+	.ce-dockline { justify-content: center; margin-bottom: 8px; }
+	.ce-dockline-t { font-size: 13px; font-weight: 600; color: $ink2; }
+	.ce-gobtn { height: 30px; padding: 0 10px; justify-content: center; margin-left: 4px; }
+	.ce-gobtn-t { font-size: 13px; font-weight: 700; color: $orange-deep; }
+
+	.ce-side { padding-top: 12px; flex-direction: column; }
+	.ce-sidecard { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 16px; }
+	.ce-sidehead { margin-bottom: 10px; }
+	.ce-sideh { font-size: 15px; font-weight: 700; color: $ink; }
+	.ce-sidesm { font-size: 12px; font-weight: 700; color: $ink3; margin-left: 8px; }
+	.ce-qc { border-radius: 10px; align-items: center; justify-content: center; margin-bottom: 6px; }
+	.ce-qc-e { background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; }
+	.ce-qc-a { background-color: $orange-soft; }
+	.ce-qc-cur { border-width: 2px; border-style: solid; border-color: $orange; }
+	.ce-qct { font-family: 'HQNum'; font-size: 13px; font-weight: 700; color: $ink3; }
+	.ce-qct-a { color: $orange-deep; }
+	.ce-qct-cur { color: $orange-deep; }
+	.ce-legend { margin-top: 4px; }
+	.ce-lg1 { margin-right: 12px; margin-top: 6px; }
+	.ce-lgdot { width: 12px; height: 12px; border-radius: 4px; margin-right: 4px; }
+	.ce-lgdot-a { background-color: $orange-soft; }
+	.ce-lgdot-e { background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; }
+	.ce-lgdot-c { background-color: $paper; border-width: 2px; border-style: solid; border-color: $orange; }
+	.ce-lgt { font-size: 12px; font-weight: 600; color: $ink2; }
+	.ce-note { font-size: 13px; line-height: 20px; color: $ink3; margin-top: 10px; }
+
+	.ce-mask { position: fixed; left: 0; top: 0; right: 0; bottom: 0; background-color: rgba(43, 33, 24, 0.45); align-items: center; justify-content: flex-end; }
+	.ce-sheet { background-color: $paper; border-top-left-radius: 26px; border-top-right-radius: 26px; padding: 10px 18px 18px; }
+	.ce-grab { width: 44px; height: 5px; border-radius: 3px; background-color: $edge; align-self: center; margin-bottom: 12px; }
+	.ce-sheethead { margin-bottom: 10px; }
+	.ce-ibtn { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; }
+	.ce-ibtn-ico { width: 20px; height: 20px; }
+</style>

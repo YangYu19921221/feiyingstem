@@ -1,0 +1,60 @@
+<template>
+	<!-- 提问框里的「打音标」小键盘(网页 components/phonetics/IpaInsertPad.tsx): 孩子的手机键盘打不出 æ,而他要问的恰恰是 /æ/。
+	     键和写音标用的是同一个键(ph-key),点一个键插成 /æ/,紧接着再点就拼进同一对斜杠: b æ d → /bæd/。
+	     手机: 辅音 4 行、元音 3 行上下排,每行 7 个;宽 ≥ 768: 辅音、元音左右并排。点键不出声(视频正在放,再出一个声音会盖住老师讲课)。 -->
+	<view class="php-root">
+		<view class="eh-row php-head">
+			<text class="php-hint eh-grow">{{ wide ? '点一下插进问题里,连着点能拼成一个词,如 /bæd/' : '连着点能拼词,如 /bæd/' }}</text>
+			<view class="php-btn" hover-class="eh-press" @click="emit('backspace')"><text class="php-btn-t">⌫ 退格</text></view>
+			<view class="php-btn php-btn-x" hover-class="eh-press" @click="emit('close')"><text class="php-btn-t">收起</text></view>
+		</view>
+		<view :class="wide ? 'eh-row-top php-blocks' : 'php-blocks'">
+			<view :class="wide ? 'php-block eh-grow' : 'php-block'">
+				<text v-if="wide" class="php-lab">辅音</text>
+				<view v-for="(row, ri) in consRows" :key="'c' + ri" class="php-row" :style="{ marginTop: (ri == 0 ? 0 : 4) + 'px' }">
+					<ph-key v-for="k in row" :key="k" :k="k" @tap="emit('key', k)" />
+				</view>
+			</view>
+			<view :class="wide ? 'php-block eh-grow php-block-r' : 'php-block php-block-b'">
+				<text v-if="wide" class="php-lab php-lab-v">元音</text>
+				<view v-for="(row, ri) in vowelRows" :key="'v' + ri" class="php-row" :style="{ marginTop: (ri == 0 ? 0 : 4) + 'px' }">
+					<ph-key v-for="k in row" :key="k" :k="k" @tap="emit('key', k)" />
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { CONSONANT_KEYS, VOWEL_KEYS } from '@/common/phIpa'
+
+	const emit = defineEmits(['key', 'backspace', 'close'])
+	const wide = computed((): boolean => screen.width >= 768)
+
+	function rowsOf(list: any[]): string[][] {
+		const out: string[][] = []
+		for (let i = 0; i < list.length; i += 7) out.push(list.slice(i, i + 7).map((x: any): string => x.k as string))
+		return out
+	}
+	const consRows = computed((): string[][] => rowsOf(CONSONANT_KEYS))
+	const vowelRows = computed((): string[][] => rowsOf(VOWEL_KEYS))
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.php-root { margin-bottom: 8px; padding: 8px; border-radius: 12px; background-color: #F8F4EE; }
+	.php-head { margin-bottom: 8px; }
+	.php-hint { font-size: 13px; line-height: 18px; color: $ink2; margin-right: 6px; }
+	.php-btn { height: 36px; padding: 0 10px; border-radius: 10px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $edge; align-items: center; justify-content: center; margin-left: 6px; }
+	.php-btn-x { background-color: $paper2; }
+	.php-btn-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.php-blocks { }
+	.php-block { }
+	.php-block-b { margin-top: 6px; }
+	.php-block-r { margin-left: 12px; }
+	.php-lab { font-size: 12px; font-weight: 700; color: $ink2; margin-bottom: 4px; }
+	.php-lab-v { color: $orange-deep; }
+	.php-row { flex-direction: row; margin-left: -4px; }
+</style>

@@ -1,0 +1,258 @@
+<template>
+	<!-- 独立句子填空练习(网页 pages/SentenceFillPractice.tsx,原型 learn/sentencefill.html): 加载单元全部单词,用 pr-fillphase(学习舞台、题卡、底部按钮、大平板侧栏都由它画),结束是统一结算页。
+	     记录规矩(和网页一样): 每个词第一轮的第一次作答记学习记录(learning_mode = sentencefill),重试 / 后面的轮次 / 「错的再练一遍」都不记 —— 看过答案再写对不算会了;
+	     第一次写错之后「看提示改对了 / 还是看了答案」另报一条给老师的填句学情,不进正确率和掌握度;
+	     老师能布置成作业: 按组布置只出那一组;做完一轮按「第一次就写对」的比例交作业(百分制),「错的再练一遍」不交;达标以后这页里再来一次不再交;按组作业不写整单元的进度。 -->
+	<view class="eh-screen sf-root" :style="{ height: screen.height + 'px' }" @touchstart="onTouch">
+		<pr-status v-if="loading" kind="loading" :where="where" loading-text="正在准备句子…" />
+		<pr-load-error v-else-if="error != ''" :where="where" title="这组句子暂时没打开" :message="error" @retry="load" />
+		<pr-status v-else-if="completed && results.length == 0 && redoWords == null" kind="empty" :where="where" title="这个单元还没有例句"
+			message="句子填空要用单词的例句来出题,这个单元的单词还没有例句。先去练听写或测试吧。" back-text="返回单元" />
+		<pr-fillphase v-else-if="!completed" :key="'run-' + runKey" :words="redoWords != null ? redoWords : words" :where="redoWords != null ? (unitName + ' · 错词再练') : where"
+			:record-first="redoWords == null" :asking="asking" @complete="onComplete" @first="onFirstAnswer" @retry-outcome="onRetryOutcome"
+			@ask="asking = true" @stay="asking = false" @exit="leave" @touch="onTouch" />
+		<pr-result v-else art="spell" :where="redoWords != null ? (unitName + ' · 错词再练') : where" :score="accuracy" :title="redoWords != null ? '错词再练完成' : '句子填空完成'"
+			:sub="'第一次就写对 ' + correctCount + '/' + totalCount + ' 个'" :facts="facts" :words="resultWords" :words-title="'要再练的 ' + wrongResults.length + ' 个'"
+			:actions="actions" @close="leave" @action="onAction" @speak="onSpeakResult" @touch="onTouch" />
+
+		<eh-focus :nudge="nudge && playing" :block="netIdle && playing && !hidden" :hidden="hidden" :back-at="backAt" :back-ms="backMs"
+			:nudge-top="screen.topInset + 100" page="/student/units/sentencefill" @wake="onTouch" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { back } from '@/common/nav'
+	import { play, stop } from '@/common/audio'
+	import { errText } from '@/common/http'
+	import { createNetTimer } from '@/common/netTime'
+	import { createStageLife } from '@/common/prLife'
+	import { createHomeworkSubmit } from '@/common/prHomework'
+	import { reportFillRetry } from '@/common/prApi'
+	import { startLearning, updateProgress, createRecords, reportStudyTime } from '@/common/learnApi'
+	import type { RecordItem } from '@/common/learnApi'
+	import { toWords } from '@/common/classify'
+	import type { Word } from '@/common/classify'
+	import { intArg } from '@/common/prModel'
+	import type { PrFillResult, PrFact, PrResultWord, PrAction } from '@/common/prModel'
+
+	const net = createNetTimer()
+	const hw = createHomeworkSubmit()
+
+	const unitId = ref(-1)
+	const groupIndex = ref(0)
+	const assignmentId = ref(0)
+	const fromHomework = ref(false)
+	const asking = ref(false)
+	let leaving = false
+
+	const words = ref<Word[]>([])
+	const unitName = ref('')
+	const loading = ref(true)
+	const error = ref('')
+	const completed = ref(false)
+	const results = ref<PrFillResult[]>([])
+	// 结束页「错的再练一遍」: 只练这几个词,不记学习记录、不改单元进度
+	const redoWords = ref<Word[] | null>(null)
+	const runKey = ref(0)
+	// 这页里作业已经达标: 再来一次不再交(交了只会白白多算一次尝试)
+	let homeworkPassed = false
+	// 这一轮从第几秒开始(作业用时只算这一轮;「再来一次」重新起算)
+	let roundStartSec = 0
+	let loadSeq = 0
+
+	const where = computed((): string => (unitName.value != '' ? unitName.value : '本单元') + ' · 句子填空')
+	const playing = computed((): boolean => !loading.value && error.value == '' && !completed.value && words.value.length > 0)
+
+	function load() {
+		if (unitId.value < 0) { loading.value = false; error.value = '句子填空暂时没有加载出来'; return }
+		const my = ++loadSeq
+		loading.value = true
+		error.value = ''
+		startLearning(unitId.value, 'sentencefill', groupIndex.value, assignmentId.value).then((data: any) => {
+			if (my != loadSeq) return
+			const info = data['unit_info']
+			unitName.value = info != null ? String(info['name'] ?? '') : ''
+			words.value = toWords(data['words'])
+			loading.value = false
+		}).catch((e: any) => {
+			if (my != loadSeq) return
+			error.value = errText(e, '句子填空暂时没有加载出来')
+			loading.value = false
+		})
+	}
+
+	// ---- 学习记录 ----
+	function reportDelta() {
+		const d = net.takeDelta()
+		if (d > 0) reportStudyTime(d).catch(() => {})
+	}
+	// 首答即记(与拼写 / 选择同口径): 时长按净活动增量走 session_seconds,结束时剩下的那段由 reportDelta 补
+	function onFirstAnswer(a: any) {
+		if (unitId.value <= 0) return
+		const delta = net.takeDelta()
+		const ok = a['isCorrect'] == true
+		const ans = String(a['userAnswer'] ?? '')
+		const rec: RecordItem = {
+			word_id: Number(a['wordId']), is_correct: ok, time_spent: delta * 1000, learning_mode: 'sentencefill',
+			user_answer: !ok && ans != '' ? ans : null, stuck: false,
+		}
+		createRecords(unitId.value, 'sentencefill', [rec], delta).catch(() => {})
+	}
+	function onRetryOutcome(o: any) {
+		if (unitId.value <= 0) return
+		reportFillRetry(Number(o['wordId']), unitId.value, o['fixed'] == true, String(o['secondAnswer'] ?? '')).catch(() => {})
+	}
+
+	function onComplete(fillResults: PrFillResult[]) {
+		results.value = fillResults
+		completed.value = true
+		reportDelta()
+		// 一道题都没出(单元里没有能挖空的例句): 不记完成 —— 以前直接记「已完成」,孩子以为做完了、单元进度被顶到 100%
+		if (fillResults.length == 0) return
+		if (redoWords.value != null) return // 错词再练: 不交作业、不改单元进度
+		if (!homeworkPassed) {
+			let correct = 0
+			for (const r of fillResults) if (r.isCorrect) correct++
+			hw.submit({ score: (correct / fillResults.length) * 100, timeSpent: net.seconds() - roundStartSec, correct: correct, total: fillResults.length }).then((res: any) => {
+				if (res != null && res['is_passed'] == true) homeworkPassed = true
+			}).catch(() => {})
+		}
+		if (unitId.value > 0 && groupIndex.value == 0) {
+			const n = words.value.length > 0 ? words.value.length : 1
+			updateProgress(unitId.value, 'sentencefill', n - 1, true).catch(() => {})
+		}
+	}
+
+	// ---- 结算页 ----
+	const correctCount = computed((): number => {
+		let n = 0
+		for (const r of results.value) if (r.isCorrect) n++
+		return n
+	})
+	const totalCount = computed((): number => results.value.length)
+	const accuracy = computed((): number => (totalCount.value > 0 ? Math.round((correctCount.value / totalCount.value) * 100) : 0))
+	const wrongResults = computed((): PrFillResult[] => {
+		const out: PrFillResult[] = []
+		for (const r of results.value) if (!r.isCorrect) out.push(r)
+		return out
+	})
+	const facts = computed((): PrFact[] => [
+		{ v: String(correctCount.value), k: '一次写对', tone: 'green', small: '' },
+		{ v: String(wrongResults.value.length), k: '要再练', tone: wrongResults.value.length > 0 ? 'orange' : '', small: '' },
+		{ v: String(totalCount.value), k: '一共', tone: '', small: '' },
+	])
+	/** 结算页里整句显示,把空里该填的那个词标出来 */
+	const resultWords = computed((): PrResultWord[] => {
+		const out: PrResultWord[] = []
+		for (const r of wrongResults.value) {
+			let head = r.word
+			let mark = ''
+			let tail = ''
+			if (r.sentence != '' && r.expected != '' && r.sentence.indexOf(r.expected) >= 0) {
+				const at = r.sentence.indexOf(r.expected)
+				head = r.sentence.slice(0, at)
+				mark = r.expected
+				tail = r.sentence.slice(at + r.expected.length)
+			}
+			out.push({
+				key: String(r.wordId), head: head, mark: mark, tail: tail, sentence: true,
+				line: r.userInput != '' ? '你写的' : '当时点了看答案', strike: r.userInput, suffix: '', canSpeak: true,
+			})
+		}
+		return out
+	})
+	const actions = computed((): PrAction[] => {
+		if (wrongResults.value.length > 0) {
+			return [
+				{ label: '错的再练一遍', kind: 'primary' },
+				{ label: '再来一次', kind: 'ghost' },
+				{ label: '返回', kind: 'text' },
+			]
+		}
+		return [
+			{ label: '再来一次', kind: 'primary' },
+			{ label: '返回', kind: 'text' },
+		]
+	})
+	function onAction(i: number) {
+		if (wrongResults.value.length > 0) {
+			if (i == 0) redoWrong()
+			else if (i == 1) again()
+			else leave()
+		} else {
+			if (i == 0) again()
+			else leave()
+		}
+	}
+	function redoWrong() {
+		const ids: number[] = []
+		for (const r of wrongResults.value) ids.push(r.wordId)
+		const list: Word[] = []
+		for (const w of words.value) if (ids.indexOf(w.id) >= 0) list.push(w)
+		redoWords.value = list
+		results.value = []
+		completed.value = false
+		runKey.value = runKey.value + 1
+	}
+	function again() {
+		roundStartSec = net.seconds()
+		completed.value = false
+		results.value = []
+		redoWords.value = null
+		runKey.value = runKey.value + 1
+		load()
+	}
+	function onSpeakResult(i: number) {
+		if (i >= wrongResults.value.length) return
+		const r = wrongResults.value[i]
+		if (r.sentence != '') play(r.sentence, null, 1)
+		else play(r.word, r.wordId > 0 ? r.wordId : null, 1)
+	}
+
+	// ---- 发呆 / 切出 / 时长 ----
+	const life = createStageLife(net, () => ({ unitId: unitId.value, unitName: unitName.value, ready: playing.value }), false, true)
+	const nudge = life.nudge
+	const hidden = life.hidden
+	const backAt = life.backAt
+	const backMs = life.backMs
+	const netIdle = computed((): boolean => net.idle.value)
+	function onTouch() { life.touch() }
+
+	function leave() {
+		if (leaving) return
+		leaving = true
+		asking.value = false
+		back()
+	}
+
+	onLoad((q) => {
+		const raw = q['unitId']
+		unitId.value = typeof raw === 'string' && !isNaN(parseInt(raw as string)) ? parseInt(raw as string) : -1
+		fromHomework.value = q['fromHomework'] === '1'
+		groupIndex.value = fromHomework.value ? intArg(q['groupIndex']) : 0
+		assignmentId.value = fromHomework.value ? intArg(q['assignmentId']) : 0
+		hw.init(unitId.value, 'sentencefill', intArg(q['assignmentId']), fromHomework.value)
+		load()
+	})
+	onShow(() => { refreshScreen(); life.show() })
+	onHide(() => { life.hide() })
+	onReady(() => { refreshScreen(); life.ready() })
+	onResize(() => { refreshScreen() })
+	onUnload(() => {
+		life.unload()
+		stop()
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving || !playing.value) return false
+		if (asking.value) { asking.value = false; return true }
+		asking.value = true
+		return true
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.sf-root { flex-direction: column; }
+</style>

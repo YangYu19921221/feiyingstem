@@ -1,0 +1,519 @@
+<template>
+	<!-- 小鹰老师摸摸底(网页 pages/StudentCatchup.tsx,规则真源 backend/app/services/catchup.py 文件头)。
+	     一题一个词: 看英文选中文(有「不认识」,不会就别猜 —— 猜对了反而补不上),对 2 个的单元再写 2 个确认。
+	     答案只在服务器判,下发的题没有答案;只认当前这一题(交的不是这一题 → 服务器回 stale,按它给的重摆)。
+	     换题后 350ms 内的余点不算;错了停一下给他看对的(自己选的标红、对的标绿),对了很快过去。
+	     第一题之前先单独讲一屏规则(还没答过题时)。「先测到这」按老师的设置显示(后端也拦),和左上 ✕ 一样先用底部弹层问一句;
+	     ✕ 那里多一个「先离开,下次接着测」。测完: 几个单元已经会了、哪几个要补、哪几个书还没开(等老师开)。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<pr-stage :where="where" avatar="/tutor-avatar.jpg" :steps="noSteps" :bar="inQuiz ? pct : -1"
+			:bar-text="'已答 ' + answered + ' 题' + (left > 0 ? (' · 大约还剩 ' + left + ' 题') : '')"
+			:lift="kbH" :dock="true" :side="sideFor" @exit="onClose">
+			<template #right>
+				<view v-if="canFinish && !showIntro" class="cu-finish" :hover-class="busy ? 'none' : 'eh-press'" @click="exitOpen = true">
+					<text :class="busy ? 'cu-finish-t cu-off' : 'cu-finish-t'">先测到这</text>
+				</view>
+			</template>
+
+			<!-- 打不开 -->
+			<view v-if="loadError != ''" class="pr-qcard">
+				<eh-state kind="error" title="摸底没打开" :desc="trimEnd(loadError) + '。刚才答过的都已经记下了,不用重做。'" />
+			</view>
+
+			<!-- 加载中 -->
+			<view v-else-if="mode == 'loading'" class="pr-qcard cu-center">
+				<view class="pr-skel" style="height: 14px; width: 40%;" />
+				<view class="pr-skel pr-mt16" style="height: 52px; width: 60%;" />
+				<view class="eh-row eh-wrap pr-mt16 cu-full">
+					<view v-for="i in skel4" :key="i" class="pr-skel" :style="{ height: '58px', width: optW + 'px', marginRight: (twoCol && i % 2 == 1 ? 10 : 0) + 'px', marginBottom: '10px' }" />
+				</view>
+			</view>
+
+			<!-- 没有要做的摸底 -->
+			<view v-else-if="mode == 'none'" class="pr-qcard">
+				<eh-state kind="empty" title="现在没有要做的摸底" desc="老师打开摸底后,这里会出现题目。" />
+			</view>
+
+			<!-- 测完了 / 跳过了 -->
+			<view v-else-if="mode == 'skipped'" class="pr-qcard">
+				<eh-state kind="empty" :title="skippedNote" />
+			</view>
+			<view v-else-if="mode == 'done'" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<view class="eh-row">
+					<image class="cu-art-sm" :src="asset('/eh/art/pg-catchup.webp')" mode="aspectFit" />
+					<view class="eh-grow pr-ml12">
+						<text class="eh-h1">摸完底了</text>
+						<view class="eh-row pr-mt4">
+							<text class="eh-t-sm eh-c-muted">一共答了 </text>
+							<text class="eh-t-sm cu-num">{{ resQuestions }}</text>
+							<text class="eh-t-sm eh-c-muted"> 题</text>
+						</view>
+					</view>
+				</view>
+				<view :class="screen.width >= 900 ? 'eh-row cu-resgrid pr-mt16' : 'pr-mt16'">
+					<view :class="screen.width >= 900 ? 'cu-rescol' : ''">
+						<view class="eh-row cu-known">
+							<text class="cu-known-n">{{ resKnown }}</text>
+							<view class="eh-grow pr-ml12">
+								<text class="eh-h3">个单元已经会了</text>
+								<text class="eh-t-sm eh-c-muted">这些单元的词以后不用再背</text>
+							</view>
+						</view>
+					</view>
+					<view :class="screen.width >= 900 ? 'cu-rescol pr-ml16' : 'pr-mt12'">
+						<view v-if="resGapUnits > 0">
+							<text class="eh-h3">{{ '要补的 ' + resGapUnits + ' 个单元' }}</text>
+							<view v-if="gaps.length > 0" class="pr-mt8">
+								<view v-for="(g, gi) in gaps" :key="g.unitId" :class="gi > 0 ? 'eh-row cu-unit cu-unit-gap pr-mt6' : 'eh-row cu-unit cu-unit-gap'">
+									<view class="cu-uico cu-uico-o"><image class="cu-uico-img" :src="asset('/eh/ico/book.webp')" mode="aspectFit" /></view>
+									<text class="eh-grow cu-uname">{{ g.name }}</text>
+								</view>
+								<text class="eh-t-sm eh-c-muted pr-mt8">小鹰老师会把这几个单元一点点放进每天的任务里,每天只多几个词,不会一下子很多。</text>
+							</view>
+						</view>
+						<view v-else class="eh-inset eh-row cu-allgood">
+							<view class="cu-uico cu-uico-g"><image class="cu-uico-img" :src="asset('/eh/ico/party.webp')" mode="aspectFit" /></view>
+							<text class="eh-h3 pr-ml10">没有要补的,很棒!</text>
+						</view>
+					</view>
+				</view>
+				<view v-if="blocked.length > 0" class="eh-inset pr-mt16">
+					<text class="eh-h3">{{ (resGapUnits > 0 ? '其中 ' : '') + blocked.length + ' 个单元的书还没开' }}</text>
+					<view class="pr-mt8">
+						<view v-for="(g, gi) in blocked" :key="g.unitId" :class="gi > 0 ? 'eh-row cu-unit cu-unit-wait pr-mt6' : 'eh-row cu-unit cu-unit-wait'">
+							<view class="cu-uico cu-uico-w"><image class="cu-uico-img" :src="asset('/eh/ico/lock.webp')" mode="aspectFit" /></view>
+							<text class="eh-grow cu-uname-w">{{ g.name }}</text>
+							<view class="pr-chip"><text class="pr-chip-t">等老师开</text></view>
+						</view>
+					</view>
+					<text class="eh-t-sm eh-c-muted pr-mt8">这几个单元的书你还没开,等老师开了小鹰老师再帮你补(老师那边看得到)。</text>
+				</view>
+			</view>
+
+			<!-- 第一题之前: 先讲一屏规则 -->
+			<view v-else-if="mode == 'intro'" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w cu-center' : 'pr-qcard cu-center'">
+				<image class="cu-art" :src="asset('/eh/art/tutor.webp')" mode="aspectFit" />
+				<text class="eh-h1 eh-text-center pr-mt12">小鹰老师先看看你会哪些词</text>
+				<text class="eh-t-md eh-c-muted eh-text-center pr-mt8">会的单元以后就不用再背,小鹰老师只帮你补不会的。</text>
+				<view class="cu-rule pr-mt12">
+					<text class="cu-rule-t">不认识就点「不认识」,别猜</text>
+					<text class="cu-rule-s">猜对了反而补不上</text>
+				</view>
+				<view class="eh-row eh-wrap cu-chips pr-mt12">
+					<view v-if="minutes > 0" class="cu-chip"><text class="cu-chip-t">{{ '大约 ' + minutes + ' 分钟' }}</text></view>
+					<view v-if="canEarly" class="cu-chip"><text class="cu-chip-t">随时可以「先测到这」</text></view>
+				</view>
+			</view>
+
+			<!-- 做题 -->
+			<view v-else-if="mode == 'quiz' && q != null" :key="qKey" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+				<template v-if="qType == 'choice'">
+					<text class="cu-ask">这个词是什么意思?</text>
+					<view class="cu-prompt">
+						<text class="cu-bigword" :style="{ fontSize: bigSize + 'px', lineHeight: Math.round(bigSize * 1.15) + 'px' }">{{ str(q!['word']) }}</text>
+					</view>
+					<view class="eh-row eh-wrap cu-full pr-mt8">
+						<view v-for="(o, oi) in options" :key="qKey + '-' + oi" :class="optClass(oi)"
+							:style="{ width: optW + 'px', marginRight: (twoCol && oi % 2 == 0 ? 10 : 0) + 'px' }"
+							:hover-class="locked ? 'none' : 'eh-press'" @click="pick(oi)">
+							<view :class="letterClass(oi)"><text :class="isRightOpt(oi) || isMineOpt(oi) ? 'cu-letter-t cu-letter-t-w' : 'cu-letter-t'">{{ isRightOpt(oi) ? '✓' : String(oi + 1) }}</text></view>
+							<text class="cu-opt-t eh-grow">{{ o }}</text>
+							<text v-if="isMineOpt(oi)" class="cu-opt-tag">你选的</text>
+						</view>
+					</view>
+				</template>
+				<template v-else>
+					<text class="cu-ask">写出这个词的英文</text>
+					<view class="cu-prompt">
+						<text class="cu-cn">{{ str(q!['meaning']) }}</text>
+						<view class="eh-row cu-hintrow pr-mt8">
+							<text class="cu-hint cu-num">{{ String(num(q!['letters'])) }}</text>
+							<text class="cu-hint">{{ ' 个字母,' }}</text>
+							<text class="cu-hint-b">{{ str(q!['first']) }}</text>
+							<text class="cu-hint"> 开头</text>
+						</view>
+					</view>
+					<input class="cu-input pr-mt8" type="text" :value="inputSeed" :focus="focusOn" :disabled="locked" confirm-type="done"
+						:adjust-position="false" @input="onInput" @confirm="submitSpell" @blur="focusOn = false" />
+				</template>
+				<view v-if="feedback" :class="fbOk ? 'cu-fb cu-fb-ok pr-mt12' : 'cu-fb cu-fb-no pr-mt12'">
+					<view v-if="fbOk"><text class="cu-fb-title cu-c-green">对了</text></view>
+					<view v-else class="eh-row eh-wrap">
+						<text class="cu-fb-title cu-c-coral">是「</text>
+						<text :class="qType == 'spell' ? 'cu-fb-title cu-c-coral cu-word' : 'cu-fb-title cu-c-coral'">{{ fbRight }}</text>
+						<text class="cu-fb-title cu-c-coral">」,记下来</text>
+					</view>
+					<text v-if="!fbOk" class="eh-t-sm pr-mt6">小鹰老师会给你补。</text>
+				</view>
+			</view>
+
+			<template #dock>
+				<!-- 底部这一块一直在,按阶段换内容(安卓上拆掉带按压效果的按钮后,同一位置新出来的按钮会吞掉第一下) -->
+				<view v-show="mode == 'error'" class="eh-row">
+					<view class="eh-btn eh-btn-ghost pr-lg cu-half" hover-class="eh-btn-down" @click="goHome"><text class="eh-btn-t eh-btn-t-ink">回今天</text></view>
+					<view class="eh-btn eh-btn-primary pr-lg cu-half pr-ml10" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t">再试一次</text></view>
+				</view>
+				<view v-show="mode == 'loading'" class="pr-skel" style="height: 58px;" />
+				<view v-show="mode == 'none' || mode == 'done' || mode == 'skipped'" class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="goHomeGuarded">
+					<text class="eh-btn-t">回今天</text>
+				</view>
+				<view v-show="mode == 'intro'" class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="startQuiz"><text class="eh-btn-t">开始摸底</text></view>
+				<view v-show="mode == 'quiz' && feedback" class="cu-countline"><text class="cu-countline-t">{{ fbOk ? '对了,下一题…' : '下一题马上来…' }}</text></view>
+				<view v-show="mode == 'quiz' && !feedback && qType == 'choice'">
+					<view :class="busy ? 'eh-btn eh-btn-off pr-lg' : 'eh-btn cu-dunno pr-lg'" :hover-class="busy ? 'none' : 'eh-btn-down'" @click="dontKnow">
+						<text :class="busy ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t eh-btn-t-ink'">不认识</text>
+					</view>
+					<text class="cu-dockhint pr-mt4">不会就点这个,别猜</text>
+				</view>
+				<view v-show="mode == 'quiz' && !feedback && qType == 'spell'">
+					<view :class="busy || text.trim() == '' ? 'eh-btn eh-btn-off pr-lg' : 'eh-btn eh-btn-primary pr-lg'" :hover-class="busy || text.trim() == '' ? 'none' : 'eh-btn-down'" @click="submitSpell">
+						<text :class="busy || text.trim() == '' ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t'">写好了</text>
+					</view>
+					<view class="cu-textbtn" :hover-class="busy ? 'none' : 'eh-press'" @click="dontKnow"><text class="cu-textbtn-t">不认识</text></view>
+				</view>
+			</template>
+
+			<template #side>
+				<view class="cu-side">
+					<view v-if="mode == 'quiz' && q != null" class="cu-sidecard">
+						<text class="cu-side-h">{{ '现在测:' + str(q!['unit']) }}</text>
+						<text class="eh-t-sm pr-mt6">{{ '已答 ' + answered + ' 题' + (unitsDone > 0 ? (',测完了 ' + unitsDone + ' 个单元') : '') + '。' }}</text>
+						<text class="eh-t-sm eh-c-muted pr-mt8">每个单元先选 3 个意思:3 个都对算会;对 2 个再写 2 个确认;对 1 个以下要补。从在学的单元往前测,连着 3 个单元都会就停。</text>
+					</view>
+					<view v-if="mode == 'intro'" class="cu-sidecard">
+						<text class="cu-side-h">怎么算「会」</text>
+						<text v-for="(t, ti) in ruleLines" :key="ti" class="cu-side-li">{{ t }}</text>
+					</view>
+					<view v-if="mode == 'done'" class="cu-sidecard">
+						<text class="cu-side-h">接下来会怎样</text>
+						<text v-for="(t, ti) in nextLines" :key="ti" class="cu-side-li">{{ t }}</text>
+					</view>
+				</view>
+			</template>
+		</pr-stage>
+
+		<!-- 「先测到这」/ ✕ 先问一句 -->
+		<eh-sheet v-if="exitOpen" :title="canFinish ? '先测到这里?' : '先离开?'" @close="closeExit">
+			<view class="eh-row cu-sheetrow">
+				<image class="cu-sheet-art" :src="asset('/eh/art/tutor.webp')" mode="aspectFit" />
+				<text class="eh-t-sm eh-c-muted eh-grow pr-ml12">{{ canFinish ? ('测过的' + (unitsDone > 0 ? (' ' + unitsDone + ' 个') : '') + '单元照样算,剩下的以后再说。') : '老师想让你这次测完。现在离开也没关系,下次进来接着测。' }}</text>
+			</view>
+			<view class="eh-btn eh-btn-primary pr-lg pr-mt16" hover-class="eh-btn-down" @click="closeExit"><text class="eh-btn-t">接着测</text></view>
+			<view v-if="canFinish" :class="busy ? 'eh-btn eh-btn-off pr-lg pr-mt8' : 'eh-btn eh-btn-ghost pr-lg pr-mt8'" :hover-class="busy ? 'none' : 'eh-btn-down'" @click="finishEarly">
+				<text :class="busy ? 'eh-btn-t eh-btn-t-off' : 'eh-btn-t eh-btn-t-ink'">{{ busy ? '正在结束…' : '先测到这,看结果' }}</text>
+			</view>
+			<view class="cu-textbtn" hover-class="eh-press" @click="goHome"><text class="cu-textbtn-t">先离开,下次接着测</text></view>
+		</eh-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { get, post, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { back } from '@/common/nav'
+	import { num, str, arr } from '@/common/mhText'
+	import { createTapGuard } from '@/common/prGuard'
+	import { stageBodyW } from '@/common/prModel'
+
+	type Gap = { unitId: number; name: string }
+
+	const FEEDBACK_MS = 900
+	const noSteps: string[] = []
+	const skel4: number[] = [1, 2, 3, 4]
+	const ruleLines: string[] = ['每个单元出 3 个选意思', '3 个都对 → 会,以后不再背', '对 2 个 → 再写 2 个确认', '对 1 个以下 → 要补']
+	const nextLines: string[] = ['每天的任务里多几个要补的词', '补上一个单元 = 这个单元的组都学会', '老师那边看得到这次结果']
+	const guard = createTapGuard(350)
+
+	const state = ref<any | null>(null)
+	const loadError = ref('')
+	const busy = ref(false)
+	const text = ref('')
+	/** 输入框绑定的值只在换题时清空(每打一个字就改会把安卓输入法打乱) */
+	const inputSeed = ref('')
+	const focusOn = ref(false)
+	const feedback = ref(false)
+	const fbOk = ref(false)
+	const fbRight = ref('')
+	const fbPicked = ref(-1)
+	const introDone = ref(false)
+	const exitOpen = ref(false)
+	const kbH = ref(0)
+	let kbId = 0
+	let fbTimer = 0
+
+	const status = computed((): string => (state.value != null ? str(state.value!['status']) : ''))
+	const q = computed((): any | null => (state.value != null ? state.value!['question'] : null))
+	const qType = computed((): string => (q.value != null ? str(q.value!['type']) : ''))
+	const qKey = computed((): string => (q.value != null ? (num(q.value!['word_id']) + '-' + qType.value) : ''))
+	const answered = computed((): number => (state.value != null ? num(state.value!['answered']) : 0))
+	const left = computed((): number => (state.value != null ? num(state.value!['left']) : 0))
+	const unitsDone = computed((): number => (state.value != null ? num(state.value!['units_done']) : 0))
+	const minutes = computed((): number => (state.value != null ? num(state.value!['minutes']) : 0))
+	const canEarly = computed((): boolean => state.value != null && state.value!['can_finish_early'] !== false)
+	const done = computed((): boolean => status.value == 'done' || status.value == 'skipped')
+	const showIntro = computed((): boolean => q.value != null && answered.value == 0 && !introDone.value)
+	const total = computed((): number => answered.value + left.value)
+	const pct = computed((): number => (total.value > 0 ? Math.round((answered.value / total.value) * 100) : 0))
+	const inQuiz = computed((): boolean => q.value != null && !done.value && !showIntro.value && loadError.value == '')
+	const canFinish = computed((): boolean => !done.value && state.value != null && status.value != 'none' && canEarly.value)
+	const locked = computed((): boolean => busy.value || feedback.value)
+
+	/** error / loading / none / done / skipped / intro / quiz */
+	const mode = computed((): string => {
+		if (loadError.value != '') return 'error'
+		if (state.value == null || (!done.value && status.value != 'none' && q.value == null)) return 'loading'
+		if (status.value == 'none') return 'none'
+		if (status.value == 'skipped') return 'skipped'
+		if (status.value == 'done') return 'done'
+		if (showIntro.value) return 'intro'
+		return 'quiz'
+	})
+	const sideFor = computed((): boolean => mode.value == 'quiz' || mode.value == 'intro' || mode.value == 'done')
+	const where = computed((): string => {
+		if (inQuiz.value && q.value != null) return '摸摸底 · ' + str(q.value!['unit']) + (qType.value == 'spell' ? ' · 写一写' : '')
+		return '小鹰老师摸摸底'
+	})
+
+	const options = computed((): string[] => {
+		if (q.value == null) return []
+		return arr(q.value!['options']).map((x: any): string => str(x))
+	})
+	const twoCol = computed((): boolean => screen.width >= 640)
+	const cardInnerW = computed((): number => stageBodyW(screen.width, sideFor.value) - 2 - (screen.width >= 900 ? 64 : 36))
+	const optW = computed((): number => (twoCol.value ? Math.floor((cardInnerW.value - 10 - 2) / 2) : cardInnerW.value))
+	const bigSize = computed((): number => {
+		const long = (q.value != null ? str(q.value!['word']).length : 0) > 11
+		if (screen.width >= 900) return long ? 40 : 56
+		return long ? 34 : 46
+	})
+
+	// 结果
+	const result = computed((): any | null => (state.value != null ? state.value!['result'] : null))
+	const resQuestions = computed((): number => (result.value != null ? num(result.value!['questions']) : 0))
+	const resKnown = computed((): number => (result.value != null ? num(result.value!['known_units']) : 0))
+	const resGapUnits = computed((): number => (result.value != null ? num(result.value!['gap_units']) : 0))
+	const skippedNote = computed((): string => {
+		const n = result.value != null ? str(result.value!['note']) : ''
+		return n != '' ? n : '现在没什么要摸底的'
+	})
+	function gapName(g: any): string {
+		return str(g['book']).replace('人教版', '') + ' · ' + str(g['unit'])
+	}
+	function gapList(wantBlocked: boolean): Gap[] {
+		const out: Gap[] = []
+		if (result.value == null) return out
+		for (const g of arr(result.value!['gaps'])) {
+			const b = g['blocked'] === true
+			if (b == wantBlocked) out.push({ unitId: num(g['unit_id']), name: gapName(g) } as Gap)
+		}
+		return out
+	}
+	const gaps = computed((): Gap[] => gapList(false))
+	const blocked = computed((): Gap[] => gapList(true))
+
+	function isRightOpt(oi: number): boolean {
+		return feedback.value && oi < options.value.length && options.value[oi] == fbRight.value
+	}
+	function isMineOpt(oi: number): boolean {
+		return feedback.value && !fbOk.value && oi == fbPicked.value && !isRightOpt(oi)
+	}
+	function optClass(oi: number): string {
+		if (!feedback.value) return 'eh-row cu-opt'
+		if (isRightOpt(oi)) return 'eh-row cu-opt cu-opt-right'
+		if (isMineOpt(oi)) return 'eh-row cu-opt cu-opt-wrong'
+		return 'eh-row cu-opt cu-opt-dim'
+	}
+	function letterClass(oi: number): string {
+		if (isRightOpt(oi)) return 'cu-letter cu-letter-right'
+		if (isMineOpt(oi)) return 'cu-letter cu-letter-wrong'
+		return 'cu-letter'
+	}
+	function trimEnd(s: string): string {
+		return s.replace(/[。.!!]+$/, '')
+	}
+
+	function enterQuestion() {
+		// 输入框跟着题目的 key 重建,换题自然是空的
+		text.value = ''
+		focusOn.value = false
+		guard.mark()
+		if (qType.value == 'spell' && !showIntro.value) setTimeout(() => { focusOn.value = true }, 60)
+	}
+	function applyState(s: any) {
+		state.value = s
+		enterQuestion()
+	}
+
+	function load() {
+		loadError.value = ''
+		get<any>('/student/catchup', { timeout: 20000 }).then((s: any) => { applyState(s) }).catch((e: any) => {
+			loadError.value = errText(e, '摸底没打开,稍后再试')
+		})
+	}
+
+	function send(body: UTSJSONObject, picked: number, dunno: boolean) {
+		const cur = q.value
+		if (cur == null || busy.value || feedback.value) return
+		if (guard.accidental()) return
+		busy.value = true
+		body['word_id'] = num(cur['word_id'])
+		post<any>('/student/catchup/answer', body, { timeout: 20000 }).then((r: any) => {
+			if (r['stale'] === true) { applyState(r); return }
+			// 错了停一下给他看正确的;对了很快过去(浮躁的孩子等不了)
+			const ok = r['correct'] === true
+			fbOk.value = ok
+			fbRight.value = str(r['right'])
+			fbPicked.value = picked
+			feedback.value = true
+			focusOn.value = false
+			fbTimer = setTimeout(() => {
+				fbTimer = 0
+				feedback.value = false
+				applyState(r)
+			}, ok ? 350 : FEEDBACK_MS + (dunno ? 300 : 600))
+		}).catch((e: any) => {
+			uni.showToast({ title: errText(e, '没交上,再点一次'), icon: 'none' })
+		}).finally(() => { busy.value = false })
+	}
+	function pick(oi: number) {
+		send({ choice: oi } as UTSJSONObject, oi, false)
+	}
+	function dontKnow() {
+		send({ dont_know: true } as UTSJSONObject, -1, true)
+	}
+	function onInput(e: UniInputEvent) {
+		text.value = e.detail.value
+	}
+	function submitSpell() {
+		if (text.value.trim() == '') return
+		send({ text: text.value } as UTSJSONObject, -1, false)
+	}
+
+	function finishEarly() {
+		if (busy.value) return
+		busy.value = true
+		post<any>('/student/catchup/finish', {}, { timeout: 20000 }).then((s: any) => {
+			exitOpen.value = false
+			applyState(s)
+		}).catch((e: any) => {
+			uni.showToast({ title: errText(e, '没结束成功,再点一次'), icon: 'none' })
+		}).finally(() => { busy.value = false })
+	}
+
+	function startQuiz() {
+		if (guard.accidental()) return
+		introDone.value = true
+		// 「开始摸底」和「不认识」在同一个位置: 这一下不能点穿到下一屏
+		guard.mark()
+		if (qType.value == 'spell') setTimeout(() => { focusOn.value = true }, 60)
+	}
+	function closeExit() {
+		exitOpen.value = false
+		guard.mark()
+	}
+	function onClose() {
+		if (inQuiz.value) exitOpen.value = true
+		else goHome()
+	}
+	function goHome() {
+		exitOpen.value = false
+		back()
+	}
+	function goHomeGuarded() {
+		if (guard.accidental()) return
+		back()
+	}
+
+	onLoad(() => {
+		kbId = uni.onKeyboardHeightChange((r: OnKeyboardHeightChangeCallbackResult) => { kbH.value = r.height })
+		load()
+	})
+	onUnload(() => {
+		uni.offKeyboardHeightChange(kbId)
+		if (fbTimer != 0) clearTimeout(fbTimer)
+	})
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (exitOpen.value) { closeExit(); return true }
+		if (inQuiz.value) { exitOpen.value = true; return true }
+		return false
+	})
+	onReady(() => { refreshScreen() })
+	onShow(() => { refreshScreen() })
+	onResize(() => { refreshScreen(); guard.shift() })
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.cu-center { align-items: center; }
+	.cu-full { width: 100%; }
+	.cu-half { flex-grow: 1; flex-basis: 0px; }
+	.cu-finish { height: 44px; padding: 0 10px; border-radius: 12px; align-items: center; justify-content: center; }
+	.cu-finish-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.cu-off { opacity: 0.5; }
+	.cu-art { width: 132px; height: 132px; }
+	.cu-art-sm { width: 84px; height: 84px; }
+	.cu-num { font-family: 'HQNum'; font-weight: 700; }
+	.cu-rule { width: 100%; background-color: $orange-soft; border-radius: 16px; padding: 12px 14px; align-items: center; }
+	.cu-rule-t { font-size: 16px; line-height: 22px; font-weight: 700; color: $orange-deep; text-align: center; }
+	.cu-rule-s { font-size: 13px; line-height: 18px; font-weight: 600; color: $ink2; margin-top: 2px; text-align: center; }
+	.cu-chips { justify-content: center; }
+	.cu-chip { height: 32px; padding: 0 12px; border-radius: 16px; background-color: $paper2; align-items: center; justify-content: center; margin: 0 4px 6px; }
+	.cu-chip-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.cu-ask { font-size: 13px; font-weight: 700; color: $ink3; text-align: center; }
+	.cu-prompt { padding: 14px 0 6px; align-items: center; }
+	.cu-bigword { font-family: 'BoardWord'; font-weight: 700; color: $ink; text-align: center; }
+	.cu-cn { font-size: 28px; line-height: 35px; font-weight: 700; color: $ink; text-align: center; }
+	.cu-hintrow { justify-content: center; align-items: flex-end; }
+	.cu-hint { font-size: 14px; color: $ink2; }
+	.cu-hint-b { font-family: 'BoardWord'; font-weight: 700; font-size: 16px; color: $orange-deep; }
+	/* 不写 min-height: 换行排列里安卓把它当成不含内边距的高度,选项之间会多出一截空 */
+	.cu-opt { align-items: center; padding: 9px 14px; margin-bottom: 10px; border-radius: 16px; background-color: $paper;
+		border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 3px 0 $edge; }
+	.cu-opt-right { border-color: $green-btn; background-color: $green-soft; box-shadow: 0 3px 0 #BFE8C6; }
+	.cu-opt-wrong { border-color: $coral; background-color: $coral-soft; box-shadow: 0 3px 0 #F6C2C2; }
+	.cu-opt-dim { opacity: 0.5; }
+	.cu-letter { width: 30px; height: 30px; border-radius: 10px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 12px; }
+	.cu-letter-right { background-color: $green-btn; }
+	.cu-letter-wrong { background-color: $coral; }
+	.cu-letter-t { font-family: 'HQNum'; font-weight: 700; font-size: 15px; color: $ink2; }
+	.cu-letter-t-w { color: #FFFFFF; }
+	.cu-opt-t { font-size: 16px; line-height: 22px; font-weight: 600; color: $ink; }
+	.cu-opt-tag { font-size: 12px; font-weight: 700; color: $coral-deep; margin-left: 8px; }
+	.cu-input { height: 58px; border-radius: 16px; border-width: 2px; border-style: solid; border-color: $line; background-color: $paper;
+		font-family: 'BoardWord'; font-size: 24px; font-weight: 700; color: $ink; text-align: center; padding: 0 12px; }
+	.cu-fb { border-radius: 22px; padding: 14px 16px; border-width: 2px; border-style: solid; }
+	.cu-fb-ok { background-color: $green-soft; border-color: #BFE8C6; }
+	.cu-fb-no { background-color: $coral-soft; border-color: #F6C2C2; }
+	.cu-fb-title { font-size: 17px; line-height: 24px; font-weight: 700; }
+	.cu-c-green { color: $green-deep; }
+	.cu-c-coral { color: $coral-deep; }
+	.cu-word { font-family: 'BoardWord'; }
+	.cu-countline { height: 58px; align-items: center; justify-content: center; }
+	.cu-countline-t { font-size: 13px; color: $ink2; text-align: center; }
+	.cu-dunno { background-color: $paper; border-width: 2px; border-style: dashed; border-color: $edge; box-shadow: none; }
+	.cu-dockhint { font-size: 12px; color: $ink3; text-align: center; }
+	.cu-textbtn { height: 44px; align-items: center; justify-content: center; margin-top: 4px; }
+	.cu-textbtn-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.cu-known { align-items: center; padding: 12px 14px; border-radius: 16px; background-color: $green-soft; }
+	.cu-known-n { font-family: 'HQNum'; font-weight: 700; font-size: 30px; line-height: 36px; color: $green-deep; }
+	.cu-resgrid { align-items: flex-start; }
+	.cu-rescol { flex-grow: 1; flex-basis: 0px; }
+	.cu-unit { align-items: center; padding: 10px 12px; border-radius: 12px; }
+	.cu-unit-gap { background-color: $orange-soft; }
+	.cu-unit-wait { background-color: $paper; }
+	.cu-uico { width: 34px; height: 34px; border-radius: 12px; align-items: center; justify-content: center; margin-right: 10px; }
+	.cu-uico-o { background-color: $orange-soft; }
+	.cu-uico-g { background-color: $green-soft; }
+	.cu-uico-w { background-color: $paper2; }
+	.cu-uico-img { width: 24px; height: 24px; }
+	.cu-uname { font-size: 14px; font-weight: 700; color: $ink; }
+	.cu-uname-w { font-size: 14px; color: $ink2; }
+	.cu-allgood { align-items: center; }
+	.cu-sheetrow { align-items: center; }
+	.cu-sheet-art { width: 76px; height: 76px; }
+	.cu-side { width: 316px; }
+	.cu-sidecard { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 16px; margin-bottom: 14px; }
+	.cu-side-h { font-size: 15px; font-weight: 700; color: $ink; }
+	.cu-side-li { font-size: 13px; line-height: 19px; font-weight: 600; color: $ink2; margin-top: 8px; }
+</style>

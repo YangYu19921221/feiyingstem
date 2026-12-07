@@ -1,0 +1,362 @@
+<template>
+	<!-- 线上课堂首页(网页 pages/StudentLiveHome.tsx + styles/pages/live.css,2026-12「折纸课桌」)。
+	     一页两块: 正在 / 还没开始 / 已经下课的直播课,和课件资料(大平板放右边一栏)。
+	     正在直播的课要一眼看出来(玫红框 + 排最前)。两个请求各自失败分开说: 都没取到 = 出错页(写原因 + 再试一次),
+	     不能显示成「还没有线上课」;只有一个没取到,另一块照常,没取到的那块写明没取到。
+	     下课的课: 有回放的能点进去;没回放的也列出来,写清「这节课暂时没有回放」。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
+		<eh-top title="" />
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: '2px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<!-- 页头场景图 -->
+				<view class="lv-scene" :style="{ minHeight: sceneH + 'px', padding: wide ? '24px 28px' : '14px' }">
+					<image class="lv-scene-img" :src="asset('/eh/art/hub-live.jpg')" mode="aspectFill" :style="{ width: contentW + 'px' }" />
+					<view class="lv-tag" :style="{ maxWidth: Math.round((contentW - (wide ? 56 : 28)) * (wide ? 0.46 : 0.64)) + 'px', padding: wide ? '18px 20px' : '14px' }">
+						<text :class="wide ? 'eh-h1 lv-tag-h-w' : 'eh-h1 lv-tag-h'">线上课堂</text>
+						<text class="lv-tag-p">老师的直播课和课件都在这里。</text>
+					</view>
+				</view>
+
+				<!-- 第一次在取 / 两边都没取到又在重取 -->
+				<view v-if="loading && (!fetched || retrying)" :class="twoCol ? 'eh-row lv-lay' : ''">
+					<view :class="twoCol ? 'lv-main' : ''">
+						<view class="eh-section"><view class="pr-skel" style="height: 150px; border-radius: 22px;" /></view>
+						<view class="eh-section">
+							<view class="pr-skel" style="height: 68px; border-radius: 16px;" />
+							<view class="pr-skel pr-mt8" style="height: 68px; border-radius: 16px;" />
+						</view>
+					</view>
+					<view :class="twoCol ? 'lv-side' : ''">
+						<view class="eh-section">
+							<view class="pr-skel" style="height: 64px; border-radius: 16px;" />
+							<view class="pr-skel pr-mt8" style="height: 64px; border-radius: 16px;" />
+						</view>
+					</view>
+				</view>
+
+				<!-- 课和课件都没取到 -->
+				<view v-else-if="!loading && err != ''" class="eh-card lv-mt16">
+					<eh-state kind="error" title="线上课堂没打开" :desc="err + ' 网好了点「再试一次」,正在上的课还能进。'" />
+					<view class="lv-actions">
+						<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t">再试一次</text></view>
+					</view>
+				</view>
+
+				<!-- 真的什么都没有 -->
+				<view v-else-if="fetched && nothing" class="eh-card lv-mt16">
+					<eh-state kind="empty" art="/eh/art/em-live.webp" title="还没有线上课" desc="老师开课或上传课件以后,这里会出现。到上课时间点一下「刷新」就能看到。" />
+					<view class="eh-row lv-actions">
+						<view :class="loading ? 'eh-btn eh-btn-off lv-sm' : 'eh-btn eh-btn-primary lv-sm'" :hover-class="loading ? 'none' : 'eh-btn-down'" @click="load">
+							<text :class="loading ? 'eh-btn-t eh-btn-t-off lv-sm-t' : 'eh-btn-t lv-sm-t'">{{ loading ? '正在看…' : '刷新一下' }}</text>
+						</view>
+						<view class="eh-btn eh-btn-ghost lv-sm pr-ml8" hover-class="eh-btn-down" @click="toLearn"><text class="eh-btn-t eh-btn-t-ink lv-sm-t">回到学习</text></view>
+					</view>
+				</view>
+
+				<view v-else-if="fetched" :class="twoCol ? 'eh-row lv-lay' : ''">
+					<view :class="twoCol ? 'lv-main' : ''">
+						<!-- 正在直播 —— 必须最显眼 -->
+						<view class="eh-section">
+							<view class="eh-section-head">
+								<text class="eh-h2">正在上课</text>
+								<view class="eh-row lv-fresh" :hover-class="loading ? 'none' : 'eh-press'" @click="load">
+									<image class="lv-fresh-ico" src="/static/icons/history-ink.png" mode="aspectFit" />
+									<text class="lv-fresh-t">{{ loading ? '正在看…' : (fetchedAt != '' ? (fetchedAt + ' 看过 · 刷新') : '刷新') }}</text>
+								</view>
+							</view>
+							<view v-if="sessFail" class="eh-card">
+								<eh-state kind="error" title="直播课没取到" desc="网络断了一下,不是没有课。再试一次就好。" />
+								<view class="lv-actions"><view class="eh-btn eh-btn-primary lv-sm" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t lv-sm-t">再试一次</text></view></view>
+							</view>
+							<view v-else-if="living.length > 0">
+								<view v-for="(s, si) in living" :key="num(s['id'])" :class="si > 0 ? 'lv-livecard pr-mt12' : 'lv-livecard'"
+									:style="{ padding: wide ? '20px 22px' : '16px' }" hover-class="eh-press" @click="openSession(num(s['id']))">
+									<view class="eh-row lv-livetop">
+										<view class="eh-grow">
+											<view class="eh-row lv-onair">
+												<view class="lv-onair-dot" :style="{ opacity: blinkOn ? 1 : 0.35 }" />
+												<text class="lv-onair-t">直播中</text>
+											</view>
+											<text class="lv-livecard-t">{{ str(s['title']) }}</text>
+											<text v-if="metaOf(s) != ''" class="eh-t-sm eh-c-muted pr-mt4">{{ metaOf(s) }}</text>
+										</view>
+										<image :class="wide ? 'lv-live-art lv-live-art-w' : 'lv-live-art'" :src="asset('/eh/art/classroom.webp')" mode="aspectFit" />
+									</view>
+									<view class="eh-btn eh-btn-primary pr-lg pr-mt12"><text class="eh-btn-t">进入课堂</text></view>
+								</view>
+							</view>
+							<view v-else class="eh-card eh-row lv-idle">
+								<image class="lv-idle-img" :src="asset('/eh/art/classroom.webp')" mode="aspectFit" />
+								<view class="eh-grow pr-ml12">
+									<text class="eh-h3">现在没有正在上的课</text>
+									<text class="eh-t-sm eh-c-muted pr-mt4">{{ upcoming.length > 0 ? '到上课时间点「刷新」,老师开播了这里会变红。' : '老师开播了这里会变红。' }}</text>
+								</view>
+							</view>
+						</view>
+
+						<!-- 还没开始 -->
+						<view v-if="upcoming.length > 0" class="eh-section">
+							<view class="eh-section-head"><text class="eh-h2">还没开始</text></view>
+							<view class="eh-card lv-list">
+								<view v-for="(s, si) in upcoming" :key="num(s['id'])" :class="si > 0 ? 'eh-li eh-li-line lv-li' : 'eh-li lv-li'">
+									<view class="lv-when">
+										<text class="lv-when-t">{{ whenTop(s) }}</text>
+										<text class="lv-when-s">{{ whenSub(s) }}</text>
+									</view>
+									<view class="eh-grow pr-ml12">
+										<text class="eh-h3 lv-wait-h">{{ str(s['title']) }}</text>
+										<text class="lv-meta">{{ upcomingMeta(s) }}</text>
+									</view>
+								</view>
+							</view>
+						</view>
+
+						<!-- 已经下课: 有回放的能点进去,没回放的照实写 -->
+						<view v-if="replayable.length > 0 || endedNoReplay.length > 0" class="eh-section">
+							<view class="eh-section-head"><text class="eh-h2">已经下课</text></view>
+							<view class="eh-card lv-list">
+								<view v-for="(s, si) in replayable" :key="num(s['id'])" :class="si > 0 ? 'eh-li eh-li-line lv-li' : 'eh-li lv-li'" hover-class="eh-press" @click="openSession(num(s['id']))">
+									<view class="lv-when">
+										<text class="lv-when-t">回放</text>
+										<text class="lv-when-s">{{ num(s['replay_duration']) > 0 ? (Math.round(num(s['replay_duration']) / 60) + ' 分钟') : '可以看' }}</text>
+									</view>
+									<view class="eh-grow pr-ml12">
+										<text class="eh-h3">{{ str(s['title']) }}</text>
+										<text class="lv-meta lv-meta-green">可以看回放</text>
+									</view>
+									<view class="eh-btn eh-btn-ghost lv-sm"><text class="eh-btn-t eh-btn-t-ink lv-sm-t">看回放</text></view>
+								</view>
+								<view v-for="(s, si) in endedShown" :key="num(s['id'])" :class="si > 0 || replayable.length > 0 ? 'eh-li eh-li-line lv-li' : 'eh-li lv-li'">
+									<view class="lv-when">
+										<text class="lv-when-t">{{ endedTop(s) }}</text>
+										<text v-if="endedSub(s) != ''" class="lv-when-s">{{ endedSub(s) }}</text>
+									</view>
+									<view class="eh-grow pr-ml12">
+										<text class="eh-h3 lv-wait-h">{{ str(s['title']) }}</text>
+										<text class="lv-meta">{{ endedMeta(s) }}</text>
+									</view>
+								</view>
+							</view>
+							<view v-if="endedNoReplay.length > ENDED_PREVIEW" class="lv-textbtn" hover-class="eh-press" @click="showAllEnded = !showAllEnded">
+								<text class="lv-textbtn-t">{{ showAllEnded ? '收起' : ('看全部 ' + endedNoReplay.length + ' 节下课的课') }}</text>
+							</view>
+						</view>
+					</view>
+
+					<!-- 课件 -->
+					<view :class="twoCol ? 'lv-side' : ''">
+						<view class="eh-section">
+							<view class="eh-section-head">
+								<text class="eh-h2">课件资料</text>
+								<text class="eh-t-xs eh-c-muted">只能在线看</text>
+							</view>
+							<view v-if="matFail" class="eh-card">
+								<eh-state kind="error" title="课件没取到" desc="网络断了一下,课件都还在。再试一次就好。" />
+								<view class="lv-actions"><view class="eh-btn eh-btn-primary lv-sm" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t lv-sm-t">再试一次</text></view></view>
+							</view>
+							<view v-else-if="materials.length == 0" class="eh-card eh-row lv-idle">
+								<image class="lv-nomat-img" :src="asset('/eh/art/empty.webp')" mode="aspectFit" />
+								<view class="eh-grow pr-ml12">
+									<text class="eh-h3">老师还没上传课件</text>
+									<text class="eh-t-sm eh-c-muted pr-mt4">上课用的讲义传上来以后会在这里。</text>
+								</view>
+							</view>
+							<view v-else class="eh-card lv-list">
+								<view v-for="(m, mi) in materials" :key="num(m['id'])" :class="mi > 0 ? 'eh-li eh-li-line lv-li-m' : 'eh-li lv-li-m'" hover-class="eh-press" @click="openMaterial(num(m['id']))">
+									<view class="lv-pg"><text class="lv-pg-t">{{ str(m['kind']) == 'pdf' ? 'PDF' : '图' }}</text></view>
+									<view class="eh-grow pr-ml12">
+										<text class="eh-h3 lv-trunc">{{ str(m['title']) }}</text>
+										<text class="lv-meta">{{ num(m['page_count']) + ' 页 · 只能在线看' }}</text>
+									</view>
+									<image class="lv-chev" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+								</view>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+		<!-- 悬浮宠物(网页 FloatingPetWidget): 宽 ≥ 900 才有,手机上网页这页有底部导航、不放 -->
+		<eh-petfloat :bottom="screen.bottomInset" :poke="petPoke" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { get } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { num, str, arr, pad2 } from '@/common/mhText'
+
+	const petPoke = ref(0)
+	/** 已经下课、没回放的课先放这么多条,多了点「看全部」 */
+	const ENDED_PREVIEW = 3
+	const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+	const sessions = ref<any[]>([])
+	const materials = ref<any[]>([])
+	const loading = ref(true)
+	const err = ref('')
+	const sessFail = ref(false)
+	const matFail = ref(false)
+	const fetched = ref(false)
+	const fetchedAt = ref('')
+	const showAllEnded = ref(false)
+	const blinkOn = ref(true)
+	let blinkTimer = 0
+
+	const wide = computed((): boolean => screen.width >= 900)
+	const twoCol = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	/** 网页 .eh-scene: 最矮 176(≥ 900 是 230) */
+	const sceneH = computed((): number => (wide.value ? 230 : 176))
+
+	const living = computed((): any[] => sessions.value.filter((s: any): boolean => str(s['status']) == 'live'))
+	const upcoming = computed((): any[] => sessions.value.filter((s: any): boolean => str(s['status']) == 'created'))
+	const replayable = computed((): any[] => sessions.value.filter((s: any): boolean => str(s['status']) == 'ended' && s['replay_available'] === true))
+	const endedNoReplay = computed((): any[] => sessions.value.filter((s: any): boolean => str(s['status']) == 'ended' && s['replay_available'] !== true))
+	const endedShown = computed((): any[] => (showAllEnded.value ? endedNoReplay.value : endedNoReplay.value.slice(0, ENDED_PREVIEW)))
+	const nothing = computed((): boolean => sessions.value.length == 0 && materials.value.length == 0 && !sessFail.value && !matFail.value)
+	/** 上一次两边都没取到、现在正在重取: 先放骨架,别闪一下两张「没取到」 */
+	const retrying = computed((): boolean => loading.value && sessFail.value && matFail.value)
+
+	function parseTime(s: string): Date | null {
+		if (s == '') return null
+		// 后端时间不带时区的按北京时间处理(和网页 new Date 一样,浏览器按本地)
+		const d = new Date(s.replace(' ', 'T'))
+		return isNaN(d.getTime()) ? null : d
+	}
+	function hhmm(d: Date): string {
+		return pad2(d.getHours()) + ':' + pad2(d.getMinutes())
+	}
+	function fmtTime(s: string): string {
+		const d = parseTime(s)
+		if (d == null) return ''
+		return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hhmm(d)
+	}
+	function metaOf(s: any): string {
+		const parts: string[] = []
+		if (str(s['teacher_name']) != '') parts.push(str(s['teacher_name']))
+		if (str(s['description']) != '') parts.push(str(s['description']))
+		return parts.join(' · ')
+	}
+	function whenTop(s: any): string {
+		const d = parseTime(str(s['scheduled_at']))
+		return d != null ? ((d.getMonth() + 1) + '-' + pad2(d.getDate())) : '待定'
+	}
+	function whenSub(s: any): string {
+		const d = parseTime(str(s['scheduled_at']))
+		return d != null ? (WEEK[d.getDay()] + ' ' + hhmm(d)) : '等老师开课'
+	}
+	function upcomingMeta(s: any): string {
+		const parts: string[] = []
+		if (str(s['teacher_name']) != '') parts.push(str(s['teacher_name']))
+		const at = str(s['scheduled_at'])
+		parts.push(at != '' ? ('预计 ' + fmtTime(at) + ' 开始') : '等老师开课')
+		return parts.join(' · ')
+	}
+	/** 接口里有开课时间(started_at)就用,没有退回预约时间;都没有只写「下课了」 */
+	function endedAt(s: any): Date | null {
+		const a = str(s['started_at'])
+		return parseTime(a != '' ? a : str(s['scheduled_at']))
+	}
+	function endedTop(s: any): string {
+		const d = endedAt(s)
+		return d != null ? ((d.getMonth() + 1) + '/' + d.getDate()) : '下课了'
+	}
+	function endedSub(s: any): string {
+		const d = endedAt(s)
+		return d != null ? WEEK[d.getDay()] : ''
+	}
+	function endedMeta(s: any): string {
+		const parts: string[] = []
+		if (str(s['teacher_name']) != '') parts.push(str(s['teacher_name']))
+		parts.push('这节课暂时没有回放')
+		return parts.join(' · ')
+	}
+
+	function fetchAll() {
+		let sFail = false
+		let mFail = false
+		const p1 = get<any>('/student/live/sessions').then((r: any): any[] => arr(r)).catch((): any[] => { sFail = true; return [] })
+		const p2 = get<any>('/student/live/materials').then((r: any): any[] => arr(r)).catch((): any[] => { mFail = true; return [] })
+		Promise.all([p1, p2]).then((res: any[][]) => {
+			sessions.value = res[0]
+			materials.value = res[1]
+			sessFail.value = sFail
+			matFail.value = mFail
+			if (sFail && mFail) err.value = '网络断了一下,课和课件都没取到。不是没有课。'
+			fetched.value = true
+			fetchedAt.value = hhmm(new Date())
+		}).finally(() => { loading.value = false })
+	}
+	function load() {
+		if (loading.value && fetched.value) return
+		loading.value = true
+		err.value = ''
+		fetchAll()
+	}
+
+	function openSession(id: number) { go('/student/live/' + id) }
+	function openMaterial(id: number) { go('/student/materials/' + id) }
+	function toLearn() { go('/student/learn') }
+
+	onLoad(() => { fetchAll() })
+	onShow(() => {
+		refreshScreen()
+		if (blinkTimer == 0) blinkTimer = setInterval(() => { blinkOn.value = !blinkOn.value }, 700)
+	})
+	onHide(() => { if (blinkTimer != 0) { clearInterval(blinkTimer); blinkTimer = 0 } })
+	onUnload(() => { if (blinkTimer != 0) { clearInterval(blinkTimer); blinkTimer = 0 } })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.lv-mt16 { margin-top: 16px; }
+	.lv-scene { border-radius: 22px; overflow: hidden; background-color: #CFEAF8; justify-content: center; }
+	.lv-scene-img { position: absolute; left: 0; top: 0; bottom: 0; }
+	/* 网页 .eh-scene .eh-tag: 白纸签斜 1.2 度 */
+	.lv-tag { align-self: flex-start; border-radius: 18px; background-color: rgba(255, 255, 255, 0.96); transform: rotate(-1.2deg); }
+	.lv-tag-h { font-size: 22px; line-height: 28px; }
+	.lv-tag-h-w { font-size: 28px; line-height: 34px; }
+	.lv-tag-p { font-size: 13px; line-height: 19px; color: $ink2; margin-top: 4px; }
+	.lv-lay { align-items: flex-start; }
+	.lv-main { flex-grow: 1.4; flex-basis: 0px; margin-right: 24px; }
+	.lv-side { flex-grow: 1; flex-basis: 0px; }
+	.lv-actions { align-items: center; justify-content: center; padding: 0 16px 18px; }
+	.lv-sm { height: 40px; padding: 0 14px; border-radius: 12px; }
+	.lv-sm-t { font-size: 14px; }
+	.lv-fresh { align-items: center; height: 36px; padding: 0 10px; border-radius: 10px; }
+	.lv-fresh-ico { width: 15px; height: 15px; margin-right: 6px; }
+	.lv-fresh-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.lv-livecard { background-color: $paper; border-radius: 22px; border-width: 2px; border-style: solid; border-color: $rose; box-shadow: 0 2px 0 $edge; }
+	.lv-livetop { align-items: flex-start; }
+	.lv-onair { align-self: flex-start; align-items: center; height: 24px; padding: 0 10px; border-radius: 12px; background-color: $rose-soft; }
+	.lv-onair-dot { width: 8px; height: 8px; border-radius: 4px; background-color: $rose; margin-right: 6px; }
+	.lv-onair-t { font-size: 12px; font-weight: 700; color: $rose-deep; }
+	.lv-livecard-t { font-size: 19px; line-height: 25px; font-weight: 700; color: $ink; margin-top: 8px; }
+	.lv-live-art { width: 72px; height: 72px; margin-left: 12px; }
+	.lv-live-art-w { width: 96px; height: 96px; }
+	.lv-idle { align-items: center; padding: 14px 16px; }
+	.lv-idle-img { width: 60px; height: 60px; opacity: 0.9; }
+	.lv-nomat-img { width: 64px; height: 64px; }
+	.lv-list { padding: 0; overflow: hidden; }
+	.lv-li { min-height: 68px; }
+	.lv-li-m { min-height: 64px; }
+	.lv-wait-h { color: $ink2; }
+	.lv-when { min-width: 56px; padding: 6px 8px; border-radius: 10px; background-color: $paper2; align-items: center; }
+	.lv-when-t { font-family: 'HQNum'; font-weight: 700; font-size: 13px; color: $ink; }
+	.lv-when-s { font-size: 11px; font-weight: 700; color: $ink2; margin-top: 1px; }
+	.lv-meta { font-size: 12px; color: $ink3; margin-top: 2px; }
+	.lv-meta-green { color: $green-deep; font-weight: 700; }
+	.lv-textbtn { height: 44px; align-items: center; justify-content: center; margin-top: 4px; }
+	.lv-textbtn-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.lv-pg { width: 40px; height: 52px; border-radius: 6px; background-color: $paper2; border-width: 1px; border-style: solid; border-color: $line; align-items: center; justify-content: center; }
+	.lv-pg-t { font-family: 'HQNum'; font-weight: 700; font-size: 11px; color: $ink2; }
+	.lv-trunc { lines: 1; text-overflow: ellipsis; }
+	.lv-chev { width: 16px; height: 16px; margin-left: 8px; opacity: 0.5; }
+</style>

@@ -1,0 +1,235 @@
+<template>
+	<!-- 阅读理解 · 选文章(网页 pages/StudentReadingList.tsx + styles/pages/reading.css「选文章」那段,2026-12「折纸课桌」)。
+	     网页里这是学习 tab 下第一层列表页(带全局导航、不画返回),App 的子页面没有底部导航,场景图左上角多一个返回钮。
+	     筛选收成一排按钮(主题 / 难度 / 只看作业),点开在下面展开一排选项;接口和筛选参数照旧。
+	     老师布置的排在前面单独一组;封面按文章 id 固定一张。筛不出来和真没有文章分开写: 前者给「清空筛选」,后者才说老师还没发布。
+	     没有的: 数字键选筛选项(App 没键盘)。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<!-- 返回放在场景图上面一条(放进场景图左上角会压住白纸签上的标题) -->
+		<eh-top title="" />
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: '2px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+				<!-- 页头场景图 -->
+				<view class="rl-scene" :style="{ minHeight: sceneH + 'px', padding: wide ? '24px 28px' : '14px' }">
+					<image class="rl-scene-img" :src="asset('/eh/art/hub-reading.jpg')" mode="aspectFill" :style="{ width: contentW + 'px' }" />
+					<view class="rl-tag" :style="{ maxWidth: Math.round((contentW - (wide ? 56 : 28)) * (wide ? 0.46 : 0.64)) + 'px', padding: wide ? '18px 20px' : '14px' }">
+						<text class="eh-h1">阅读理解</text>
+						<text class="rl-tag-p">读懂一篇,比刷十道题更重要。读完答几道题,马上看得分和解析。</text>
+					</view>
+				</view>
+
+				<!-- 筛选 -->
+				<view class="rl-filterwrap">
+					<view class="eh-row eh-wrap">
+						<view :class="filter.topic != '' ? 'rl-fbtn rl-on' : 'rl-fbtn'" hover-class="eh-press" @click="toggleMenu('topic')">
+							<text :class="filter.topic != '' ? 'rl-ft rl-ft-on' : 'rl-ft'">主题 </text>
+							<text :class="filter.topic != '' ? 'rl-fb rl-fb-on' : 'rl-fb'">{{ filter.topic != '' ? filter.topic : '全部' }}</text>
+							<image class="rl-fchev" src="/static/icons/chevron-ink.png" mode="aspectFit" :style="{ transform: menu == 'topic' ? 'rotate(-90deg)' : 'rotate(90deg)' }" />
+						</view>
+						<view :class="filter.difficulty > 0 ? 'rl-fbtn rl-on' : 'rl-fbtn'" hover-class="eh-press" @click="toggleMenu('difficulty')">
+							<text :class="filter.difficulty > 0 ? 'rl-ft rl-ft-on' : 'rl-ft'">难度 </text>
+							<text :class="filter.difficulty > 0 ? 'rl-fb rl-fb-on' : 'rl-fb'">{{ filter.difficulty > 0 ? diffLabel(filter.difficulty) : '全部' }}</text>
+							<image class="rl-fchev" src="/static/icons/chevron-ink.png" mode="aspectFit" :style="{ transform: menu == 'difficulty' ? 'rotate(-90deg)' : 'rotate(90deg)' }" />
+						</view>
+						<view :class="filter.onlyAssigned ? 'rl-fbtn rl-on' : 'rl-fbtn'" hover-class="eh-press" @click="toggleAssigned">
+							<view :class="filter.onlyAssigned ? 'rl-sw rl-sw-on' : 'rl-sw'"><view class="rl-knob" :style="{ left: filter.onlyAssigned ? '14px' : '2px' }" /></view>
+							<text :class="filter.onlyAssigned ? 'rl-ft rl-ft-on' : 'rl-ft'">只看作业</text>
+						</view>
+					</view>
+
+					<view v-if="menu == 'topic'" class="eh-card rl-menu">
+						<view v-for="t in TOPICS" :key="'t' + t" :class="filter.topic == t ? 'rl-opt rl-opt-on' : 'rl-opt'" hover-class="eh-press" @click="pickTopic(t)">
+							<text :class="filter.topic == t ? 'rl-opt-t rl-opt-t-on' : 'rl-opt-t'">{{ t == '' ? '全部' : t }}</text>
+						</view>
+					</view>
+					<view v-if="menu == 'difficulty'" class="eh-card rl-menu">
+						<view v-for="d in DIFFS" :key="'d' + d.v" :class="filter.difficulty == d.v ? 'rl-opt rl-opt-on' : 'rl-opt'" hover-class="eh-press" @click="pickDiff(d.v)">
+							<text :class="filter.difficulty == d.v ? 'rl-opt-t rl-opt-t-on' : 'rl-opt-t'">{{ d.label }}</text>
+							<view v-if="d.v > 0" class="rl-dots">
+								<view v-for="k in dotsN" :key="k" :class="k <= d.v ? (filter.difficulty == d.v ? 'rl-dot rl-dot-w' : 'rl-dot rl-dot-on') : (filter.difficulty == d.v ? 'rl-dot rl-dot-wf' : 'rl-dot')" />
+							</view>
+						</view>
+					</view>
+				</view>
+
+				<!-- 加载中 -->
+				<view v-if="loading" class="rl-sec">
+					<view v-for="(k, i) in skels" :key="k" class="rl-skel" :style="{ height: (wide ? 290 : 138) + 'px', marginTop: i > 0 ? '12px' : '0px' }" />
+					<text class="eh-t-sm rl-loadt">正在取文章…</text>
+				</view>
+
+				<view v-else-if="error != ''" class="eh-card rl-state">
+					<eh-state kind="error" title="阅读列表暂时没打开" :desc="error + '不是没有文章,做过的成绩都记着。'">
+						<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t">再试一次</text></view>
+					</eh-state>
+				</view>
+
+				<view v-else-if="passages.length == 0 && filtered" class="eh-card rl-state">
+					<eh-state kind="empty" title="没有符合的文章" :desc="emptyFilterDesc">
+						<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="clearFilter"><text class="eh-btn-t">清空筛选</text></view>
+					</eh-state>
+				</view>
+
+				<view v-else-if="passages.length == 0" class="eh-card rl-state">
+					<eh-state kind="empty" art="/eh/art/em-reading.webp" title="老师还没有发布阅读文章" desc="发布了这里就会出现。先去背今天的单词吧。">
+						<view class="eh-btn eh-btn-ghost" hover-class="eh-btn-down" @click="toLearn"><text class="eh-btn-t-ink">回到学习</text></view>
+					</eh-state>
+				</view>
+
+				<view v-else>
+					<view v-if="assigned.length > 0" class="rl-sec">
+						<view class="eh-section-head">
+							<text class="eh-h2">老师布置的</text>
+							<text class="eh-t-xs">{{ assigned.length + ' 篇' }}</text>
+						</view>
+						<view class="eh-row-top eh-wrap">
+							<view v-for="(p, i) in assigned" :key="p.id" :style="{ marginRight: (i % cols != cols - 1 ? gap : 0) + 'px', marginBottom: gap + 'px' }">
+								<sr-passage :item="p" :width="cardW" :wide="wide" @open="openPassage(p)" />
+							</view>
+						</view>
+					</view>
+					<view v-if="others.length > 0" class="rl-sec">
+						<view class="eh-section-head">
+							<text class="eh-h2">{{ assigned.length > 0 ? '自己挑一篇' : '挑一篇读' }}</text>
+							<text class="eh-t-xs">{{ others.length + ' 篇' }}</text>
+						</view>
+						<view class="eh-row-top eh-wrap">
+							<view v-for="(p, i) in others" :key="p.id" :style="{ marginRight: (i % cols != cols - 1 ? gap : 0) + 'px', marginBottom: gap + 'px' }">
+								<sr-passage :item="p" :width="cardW" :wide="wide" @open="openPassage(p)" />
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { errText } from '@/common/http'
+	import { getStudentPassages } from '@/common/srApi'
+	import type { StudentPassageListItem, PassageFilter } from '@/common/srApi'
+	import { TOPICS, DIFFS, diffLabel } from '@/common/srReading'
+
+	const dotsN: number[] = [1, 2, 3, 4, 5]
+	const skels: number[] = [0, 1, 2]
+	const passages = ref<StudentPassageListItem[]>([])
+	const loading = ref(true)
+	const error = ref('')
+	const filter = ref<PassageFilter>({ topic: '', difficulty: 0, onlyAssigned: false })
+	/** 展开的是哪个选项条: '' / topic / difficulty */
+	const menu = ref('')
+	let shownOnce = false
+
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	/** 网页 .eh-scene: 最矮 176(≥ 900 是 230),白纸签高了就跟着变高 */
+	const sceneH = computed((): number => (wide.value ? 230 : 176))
+	/** 一排几张(网页: 手机 1、≥ 640 两张、≥ 900 三张) */
+	const cols = computed((): number => (screen.width >= 900 ? 3 : (screen.width >= 640 ? 2 : 1)))
+	const gap = computed((): number => (screen.width >= 900 ? 16 : 12))
+	const cardW = computed((): number => Math.floor((contentW.value - gap.value * (cols.value - 1)) / cols.value))
+
+	const filtered = computed((): boolean => filter.value.topic != '' || filter.value.difficulty > 0 || filter.value.onlyAssigned)
+	const filterWords = computed((): string[] => {
+		const out: string[] = []
+		if (filter.value.topic != '') out.push(filter.value.topic)
+		if (filter.value.difficulty > 0) out.push(diffLabel(filter.value.difficulty))
+		if (filter.value.onlyAssigned) out.push('只看作业')
+		return out
+	})
+	const emptyFilterDesc = computed((): string => (filterWords.value.length > 1
+		? '「' + filterWords.value.join(' · ') + '」一起筛,一篇都没有。放宽一点试试。'
+		: '「' + (filterWords.value.length > 0 ? filterWords.value[0] : '') + '」筛不出文章。换一个试试。'))
+	const assigned = computed((): StudentPassageListItem[] => passages.value.filter((p: StudentPassageListItem): boolean => p.is_assigned))
+	const others = computed((): StudentPassageListItem[] => passages.value.filter((p: StudentPassageListItem): boolean => !p.is_assigned))
+
+	async function load() {
+		loading.value = true
+		error.value = ''
+		try {
+			passages.value = await getStudentPassages(filter.value)
+		} catch (e) {
+			error.value = errText(e, '阅读文章暂时没有加载出来,请检查网络后重试。')
+			if (error.value.length > 0 && error.value.charAt(error.value.length - 1) != '。') error.value = error.value + '。'
+		} finally {
+			loading.value = false
+		}
+	}
+
+	function toggleMenu(m: string) { menu.value = menu.value == m ? '' : m }
+	function toggleAssigned() {
+		menu.value = ''
+		filter.value = { topic: filter.value.topic, difficulty: filter.value.difficulty, onlyAssigned: !filter.value.onlyAssigned }
+		load()
+	}
+	function pickTopic(t: string) {
+		menu.value = ''
+		filter.value = { topic: t, difficulty: filter.value.difficulty, onlyAssigned: filter.value.onlyAssigned }
+		load()
+	}
+	function pickDiff(d: number) {
+		menu.value = ''
+		filter.value = { topic: filter.value.topic, difficulty: d, onlyAssigned: filter.value.onlyAssigned }
+		load()
+	}
+	function clearFilter() {
+		filter.value = { topic: '', difficulty: 0, onlyAssigned: false }
+		load()
+	}
+	function openPassage(p: StudentPassageListItem) { go('/student/reading/' + p.id) }
+	function toLearn() { go('/student/learn') }
+
+	onLoad(() => { load() })
+	// 做完一篇回来: 做过几次、最高几分、做完了都变了,重新取一次
+	onShow(() => {
+		refreshScreen()
+		if (shownOnce) load()
+		shownOnce = true
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.rl-scene { border-radius: 22px; overflow: hidden; background-color: #CFEAF8; justify-content: center; }
+	.rl-scene-img { position: absolute; left: 0; top: 0; bottom: 0; }
+	/* 网页 .eh-scene .eh-tag: 白纸签斜 1.2 度 */
+	.rl-tag { align-self: flex-start; border-radius: 18px; background-color: rgba(255, 255, 255, 0.96); transform: rotate(-1.2deg); }
+	.rl-tag-p { font-size: 13px; line-height: 19px; color: $ink2; margin-top: 4px; }
+
+	.rl-filterwrap { margin-top: 14px; }
+	.rl-fbtn { flex-direction: row; align-items: center; height: 44px; padding: 0 12px; border-radius: 14px; background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; margin-right: 8px; margin-bottom: 8px; }
+	.rl-on { background-color: $orange-soft; border-color: $orange-soft; }
+	.rl-ft { font-size: 14px; font-weight: 700; color: $ink2; }
+	.rl-ft-on { color: $orange-deep; }
+	.rl-fb { font-size: 14px; font-weight: 700; color: $ink; }
+	.rl-fb-on { color: $orange-deep; }
+	.rl-fchev { width: 14px; height: 14px; margin-left: 5px; }
+	.rl-sw { width: 30px; height: 18px; border-radius: 9px; background-color: $edge; margin-right: 8px; }
+	.rl-sw-on { background-color: $orange-btn; }
+	.rl-knob { position: absolute; top: 2px; width: 14px; height: 14px; border-radius: 7px; background-color: #FFFFFF; }
+
+	.rl-menu { flex-direction: row; flex-wrap: wrap; padding: 8px 8px 2px; margin-top: 0px; }
+	.rl-opt { flex-direction: row; align-items: center; height: 44px; padding: 0 14px; border-radius: 22px; background-color: $paper2; margin-right: 6px; margin-bottom: 6px; }
+	.rl-opt-on { background-color: $orange-btn; }
+	.rl-opt-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.rl-opt-t-on { color: #FFFFFF; }
+	.rl-dots { flex-direction: row; align-items: center; margin-left: 6px; }
+	.rl-dot { width: 6px; height: 6px; border-radius: 3px; background-color: $edge; margin-right: 2px; }
+	.rl-dot-on { background-color: $yellow-deep; }
+	.rl-dot-w { background-color: #FFFFFF; }
+	.rl-dot-wf { background-color: rgba(255, 255, 255, 0.4); }
+
+	.rl-sec { margin-top: 16px; }
+	.rl-skel { border-radius: 22px; background-color: #F3E9DE; }
+	.rl-loadt { text-align: center; margin-top: 10px; }
+	.rl-state { margin-top: 16px; }
+</style>

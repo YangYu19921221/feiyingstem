@@ -1,0 +1,336 @@
+<template>
+	<!-- 闯关地图(网页 components/pet/TrialMap.tsx + pet.css「闯关地图」)。8 个区域、每个区域 5 关,第 5 关守关;每关按答题表现记 1–3 颗星。
+	     规则(对手是谁、多强、怎么算星)全在后端 services/pet_trial,这里只管画和点。
+	     一张图只画一个区域的 5 关,上面一排区域按钮切换;点一关先看它是谁、几颗星,再点「开打」(打一关吃一场对战场数)。
+	     底部「开打」按钮一直是同一个元素(只换字和样子),不同状态不拆成几个按钮。 -->
+	<view v-if="area != null" id="pbt-map" class="pbt-map" :style="mapStyle">
+		<image class="pbt-bg" :src="asset('/battle-arena/' + area!['arena'] + '.jpg')" mode="aspectFill" :style="{ width: width + 'px', height: mapH + 'px' }" />
+		<view class="pbt-veil" :style="{ width: width + 'px', height: mapH + 'px' }" />
+
+		<view class="eh-row eh-wrap">
+			<view class="pbt-tag"><text class="pbt-tag-t pbt-tag-b">闯关</text></view>
+			<view class="pbt-tag"><text class="pbt-tag-t"><text class="pbt-tag-t">已通过 </text><text class="pbt-tag-t pbt-tag-b">{{ num(data['cleared']) }}</text><text class="pbt-tag-t"> 关</text></text></view>
+			<view class="pbt-tag"><text class="pbt-tag-t"><text class="pbt-tag-t">★ </text><text class="pbt-tag-t pbt-tag-b">{{ num(data['total_stars']) }}</text><text class="pbt-tag-t">{{ ' / ' + maxStars }}</text></text></view>
+			<view v-if="num(data['lap']) > 0" class="pbt-tag"><text class="pbt-tag-t">{{ '第 ' + (num(data['lap']) + 1) + ' 圈 · 对手更强了' }}</text></view>
+		</view>
+
+		<scroll-view direction="horizontal" class="pbt-regions" :style="{ width: innerW + 'px' }" :show-scrollbar="false" :scroll-into-view="intoView" :scroll-with-animation="true">
+			<view class="eh-row pbt-regions-in">
+				<view v-for="a in areas" :key="a['index']" :id="'pbrg' + a['index']" :class="regionClass(a)" @click="pickArea(num(a['index']))">
+					<text :class="regionTextClass(a)">{{ (num(a['index']) + 1) + ' ' + a['name'] + (areaDone(a) ? ' ✓' : '') }}</text>
+				</view>
+			</view>
+		</scroll-view>
+
+		<view class="pbt-trail" :style="{ width: innerW + 'px', height: (holderH + 18 - 3) + 'px' }">
+			<view class="pbt-line" :style="{ left: (innerW * 0.1) + 'px', width: (innerW * 0.8) + 'px', top: lineTop + 'px' }" />
+			<view class="eh-row-top pbt-stops">
+				<view v-for="s in areaStages" :key="s['stage']" class="pbt-stop" :style="{ width: colW + 'px' }">
+					<view class="pbt-holder" :style="{ width: colW + 'px', height: holderH + 'px' }">
+						<view :class="isSel(s) ? 'pbt-ring pbt-ring-on' : 'pbt-ring'" :style="ringStyle(s, 14)">
+							<view :class="isSel(s) ? 'pbt-ring2 pbt-ring2-on' : 'pbt-ring2'" :style="ringStyle(s, 12)">
+								<view :class="'pbt-dot pbt-dot-' + dotKind(s)" :style="ringStyle(s, 0)" :hover-class="s['unlocked'] === true ? 'eh-press' : 'none'" @click="pickStage(s)">
+									<text :class="'pbt-dot-t pbt-dot-t-' + dotKind(s)" :style="{ fontSize: (small ? 16 : 18) + 'px' }">{{ starting == num(s['stage']) ? '…' : num(s['stage']) }}</text>
+								</view>
+							</view>
+						</view>
+					</view>
+					<view class="pbt-under">
+						<view v-if="s['cleared'] === true" class="eh-row">
+							<text class="pbt-star">{{ starsOn(s) }}</text><text class="pbt-star pbt-star-off">{{ starsOff(s) }}</text>
+						</view>
+						<view v-else-if="num(s['stage']) == nextStage || s['boss'] === true" class="pbt-lab">
+							<text class="pbt-lab-t">{{ (num(s['stage']) == nextStage && s['boss'] !== true) ? '下一关' : '守关' }}</text>
+						</view>
+					</view>
+				</view>
+			</view>
+		</view>
+
+		<view v-if="!areaOpen" class="pbt-maplock"><text class="pbt-maplock-t">打赢上一个区域的守关,这里才开放</text></view>
+
+		<view class="pbt-foot">
+			<template v-if="sel != null">
+				<view class="eh-row-top">
+					<image class="pbt-foot-img" :src="asset(getPetImage(sel!['species'] as string, sel!['evolution_stage'] != null ? num(sel!['evolution_stage']) : 1))" mode="aspectFit" />
+					<view class="eh-grow pbt-foot-t">
+						<text class="eh-h3">{{ selAreaName + ' · 第 ' + num(sel!['stage']) + ' 关' + (sel!['boss'] === true ? ' · 守关' : '') }}</text>
+						<text class="pbt-sub"><text class="pbt-sub">{{ '对手 ' + sel!['pet_name'] + (num(sel!['level']) > 0 ? (' Lv.' + num(sel!['level'])) : '') + (sel!['cleared'] === true ? ' · 已通过 ' : (sel!['boss'] === true ? ' · 打赢它开下一个区域' : '')) }}</text><text class="pbt-fstar">{{ sel!['cleared'] === true ? starsOn(sel!) : '' }}</text><text class="pbt-fstar pbt-star-off">{{ sel!['cleared'] === true ? starsOff(sel!) : '' }}</text></text>
+						<text v-if="num(sel!['stage']) == nextStage && num(sel!['attempts']) >= 2" class="pbt-xs pbt-mt4">{{ '这一关试过 ' + num(sel!['attempts']) + ' 次了。答得快(3 秒内)伤害更高,连对 3 题能放大招' }}</text>
+						<text v-if="blockReason != ''" class="pbt-why pbt-mt4">{{ blockReason }}</text>
+						<text v-if="error != ''" class="pbt-err pbt-mt4">{{ error }}</text>
+					</view>
+					<view v-if="!small" :class="btnOff ? 'eh-btn eh-btn-off pbt-ml10' : 'eh-btn eh-btn-primary pbt-ml10'" :hover-class="btnOff ? 'none' : 'eh-btn-down'" @click="tapStart">
+						<text :class="btnOff ? 'eh-btn-t-off' : 'eh-btn-t'">{{ btnText }}</text>
+					</view>
+				</view>
+				<view v-if="small" :class="btnOff ? 'eh-btn eh-btn-off pbt-mt10' : 'eh-btn eh-btn-primary pbt-mt10'" :hover-class="btnOff ? 'none' : 'eh-btn-down'" @click="tapStart">
+					<text :class="btnOff ? 'eh-btn-t-off' : 'eh-btn-t'">{{ btnText }}</text>
+				</view>
+			</template>
+			<view v-else>
+				<text class="eh-h3">这一圈全部通过了</text>
+				<text v-if="error != ''" class="pbt-err pbt-mt4">{{ error }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { getPetImage } from '@/common/petSpecies'
+	import { num } from '@/common/mhText'
+
+	const props = withDefaults(defineProps<{ data: any; width: number; starting?: number; blockReason?: string; error?: string }>(),
+		{ starting: -1, blockReason: '', error: '' })
+	const emit = defineEmits(['start'])
+
+	/** 看的是哪个区域、选的是哪一关(-1 = 默认: 现在打到的那一关) */
+	const areaIdx = ref(-1)
+	const picked = ref(-1)
+	const intoView = ref('')
+
+	// 背景图要铺满整张地图(网页 background cover): 安卓上绝对定位的 top:0 + bottom:0 撑不开高度,量出地图多高再给图
+	const mapH = ref(360)
+	function measure() {
+		const el = uni.getElementById('pbt-map')
+		if (el == null) return
+		el.getBoundingClientRectAsync()!.then((r) => {
+			if (r.height > 0 && Math.abs(r.height - mapH.value) > 1) mapH.value = Math.ceil(r.height)
+		})
+	}
+	onMounted(() => { setTimeout(() => { measure() }, 120) })
+
+	const small = computed((): boolean => screen.width <= 420)
+	const pad = computed((): number => (screen.width >= 900 ? 20 : 14))
+	const innerW = computed((): number => props.width - pad.value * 2)
+	const mapStyle = computed(() => ({
+		width: props.width + 'px',
+		padding: pad.value + 'px',
+		minHeight: (screen.width >= 900 ? 260 : 222) + 'px',
+	}))
+
+	const areas = computed((): any[] => {
+		const v = props.data != null ? props.data['areas'] : null
+		return Array.isArray(v) ? (v as any[]) : []
+	})
+	function stagesOf(a: any): any[] {
+		const v = a != null ? a['stages'] : null
+		return Array.isArray(v) ? (v as any[]) : []
+	}
+	const nextStage = computed((): number => num(props.data != null ? props.data['next_stage'] : 0))
+	const all = computed((): any[] => {
+		const out: any[] = []
+		for (const a of areas.value) {
+			for (const s of stagesOf(a)) out.push(s)
+		}
+		return out
+	})
+	const maxStars = computed((): number => all.value.length * 3)
+	const next = computed((): any | null => {
+		for (const s of all.value) { if (num(s['stage']) == nextStage.value) return s }
+		return null
+	})
+	function areaOfStage(stage: number): any | null {
+		for (const a of areas.value) {
+			for (const s of stagesOf(a)) { if (num(s['stage']) == stage) return a }
+		}
+		return null
+	}
+	const nextArea = computed((): any | null => {
+		const a = areaOfStage(nextStage.value)
+		if (a != null) return a
+		return areas.value.length > 0 ? areas.value[0] : null
+	})
+	const area = computed((): any | null => {
+		if (areaIdx.value >= 0) {
+			for (const a of areas.value) { if (num(a['index']) == areaIdx.value) return a }
+		}
+		return nextArea.value
+	})
+	const areaStages = computed((): any[] => stagesOf(area.value))
+	const areaOpen = computed((): boolean => areaStages.value.some((s: any): boolean => s['unlocked'] === true))
+	const sel = computed((): any | null => {
+		if (picked.value >= 0) {
+			for (const s of all.value) { if (num(s['stage']) == picked.value && s['unlocked'] === true) return s }
+		}
+		return next.value
+	})
+	const selAreaName = computed((): string => {
+		let a: any | null = null
+		if (sel.value != null) a = areaOfStage(num(sel.value!['stage']))
+		if (a == null) a = nextArea.value
+		return a != null ? String(a['name'] ?? '') : ''
+	})
+	const busy = computed((): boolean => props.starting >= 0)
+	const btnOff = computed((): boolean => busy.value || props.blockReason != '')
+	const btnText = computed((): string => {
+		const s = sel.value
+		if (s == null) return ''
+		if (props.starting == num(s['stage'])) return '正在进场…'
+		if (props.blockReason != '') return '现在还不能打'
+		return s['cleared'] === true ? '再打一次' : '开打'
+	})
+
+	// ---- 五个圆点的尺寸(网页 ≤ 420 宽时缩小一档) ----
+	const dotD = computed((): number => (small.value ? 46 : 52))
+	const bossD = computed((): number => (small.value ? 54 : 60))
+	/** 每个圆点外面垫一个固定大小的框(选中的那一圈画在框里,选不选中都不挪位置);圆点贴框底,和网页「底边对齐」一样 */
+	const holderH = computed((): number => bossD.value + 14)
+	const colW = computed((): number => innerW.value / 5)
+	const lineTop = computed((): number => holderH.value - 7 - dotD.value / 2 - 3)
+	function dOf(s: any): number { return s['boss'] === true ? bossD.value : dotD.value }
+	function ringStyle(s: any, extra: number) {
+		const d = dOf(s) + extra
+		return { width: d + 'px', height: d + 'px', borderRadius: (d / 2) + 'px' }
+	}
+	function isSel(s: any): boolean {
+		return sel.value != null && num(sel.value!['stage']) == num(s['stage'])
+	}
+	/** 圆点的样子: 现在这一关 > 守关(没开 / 开了)> 通过了 > 开了没过 > 还没开 */
+	function dotKind(s: any): string {
+		if (num(s['stage']) == nextStage.value) return 'now'
+		if (s['boss'] === true) return s['unlocked'] === true ? 'boss' : 'bosslock'
+		if (s['cleared'] === true) return 'done'
+		if (s['unlocked'] === true) return 'open'
+		return 'base'
+	}
+	function starsOn(s: any): string {
+		const n = Math.max(0, Math.min(3, num(s['stars'])))
+		return '★'.repeat(n)
+	}
+	function starsOff(s: any): string {
+		const n = Math.max(0, Math.min(3, num(s['stars'])))
+		return '★'.repeat(3 - n)
+	}
+
+	function areaDone(a: any): boolean {
+		const st = stagesOf(a)
+		return st.length > 0 && st.every((s: any): boolean => s['cleared'] === true)
+	}
+	function areaOpenOf(a: any): boolean {
+		return stagesOf(a).some((s: any): boolean => s['unlocked'] === true)
+	}
+	function isNowArea(a: any): boolean {
+		return nextArea.value != null && num(a['index']) == num(nextArea.value!['index'])
+	}
+	function isOnArea(a: any): boolean {
+		return area.value != null && num(a['index']) == num(area.value!['index'])
+	}
+	function regionClass(a: any): string {
+		if (isOnArea(a)) return 'pbt-rg pbt-rg-on'
+		if (areaDone(a)) return 'pbt-rg'
+		if (isNowArea(a)) return 'pbt-rg pbt-rg-now'
+		if (!areaOpenOf(a)) return 'pbt-rg pbt-rg-lock'
+		return 'pbt-rg'
+	}
+	function regionTextClass(a: any): string {
+		if (isOnArea(a)) return 'pbt-rg-t pbt-rg-t-on'
+		if (areaDone(a)) return 'pbt-rg-t pbt-rg-t-done'
+		if (isNowArea(a)) return 'pbt-rg-t pbt-rg-t-now'
+		if (!areaOpenOf(a)) return 'pbt-rg-t pbt-rg-t-lock'
+		return 'pbt-rg-t'
+	}
+
+	function pickArea(idx: number) {
+		areaIdx.value = idx
+		let a: any | null = null
+		for (const x of areas.value) { if (num(x['index']) == idx) a = x }
+		// 切到别的区域: 选它里面最靠后的一个开了的关(没开放的区域不选,底下照旧写现在这一关)
+		const open = stagesOf(a).filter((s: any): boolean => s['unlocked'] === true)
+		if (open.length > 0) picked.value = num(open[open.length - 1]['stage'])
+	}
+	function pickStage(s: any) {
+		if (s['unlocked'] !== true) return
+		picked.value = num(s['stage'])
+	}
+	function tapStart() {
+		if (btnOff.value || sel.value == null) return
+		emit('start', num(sel.value!['stage']))
+	}
+
+	// 进来时把「现在打到的那个区域」的按钮滚进视野(手机上一排放不下 8 个)
+	function scrollToNow() {
+		const a = nextArea.value
+		if (a == null) return
+		intoView.value = ''
+		const id = 'pbrg' + num(a['index'])
+		setTimeout(() => { intoView.value = id }, 120)
+	}
+	watch((): number => (nextArea.value != null ? num(nextArea.value!['index']) : -1), () => { scrollToNow() })
+	onMounted(() => { scrollToNow() })
+	// 地图里的内容变了(换区域、点了另一关、出了一行提示),高度会变,重量一次
+	watch(() => props.width + '|' + areaIdx.value + '|' + picked.value + '|' + props.error + '|' + props.blockReason + '|' + props.starting, () => {
+		setTimeout(() => { measure() }, 60)
+		setTimeout(() => { measure() }, 360)
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pbt-map { position: relative; overflow: hidden; border-radius: 22px; background-color: $sky-soft; box-shadow: 0 2px 0 $edge; }
+	.pbt-bg { position: absolute; left: 0; top: 0; bottom: 0; }
+	.pbt-veil { position: absolute; left: 0; top: 0; bottom: 0; background-color: rgba(255, 255, 255, 0.35); }
+
+	.pbt-tag { padding: 3px 10px; border-radius: 12px; background-color: rgba(255, 255, 255, 0.92); margin-right: 8px; margin-bottom: 6px; }
+	.pbt-tag-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.pbt-tag-b { color: $ink; }
+
+	.pbt-regions { height: 42px; margin-top: 4px; }
+	.pbt-regions-in { height: 42px; padding-left: 1px; padding-right: 1px; }
+	.pbt-rg { flex-direction: row; align-items: center; height: 34px; padding: 0 12px; border-radius: 17px; margin-right: 6px;
+		background-color: rgba(255, 255, 255, 0.9); border-width: 2px; border-style: solid; border-color: rgba(0, 0, 0, 0); }
+	.pbt-rg-now { border-color: $orange; }
+	.pbt-rg-lock { background-color: rgba(255, 255, 255, 0.6); }
+	.pbt-rg-on { background-color: $orange-btn; border-color: $orange-btn; }
+	.pbt-rg-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.pbt-rg-t-done { color: $green-deep; }
+	.pbt-rg-t-now { color: $orange-deep; }
+	.pbt-rg-t-lock { color: $ink3; }
+	.pbt-rg-t-on { color: #FFFFFF; }
+
+	.pbt-trail { position: relative; margin-top: 12px; overflow: visible; }
+	.pbt-line { position: absolute; height: 6px; border-radius: 3px; background-color: rgba(255, 255, 255, 0.85); }
+	.pbt-stops { overflow: visible; }
+	.pbt-stop { align-items: center; overflow: visible; }
+	.pbt-holder { align-items: center; justify-content: flex-end; overflow: visible; }
+	.pbt-ring { align-items: center; justify-content: center; overflow: visible; }
+	.pbt-ring-on { background-color: rgba(43, 33, 24, 0.35); }
+	.pbt-ring2 { align-items: center; justify-content: center; overflow: visible; border-width: 3px; border-style: solid; border-color: rgba(0, 0, 0, 0); }
+	.pbt-ring2-on { border-color: #FFFFFF; }
+	.pbt-dot { align-items: center; justify-content: center; background-color: #FFFFFF; border-width: 3px; border-style: solid; border-color: $edge; }
+	.pbt-dot-base { opacity: 1; }
+	.pbt-dot-done { border-color: $green-btn; }
+	.pbt-dot-open { border-color: $orange; }
+	.pbt-dot-now { background-color: $orange-btn; border-color: #FFFFFF; box-shadow: 0 4px 0 $orange-edge; }
+	.pbt-dot-boss { background-color: $navy; border-color: #FFFFFF; }
+	.pbt-dot-bosslock { background-color: #8DA2C6; border-color: #FFFFFF; }
+	.pbt-dot-t { font-family: 'HQNum'; font-weight: 700; color: $ink3; }
+	.pbt-dot-t-base { opacity: 1; }
+	.pbt-dot-t-done { color: $green-deep; }
+	.pbt-dot-t-open { color: $orange-deep; }
+	.pbt-dot-t-now { color: #FFFFFF; }
+	.pbt-dot-t-boss { color: #FFFFFF; }
+	.pbt-dot-t-bosslock { color: #FFFFFF; }
+	.pbt-under { height: 18px; margin-top: -3px; align-items: center; justify-content: center; }
+	.pbt-star { font-size: 12px; color: $yellow-deep; letter-spacing: -1px; }
+	.pbt-star-off { color: rgba(43, 33, 24, 0.2); }
+	.pbt-lab { padding: 0 6px; border-radius: 8px; background-color: rgba(255, 255, 255, 0.88); }
+	.pbt-lab-t { font-size: 11px; font-weight: 700; color: $ink; }
+
+	.pbt-maplock { margin-top: 12px; padding: 6px 10px; border-radius: 12px; background-color: rgba(255, 255, 255, 0.9); align-items: center; }
+	.pbt-maplock-t { font-size: 13px; font-weight: 700; color: $ink2; text-align: center; }
+
+	.pbt-foot { margin-top: 16px; padding: 10px 12px; border-radius: 16px; background-color: rgba(255, 255, 255, 0.95); }
+	.pbt-foot-img { width: 56px; height: 56px; }
+	.pbt-foot-t { margin-left: 10px; }
+	.pbt-sub { font-size: 13px; line-height: 20px; color: $ink2; }
+	.pbt-fstar { font-size: 13px; color: $yellow-deep; letter-spacing: -1px; }
+	.pbt-xs { font-size: 12px; line-height: 18px; color: $ink2; }
+	.pbt-why { font-size: 13px; line-height: 20px; font-weight: 700; color: $orange-deep; }
+	.pbt-err { font-size: 13px; line-height: 20px; font-weight: 700; color: $coral-deep; }
+	.pbt-mt4 { margin-top: 4px; }
+	.pbt-mt10 { margin-top: 10px; }
+	.pbt-ml10 { margin-left: 10px; align-self: center; }
+</style>

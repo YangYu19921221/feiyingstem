@@ -1,0 +1,61 @@
+<template>
+	<!-- 学生端主导航: 今天 / 学习 / 问老师 / 乐园 / 我的(问老师只在本校开了小鹰老师时有)。
+	     手机在底部;平板(tablet / wide)变成左边 96px 竖栏,和网页版电脑上一样。 -->
+	<view v-if="rail" class="nv-rail" :style="{ paddingTop: (topInset + 8) + 'px', height: height + 'px' }">
+		<image class="nv-brand" src="/static/eagle-orange.png" mode="aspectFit" />
+		<view v-for="t in tabs" :key="t.id" :class="t.id === current ? 'nv-rail-item nv-rail-on' : 'nv-rail-item'" @click="pick(t.id)">
+			<image v-if="t.id === 'ask'" class="nv-ask-rail" src="/static/tutor-avatar.jpg" mode="aspectFill" />
+			<image v-else class="nv-ico" :src="'/static/icons/' + t.icon + (t.id === current ? '-on' : '-off') + '.png'" mode="aspectFit" />
+			<text :class="t.id === current || t.id === 'ask' ? 'nv-label-on' : 'nv-label'">{{ t.label }}</text>
+		</view>
+	</view>
+	<view v-else class="nv-bar" :style="{ paddingBottom: (bottomInset + 6) + 'px' }">
+		<view v-for="t in tabs" :key="t.id" :class="t.id === 'ask' ? 'nv-item nv-item-ask' : 'nv-item'" @click="pick(t.id)">
+			<view v-if="t.id === 'ask'" class="nv-ask">
+				<image class="nv-ask-img" src="/static/tutor-avatar.jpg" mode="aspectFill" />
+			</view>
+			<image v-else class="nv-ico" :src="'/static/icons/' + t.icon + (t.id === current ? '-on' : '-off') + '.png'" mode="aspectFit" />
+			<text :class="t.id === current || t.id === 'ask' ? 'nv-label-on' : 'nv-label'">{{ t.label }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	export type NavTab = { id: string; label: string; icon: string }
+
+	const props = defineProps<{
+		tabs: NavTab[]
+		current: string
+		rail: boolean
+		topInset: number
+		bottomInset: number
+		height: number
+	}>()
+	const emit = defineEmits<{ (e: 'pick', id: string): void }>()
+
+	function pick(id: string) {
+		emit('pick', id)
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.nv-bar { flex-direction: row; align-items: flex-end; background-color: $paper; border-top-width: 1px; border-top-style: solid;
+		border-top-color: $line; padding-top: 6px; padding-left: 6px; padding-right: 6px; box-shadow: 0 -2px 10px rgba(110, 62, 18, 0.10); }
+	.nv-item { flex: 1; height: 52px; align-items: center; justify-content: center; }
+	.nv-item-ask { height: 70px; justify-content: flex-end; padding-bottom: 4px; }
+	.nv-ico { width: 26px; height: 26px; margin-bottom: 2px; }
+	.nv-label { font-size: 12px; font-weight: 700; color: $ink3; }
+	.nv-label-on { font-size: 12px; font-weight: 700; color: $orange-deep; }
+	.nv-ask { width: 52px; height: 52px; border-radius: 26px; overflow: hidden; border-width: 3px; border-style: solid; border-color: $paper;
+		background-color: $orange; box-shadow: 0 3px 0 $orange-edge; margin-bottom: 2px; }
+	.nv-ask-img { width: 46px; height: 46px; }
+
+	.nv-rail { width: 96px; background-color: $paper; border-right-width: 1px; border-right-style: solid; border-right-color: $line;
+		align-items: center; padding-left: 10px; padding-right: 10px; }
+	.nv-brand { width: 38px; height: 38px; margin-bottom: 18px; }
+	.nv-rail-item { width: 76px; height: 68px; border-radius: 14px; align-items: center; justify-content: center; margin-bottom: 6px; }
+	.nv-rail-on { background-color: $orange-soft; }
+	.nv-ask-rail { width: 44px; height: 44px; border-radius: 22px; margin-bottom: 2px; }
+</style>

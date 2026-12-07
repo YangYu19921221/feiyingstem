@@ -1,0 +1,130 @@
+<template>
+	<!-- 宠物排行(网页 pages/PetPage.tsx 的 LeaderboardView,地址 /student/pet?view=rank)。
+	     只写自己的名字;别人只显示宠物和等级(不公开点名)。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top title="宠物排行" sub="按进化阶段和等级 · 前 50 名" lined />
+		<scroll-view direction="vertical" class="eh-grow" :show-scrollbar="false">
+			<view :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: pageTop() + 'px', paddingBottom: (28 + screen.bottomInset) + 'px', alignItems: 'center' }">
+				<view v-if="loading && data == null" class="eh-card pr-list" :style="{ width: listW + 'px' }">
+					<view v-for="i in [0, 1, 2, 3, 4]" :key="i" class="pr-row"><view class="pr-skel" /></view>
+				</view>
+
+				<view v-else-if="error != ''" class="eh-card pr-list" :style="{ width: listW + 'px' }">
+					<eh-state kind="error" title="排行没取到" :desc="error + '。你的宠物都还在,再试一次就好。'">
+						<view :class="loading ? 'eh-btn eh-btn-off eh-btn-sm' : 'eh-btn eh-btn-primary eh-btn-sm'" hover-class="eh-btn-down" @click="load">
+							<text :class="loading ? 'eh-btn-t-sm pr-off-t' : 'eh-btn-t-sm'">{{ loading ? '正在取…' : '再试一次' }}</text>
+						</view>
+					</eh-state>
+				</view>
+
+				<view v-else-if="entries.length == 0" class="eh-card pr-list" :style="{ width: listW + 'px' }">
+					<eh-state kind="empty" art="/eh/art/em-rank.webp" title="还没有宠物上榜" desc="大家领养了伙伴以后,这里就会排出来。" />
+				</view>
+
+				<view v-else :style="{ width: listW + 'px' }">
+					<view v-if="myRank > 0" class="eh-row eh-wrap pr-tip">
+						<text class="eh-t-sm">你排在第 </text><text class="pr-tipnum">{{ myRank }}</text><text class="eh-t-sm"> 名 · 多背单词、做完练习,伙伴就长得快</text>
+					</view>
+					<view class="eh-card pr-list">
+						<view v-for="(e, ei) in entries" :key="e['rank']" :class="rowClass(e, ei)">
+							<text :class="noClass(e)">{{ num(e['rank']) }}</text>
+							<pe-art :image="getPetImage(e['species'] as string, num(e['evolution_stage']))" :size="44" />
+							<view class="eh-grow pr-ml12">
+								<text class="eh-h3 pr-ell">{{ isMe(e) ? ('我的' + e['pet_name']) : e['pet_name'] }}</text>
+								<text class="eh-t-sm pr-ell">{{ isMe(e) ? myLine : ('同学的伙伴 · Lv.' + num(e['level']) + ' · ' + (e['evolution_stage_name'] ?? '')) }}</text>
+							</view>
+						</view>
+						<view v-if="myRank > 0 && !meInList && pet != null" class="eh-row pr-row pr-row-line pr-me">
+							<text class="pr-no pr-no-me">{{ myRank }}</text>
+							<pe-art :image="getPetImage(pet!['species'] as string, num(pet!['evolution_stage']))" :size="44" />
+							<view class="eh-grow pr-ml12">
+								<text class="eh-h3 pr-ell">{{ '我的' + pet!['name'] }}</text>
+								<text class="eh-t-sm pr-ell">{{ myLine }}</text>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad, pageTop } from '@/common/screen'
+	import { get, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { num } from '@/common/mhText'
+	import { getPetImage } from '@/common/petSpecies'
+
+	const loading = ref(true)
+	const error = ref('')
+	const data = ref<any | null>(null)
+	const pet = ref<any | null>(null)
+
+	const pad = computed(() => pagePad())
+	const side = computed(() => pad.value + Math.max(0, (screen.width - 1180) / 2))
+	const listW = computed(() => Math.min(680, Math.min(1180, screen.width) - pad.value * 2))
+
+	const entries = computed((): any[] => (data.value != null ? ((data.value!['entries'] ?? []) as any[]) : []))
+	const myRank = computed((): number => (data.value != null && data.value!['my_rank'] != null ? num(data.value!['my_rank']) : 0))
+	const meInList = computed(() => entries.value.some((e: any) => num(e['rank']) == myRank.value))
+	const myLine = computed(() => {
+		const p = pet.value
+		if (p == null) return ''
+		const lv = num(p['level'])
+		const xpLeft = Math.max(0, num(p['xp_to_next_level']) - num(p['experience']))
+		let above: any | null = null
+		if (myRank.value > 1) {
+			for (const e of entries.value) {
+				if (num(e['rank']) == myRank.value - 1) above = e
+			}
+		}
+		let tail = ''
+		if (above != null && num(above['level']) > lv) tail = ',离第 ' + num(above['rank']) + ' 名还差 ' + (num(above['level']) - lv) + ' 级'
+		return 'Lv.' + lv + ' · 再拿 ' + xpLeft + ' 经验升 Lv.' + (lv + 1) + tail
+	})
+
+	function isMe(e: any): boolean { return myRank.value > 0 && num(e['rank']) == myRank.value }
+	function rowClass(e: any, i: number): string {
+		let c = 'eh-row pr-row'
+		if (i > 0) c += ' pr-row-line'
+		if (isMe(e)) c += ' pr-me'
+		return c
+	}
+	function noClass(e: any): string {
+		if (isMe(e)) return 'pr-no pr-no-me'
+		return num(e['rank']) <= 3 ? 'pr-no pr-no-top' : 'pr-no'
+	}
+
+	function load() {
+		loading.value = true
+		error.value = ''
+		get<any>('/student/pet').then((p) => { pet.value = p }).catch(() => {})
+		get<any>('/student/pet/leaderboard').then((r) => { data.value = r; loading.value = false }).catch((e: any) => {
+			loading.value = false
+			error.value = errText(e, '没连上服务器')
+		})
+	}
+
+	onLoad(() => { load() })
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pr-list { overflow: hidden; }
+	.pr-row { padding: 10px 14px; min-height: 44px; }
+	.pr-row-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.pr-me { background-color: $orange-soft; }
+	.pr-skel { height: 44px; border-radius: 14px; background-color: #F3E9DE; }
+	.pr-no { width: 30px; text-align: center; font-family: 'HQNum'; font-weight: 700; font-size: 17px; line-height: 22px; color: $ink3; margin-right: 12px; }
+	.pr-no-top { color: $yellow-deep; }
+	.pr-no-me { color: $orange-deep; }
+	.pr-ml12 { margin-left: 12px; }
+	.pr-ell { lines: 1; text-overflow: ellipsis; }
+	.pr-tip { margin-bottom: 10px; }
+	.pr-tipnum { font-family: 'HQNum'; font-size: 14px; line-height: 19px; font-weight: 700; color: $orange-deep; }
+	.pr-off-t { color: #9C8B7B; }
+</style>

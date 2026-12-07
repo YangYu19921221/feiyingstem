@@ -1,0 +1,638 @@
+<template>
+	<!-- 光荣榜(网页 pages/StudentLeaderboard.tsx + components/leaderboard/{Podium,RankList,shared} + styles/pages/leaderboard.css)。
+	     规矩: 不公开点名、不出现「垫底」「倒数」;「我的位置」只说下一步能做到的(再背几个词追上前一名)。榜单口径全在后端。
+	     三组切换(范围 / 比什么 / 时间): 手机一行三个下拉,点任意一个弹一张弹层一起换;宽 ≥ 900 一行三组按钮。
+	     直播打码: 右上角「打码」,开了姓名一律「杨同学」(存本机 live_privacy_mode,和网页同一个键),在拿到数据那一步统一换掉。
+	     手机上「我的位置」钉在屏幕底部;宽屏在右栏。领奖台的台子从卡片下沿升上来、头像跟着冒出来(金 → 银 → 铜)。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
+		<scroll-view direction="vertical" class="eh-grow" :scroll-top="scrollTop" :scroll-with-animation="true" @scroll="onScroll">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: (screen.topInset + 4) + 'px', paddingBottom: (wide ? 28 + screen.bottomInset : 150 + screen.bottomInset) + 'px' }">
+				<!-- 页头 -->
+				<view class="eh-row lb-head">
+					<view class="lb-back" hover-class="eh-press" @click="back"><image class="lb-back-ico" src="/static/icons/back-ink.png" mode="aspectFit" /></view>
+					<image v-if="screen.width >= 700" class="lb-headart" :src="asset('/eh/art/pg-leaderboard.webp')" mode="aspectFit" />
+					<text class="eh-h1 eh-grow lb-h1">光荣榜</text>
+					<view :class="privacy ? 'lb-mask lb-mask-on' : 'lb-mask'" hover-class="eh-press" @click="togglePrivacy">
+						<text :class="privacy ? 'lb-mask-t lb-mask-t-on' : 'lb-mask-t'">{{ privacy ? '已打码' : '打码' }}</text>
+					</view>
+				</view>
+
+				<!-- 手机: 一行三个下拉 -->
+				<view v-if="!wide" class="eh-row">
+					<view v-if="hasClass" class="eh-row lb-fsel" hover-class="lb-fsel-down" @click="filterOpen = true">
+						<text class="lb-fsel-t">{{ scopeLabel }}</text><image class="lb-down" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+					</view>
+					<view :class="hasClass ? 'eh-row lb-fsel lb-fsel-gap' : 'eh-row lb-fsel'" hover-class="lb-fsel-down" @click="filterOpen = true">
+						<text class="lb-fsel-t">{{ kindLabel }}</text><image class="lb-down" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+					</view>
+					<view class="eh-row lb-fsel lb-fsel-gap" hover-class="lb-fsel-down" @click="filterOpen = true">
+						<text class="lb-fsel-t">{{ periodLabel }}</text><image class="lb-down" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+					</view>
+				</view>
+				<!-- 电脑 / 平板横放: 一行三组按钮 -->
+				<view v-else class="eh-row eh-wrap">
+					<view v-if="hasClass" class="eh-row lb-pills lb-pills-d">
+						<view v-for="s in scopeTabs" :key="s.id" :class="scope == s.id ? 'lb-pill lb-pill-d lb-pill-on' : 'lb-pill lb-pill-d'" @click="setScope(s.id)">
+							<text :class="scope == s.id ? 'lb-pill-t lb-pill-t-on' : 'lb-pill-t'">{{ s.label }}</text>
+						</view>
+					</view>
+					<view class="eh-row lb-pills lb-pills-d">
+						<view v-for="t in KIND_TABS" :key="t.id" :class="kind == t.id ? 'lb-pill lb-pill-d lb-pill-on' : 'lb-pill lb-pill-d'" @click="setKind(t.id)">
+							<text :class="kind == t.id ? 'lb-pill-t lb-pill-t-on' : 'lb-pill-t'">{{ t.label }}</text>
+						</view>
+					</view>
+					<view class="eh-row lb-pills lb-pills-d">
+						<view v-for="p in PERIOD_TABS" :key="p.id" :class="period == p.id ? 'lb-pill lb-pill-d lb-pill-on' : 'lb-pill lb-pill-d'" @click="setPeriod(p.id)">
+							<text :class="period == p.id ? 'lb-pill-t lb-pill-t-on' : 'lb-pill-t'">{{ p.label }}</text>
+						</view>
+					</view>
+				</view>
+
+				<text class="lb-desc">{{ desc }}</text>
+
+				<!-- 加载中 -->
+				<view v-if="loading" :class="wide ? 'eh-row-top lb-mt12' : 'lb-mt12'">
+					<view :style="{ width: leftW + 'px' }">
+						<view class="eh-card lb-podium">
+							<view class="eh-row lb-pod" :style="{ width: podW + 'px', alignSelf: 'center' }">
+								<view v-for="(s, i) in SK" :key="i" class="lb-col" :style="{ width: colW(i == 1 ? 1 : 2) + 'px', marginLeft: (i > 0 ? podGap : 0) + 'px' }">
+									<view class="lb-crown" />
+									<view class="lb-skel" :style="{ width: s + 'px', height: s + 'px', borderRadius: (s / 2) + 'px' }" />
+									<view class="lb-skel lb-mt8" :style="{ width: '56px', height: '14px' }" />
+									<view class="lb-skel lb-ped-sk" :style="{ height: SK_PED[i] + 'px' }" />
+								</view>
+							</view>
+						</view>
+						<view class="eh-row lb-grp"><text class="lb-grp-t">第 4 名起</text><view class="lb-grp-line" /></view>
+						<view class="eh-card lb-rk">
+							<view v-for="i in 3" :key="i" class="eh-row lb-row">
+								<view class="lb-skel" :style="{ width: '26px', height: '16px' }" />
+								<view class="lb-skel lb-ml12" :style="{ width: '34px', height: '34px', borderRadius: '17px' }" />
+								<view class="lb-skel lb-ml12 eh-grow" :style="{ height: '16px' }" />
+							</view>
+						</view>
+					</view>
+				</view>
+
+				<!-- 出错 -->
+				<view v-else-if="loadError || view == null" class="eh-card lb-mt12">
+					<eh-state kind="error" title="光荣榜没加载出来" :desc="'检查一下网络再试一次,你的学习记录不受影响。\n原因:' + (loadErrorMsg != '' ? loadErrorMsg : '网络没连上')">
+						<view class="eh-btn eh-btn-primary lb-wide" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t">再试一次</text></view>
+					</eh-state>
+				</view>
+
+				<!-- 榜 -->
+				<view v-else :class="wide ? 'eh-row-top lb-mt12' : 'lb-mt12'">
+					<view :style="{ width: leftW + 'px' }">
+						<!-- 领奖台: 金最高居中,银在左,铜在右 -->
+						<view class="eh-card lb-podium" :style="{ paddingLeft: (wide ? 24 : 10) + 'px', paddingRight: (wide ? 24 : 10) + 'px', paddingTop: (wide ? 18 : 14) + 'px' }">
+							<view class="eh-row lb-pod" :style="{ width: podW + 'px', alignSelf: 'center' }">
+								<view v-for="(place, pi) in PLACE_ORDER" :key="place" class="lb-col" :style="{ width: colW(place) + 'px', marginLeft: (pi > 0 ? podGap : 0) + 'px' }">
+									<view class="lb-pop" :style="popStyle(place)">
+										<view class="lb-crown"><text class="lb-crown-t">{{ entryAt(place) != null && place == 1 ? periodLabel + '第一' : '' }}</text></view>
+										<!-- 「你」的橙圈画成外面一层(box-shadow 外扩在安卓上会被列宽裁掉左右两边) -->
+										<view :class="ringClass(place)" :style="ringStyle(place)">
+											<view :class="avClass(place)" :style="avStyle(place)">
+												<text :class="'lb-av-t lb-av-t-' + (entryAt(place) == null ? 'e' : place)" :style="{ fontSize: avFont(place) + 'px' }">{{ entryAt(place) != null ? initialOf(nameOf(entryAt(place))) : '?' }}</text>
+											</view>
+										</view>
+									</view>
+									<text :class="entryAt(place) == null ? 'lb-nm lb-nm-e' : 'lb-nm'" :style="{ fontSize: nmFont(place) + 'px' }">{{ entryAt(place) != null ? nameOf(entryAt(place)) : '虚位以待' }}</text>
+									<view class="eh-row lb-vl">
+										<template v-if="entryAt(place) != null">
+											<text class="lb-vl-n">{{ formatValue(kind, numOf(entryAt(place), 'value')) }}</text>
+											<text v-if="unit != ''" class="lb-vl-u">{{ unit }}</text>
+											<text v-if="isMe(entryAt(place))" class="lb-you">· 你</text>
+										</template>
+									</view>
+									<view :class="'lb-ped lb-ped-' + place" :style="pedStyle(place)">
+										<text :class="'lb-ped-t lb-ped-t-' + place" :style="{ fontSize: (place == 1 ? 34 : 26) + 'px', lineHeight: (place == 1 ? 41 : 31) + 'px' }">{{ place }}</text>
+									</view>
+								</view>
+							</view>
+						</view>
+
+						<!-- 整个榜还没人 -->
+						<view v-if="top.length == 0" class="eh-card eh-pad lb-mt12 lb-center">
+							<text class="eh-h3 eh-text-center">这一榜还没人上来,先抢个位置?</text>
+							<text class="eh-t-sm eh-text-center lb-p0">{{ kind == 'accuracy' ? '答够 20 道题、正确率达标就能入榜。' : period == 'last_week' ? '上周已经过去了,看看这周的榜吧。' : '今天学起来,几分钟就能上榜。' }}</text>
+							<view v-if="period == 'last_week'" class="eh-btn eh-btn-primary lb-mt12 lb-wide" hover-class="eh-btn-down" @click="setPeriod('this_week')"><text class="eh-btn-t">看本周的榜</text></view>
+							<view v-else class="eh-btn eh-btn-primary lb-mt12 lb-wide" hover-class="eh-btn-down" @click="goLearn"><text class="eh-btn-t">去背词</text></view>
+						</view>
+
+						<!-- 第 4 名起(前 3 在领奖台) -->
+						<view v-if="listRows.length > 0">
+							<view class="eh-row lb-grp"><text class="lb-grp-t">第 4 名起</text><view class="lb-grp-line" /></view>
+							<view class="eh-card lb-rk">
+								<view v-for="(e, i) in listRows" :key="e['user_id']" :id="isMe(e) ? 'lb-me-row' : ''" :class="rowClass(e, i, listRows)">
+									<text :class="isMe(e) ? 'lb-no lb-no-me' : 'lb-no'">{{ e['rank'] }}</text>
+									<view :class="isMe(e) ? 'lb-rav lb-rav-me' : 'lb-rav'"><text :class="isMe(e) ? 'lb-rav-t lb-rav-t-me' : 'lb-rav-t'">{{ initialOf(nameOf(e)) }}</text></view>
+									<text class="eh-grow lb-rn"><text class="lb-rn">{{ nameOf(e) }}</text><text v-if="isMe(e)" class="lb-you">· 你</text></text>
+									<text class="lb-v"><text class="lb-v">{{ formatValue(kind, numOf(e, 'value')) }}</text><text v-if="unit != ''" class="lb-v-u">{{ unit }}</text></text>
+								</view>
+							</view>
+						</view>
+						<!-- 我排在 11 名以后: 我和上下各 2 名放一块 -->
+						<view v-if="showNeighbors">
+							<view class="eh-row lb-grp"><text class="lb-grp-t">你的位置附近</text><view class="lb-grp-line" /></view>
+							<view class="eh-card lb-rk">
+								<view v-for="(e, i) in neighbors" :key="e['user_id']" :class="rowClass(e, i, neighbors)">
+									<text :class="isMe(e) ? 'lb-no lb-no-me' : 'lb-no'">{{ e['rank'] }}</text>
+									<view :class="isMe(e) ? 'lb-rav lb-rav-me' : 'lb-rav'"><text :class="isMe(e) ? 'lb-rav-t lb-rav-t-me' : 'lb-rav-t'">{{ initialOf(nameOf(e)) }}</text></view>
+									<text class="eh-grow lb-rn"><text class="lb-rn">{{ nameOf(e) }}</text><text v-if="isMe(e)" class="lb-you">· 你</text></text>
+									<text class="lb-v"><text class="lb-v">{{ formatValue(kind, numOf(e, 'value')) }}</text><text v-if="unit != ''" class="lb-v-u">{{ unit }}</text></text>
+								</view>
+							</view>
+						</view>
+					</view>
+
+					<!-- 右栏(手机上「我的位置」钉在底部,这里只剩家长那一行) -->
+					<view :style="{ width: rightW + 'px', marginLeft: (wide ? 24 : 0) + 'px' }">
+						<view v-if="wide" class="eh-card lb-mypos lb-mypos-w">
+							<template v-if="posKind == 'none'">
+								<view class="eh-row">
+									<view class="eh-tile-ico eh-bg-orange"><image class="eh-tile-img" :src="asset('/eh/ico/rocket.webp')" mode="aspectFit" /></view>
+									<view class="eh-grow lb-pos-mid"><text class="eh-h3">{{ emptyTitle }}</text><text class="eh-t-xs">{{ periodSay + '还没人上榜' }}</text></view>
+								</view>
+							</template>
+							<template v-else-if="posKind == 'off'">
+								<view class="eh-row">
+									<view class="eh-tile-ico eh-bg-orange"><image class="eh-tile-img" :src="asset('/eh/ico/rocket.webp')" mode="aspectFit" /></view>
+									<view class="eh-grow lb-pos-mid"><text class="eh-h3">{{ '你' + periodSay + '还没上榜' }}</text><text class="lb-hook-tight">{{ offHook }}</text></view>
+									<view class="eh-btn eh-btn-primary eh-btn-sm" hover-class="eh-btn-down" @click="offAction"><text class="eh-btn-t-sm">{{ lastWeek ? '看本周' : '去背' }}</text></view>
+								</view>
+							</template>
+							<template v-else>
+								<view class="eh-row">
+									<view class="eh-grow eh-row lb-rankrow">
+										<text class="lb-rank" :style="{ fontSize: '34px', lineHeight: '41px' }">{{ '第 ' + myRank + ' 名' }}</text>
+										<text class="lb-plabel">{{ periodLabel }}</text>
+									</view>
+									<view class="lb-mine">
+										<text class="lb-val"><text class="lb-val">{{ formatValue(kind, myValue) }}</text><text v-if="unit != ''" class="lb-val-u">{{ ' ' + unit }}</text></text>
+										<text v-if="showDelta" :class="myDelta > 0 ? 'lb-delta lb-delta-up' : 'lb-delta'">{{ deltaLine }}</text>
+									</view>
+								</view>
+								<text v-if="step != null" class="lb-hook">{{ step!.text }}</text>
+								<view v-if="step != null && step!.ratio >= 0" class="lb-bar"><view class="lb-bar-fill" :style="{ width: Math.round(step!.ratio * 100) + '%' }" /></view>
+								<text v-if="myRank > 3 && beat > 0" class="eh-t-xs lb-mt4">{{ '你已经超过了 ' + beat + ' 位同学' }}</text>
+							</template>
+						</view>
+						<text v-if="wide && period == 'this_week' && myRank > 0" class="eh-t-xs lb-selfnote">只跟自己比也行:这周比上周多了多少,会写在上面。</text>
+						<view class="eh-row lb-parent" hover-class="eh-press" @click="goMe">
+							<text class="lb-parent-t">想让爸爸妈妈看到你的进步?家长绑定码在「我的」里</text>
+							<image class="lb-parent-ico" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 手机: 「我的位置」钉在底部 -->
+		<view v-if="!wide && !loading && !loadError && view != null" class="eh-card lb-mypos lb-mypos-fix" :style="{ left: fixLeft + 'px', width: fixW + 'px', bottom: (12 + screen.bottomInset) + 'px' }">
+			<template v-if="posKind == 'none'">
+				<view class="eh-row">
+					<view class="eh-tile-ico eh-bg-orange"><image class="eh-tile-img" :src="asset('/eh/ico/rocket.webp')" mode="aspectFit" /></view>
+					<view class="eh-grow lb-pos-mid"><text class="eh-h3">{{ emptyTitle }}</text><text class="eh-t-xs">{{ periodSay + '还没人上榜' }}</text></view>
+				</view>
+			</template>
+			<template v-else-if="posKind == 'off'">
+				<view class="eh-row">
+					<view class="eh-tile-ico eh-bg-orange"><image class="eh-tile-img" :src="asset('/eh/ico/rocket.webp')" mode="aspectFit" /></view>
+					<view class="eh-grow lb-pos-mid"><text class="eh-h3">{{ '你' + periodSay + '还没上榜' }}</text><text class="lb-hook-tight">{{ offHook }}</text></view>
+					<view class="eh-btn eh-btn-primary eh-btn-sm" hover-class="eh-btn-down" @click="offAction"><text class="eh-btn-t-sm">{{ lastWeek ? '看本周' : '去背' }}</text></view>
+				</view>
+			</template>
+			<template v-else>
+				<view class="eh-row">
+					<view class="eh-grow eh-row lb-rankrow">
+						<text class="lb-rank" :style="{ fontSize: '26px', lineHeight: '31px' }">{{ '第 ' + myRank + ' 名' }}</text>
+						<text class="lb-plabel">{{ periodLabel }}</text>
+					</view>
+					<view class="lb-mine">
+						<text class="lb-val"><text class="lb-val">{{ formatValue(kind, myValue) }}</text><text v-if="unit != ''" class="lb-val-u">{{ ' ' + unit }}</text></text>
+						<text v-if="showDelta" :class="myDelta > 0 ? 'lb-delta lb-delta-up' : 'lb-delta'">{{ deltaLine }}</text>
+					</view>
+				</view>
+				<text v-if="step != null" class="lb-hook">{{ step!.text }}</text>
+				<view v-if="step != null && step!.ratio >= 0" class="lb-bar"><view class="lb-bar-fill" :style="{ width: Math.round(step!.ratio * 100) + '%' }" /></view>
+				<text v-if="myRank > 3 && beat > 0" class="eh-t-xs lb-mt4">{{ '你已经超过了 ' + beat + ' 位同学' }}</text>
+			</template>
+		</view>
+
+		<!-- 手机: 看哪个榜 -->
+		<eh-sheet :open="filterOpen" title="看哪个榜" @close="filterOpen = false">
+			<view v-if="hasClass">
+				<text class="lb-sheet-k">范围</text>
+				<view class="eh-row lb-pills lb-mt8">
+					<view v-for="s in scopeTabs" :key="s.id" :class="scope == s.id ? 'lb-pill lb-pill-s lb-pill-on' : 'lb-pill lb-pill-s'" @click="setScope(s.id)">
+						<text :class="scope == s.id ? 'lb-pill-t lb-pill-t-on' : 'lb-pill-t'">{{ s.label }}</text>
+					</view>
+				</view>
+			</view>
+			<text :class="hasClass ? 'lb-sheet-k lb-mt16' : 'lb-sheet-k'">比什么</text>
+			<view class="eh-row lb-pills lb-mt8">
+				<view v-for="t in KIND_TABS" :key="t.id" :class="kind == t.id ? 'lb-pill lb-pill-s lb-pill-on' : 'lb-pill lb-pill-s'" @click="setKind(t.id)">
+					<text :class="kind == t.id ? 'lb-pill-t lb-pill-t-on' : 'lb-pill-t'">{{ t.label }}</text>
+				</view>
+			</view>
+			<text class="lb-sheet-k lb-mt16">时间</text>
+			<view class="eh-row lb-pills lb-mt8">
+				<view v-for="p in PERIOD_TABS" :key="p.id" :class="period == p.id ? 'lb-pill lb-pill-s lb-pill-on' : 'lb-pill lb-pill-s'" @click="setPeriod(p.id)">
+					<text :class="period == p.id ? 'lb-pill-t lb-pill-t-on' : 'lb-pill-t'">{{ p.label }}</text>
+				</view>
+			</view>
+			<text class="eh-t-xs lb-mt12">{{ kindLabel + ':' + kindSay }}</text>
+			<view class="eh-btn eh-btn-primary lb-mt16" hover-class="eh-btn-down" @click="filterOpen = false"><text class="eh-btn-t">好了</text></view>
+		</eh-sheet>
+		<!-- 悬浮宠物(网页 FloatingPetWidget): 宽 ≥ 900 才有,手机上网页这页有底部导航、不放 -->
+		<eh-petfloat :bottom="screen.bottomInset" :poke="petPoke" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { get, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { go, back } from '@/common/nav'
+	import { getUser } from '@/common/auth'
+	import { maskName, isLivePrivacyOn, setLivePrivacy, thousands, num, str, arr } from '@/common/mhText'
+
+	const petPoke = ref(0)
+	type Tab = { id: string; label: string; unit: string }
+	type Step = { text: string; ratio: number }
+
+	const KIND_TABS: Tab[] = [
+		{ id: 'vocabulary', label: '词汇王', unit: '词' } as Tab,
+		{ id: 'diligence', label: '勤奋王', unit: '分钟' } as Tab,
+		{ id: 'accuracy', label: '精准王', unit: '%' } as Tab,
+	]
+	const PERIOD_TABS: Tab[] = [
+		{ id: 'this_week', label: '本周', unit: '' } as Tab,
+		{ id: 'last_week', label: '上周', unit: '' } as Tab,
+		{ id: 'this_month', label: '本月', unit: '' } as Tab,
+	]
+	/** 句子里说的时间: 这周 / 上周 / 这个月 */
+	const PERIOD_SAY: any = { this_week: '这周', last_week: '上周', this_month: '这个月', today: '今天' }
+	const PLACE_ORDER = [2, 1, 3]
+	const SK = [58, 76, 58]
+	const SK_PED = [84, 112, 64]
+
+	const kind = ref('vocabulary')
+	const period = ref('this_week')
+	const scope = ref('class')
+	const data = ref<any | null>(null)
+	const loading = ref(true)
+	const loadError = ref(false)
+	const loadErrorMsg = ref('')
+	const filterOpen = ref(false)
+	const privacy = ref(isLivePrivacyOn())
+	const rise = ref(false)
+	const scrollTop = ref(0)
+	let curScroll = 0
+	let loadSeq = 0
+	let riseTimer = 0
+	let meTimer = 0
+	const me = getUser()
+	const uid = me != null ? me.id : -1
+
+	// ---- 布局 ----
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	const leftW = computed((): number => wide.value ? Math.round((contentW.value - 24) * 1.45 / 2.45) : contentW.value)
+	const rightW = computed((): number => wide.value ? (contentW.value - 24 - leftW.value) : contentW.value)
+	// 领奖台: 1 : 1.15 : 1 三栏,电脑上最宽 520
+	const podGap = computed((): number => wide.value ? 18 : 8)
+	const podW = computed((): number => {
+		const inner = leftW.value - (wide.value ? 48 : 20) - 2
+		return wide.value ? Math.min(520, inner) : inner
+	})
+	function colW(place: number): number {
+		const unitW = (podW.value - podGap.value * 2) / 3.15
+		return Math.floor(place == 1 ? unitW * 1.15 : unitW)
+	}
+	const fixW = computed((): number => Math.min(560, screen.width - 24))
+	const fixLeft = computed((): number => Math.round((screen.width - fixW.value) / 2))
+
+	// ---- 数据(打码在这一步统一换掉) ----
+	const view = computed((): any | null => {
+		const d = data.value
+		if (d == null) return null
+		if (!privacy.value) return d
+		const mask = (list: any[]): any[] => {
+			const out: any[] = []
+			for (const e of list) {
+				out.push({ user_id: e['user_id'], rank: e['rank'], value: e['value'], full_name: maskName(str(e['full_name']) != '' ? e['full_name'] : e['username']), username: '' })
+			}
+			return out
+		}
+		return {
+			kind: d['kind'], period: d['period'], scope: d['scope'], has_class: d['has_class'], class_name: d['class_name'],
+			top: mask(arr(d['top'])), neighbors: mask(arr(d['neighbors'])),
+			my_rank: d['my_rank'], my_value: d['my_value'], my_delta: d['my_delta'], total_participants: d['total_participants'],
+		}
+	})
+	const top = computed((): any[] => view.value != null ? arr(view.value!['top']) : [])
+	const neighbors = computed((): any[] => view.value != null ? arr(view.value!['neighbors']) : [])
+	const hasClass = computed((): boolean => data.value != null && data.value!['has_class'] == true)
+	const className = computed((): string => {
+		const n = data.value != null ? str(data.value!['class_name']) : ''
+		return n != '' ? n : '本班'
+	})
+	const scopeTabs = computed((): Tab[] => [{ id: 'class', label: className.value, unit: '' } as Tab, { id: 'global', label: '全机构', unit: '' } as Tab])
+	const scopeLabel = computed((): string => scope.value == 'class' && hasClass.value ? className.value : '全机构')
+	const kindLabel = computed((): string => { for (const t of KIND_TABS) { if (t.id == kind.value) return t.label } return '' })
+	const periodLabel = computed((): string => { for (const p of PERIOD_TABS) { if (p.id == period.value) return p.label } return '本周' })
+	const periodSay = computed((): string => { const s = PERIOD_SAY[period.value]; return s != null ? (s as string) : '这周' })
+	const unit = computed((): string => {
+		if (kind.value == 'accuracy') return ''
+		for (const t of KIND_TABS) { if (t.id == kind.value) return t.unit }
+		return ''
+	})
+	const kindSay = computed((): string => {
+		const p = periodSay.value
+		if (kind.value == 'diligence') return p + '一共学了多久'
+		if (kind.value == 'accuracy') return p + '答题的正确率,答够 20 题才上榜'
+		return p + '学会了多少个新词'
+	})
+	const desc = computed((): string => {
+		let s = kindLabel.value + ':' + kindSay.value
+		const v = view.value
+		if (v != null && num(v['total_participants']) > 0) {
+			s += ' · ' + (str(v['scope']) == 'class' ? '本班' : '全机构') + ' ' + num(v['total_participants']) + ' 名同学参加'
+		}
+		return s
+	})
+	const listRows = computed((): any[] => top.value.filter((e: any): boolean => num(e['rank']) >= 4))
+	const myRank = computed((): number => view.value != null && view.value!['my_rank'] != null ? num(view.value!['my_rank']) : 0)
+	const myValue = computed((): number => view.value != null ? num(view.value!['my_value']) : 0)
+	const myDelta = computed((): number => view.value != null ? num(view.value!['my_delta']) : 0)
+	const total = computed((): number => view.value != null ? num(view.value!['total_participants']) : 0)
+	const showNeighbors = computed((): boolean => myRank.value > 10 && neighbors.value.length > 0)
+	const lastWeek = computed((): boolean => view.value != null && str(view.value!['period']) == 'last_week')
+	const beat = computed((): number => myRank.value > 0 ? Math.max(0, total.value - myRank.value) : 0)
+	const showDelta = computed((): boolean => view.value != null && str(view.value!['period']) == 'this_week' && myValue.value > 0 && myDelta.value != 0)
+	const deltaLine = computed((): string => '比上周' + (myDelta.value > 0 ? '多' : '少') + ' ' + Math.abs(myDelta.value) + (kind.value == 'accuracy' ? ' 个点' : ''))
+	// 我的位置三种: 整个榜没人 / 我还没上榜 / 在榜上
+	const posKind = computed((): string => top.value.length == 0 ? 'none' : (myRank.value == 0 ? 'off' : 'on'))
+	const emptyTitle = computed((): string => kind.value == 'accuracy' ? '答够 20 题就能上榜' : (lastWeek.value ? '上周没人上榜' : '学一小段,你就是第一名'))
+	const offHook = computed((): string => lastWeek.value ? '上周过去了,这周学起来' : (kind.value == 'accuracy' ? '答够 20 题、正确率达标就能上榜' : '今天学一小段就能上榜'))
+
+	/** 前一名是谁、差多少(用打码后的数据,名字一并掩码) */
+	const step = computed((): Step | null => {
+		const r = myRank.value
+		if (r == 0) return null
+		if (r == 1) return { text: total.value > 1 ? '你是第一名,守住它' : '你是第一名,继续保持', ratio: -1 } as Step
+		let ahead: any | null = null
+		for (const n of neighbors.value) { if (num(n['rank']) == r - 1) { ahead = n; break } }
+		if (ahead == null) return null
+		const name = nameOf(ahead)
+		const gap = num(ahead['value']) - myValue.value
+		let text = ''
+		if (kind.value == 'accuracy') text = gap > 0 ? '正确率再高 ' + gap + ' 个点就追上前一名' + name : '和前一名' + name + '一样,再多对几道就超过 ta'
+		else if (kind.value == 'diligence') text = gap > 0 ? '再学 ' + gap + ' 分钟就追上前一名' + name : '和前一名' + name + '一样久,再学 1 分钟就超过 ta'
+		else text = gap > 0 ? '再背 ' + gap + ' 个词就追上前一名' + name : '和前一名' + name + '一样多,再背 1 个就超过 ta'
+		const av = num(ahead['value'])
+		const ratio = av > 0 ? Math.max(0.04, Math.min(1, myValue.value / av)) : -1
+		return { text: text, ratio: ratio } as Step
+	})
+
+	function formatValue(k: string, v: number): string { return k == 'accuracy' ? v + '%' : thousands(v) }
+	function numOf(e: any, key: string): number { return num(e[key]) }
+	function nameOf(e: any): string { const f = str(e['full_name']); return f != '' ? f : str(e['username']) }
+	function initialOf(name: string): string {
+		const n = name.trim()
+		if (n == '') return '?'
+		const c = n.substring(0, 1)
+		return /[一-龥]/.test(c) ? c : c.toUpperCase()
+	}
+	function isMe(e: any): boolean { return e != null && num(e['user_id']) == uid }
+	function entryAt(place: number): any | null {
+		for (const e of top.value) { if (num(e['rank']) == place) return e }
+		return null
+	}
+	function avSize(place: number): number { return place == 1 ? (wide.value ? 96 : 76) : (wide.value ? 72 : 58) }
+	function avFont(place: number): number { return place == 1 ? (wide.value ? 34 : 28) : (wide.value ? 26 : 22) }
+	function nmFont(place: number): number { return place == 1 ? (wide.value ? 17 : 15) : (wide.value ? 15 : 14) }
+	function pedH(place: number): number {
+		if (place == 1) return wide.value ? 136 : 112
+		if (place == 2) return wide.value ? 100 : 84
+		return wide.value ? 76 : 64
+	}
+	function avClass(place: number): string {
+		const e = entryAt(place)
+		if (e == null) return 'lb-av lb-av-e'
+		return 'lb-av lb-av-' + place
+	}
+	function ringClass(place: number): string {
+		const e = entryAt(place)
+		return e != null && isMe(e) ? 'lb-ring lb-ring-me' : 'lb-ring'
+	}
+	function ringStyle(place: number): any {
+		const s = avSize(place) + 6
+		return { width: s + 'px', height: s + 'px', borderRadius: (s / 2) + 'px' }
+	}
+	function avStyle(place: number): any {
+		const s = avSize(place)
+		return { width: s + 'px', height: s + 'px', borderRadius: (s / 2) + 'px' }
+	}
+	// 台子从卡片下沿升起来(金 0s → 银 .12s → 铜 .22s),头像跟着冒出来(.22 / .32 / .42s)
+	function pedDelay(place: number): number { return place == 1 ? 0 : (place == 2 ? 120 : 220) }
+	function pedStyle(place: number): any {
+		const h = pedH(place)
+		return {
+			height: h + 'px', transform: rise.value ? 'translateY(0px)' : 'translateY(' + Math.round(h * 1.02) + 'px)',
+			transitionDelay: pedDelay(place) + 'ms', opacity: entryAt(place) == null ? 0.45 : 1,
+		}
+	}
+	function popStyle(place: number): any {
+		const d = place == 1 ? 220 : (place == 2 ? 320 : 420)
+		return { opacity: rise.value ? 1 : 0, transform: rise.value ? 'translateY(0px)' : 'translateY(8px)', transitionDelay: d + 'ms' }
+	}
+	function rowClass(e: any, i: number, list: any[]): string {
+		let c = isMe(e) ? 'eh-row lb-row lb-row-me' : 'eh-row lb-row'
+		// 分隔线: 我那一行和它下一行都不画(网页 :has(.eh-lb-me) 那两条)
+		if (i > 0 && !isMe(e) && !isMe(list[i - 1])) c += ' lb-row-line'
+		return c
+	}
+
+	function load() {
+		const seq = ++loadSeq
+		loading.value = true
+		loadError.value = false
+		rise.value = false
+		get<any>('/student/leaderboard', { query: { kind: kind.value, period: period.value, scope: scope.value } }).then((d) => {
+			if (seq != loadSeq) return
+			data.value = d
+		}).catch((e) => {
+			if (seq != loadSeq) return
+			data.value = null
+			loadError.value = true
+			loadErrorMsg.value = errText(e, '网络没连上')
+		}).finally(() => {
+			if (seq != loadSeq) return
+			loading.value = false
+			if (!loadError.value) afterShow()
+		})
+	}
+	function afterShow() {
+		if (riseTimer != 0) clearTimeout(riseTimer)
+		// 刚挂上的元素马上改样式不会有动画,等 100ms
+		riseTimer = setTimeout(() => { riseTimer = 0; rise.value = true }, 100)
+		// 我在前 10 内(第 4–10 名在列表里)时,进页面后滚到自己那一行(网页 700ms 后居中)
+		if (meTimer != 0) clearTimeout(meTimer)
+		if (myRank.value >= 4 && myRank.value <= 10) {
+			meTimer = setTimeout(() => { meTimer = 0; scrollToMe() }, 700)
+		}
+	}
+	async function scrollToMe() {
+		const el = uni.getElementById('lb-me-row')
+		if (el == null) return
+		const r = await el.getBoundingClientRectAsync()
+		const target = curScroll + r.top - (screen.height - r.height) / 2
+		scrollTop.value = Math.max(0, Math.round(target))
+	}
+	function onScroll(e: UniScrollEvent) { curScroll = e.detail.scrollTop }
+
+	function setKind(k: string) { if (kind.value != k) { kind.value = k; load() } }
+	function setPeriod(p: string) { if (period.value != p) { period.value = p; load() } }
+	function setScope(s: string) { if (scope.value != s) { scope.value = s; load() } }
+	function togglePrivacy() {
+		const v = !privacy.value
+		setLivePrivacy(v)
+		privacy.value = v
+	}
+	function goLearn() { go('/student/dashboard') }
+	function goMe() { go('/student/me') }
+	function offAction() { if (lastWeek.value) setPeriod('this_week'); else goLearn() }
+
+	onLoad(() => { load() })
+	onUnload(() => {
+		if (riseTimer != 0) clearTimeout(riseTimer)
+		if (meTimer != 0) clearTimeout(meTimer)
+	})
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.lb-head { padding: 2px 0 10px 0; }
+	.lb-back { width: 44px; height: 44px; margin-left: -8px; align-items: center; justify-content: center; border-radius: 14px; }
+	.lb-back-ico { width: 22px; height: 22px; }
+	.lb-headart { width: 56px; height: 56px; margin-right: 2px; }
+	.lb-h1 { margin-left: 6px; }
+	.lb-mask { height: 40px; min-width: 56px; padding: 0 12px; border-radius: 12px; border-width: 1.5px; border-style: solid; border-color: $edge;
+		background-color: $paper; box-shadow: 0 2px 0 $edge; align-items: center; justify-content: center; }
+	.lb-mask-on { background-color: $orange-btn; border-color: $orange-btn; box-shadow: 0 2px 0 $orange-edge; }
+	.lb-mask-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.lb-mask-t-on { color: #FFFFFF; }
+
+	.lb-fsel { flex: 1; height: 44px; border-radius: 12px; background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge;
+		box-shadow: 0 2px 0 $edge; justify-content: center; padding: 0 8px; }
+	.lb-fsel-gap { margin-left: 8px; }
+	.lb-fsel-down { transform: translateY(2px); box-shadow: 0 0 0 $edge; }
+	.lb-fsel-t { font-size: 14px; font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.lb-down { width: 15px; height: 15px; margin-left: 4px; transform: rotate(90deg); opacity: 0.6; }
+	.lb-pills { padding: 4px; background-color: $paper2; border-radius: 14px; }
+	.lb-pills-d { padding: 3px; margin-right: 12px; margin-bottom: 6px; }
+	.lb-pill { height: 38px; padding: 0 14px; border-radius: 11px; align-items: center; justify-content: center; }
+	.lb-pill-d { height: 36px; }
+	.lb-pill-s { flex: 1; height: 42px; padding: 0 6px; }
+	.lb-pill-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.lb-pill-t { font-size: 14px; font-weight: 700; color: $ink2; lines: 1; text-overflow: ellipsis; }
+	.lb-pill-t-on { color: $ink; }
+	.lb-sheet-k { font-size: 13px; font-weight: 700; color: $ink2; }
+	.lb-desc { margin-top: 10px; margin-left: 2px; font-size: 13px; line-height: 19px; color: $ink2; }
+
+	.lb-mt4 { margin-top: 4px; }
+	.lb-mt8 { margin-top: 8px; }
+	.lb-mt12 { margin-top: 12px; }
+	.lb-mt16 { margin-top: 16px; }
+	.lb-ml12 { margin-left: 12px; }
+	.lb-center { align-items: center; }
+	.lb-p0 { margin-top: 4px; }
+	.lb-wide { min-width: 200px; align-self: center; }
+	.lb-skel { background-color: #F3E7DA; border-radius: 8px; }
+	.lb-ped-sk { width: 100%; margin-top: 22px; border-top-left-radius: 14px; border-top-right-radius: 14px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+
+	/* 领奖台 */
+	.lb-podium { padding: 14px 10px 0 10px; overflow: hidden; }
+	.lb-pod { align-items: flex-end; }
+	.lb-col { align-items: center; }
+	.lb-pop { align-items: center; transition-property: opacity, transform; transition-duration: 380ms; transition-timing-function: ease-out; }
+	.lb-crown { height: 22px; align-items: center; justify-content: center; }
+	.lb-crown-t { font-size: 11px; font-weight: 700; color: $yellow-deep; white-space: nowrap; }
+	.lb-av { align-items: center; justify-content: center; background-color: $paper2; border-width: 3px; border-style: solid; border-color: $paper;
+		box-shadow: 0 2px 0 $edge; }
+	.lb-av-1 { background-color: $yellow-soft; border-color: $yellow; }
+	.lb-av-2 { background-color: $navy-soft; }
+	.lb-av-3 { background-color: $amber-soft; }
+	.lb-ring { align-items: center; justify-content: center; }
+	.lb-ring-me { background-color: $orange-btn; }
+	.lb-av-e { background-color: $paper2; border-style: dashed; border-color: $edge; box-shadow: 0 0 0 $edge; }
+	.lb-av-t { font-weight: 700; }
+	.lb-av-t-1 { color: $yellow-deep; }
+	.lb-av-t-2 { color: $navy-deep; }
+	.lb-av-t-3 { color: $orange-deep; }
+	.lb-av-t-e { color: $ink3; }
+	.lb-nm { font-weight: 700; color: $ink; margin-top: 6px; text-align: center; lines: 1; text-overflow: ellipsis; align-self: stretch; }
+	.lb-nm-e { color: $ink3; }
+	.lb-vl { height: 20px; justify-content: center; }
+	.lb-vl-n { font-family: 'HQNum'; font-size: 14px; line-height: 17px; color: $ink; }
+	.lb-vl-u { font-size: 12px; color: $ink2; margin-left: 2px; }
+	.lb-you { font-size: 12px; font-weight: 700; color: $orange-deep; margin-left: 4px; }
+	.lb-ped { align-self: stretch; margin-top: 8px; border-top-left-radius: 14px; border-top-right-radius: 14px; align-items: center; padding-top: 8px;
+		transition-property: transform; transition-duration: 550ms; transition-timing-function: ease-out; }
+	.lb-ped-1 { background-color: $yellow; }
+	.lb-ped-2 { background-color: $navy-soft; }
+	.lb-ped-3 { background-color: #FFB020; }
+	.lb-ped-t { font-family: 'HQNum'; }
+	.lb-ped-t-1 { color: $yellow-deep; }
+	.lb-ped-t-2 { color: $navy-deep; }
+	.lb-ped-t-3 { color: $yellow-deep; }
+
+	/* 第 4 名起 */
+	.lb-grp { margin: 18px 2px 8px 2px; }
+	.lb-grp-t { font-size: 13px; font-weight: 700; color: $ink2; margin-right: 8px; }
+	.lb-grp-line { flex: 1; height: 1px; background-color: $line; }
+	.lb-rk { padding: 4px; }
+	.lb-row { min-height: 38px; padding: 8px 12px; }
+	.lb-row-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.lb-row-me { background-color: $orange-soft; border-radius: 16px; }
+	.lb-no { width: 26px; font-family: 'HQNum'; font-size: 16px; line-height: 19px; color: $ink3; text-align: center; }
+	.lb-no-me { color: $orange-deep; }
+	.lb-rav { width: 34px; height: 34px; border-radius: 17px; background-color: $paper2; align-items: center; justify-content: center; margin-left: 12px; }
+	.lb-rav-me { background-color: $orange-btn; }
+	.lb-rav-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.lb-rav-t-me { color: #FFFFFF; }
+	.lb-rn { font-size: 15px; font-weight: 700; color: $ink; margin-left: 12px; margin-right: 8px; lines: 1; text-overflow: ellipsis; }
+	.lb-v { font-family: 'HQNum'; font-size: 16px; line-height: 19px; color: $ink; }
+	.lb-v-u { font-size: 12px; color: $ink2; margin-left: 2px; }
+
+	/* 我的位置 */
+	.lb-mypos { padding: 12px 14px; }
+	.lb-mypos-w { padding: 16px; }
+	.lb-mypos-fix { position: fixed; box-shadow: 0 3px 0 $edge; z-index: 35; }
+	.lb-pos-mid { margin-left: 12px; margin-right: 8px; }
+	.lb-rankrow { align-items: flex-end; }
+	.lb-rank { font-family: 'HQNum'; font-weight: 700; color: $orange-deep; }
+	.lb-plabel { font-size: 13px; font-weight: 700; color: $ink2; margin-left: 6px; margin-bottom: 4px; }
+	.lb-mine { align-items: flex-end; }
+	.lb-val { font-family: 'HQNum'; font-size: 18px; line-height: 22px; color: $ink; }
+	.lb-val-u { font-size: 13px; color: $ink2; }
+	.lb-delta { font-size: 12px; font-weight: 700; color: $ink2; }
+	.lb-delta-up { color: $green-deep; }
+	.lb-hook { font-size: 14px; line-height: 20px; font-weight: 700; margin-top: 8px; color: $ink; }
+	.lb-hook-tight { margin-top: 2px; font-size: 13px; line-height: 18px; font-weight: 700; color: $orange-deep; }
+	.lb-bar { height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; margin-top: 8px; }
+	.lb-bar-fill { height: 6px; border-radius: 3px; background-color: $orange; }
+	.lb-selfnote { margin: 10px 2px 0 2px; }
+	.lb-parent { margin-top: 10px; padding: 8px 2px; }
+	.lb-parent-t { flex-shrink: 1; font-size: 13px; line-height: 19px; font-weight: 700; color: $ink2; }
+	.lb-parent-ico { width: 14px; height: 14px; margin-left: 2px; }
+</style>

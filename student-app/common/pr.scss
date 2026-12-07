@@ -1,0 +1,39 @@
+/*
+ * 单词练习模式(pr 开头的组件和 pages/practice/*)共用的几个样式类。网页真源 styles/eh.css 的学习舞台 + styles/pages/practice.css。
+ * 用法: 每个文件 <style lang="scss"> 里写 @import '@/common/pr.scss';(它已经带了 eh.scss,不用再导一次 eh.scss)。
+ * 规矩同 eh.scss: 只用单个 class、文字样式写在 text 上、没有 gap(用 margin)。
+ */
+@import './eh.scss';
+
+/* 题卡(网页 .eh-qcard;≥ 900 内边距 28 32 即 .eh-pr-card) */
+.pr-qcard { background-color: $paper; border-radius: 26px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 20px 18px; }
+.pr-qcard-w { padding: 28px 32px; }
+/* 题卡里的小标签(网页 .eh-chip + .eh-sky / .eh-orange) */
+.pr-chip { flex-direction: row; align-items: center; height: 28px; padding: 0 10px; border-radius: 14px; background-color: $paper2; }
+.pr-chip-sky { background-color: $sky-soft; }
+.pr-chip-orange { background-color: $orange-soft; }
+.pr-chip-t { font-size: 12px; font-weight: 700; color: $ink2; }
+.pr-chip-t-sky { font-size: 12px; font-weight: 700; color: $sky-deep; }
+.pr-chip-t-orange { font-size: 12px; font-weight: 700; color: $orange-deep; }
+/* 单词字体(网页 .eh-word,Andika) */
+.pr-word { font-family: 'BoardWord'; font-weight: 700; color: $ink; }
+.pr-ipa { color: $ink2; }
+/* 间距 */
+.pr-mt4 { margin-top: 4px; }
+.pr-mt6 { margin-top: 6px; }
+.pr-mt8 { margin-top: 8px; }
+.pr-mt10 { margin-top: 10px; }
+.pr-mt12 { margin-top: 12px; }
+.pr-mt14 { margin-top: 14px; }
+.pr-mt16 { margin-top: 16px; }
+.pr-ml4 { margin-left: 4px; }
+.pr-ml6 { margin-left: 6px; }
+.pr-ml8 { margin-left: 8px; }
+.pr-ml10 { margin-left: 10px; }
+.pr-ml12 { margin-left: 12px; }
+/* 大按钮(网页 .eh-btn.eh-lg min-height 58)和文字按钮(.eh-btn-text) */
+.pr-lg { height: 58px; }
+.pr-textbtn { height: 48px; align-items: center; justify-content: center; margin-top: 6px; }
+.pr-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+/* 骨架块 */
+.pr-skel { background-color: #F3E9DE; border-radius: 14px; }

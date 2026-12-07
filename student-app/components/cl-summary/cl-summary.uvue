@@ -1,0 +1,293 @@
+<template>
+	<!-- 分类记忆的小结(网页 components/classify/ClassifySummary.tsx + styles/pages/result.css 组末小结那段)。
+	     group = 一组学完的小结(快进下一组);final = 整个单元学完的结算。
+	     正确率 = 听写第一次就拼对的比例(没题时算 100);≥80 绿、≥50 橙、更低蓝(不用红)。
+	     有老师任务、单元不止一组时,组小结写明「任务还没完成」(孩子看到这组 80% 很容易以为已经达标,实际发生过)。
+	     「学习报告」那一行: 老师今天的任务全部做完才能点(组小结、整单元结算都有);没做完时同一个位置写原因 +「再查一次」。
+	     整单元结算时今天的任务全部完成,下面再多一行「生成今日学习报告」。出现后 700ms 内的点击不算。 -->
+	<view class="cs2-root">
+		<scroll-view class="cs2-scroll" :style="{ width: areaW + 'px' }" direction="vertical" :show-scrollbar="false">
+			<view class="cs2-inner" :style="{ width: innerW + 'px' }">
+				<!-- 一组的小结 -->
+				<template v-if="mode == 'group'">
+					<view v-if="!wideHero" class="cs2-hero">
+						<view :class="'cs2-band cs2-bg-' + tone" :style="{ width: (innerW - 32) + 'px' }" />
+						<image class="cs2-art" :src="asset(art)" mode="aspectFit" />
+						<text class="eh-h1 eh-text-center">第 {{ groupIndex + 1 }} 组学完了</text>
+						<text class="cs2-sub">第 {{ groupIndex + 1 }}/{{ totalGroups }} 组 · {{ totalWords }} 个单词</text>
+						<view class="cs2-ringwrap"><cl-ring :rate="overallRate" :tone="tone" caption="总正确率" :size="ringSize" /></view>
+						<text v-if="allTotal > 0" class="cs2-fact"><text class="cs2-fact-b">{{ allCorrect }}/{{ allTotal }}</text><text class="cs2-fact"> 第一次就对</text></text>
+					</view>
+					<!-- 电脑: 结果卡横过来(左边小鹰和标题,右边正确率圈) -->
+					<view v-else class="eh-row cs2-hero cs2-hero-row">
+						<view :class="'cs2-band cs2-bg-' + tone" :style="{ width: (innerW - 32 - 240) + 'px', height: '100%' }" />
+						<view class="eh-grow cs2-herol">
+							<image class="cs2-art" :src="asset(art)" mode="aspectFit" />
+							<text class="eh-h1 eh-text-center">第 {{ groupIndex + 1 }} 组学完了</text>
+							<text class="cs2-sub">第 {{ groupIndex + 1 }}/{{ totalGroups }} 组 · {{ totalWords }} 个单词</text>
+						</view>
+						<view class="cs2-heror">
+							<cl-ring :rate="overallRate" :tone="tone" caption="总正确率" :size="ringSize" />
+							<text v-if="allTotal > 0" class="cs2-fact"><text class="cs2-fact-b">{{ allCorrect }}/{{ allTotal }}</text><text class="cs2-fact"> 第一次就对</text></text>
+						</view>
+					</view>
+
+					<view v-if="taskTarget > 0 && totalGroups > 1" class="cs2-task">
+						<text class="cs2-task-t">📣 任务还没完成</text>
+						<text class="cs2-task-d"><text class="cs2-task-d">这只是第 {{ groupIndex + 1 }}/{{ totalGroups }} 组的成绩。</text><text class="cs2-task-d cs2-b">要把剩下 {{ left }} 组也学完</text><text class="cs2-task-d">,系统才会自动交卷;整单元达到 {{ taskTarget }} 分,老师那边的任务才会消除。</text></text>
+					</view>
+					<!-- 学习报告: 能生成时是一张可点的卡;生成不了时同一个位置写清为什么、怎样才有(老师今天的任务没做完 / 没查到) -->
+					<view v-if="reportOpen" class="eh-card eh-row cs2-row" hover-class="cs2-row-down" @click="doReport">
+						<view class="eh-tile-ico eh-bg-orange"><text class="cs2-row-emo">📸</text></view>
+						<view class="eh-grow cs2-row-mid">
+							<text class="cs2-row-title">生成学习报告,发给家长</text>
+							<text class="cs2-row-sub">学了哪些词、哪些要多练、家长怎么帮</text>
+						</view>
+						<image class="eh-chevron" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+					</view>
+					<view v-else-if="reportLock != ''" class="eh-card eh-row-top cs2-row">
+						<view class="eh-tile-ico cs2-row-paper"><image class="eh-tile-img" :src="asset('/eh/ico/clipboard.webp')" mode="aspectFit" /></view>
+						<view class="eh-grow cs2-row-mid">
+							<text class="cs2-row-title">学习报告还不能生成</text>
+							<text class="cs2-row-sub">{{ reportLock }}</text>
+							<view v-if="reportRetry" class="eh-btn eh-btn-ghost eh-btn-sm eh-row cs2-row-act" hover-class="eh-press" @click="emit('retryReport')">
+								<image class="cs2-row-ico" src="/static/icons/history-ink.png" mode="aspectFit" />
+								<text class="eh-btn-t-ink">再查一次</text>
+							</view>
+						</view>
+					</view>
+				</template>
+
+				<!-- 整个单元学完 -->
+				<view v-else :class="twoCol ? 'eh-row-top' : ''">
+					<view class="cs2-hero" :style="{ width: twoCol ? '400px' : ((innerW - 32) + 'px') }">
+						<view :class="'cs2-band cs2-bg-' + tone" :style="{ width: (twoCol ? 400 : (innerW - 32)) + 'px' }" />
+						<image class="cs2-art cs2-art-lg" :src="asset(art)" mode="aspectFit" />
+						<text class="eh-h1 eh-text-center">整个单元学完了!</text>
+						<view :class="'eh-row cs2-rankchip cs2-bg-' + tone"><text :class="'cs2-rankchip-t cs2-c-' + tone">{{ rank.emoji }} {{ rank.label }}</text></view>
+						<view class="cs2-ringwrap"><cl-ring :rate="overallRate" :tone="tone" caption="总正确率" :size="ringSize" /></view>
+						<text class="cs2-fact">{{ rank.subtitle }}</text>
+						<view class="eh-row cs2-stats">
+							<view class="cs2-stat"><text class="cs2-stat-v">{{ totalWords }}</text><text class="cs2-stat-k">单词总数</text></view>
+							<view class="cs2-stat cs2-ml8"><text class="cs2-stat-v eh-c-green">{{ allCorrect }}</text><text class="cs2-stat-k">答对题数</text></view>
+							<view class="cs2-stat cs2-ml8">
+								<view class="eh-row cs2-statrow"><text class="cs2-stat-v">{{ timeV }}</text><text class="cs2-stat-u">{{ timeU }}</text></view>
+								<text class="cs2-stat-k">学习用时</text>
+							</view>
+						</view>
+					</view>
+					<view :class="twoCol ? 'eh-grow cs2-side cs2-side-col' : 'cs2-side'">
+						<view v-if="dictTotal > 0" class="cs2-part">
+							<view class="eh-row">
+								<text class="eh-h3 eh-grow">✍️ 听写</text>
+								<text :class="'cs2-partrate cs2-c-' + dictTone">{{ dictRate }}%</text>
+							</view>
+							<text class="cs2-partsub">{{ dictCorrect }}/{{ dictTotal }} 正确{{ dictWrong.length > 0 ? (' · ' + dictWrong.length + ' 个首轮拼错') : '' }}</text>
+							<view v-if="dictWrong.length > 0" class="eh-row eh-wrap cs2-chips">
+								<view v-for="r in dictWrong" :key="r.wordId" class="cs2-wchip"><text class="cs2-wchip-t">{{ r.word }}</text></view>
+							</view>
+						</view>
+						<view class="eh-row cs2-medals">
+							<view v-for="(m, i) in medals" :key="m.label" class="cs2-medal" :style="{ marginLeft: i > 0 ? '14px' : '0px' }">
+								<view class="cs2-medal-c"><text class="cs2-medal-e">{{ m.emoji }}</text></view>
+								<text class="cs2-medal-t">{{ m.label }}</text>
+							</view>
+						</view>
+						<!-- 学习报告: 能生成时是一张可点的卡;生成不了时同一个位置写清为什么、怎样才有(老师今天的任务没做完 / 没查到) -->
+						<view v-if="reportOpen" class="eh-card eh-row cs2-row" hover-class="cs2-row-down" @click="doReport">
+							<view class="eh-tile-ico eh-bg-orange"><text class="cs2-row-emo">📸</text></view>
+							<view class="eh-grow cs2-row-mid">
+								<text class="cs2-row-title">生成学习报告,发给家长</text>
+								<text class="cs2-row-sub">学了哪些词、哪些要多练、家长怎么帮</text>
+							</view>
+							<image class="eh-chevron" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+						</view>
+						<view v-else-if="reportLock != ''" class="eh-card eh-row-top cs2-row">
+							<view class="eh-tile-ico cs2-row-paper"><image class="eh-tile-img" :src="asset('/eh/ico/clipboard.webp')" mode="aspectFit" /></view>
+							<view class="eh-grow cs2-row-mid">
+								<text class="cs2-row-title">学习报告还不能生成</text>
+								<text class="cs2-row-sub">{{ reportLock }}</text>
+								<view v-if="reportRetry" class="eh-btn eh-btn-ghost eh-btn-sm eh-row cs2-row-act" hover-class="eh-press" @click="emit('retryReport')">
+									<image class="cs2-row-ico" src="/static/icons/history-ink.png" mode="aspectFit" />
+									<text class="eh-btn-t-ink">再查一次</text>
+								</view>
+							</view>
+						</view>
+						<!-- 最后一份任务就是这个单元时,在这里就能拿到一天的总报告,不用回首页找 -->
+						<view v-if="todayReport" class="eh-card eh-row cs2-row" hover-class="cs2-row-down" @click="doTodayReport">
+							<view class="eh-tile-ico eh-bg-green"><image class="eh-tile-img" :src="asset('/eh/ico/party.webp')" mode="aspectFit" /></view>
+							<view class="eh-grow cs2-row-mid">
+								<text class="cs2-row-title">今天的任务全部完成,生成今日学习报告</text>
+								<text class="cs2-row-sub">今天做了哪些任务、学了多少词,一张图发给家长</text>
+							</view>
+							<image class="eh-chevron" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<view class="cs2-dock" :style="{ width: innerW + 'px', paddingBottom: (14 + bottomInset) + 'px' }">
+			<template v-if="mode == 'group'">
+				<view class="eh-btn eh-btn-green cs2-lg" hover-class="eh-btn-down" @click="doNext"><text class="eh-btn-t">继续第 {{ groupIndex + 2 }} 组</text></view>
+				<text class="cs2-docknote">还剩 {{ left }} 组没学</text>
+			</template>
+			<view v-else :style="{ marginLeft: twoCol ? '428px' : '0px' }">
+				<view class="eh-btn eh-btn-primary cs2-lg" hover-class="eh-btn-down" @click="doBack"><text class="eh-btn-t">返回首页</text></view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { type DictResult } from '@/common/classify'
+	import { asset } from '@/common/env'
+	import { screen } from '@/common/screen'
+
+	const props = defineProps<{
+		mode: string
+		dict: DictResult[]
+		totalWords: number
+		seconds: number
+		groupIndex: number
+		totalGroups: number
+		/** 本单元有老师任务时的目标分(没有任务给 0) */
+		taskTarget: number
+		areaW: number
+		bottomInset: number
+		/** 学习报告能生成(老师今天的任务全部做完,或不是学生) */
+		reportOpen: boolean
+		/** 生成不了时写的原因;'' = 这一行不出现 */
+		reportLock: string
+		/** 生成不了时给不给「再查一次」 */
+		reportRetry: boolean
+		/** 今天的任务全部完成: 整单元结算页多一行「生成今日学习报告」 */
+		todayReport: boolean
+	}>()
+	const emit = defineEmits(['next', 'back', 'report', 'retryReport', 'todayReport'])
+
+	type Rank = { emoji: string; label: string; subtitle: string }
+	type Medal = { label: string; emoji: string }
+
+	const twoCol = computed((): boolean => props.mode == 'final' && screen.width >= 1100)
+	const wideHero = computed((): boolean => props.mode == 'group' && screen.width >= 1100)
+	const innerW = computed((): number => {
+		if (twoCol.value) return Math.min(props.areaW, 1000 + 32)
+		if (wideHero.value) return Math.min(props.areaW, 640 + 32)
+		return Math.min(props.areaW, 760)
+	})
+	const ringSize = computed((): number => (screen.width >= 900 ? 184 : 168))
+
+	const dictTotal = computed((): number => props.dict.length)
+	const dictCorrect = computed((): number => {
+		let n = 0
+		for (const r of props.dict) if (r.isCorrect) n++
+		return n
+	})
+	const dictWrong = computed((): DictResult[] => props.dict.filter((r: DictResult): boolean => !r.isCorrect))
+	const dictRate = computed((): number => (dictTotal.value > 0 ? Math.round((dictCorrect.value / dictTotal.value) * 100) : 0))
+	const allTotal = computed((): number => dictTotal.value)
+	const allCorrect = computed((): number => dictCorrect.value)
+	const overallRate = computed((): number => (allTotal.value > 0 ? Math.round((allCorrect.value / allTotal.value) * 100) : 100))
+	function toneOf(rate: number): string { return rate >= 80 ? 'great' : (rate >= 50 ? 'good' : 'retry') }
+	const tone = computed((): string => toneOf(overallRate.value))
+	const dictTone = computed((): string => toneOf(dictRate.value))
+	const art = computed((): string => '/eh/art/result-spell-' + tone.value + '.webp')
+	const left = computed((): number => props.totalGroups - props.groupIndex - 1)
+	const rank = computed((): Rank => {
+		const r = overallRate.value
+		if (r >= 100) return { emoji: '👑', label: '满分通关', subtitle: '传说级表现,一个没错' }
+		if (r >= 90) return { emoji: '🏆', label: '优秀', subtitle: '几乎完美' }
+		if (r >= 80) return { emoji: '🌟', label: '非常棒', subtitle: '这个单元拿下了' }
+		if (r >= 60) return { emoji: '💪', label: '不错', subtitle: '再巩固一下就更稳了' }
+		return { emoji: '📚', label: '再接再厉', subtitle: '错的词明天复习时会再出现' }
+	})
+	const timeV = computed((): string => {
+		const s = Math.max(0, Math.round(props.seconds))
+		const m = Math.floor(s / 60)
+		return m > 0 ? ('' + m) : ('' + s)
+	})
+	const timeU = computed((): string => (Math.floor(Math.max(0, Math.round(props.seconds)) / 60) > 0 ? '分钟' : '秒'))
+	const medals: Medal[] = [
+		{ label: '分类', emoji: '🧠' },
+		{ label: '听写', emoji: '✍️' },
+		{ label: '过关', emoji: '🎯' },
+		{ label: '完成', emoji: '✅' },
+	]
+
+	const mountedAt = Date.now()
+	function tooEarly(): boolean { return Date.now() - mountedAt < 700 }
+	function doNext() { if (!tooEarly()) emit('next') }
+	function doBack() { if (!tooEarly()) emit('back') }
+	function doReport() { if (!tooEarly()) emit('report') }
+	function doTodayReport() { if (!tooEarly()) emit('todayReport') }
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.cs2-root { flex: 1; align-items: center; }
+	.cs2-scroll { flex: 1; }
+	.cs2-inner { flex-direction: column; align-self: center; padding: 20px 16px 16px; }
+	.cs2-b { font-weight: 700; }
+	.cs2-ml8 { margin-left: 8px; }
+
+	.cs2-hero { background-color: $paper; border-radius: 26px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge;
+		padding: 18px 18px 20px; align-items: center; overflow: hidden; }
+	.cs2-hero-row { padding: 20px 20px 18px; }
+	.cs2-herol { align-items: center; }
+	.cs2-heror { width: 216px; margin-left: 12px; align-items: center; }
+	.cs2-band { position: absolute; left: 0; top: 0; height: 112px; }
+	.cs2-bg-great { background-color: $green-soft; }
+	.cs2-bg-good { background-color: $orange-soft; }
+	.cs2-bg-retry { background-color: $sky-soft; }
+	.cs2-c-great { color: $green-deep; }
+	.cs2-c-good { color: $orange-deep; }
+	.cs2-c-retry { color: $sky-deep; }
+	.cs2-art { width: 112px; height: 112px; margin-top: -4px; margin-bottom: 6px; }
+	.cs2-art-lg { width: 140px; height: 140px; }
+	.cs2-sub { margin-top: 4px; font-size: 14px; font-weight: 600; color: $ink2; text-align: center; }
+	.cs2-ringwrap { margin-top: 12px; margin-bottom: 2px; }
+	.cs2-fact { margin-top: 6px; font-size: 14px; font-weight: 600; color: $ink2; text-align: center; }
+	.cs2-fact-b { font-family: 'HQNum'; font-size: 17px; font-weight: 700; color: $ink; }
+	.cs2-rankchip { margin-top: 8px; height: 34px; padding: 0 14px; border-radius: 17px; }
+	.cs2-rankchip-t { font-size: 14px; font-weight: 700; }
+	.cs2-stats { width: 100%; margin-top: 12px; align-items: stretch; }
+	.cs2-stat { flex: 1; background-color: $paper; border-radius: 16px; border-width: 1px; border-style: solid; border-color: $line; padding: 10px 8px; align-items: center; box-shadow: 0 2px 0 $edge; }
+	.cs2-statrow { align-items: flex-end; }
+	.cs2-stat-v { font-family: 'HQNum'; font-size: 24px; line-height: 27px; font-weight: 700; color: $ink; }
+	.cs2-stat-u { font-size: 12px; font-weight: 700; color: $ink2; margin-left: 2px; margin-bottom: 3px; }
+	.cs2-stat-k { font-size: 12px; font-weight: 600; color: $ink2; margin-top: 2px; }
+
+	.cs2-task { margin-top: 12px; background-color: $yellow-soft; border-width: 1.5px; border-style: solid; border-color: #F2D27A; border-radius: 16px; padding: 12px 14px; }
+	.cs2-task-t { font-size: 15px; font-weight: 700; color: $yellow-deep; }
+	.cs2-task-d { margin-top: 4px; font-size: 13px; line-height: 21px; color: $yellow-deep; }
+
+	.cs2-side { margin-top: 12px; }
+	.cs2-side-col { margin-top: 0px; margin-left: 28px; }
+	.cs2-part { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 14px 16px; }
+	.cs2-partrate { font-family: 'HQNum'; font-size: 24px; line-height: 26px; font-weight: 700; }
+	.cs2-partsub { margin-top: 4px; font-size: 13px; color: $ink2; }
+	.cs2-chips { margin-top: 10px; }
+	.cs2-wchip { height: 30px; padding: 0 11px; border-radius: 15px; background-color: $paper2; border-width: 1px; border-style: solid; border-color: $line; justify-content: center; margin-right: 6px; margin-bottom: 6px; }
+	.cs2-wchip-t { font-family: 'BoardWord'; font-size: 15px; font-weight: 700; color: $ink; }
+	.cs2-medals { justify-content: center; padding: 16px 0 4px; }
+	.cs2-medal { align-items: center; }
+	.cs2-medal-c { width: 44px; height: 44px; border-radius: 22px; background-color: $green-soft; border-width: 1.5px; border-style: solid; border-color: $green-edge; box-shadow: 0 2px 0 $green-edge; align-items: center; justify-content: center; }
+	.cs2-medal-e { font-size: 20px; }
+	.cs2-medal-t { font-size: 12px; font-weight: 700; color: $green-deep; margin-top: 4px; }
+
+	/* 学习报告那几行(网页 result.css .eh-rs-rowcard) */
+	.cs2-row { margin-top: 12px; padding: 12px 14px; }
+	.cs2-row-down { transform: translateY(2px); box-shadow: 0 0 0 $edge; }
+	.cs2-row-emo { font-size: 22px; }
+	.cs2-row-paper { background-color: $paper2; }
+	.cs2-row-mid { margin-left: 12px; margin-right: 8px; }
+	.cs2-row-title { font-size: 16px; line-height: 21px; font-weight: 700; color: $ink; }
+	.cs2-row-sub { margin-top: 2px; font-size: 13px; line-height: 19px; color: $ink2; }
+	.cs2-row-act { margin-top: 8px; align-self: flex-start; }
+	.cs2-row-ico { width: 16px; height: 16px; margin-right: 6px; }
+	.cs2-dock { padding: 12px 16px 14px; }
+	.cs2-lg { height: 58px; }
+	.cs2-docknote { margin-top: 8px; text-align: center; font-size: 12px; font-weight: 600; color: $ink3; }
+</style>

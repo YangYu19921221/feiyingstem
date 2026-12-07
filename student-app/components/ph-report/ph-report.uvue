@@ -1,0 +1,153 @@
+<template>
+	<!-- 「我的音标学习」(网页 PhoneticLessons.tsx 里的 MyReport + components/phonetics/PhoneticBriefReport 同一个接口、同一套口径):
+	     练了几天、写音标 / 读音标 / 听力各多少、还要多练的几个音(能点着听、点「去练」进那一节)、建议。
+	     只读简版: 没有录音、没有写成了什么、不和别人比。一次都没练过整块不显示(满屏 0 对刚进来的孩子是一句「你什么都没做」);
+	     孩子自己换了时间范围以后没数据也留着这一块,只写「近 7 天没有练过」(原来换到没数据的范围整块会消失,时间选择也跟着没了)。 -->
+	<view v-if="shown" class="eh-card eh-pad phr-card">
+		<text class="eh-h2">我的音标学习</text>
+		<view class="eh-row phr-tabs">
+			<view v-for="o in REPORT_DAYS" :key="o.v" :class="days == o.v ? 'phr-tab phr-tab-on' : 'phr-tab'" @click="pick(o.v)">
+				<text :class="days == o.v ? 'phr-tab-t phr-tab-t-on' : 'phr-tab-t'">{{ o.label }}</text>
+			</view>
+		</view>
+
+		<view v-if="err != ''" class="eh-row phr-warn">
+			<text class="phr-warn-t eh-grow">{{ err }}</text>
+			<view class="phr-retry" hover-class="eh-press" @click="reload"><text class="phr-retry-t">再试一次</text></view>
+		</view>
+		<view v-else-if="r == null" class="phr-skel" />
+		<text v-else-if="!r.has_data" class="eh-t-sm phr-nodata">{{ (days > 0 ? '近 ' + days + ' 天' : '还') + '没有练过音标。去「音标」先看一节视频,再读、再写。' }}</text>
+		<template v-else>
+			<view class="eh-row eh-wrap phr-tiles">
+				<view class="phr-tile" :style="{ width: tileW + 'px' }">
+					<view class="eh-row phr-tv"><text class="phr-tv-t">{{ r.active_days }}</text><text class="phr-tv-s">{{ ' 天' }}</text></view>
+					<text class="phr-tk">{{ '练了 · 约 ' + r.minutes + ' 分钟' }}</text>
+				</view>
+				<view class="phr-tile phr-tile-r" :style="{ width: tileW + 'px' }">
+					<text class="phr-tv-t">{{ r.write.words > 0 ? pct(r.write.first_right, r.write.words) : '—' }}</text>
+					<text class="phr-tk">{{ '写音标 · ' + (r.write.words > 0 ? ('一遍写对 ' + r.write.first_right + ' / ' + r.write.words + ' 词') : '还没写过') }}</text>
+				</view>
+				<view class="phr-tile phr-tile-t" :style="{ width: tileW + 'px' }">
+					<view v-if="r.read.words > 0" class="eh-row phr-tv"><text class="phr-tv-t">{{ r.read.green }}</text><text class="phr-tv-s">{{ ' 次' }}</text></view>
+					<text v-else class="phr-tv-t">—</text>
+					<text class="phr-tk">{{ '读音标 · ' + (r.read.words > 0 ? ('读到绿 · 读过 ' + r.read.words + ' 个词') : '还没读过') }}</text>
+				</view>
+				<view class="phr-tile phr-tile-r phr-tile-t" :style="{ width: tileW + 'px' }">
+					<text class="phr-tv-t">{{ r.listen.items > 0 ? pct(r.listen.first_right, r.listen.items) : '—' }}</text>
+					<text class="phr-tk">{{ '听力 · ' + (r.listen.items > 0 ? ('一遍全对 ' + r.listen.first_right + ' / ' + r.listen.items + ' 题') : '还没做过') }}</text>
+				</view>
+			</view>
+
+			<view v-if="r.practice.length > 0" class="phr-sec">
+				<text class="eh-h3">还要多练这几个音</text>
+				<view v-for="(p, i) in r.practice" :key="p.phoneme" :class="i > 0 ? 'eh-row phr-snd phr-snd-line' : 'eh-row phr-snd'">
+					<view :class="isCons(p.phoneme) ? 'phr-key phr-key-c' : 'phr-key'" hover-class="eh-press" @click="playPhonemeSound(p.phoneme)">
+						<image class="phr-key-ico" src="/static/icons/speaker-ink.png" mode="aspectFit" />
+						<text :class="isCons(p.phoneme) ? 'phr-key-t phr-key-t-c' : 'phr-key-t phr-key-t-v'">{{ p.phoneme }}</text>
+					</view>
+					<view class="eh-grow phr-snd-mid">
+						<text class="phr-snd-b">{{ '对 ' + p.right + ' / ' + p.seen }}</text>
+						<text v-if="p.words.length > 0" class="eh-t-xs phr-snd-w">{{ '如 ' + p.words.join('、') }}</text>
+					</view>
+					<view v-if="p.lesson != null" class="eh-btn eh-btn-sm eh-btn-ghost" hover-class="eh-btn-down" @click="goLesson(p)">
+						<text class="eh-btn-t-ink">{{ '去练 ' + lessonCode(p) }}</text>
+					</view>
+				</view>
+			</view>
+
+			<view v-for="(a, i) in r.advice" :key="i" class="phr-advice"><text class="phr-advice-t">{{ '💡 ' + adviceText(a.text) }}</text></view>
+		</template>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { myPhoneticReport, REPORT_DAYS, pct, type PhReport } from '@/common/phApi'
+	import { errText } from '@/common/http'
+	import { playPhonemeSound } from '@/common/phSound'
+	import { isVowel } from '@/common/ipaPhonemes'
+	import { go } from '@/common/nav'
+
+	/** 卡片内宽(页面传进来,两列小块要算宽度) */
+	const props = defineProps<{ width: number }>()
+
+	const days = ref(30)
+	const r = ref<PhReport | null>(null)
+	const err = ref('')
+	/** 孩子自己点过时间范围: 没数据也留着这一块 */
+	const touched = ref(false)
+	let seq = 0
+
+	const shown = computed((): boolean => {
+		if (!touched.value && err.value == '' && (r.value == null || !r.value!.has_data)) return false
+		return true
+	})
+	const tileW = computed((): number => Math.floor((props.width - 36 - 8) / 2))
+
+	function load() {
+		const my = ++seq
+		myPhoneticReport(days.value).then((d: PhReport) => {
+			if (my !== seq) return
+			r.value = d
+			err.value = ''
+		}).catch((e: any) => {
+			if (my !== seq) return
+			err.value = errText(e, '音标报告加载失败')
+		})
+	}
+	function pick(v: number) {
+		touched.value = true
+		days.value = v
+		r.value = null
+		load()
+	}
+	function reload() {
+		err.value = ''
+		r.value = null
+		load()
+	}
+	function isCons(p: string): boolean { return !isVowel(p) }
+	function goLesson(p: any) { if (p.lesson != null) go('/student/phonetics/textbook/' + p.lesson.id + '/cards') }
+	function lessonCode(p: any): string { return p.lesson != null ? String(p.lesson.code) : '' }
+	function adviceText(t: string): string { return t.replace(/^孩子/, '') }
+
+	onMounted(() => { load() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.phr-card { margin-bottom: 14px; }
+	.phr-tabs { margin-top: 10px; padding: 4px; background-color: $paper2; border-radius: 14px; }
+	.phr-tab { flex: 1; height: 38px; align-items: center; justify-content: center; border-radius: 11px; }
+	.phr-tab-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
+	.phr-tab-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.phr-tab-t-on { color: $ink; }
+	.phr-warn { margin-top: 12px; padding: 10px 12px; border-radius: 14px; background-color: $amber-soft; }
+	.phr-warn-t { font-size: 13px; font-weight: 600; color: $ink; }
+	.phr-retry { padding: 6px 10px; }
+	.phr-retry-t { font-size: 13px; font-weight: 700; color: $orange-deep; }
+	.phr-skel { height: 120px; margin-top: 12px; border-radius: 14px; background-color: #F3E9DE; }
+	.phr-nodata { margin-top: 12px; }
+	.phr-tiles { margin-top: 12px; }
+	.phr-tile { padding: 10px 12px; border-radius: 14px; background-color: $paper2; margin-bottom: 8px; margin-right: 8px; }
+	.phr-tile-r { margin-right: 0px; }
+	.phr-tile-t { }
+	.phr-tv { align-items: flex-end; }
+	.phr-tv-t { font-size: 22px; line-height: 27px; font-weight: 800; color: $ink; font-family: 'HQNum'; }
+	.phr-tv-s { font-size: 13px; font-weight: 600; color: $ink2; }
+	.phr-tk { font-size: 12px; font-weight: 600; line-height: 17px; color: $ink2; }
+	.phr-sec { margin-top: 8px; }
+	.phr-snd { padding: 10px 0; }
+	.phr-snd-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.phr-key { flex-direction: row; align-items: center; justify-content: center; min-width: 58px; height: 44px; padding: 0 10px; border-radius: 12px; background-color: $orange-soft; margin-right: 10px; }
+	.phr-key-c { background-color: $sky-soft; }
+	.phr-key-ico { width: 16px; height: 16px; margin-right: 4px; }
+	.phr-key-t { font-size: 18px; font-weight: 700; }
+	.phr-key-t-v { color: $orange-deep; }
+	.phr-key-t-c { color: $sky-deep; }
+	.phr-snd-mid { min-width: 0; margin-right: 8px; }
+	.phr-snd-b { font-size: 13px; font-weight: 700; color: $ink2; line-height: 19px; }
+	.phr-snd-w { lines: 1; text-overflow: ellipsis; }
+	.phr-advice { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background-color: $yellow-soft; }
+	.phr-advice-t { font-size: 13px; line-height: 20px; color: $ink2; }
+</style>

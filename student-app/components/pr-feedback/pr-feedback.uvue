@@ -1,0 +1,75 @@
+<template>
+	<!-- 答完一题的对错说明(网页 components/practice/AnswerFeedback + eh.css .eh-fb.eh-ok / .eh-no):
+	     标题 + 单词(按音节上色)+ 音标 + 喇叭 + 释义 + 小字说明。「下一题」按钮不在这里,页面放在 dock 的主按钮位置。
+	     ok = 绿(答对 / 照着写够了遍数用绿色收尾)、否则红。pick-wrong / pick-right 不为空时标题写成「你选了「X」,这题是「Y」」(选择题)。 -->
+	<view :class="ok ? 'fb-box fb-ok' : 'fb-box fb-no'">
+		<view v-if="pickWrong != ''" class="eh-row eh-wrap">
+			<text :class="ok ? 'fb-title fb-title-ok' : 'fb-title fb-title-no'">你选了「</text>
+			<text :class="ok ? 'fb-title fb-title-ok fb-w' : 'fb-title fb-title-no fb-w'">{{ pickWrong }}</text>
+			<text :class="ok ? 'fb-title fb-title-ok' : 'fb-title fb-title-no'">」,这题是「</text>
+			<text :class="ok ? 'fb-title fb-title-ok fb-w' : 'fb-title fb-title-no fb-w'">{{ pickRight }}</text>
+			<text :class="ok ? 'fb-title fb-title-ok' : 'fb-title fb-title-no'">」</text>
+		</view>
+		<text v-else :class="ok ? 'fb-title fb-title-ok' : 'fb-title fb-title-no'">{{ title }}</text>
+		<view class="eh-row eh-wrap fb-line">
+			<view class="fb-word"><cl-word :word="word" :syllables="syllables != '' ? syllables : null" :size="22" :center="false" :ink="syllables != '' ? '' : '#2B2118'" /></view>
+			<text v-if="phonetic != ''" class="pr-ipa fb-ipa">{{ phonetic }}</text>
+			<cl-speak :size="36" :disabled="false" :ring="false" @tap="speak" />
+		</view>
+		<text v-if="meaning != ''" class="eh-t-sm fb-p">{{ meaning }}</text>
+		<view v-if="showYours" class="eh-row eh-wrap fb-p">
+			<text class="eh-t-sm">你的答案 </text>
+			<text class="fb-strike">{{ userAnswer }}</text>
+			<text class="eh-t-sm"> · 正确答案 </text>
+			<text class="fb-right">{{ correctAnswer }}</text>
+		</view>
+		<text v-if="note != ''" class="eh-t-sm fb-p">{{ note }}</text>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { play } from '@/common/audio'
+
+	const props = withDefaults(defineProps<{
+		ok: boolean
+		title?: string
+		pickWrong?: string
+		pickRight?: string
+		word: string
+		wordId?: number
+		/** 已经带 / / 的音标;空串不画 */
+		phonetic?: string
+		/** 按音节上色用的 syllables 字段(没有传空串) */
+		syllables?: string
+		meaning?: string
+		/** 释义下面再加一行(「这个词进了错题本」) */
+		note?: string
+		/** 答错时「你的答案 X · 正确答案 Y」(只在没有 title / pick-wrong 时显示) */
+		userAnswer?: string
+		correctAnswer?: string
+	}>(), { title: '', pickWrong: '', pickRight: '', wordId: 0, phonetic: '', syllables: '', meaning: '', note: '', userAnswer: '', correctAnswer: '' })
+
+	const showYours = computed((): boolean => !props.ok && props.userAnswer != '' && props.title == '' && props.pickWrong == '')
+
+	function speak() {
+		play(props.word, props.wordId > 0 ? props.wordId : null, 1)
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.fb-box { border-radius: 22px; padding: 14px 16px; border-width: 2px; border-style: solid; }
+	.fb-ok { background-color: $green-soft; border-color: #BFE8C6; }
+	.fb-no { background-color: $coral-soft; border-color: #F6C2C2; }
+	.fb-title { font-size: 17px; line-height: 24px; font-weight: 700; }
+	.fb-title-ok { color: $green-deep; }
+	.fb-title-no { color: $coral-deep; }
+	.fb-w { font-family: 'BoardWord'; }
+	.fb-line { margin-top: 6px; }
+	.fb-word { margin-right: 10px; }
+	.fb-ipa { font-size: 14px; margin-right: 10px; }
+	.fb-p { margin-top: 6px; }
+	.fb-strike { font-family: 'BoardWord'; font-weight: 700; font-size: 13px; color: $ink2; text-decoration-line: line-through; }
+	.fb-right { font-family: 'BoardWord'; font-weight: 700; font-size: 13px; color: $green-deep; }
+</style>

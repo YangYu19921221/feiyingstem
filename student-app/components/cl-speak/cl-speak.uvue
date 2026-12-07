@@ -1,0 +1,25 @@
+<template>
+	<!-- 喇叭按钮(网页 .eh-speak / .eh-cs-speak: 天蓝厚卡纸圆钮,按下去会沉)。size: 36 / 48 / 56 / 84 -->
+	<view :class="disabled ? 'sp-btn sp-off' : 'sp-btn'" :hover-class="disabled ? '' : 'sp-down'"
+		:style="{ width: size + 'px', height: size + 'px', borderRadius: (size / 2) + 'px', boxShadow: '0 ' + edge + 'px 0 ' + (disabled ? '#E0D3C5' : '#137FB3'), borderWidth: ring ? '4px' : '0px' }"
+		@click="tap">
+		<image class="sp-ico" :src="'/static/icons/speaker-white.png'" mode="aspectFit" :style="{ width: Math.round(size * 0.48) + 'px', height: Math.round(size * 0.48) + 'px', opacity: disabled ? 0.55 : 1 }" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	const props = defineProps<{ size: number; disabled: boolean; ring: boolean }>()
+	const emit = defineEmits(['tap'])
+	const edge = computed(() => (props.size >= 80 ? 5 : props.size >= 48 ? 3 : 2))
+	function tap() {
+		if (props.disabled) return
+		emit('tap')
+	}
+</script>
+
+<style lang="scss">
+	.sp-btn { background-color: #1FA2E0; align-items: center; justify-content: center; border-style: solid; border-color: #FFFFFF; }
+	.sp-off { background-color: #EFE6DC; }
+	.sp-down { transform: translateY(2px); }
+	.sp-ico { width: 20px; height: 20px; }
+</style>

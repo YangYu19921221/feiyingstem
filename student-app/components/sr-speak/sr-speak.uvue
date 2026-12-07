@@ -1,0 +1,209 @@
+<template>
+	<!-- 第 3 步 开口背(网页 components/sentence/SpeakStage.tsx): 看中文,凭记忆把英文说出来。
+	     不用语音识别、不自评(用户 10-11 定): 只判「真的开口了、说够了长度」,说完播一遍原声给孩子对照,然后下一句。不打分、不上报掌握度 —— 记对错的是后面的默写和过关检测。
+	     对话行: 系统先说上一句(问句),孩子说这一句(答句)。
+	     录不了音(没权限 / 没麦克风 / 被占用)时不卡人: 写明原因,改成「心里默念一遍」后继续。
+	     说够长度的录音顺手传给后台转写: 孩子不等结果、上传失败静默,转写结果只在老师端学生详情里看。
+	     和网页的区别: ① App 的录音管理器没有逐帧音量,「说完自动停」和跟着音量跳的音量条做不了 —— 孩子点「说完了」停(或到时间自动停),
+	     录完读 wav 文件自己量人声(common/srVad.ts,阈值和网页同一个 0.01);音量条改成录音时一直晃的样子,只是看着在听 ② 没说够连续 3 次后多给一个「这句先跳过」,免得声音小的孩子卡死(网页没有这个,因为网页有降噪和自动增益)。 -->
+	<sr-frame :dock="cur != null">
+		<view v-if="cur != null" :key="'s' + idx" :class="wide ? 'pr-qcard pr-qcard-w sr-ctr' : 'pr-qcard sr-ctr'">
+			<sr-lead :hint="prev != null ? '听老师问,你来回答' : '看中文,把英文大声说出来'" :center="true" />
+			<view v-if="prev != null" class="ssp-prev sr-mt12" hover-class="eh-press" @click="playPrev">
+				<image class="ssp-prev-ico" src="/static/icons/speaker-sky.png" mode="aspectFit" />
+				<view class="eh-grow"><sr-marked :text="prev.english" :size="15" /></view>
+			</view>
+			<text :class="wide ? 'sr-zh-big sr-zh-big-w sr-c sr-mt12' : 'sr-zh-big sr-c sr-mt12'">{{ cur.chinese }}</text>
+
+			<view v-if="phase == 'heard'" class="ssp-heard">
+				<view class="sr-chip sr-chip-green"><text class="sr-chip-t sr-chip-t-green">说完了</text></view>
+				<text class="eh-t-sm sr-mt4 sr-c">原句,听听和你说的一样吗</text>
+				<view class="sr-mt4"><sr-marked :text="cur.english" :marked="cur.marked ?? ''" :size="22" :center="true" tone="green" /></view>
+			</view>
+			<view v-else class="ssp-hidden">
+				<view v-for="(w, i) in hideBars" :key="i" class="ssp-bar" :style="{ width: w + 'px' }" />
+				<text class="ssp-hidden-t">英文先藏起来了,凭记忆说</text>
+			</view>
+
+			<view v-if="phase == 'recording'" class="ssp-meter">
+				<view v-for="(h, i) in meterBars" :key="i" class="ssp-m" :style="{ height: h + 'px' }" />
+			</view>
+			<view v-if="canSpeak || phase == 'recording'" :class="phase == 'recording' ? 'ssp-mic ssp-mic-rec' : 'ssp-mic'" :style="{ marginTop: (phase == 'recording' ? 12 : 22) + 'px' }"
+				hover-class="ssp-mic-down" @click="onMic">
+				<image class="ssp-mic-ico" src="/static/icons/mic-white.png" mode="aspectFit" />
+			</view>
+			<text v-if="phase == 'recording'" class="eh-b sr-mt12 ssp-recnote">{{ '在听你说… 说完点一下(已录 ' + recSec + ' 秒)' }}</text>
+			<text v-if="phase == 'ready' && !micBroken" class="eh-t-sm sr-mt12">点话筒,开始说</text>
+			<view v-if="phase == 'tooShort'" class="ssp-warn">
+				<text class="ssp-warn-t">没听清,声音大一点,把整句说完</text>
+			</view>
+			<view v-if="micBroken" class="eh-row ssp-warn">
+				<image class="ssp-warn-art" :src="asset('/eh/art/perm-mic.webp')" mode="aspectFit" />
+				<text class="ssp-warn-t eh-grow">{{ micError + '。这一步先在心里默念一遍,再往下。' }}</text>
+			</view>
+		</view>
+		<template #dock>
+			<template v-if="phase == 'heard' || micBroken">
+				<view v-if="micBroken && phase != 'heard'" class="eh-btn eh-btn-ghost sr-btn-lg" hover-class="eh-btn-down" @click="playOriginal"><text class="eh-btn-t-ink">听原句</text></view>
+				<view v-if="phase == 'heard'" class="eh-btn eh-btn-ghost sr-btn-lg" hover-class="eh-btn-down" @click="playOriginal">
+					<image class="ssp-btn-ico" src="/static/icons/speaker-ink.png" mode="aspectFit" /><text class="eh-btn-t-ink">再听一遍原句</text>
+				</view>
+				<view class="eh-btn eh-btn-primary sr-btn-lg sr-dock-sp" hover-class="eh-btn-down" @click="next"><text class="eh-btn-t">{{ idx + 1 >= items.length ? '这一步完成' : '下一句' }}</text></view>
+			</template>
+			<template v-else-if="phase == 'recording'">
+				<view class="eh-btn eh-btn-ghost sr-btn-lg" hover-class="eh-btn-down" @click="stopNow"><text class="eh-btn-t-ink">说完了</text></view>
+			</template>
+			<template v-else>
+				<view class="eh-btn eh-btn-primary sr-btn-lg" hover-class="eh-btn-down" @click="start">
+					<image class="ssp-btn-ico" src="/static/icons/mic-white.png" mode="aspectFit" /><text class="eh-btn-t">{{ phase == 'tooShort' ? '再说一次' : '按一下,开始说' }}</text>
+				</view>
+				<view v-if="fails >= 3" class="eh-btn eh-btn-ghost sr-btn-lg sr-dock-sp" hover-class="eh-btn-down" @click="next"><text class="eh-btn-t-ink">这句先跳过</text></view>
+			</template>
+		</template>
+	</sr-frame>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { srPlayOnce, srStop } from '@/common/srAudio'
+	import { sentenceText } from '@/common/srModel'
+	import { minSpeechMs, stripDialogueDash } from '@/common/srCheck'
+	import { analyseSpeech } from '@/common/srVad'
+	import { uploadSentenceSpeech } from '@/common/srApi'
+	import { rec, startRecording, stopRecording, abortRecording } from '@/common/phRecord'
+	import { createTapGuard } from '@/common/prGuard'
+	import type { LearnSentence } from '@/common/srApi'
+
+	const props = defineProps<{ items: LearnSentence[]; unitId: number }>()
+	const emit = defineEmits(['done', 'meter'])
+
+	/** 音量条: 几根高低不一的竖条跟着时间涨落(只是看着在听,不判对错) */
+	const BARS: number[] = [0.35, 0.7, 1, 0.55, 0.85, 0.4, 0.65]
+
+	const guard = createTapGuard(350)
+	const wide = computed((): boolean => screen.width >= 900)
+	const idx = ref(0)
+	/** ready / recording / tooShort / heard */
+	const phase = ref('ready')
+	const micError = ref('')
+	const fails = ref(0)
+	let prevTimer = 0
+	let heardTimer = 0
+	let alive = true
+
+	const cur = computed((): LearnSentence | null => (idx.value < props.items.length ? props.items[idx.value] : null))
+	const prev = computed((): LearnSentence | null => {
+		const c = cur.value
+		if (c == null || !c.is_dialogue) return null
+		return idx.value > 0 && props.items[idx.value - 1].is_dialogue ? props.items[idx.value - 1] : null
+	})
+	const micBroken = computed((): boolean => micError.value != '')
+	const canSpeak = computed((): boolean => !micBroken.value && (phase.value == 'ready' || phase.value == 'tooShort'))
+	const recSec = computed((): number => Math.floor(rec.ms / 1000))
+	/** 英文藏起来的占位条: 一个词一条,按词长定宽 */
+	const hideBars = computed((): number[] => {
+		const c = cur.value
+		if (c == null) return []
+		const words = stripDialogueDash(c.english).split(/\s+/).filter((w: string): boolean => w != '')
+		return words.slice(0, 8).map((w: string): number => Math.min(64, 14 + w.length * 7))
+	})
+	/** 录音时的音量条: 每 200ms 跟着 rec.ms 变一次高度 */
+	const meterBars = computed((): number[] => {
+		const t = Math.floor(rec.ms / 200)
+		return BARS.map((b: number, i: number): number => Math.max(6, Math.round(32 * b * (0.45 + 0.55 * Math.abs(Math.sin((t + i * 2) * 1.3))))))
+	})
+
+	function meter() { emit('meter', idx.value, props.items.length) }
+	function playOriginal() {
+		const c = cur.value
+		if (c != null) srPlayOnce(sentenceText(c))
+	}
+	function playPrev() {
+		const p = prev.value
+		if (p != null) srPlayOnce(sentenceText(p))
+	}
+
+	/** 换句: 回到「准备」,对话先把问句说给孩子听 */
+	function enter() {
+		phase.value = 'ready'
+		fails.value = 0
+		guard.mark()
+		meter()
+		if (prevTimer != 0) clearTimeout(prevTimer)
+		prevTimer = 0
+		const p = prev.value
+		if (p != null) prevTimer = setTimeout(() => { prevTimer = 0; srPlayOnce(sentenceText(p)) }, 300)
+	}
+
+	async function start() {
+		const c = cur.value
+		if (c == null || phase.value == 'recording' || guard.accidental()) return
+		srStop() // 先掐掉正在放的问句 / 原声,不然麦克风把它收进去
+		phase.value = 'recording'
+		// 上限按句长给(长句不够),没有「说完自动停」,所以比网页再宽一点
+		const maxMs = Math.max(8000, minSpeechMs(c.english) * 3)
+		const r = await startRecording(maxMs)
+		if (!alive) return
+		if (r == null) {
+			// 录音失败(没权限 / 没麦克风 / 被占用): 原因在 rec.error;不卡人,改成心里默念
+			micError.value = rec.error != '' ? rec.error : '没录上音'
+			phase.value = 'ready'
+			return
+		}
+		const info = await analyseSpeech(r.path, r.ms)
+		if (!alive) return
+		if (info.hadSpeech && info.speechMs >= minSpeechMs(c.english)) {
+			phase.value = 'heard'
+			uploadSentenceSpeech(props.unitId, c.id, r.path) // 不等结果,失败静默
+			heardTimer = setTimeout(() => { heardTimer = 0; playOriginal() }, 200) // 说完放原声对照
+		} else {
+			fails.value = fails.value + 1
+			phase.value = 'tooShort'
+		}
+	}
+	function stopNow() { stopRecording() }
+	function onMic() {
+		if (phase.value == 'recording') stopNow()
+		else start()
+	}
+
+	function next() {
+		if (guard.accidental()) return
+		srStop()
+		if (idx.value + 1 >= props.items.length) emit('done')
+		else idx.value = idx.value + 1
+	}
+
+	watch(idx, () => { enter() })
+	onMounted(() => { enter() })
+	onUnmounted(() => {
+		alive = false
+		if (prevTimer != 0) clearTimeout(prevTimer)
+		if (heardTimer != 0) clearTimeout(heardTimer)
+		abortRecording()
+		srStop()
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.ssp-prev { width: 100%; flex-direction: row; align-items: center; padding: 10px 12px; border-radius: 14px; background-color: $paper2; }
+	.ssp-prev-ico { width: 18px; height: 18px; margin-right: 8px; }
+	.ssp-heard { width: 100%; align-items: center; margin-top: 14px; padding: 12px 14px; border-radius: 18px; background-color: $green-soft; }
+	.ssp-hidden { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: center; margin-top: 12px; }
+	.ssp-bar { height: 10px; border-radius: 6px; background-color: $paper2; margin-right: 6px; margin-bottom: 4px; }
+	.ssp-hidden-t { font-size: 13px; font-weight: 700; color: $ink3; margin-bottom: 4px; }
+	.ssp-meter { flex-direction: row; align-items: flex-end; justify-content: center; height: 32px; margin-top: 20px; }
+	.ssp-m { width: 7px; min-height: 6px; border-radius: 4px; background-color: $coral; margin-left: 2px; margin-right: 2px; }
+	.ssp-mic { width: 104px; height: 104px; border-radius: 52px; background-color: $orange-btn; align-items: center; justify-content: center; box-shadow: 0 6px 0 $orange-edge; }
+	.ssp-mic-rec { background-color: $coral; box-shadow: 0 6px 0 $coral-deep; }
+	.ssp-mic-down { transform: translateY(4px); }
+	.ssp-mic-ico { width: 42px; height: 42px; }
+	.ssp-recnote { font-size: 14px; color: $ink; text-align: center; }
+	.ssp-warn { width: 100%; margin-top: 14px; padding: 10px 12px; border-radius: 14px; background-color: $amber-soft; }
+	.ssp-warn-t { font-size: 13px; line-height: 19px; font-weight: 600; color: $ink; }
+	.ssp-warn-art { width: 44px; height: 44px; margin-right: 10px; }
+	.ssp-btn-ico { width: 20px; height: 20px; margin-right: 8px; }
+</style>

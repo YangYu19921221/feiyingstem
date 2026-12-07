@@ -1,0 +1,36 @@
+<template>
+	<!-- 连词成句 / 默写两步共用的「错的放到本轮最后,一轮全对才结束」外壳(网页 ArrangeStage / DictationStage):
+	     一句一张卡(sr-arrange / sr-dict),第一次作答进首答结果,做错的句子本轮末尾再来一遍。全部过了发 done(首答结果)。
+	     kind = arrange / dictation。 -->
+	<view class="sro-root">
+		<sr-arrange v-if="kind == 'arrange' && cur != null" :key="'a' + cur.id + '-' + q.round.value + '-' + q.pos.value" :sentence="cur" :round="q.round.value" @finish="onFinish" />
+		<sr-dict v-else-if="kind == 'dictation' && cur != null" :key="'d' + cur.id + '-' + q.round.value + '-' + q.pos.value" :sentence="cur" :round="q.round.value" @finish="onFinish" @touch="emit('touch')" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { createRoundQueue } from '@/common/srModel'
+	import type { LearnSentence } from '@/common/srApi'
+
+	const props = defineProps<{ kind: string; items: LearnSentence[] }>()
+	const emit = defineEmits(['done', 'meter', 'touch'])
+
+	const q = createRoundQueue(props.items)
+	const cur = computed((): LearnSentence | null => q.current.value)
+
+	function meter() { emit('meter', q.pos.value, q.total.value) }
+	function onFinish(ok: boolean, ans: string) {
+		q.answer(ok, ans)
+	}
+
+	watch([q.pos, q.round], () => { meter() })
+	watch(q.done, (v: boolean) => { if (v) emit('done', q.firstResults()) })
+	onMounted(() => {
+		meter()
+		if (q.done.value) emit('done', q.firstResults())
+	})
+</script>
+
+<style lang="scss">
+	.sro-root { flex: 1; flex-direction: column; }
+</style>

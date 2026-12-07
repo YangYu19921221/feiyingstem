@@ -1,0 +1,818 @@
+<template>
+	<!-- 分类记忆第一步「分类」(网页 components/classify/ClassificationPhase.tsx + styles/pages/classify.css)。
+	     一轮一轮分,直到全组都熟悉;连着 3 个熟悉弹「快速回顾」、连着 3 个陌生弹「先记一记」;第一次进来先看玩法。
+	     手机 / 平板: 卡片在上、三个按钮贴在屏幕下面;≥1100: 卡片 720 + 右边侧栏 316,按钮跟在卡片下面。 -->
+	<view class="cs-root" :style="{ flexDirection: wide ? 'row' : 'column', justifyContent: wide ? 'center' : 'flex-start' }"
+		@touchstart="emit('touch')">
+		<view class="cs-col" :style="{ width: colW + 'px', flex: wide ? 'none' : '1', alignItems: 'center' }">
+			<scroll-view class="cs-scroll" :style="{ width: colW + 'px', flex: wide ? '0 1 auto' : '1' }" direction="vertical" :show-scrollbar="false">
+				<view class="cs-inner" :style="{ width: innerW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px', paddingTop: (wide ? 18 : 8) + 'px', paddingBottom: wide ? '0px' : '4px' }">
+					<!-- 快速回顾 / 先记一记 -->
+					<view v-if="showReview" ref="cardEl" :class="reviewKind == 'struggle' ? 'cs-card cs-review' : 'cs-card cs-review'" :style="{ padding: (wide ? '22px 26px' : '18px') }">
+						<view class="eh-row">
+							<image class="cs-rvart" :src="asset(reviewKind == 'struggle' ? '/eh/art/result-retry.webp' : '/eh/art/result-good.webp')" mode="aspectFit" />
+							<view class="eh-grow cs-rvhead">
+								<text class="eh-h2">{{ reviewTitle }}</text>
+								<text class="eh-t-sm cs-rvsub">{{ reviewSub }}</text>
+							</view>
+						</view>
+						<view class="cs-wl">
+							<view v-for="(w, i) in reviewWords" :key="w.id" :class="i > 0 ? 'cs-wlrow cs-wlline' : 'cs-wlrow'">
+								<cl-speak :size="36" :disabled="false" :ring="false" @tap="sayWord(w)" />
+								<view class="eh-grow cs-wltext">
+									<text class="cs-wlword" :style="{ color: reviewKind == 'struggle' ? '#2B2118' : '#1B7A34' }">{{ w.word }}</text>
+									<text class="eh-t-sm">{{ meaningOf(w) }}</text>
+									<view v-if="hookFor(w.id) != ''" class="eh-row-top cs-wlhook">
+										<text class="cs-wlhook-t">💡 {{ hookFor(w.id) }}</text>
+									</view>
+								</view>
+							</view>
+						</view>
+						<view v-if="reviewKind == 'struggle' && reviewWords.length == 1 && (reviewWords[0].example_sentence ?? '') != ''" class="eh-inset">
+							<text class="cs-en">
+								<text class="cs-en">{{ egParts(reviewWords[0])[0] }}</text><text class="cs-en cs-mark">{{ egParts(reviewWords[0])[1] }}</text><text class="cs-en">{{ egParts(reviewWords[0])[2] }}</text>
+							</text>
+							<text v-if="(reviewWords[0].example_translation ?? '') != ''" class="cs-zh">{{ reviewWords[0].example_translation }}</text>
+						</view>
+					</view>
+
+					<!-- 玩法(第一次进来自动出;卡片上「玩法」随时再看) -->
+					<view v-else-if="showTutorial" ref="cardEl" class="cs-card cs-tut">
+						<image class="cs-tutart" :src="asset('/eh/art/exam.webp')" mode="aspectFit" />
+						<text class="eh-h1 eh-text-center">分类记忆怎么玩</text>
+						<text class="eh-t-sm eh-text-center cs-tutlead">每个词看一眼,马上分三类。不认识的会一直回来,直到你说「熟悉」为止。</text>
+						<view class="eh-row cs-tutsort">
+							<view v-for="(c, i) in CHOICES" :key="c.cat" :class="'cs-sortbtn cs-' + c.tone" :style="{ marginLeft: i > 0 ? '10px' : '0px', boxShadow: 'none' }">
+								<text class="cs-em">{{ c.em }}</text>
+								<text :class="'cs-sortlab cs-t-' + c.tone">{{ c.label }}</text>
+								<text :class="'cs-sorthint cs-t-' + c.tone">{{ c.hint }}</text>
+							</view>
+						</view>
+						<view class="eh-row cs-tutsteps">
+							<view v-for="(s, i) in TUT_STEPS" :key="s" class="cs-tutstep" :style="{ marginLeft: i > 0 ? '6px' : '0px' }">
+								<text class="cs-tutnum">{{ i + 1 }}</text>
+								<text class="cs-tutstep-t">{{ s }}</text>
+							</view>
+						</view>
+						<text class="eh-t-sm eh-text-center cs-tutnote">单词有 10 秒,词组和句子最多 30 秒。时间到了单词算「陌生」,词组转成不限时慢慢记。</text>
+					</view>
+
+					<!-- 一轮分完(2 秒后自动进下一轮) -->
+					<view v-else-if="showRoundSummary" ref="cardEl" class="cs-card cs-tut">
+						<image class="cs-tutart" :src="asset('/eh/art/result-good.webp')" mode="aspectFit" />
+						<text class="eh-h1 eh-text-center">第 {{ round }} 轮分完了</text>
+						<view class="eh-row cs-stat3">
+							<view class="cs-stat"><text class="cs-stat-v eh-c-green">{{ roundTally[0] }}</text><text class="cs-stat-k">熟悉</text></view>
+							<view class="cs-stat cs-stat-gap"><text class="cs-stat-v cs-c-yellow">{{ roundTally[1] }}</text><text class="cs-stat-k">夹生</text></view>
+							<view class="cs-stat cs-stat-gap"><text class="cs-stat-v eh-c-coral">{{ roundTally[2] }}</text><text class="cs-stat-k">陌生</text></view>
+						</view>
+						<text class="eh-t-sm eh-text-center cs-tutlead">夹生和陌生的 {{ roundErrors }} 个再来一轮,直到都熟悉</text>
+					</view>
+
+					<!-- 分类卡 -->
+					<view v-else-if="cur != null" ref="cardEl" :key="'card-' + round + '-' + card.id" class="cs-card" :style="{ padding: cardPad }">
+						<view class="eh-row cs-cardtop">
+							<view class="cs-timer">
+								<view class="cs-timer-fill" :style="{ width: (studyMode ? 100 : timerPct) + '%', backgroundColor: studyMode ? '#2FA84F' : (timerPct <= 30 ? '#FFB020' : '#1FA2E0') }" />
+							</view>
+							<text :class="studyMode ? 'cs-secs cs-secs-free' : (timerPct <= 30 ? 'cs-secs cs-secs-low' : 'cs-secs')">{{ studyMode ? '不限时' : (Math.ceil(timeLeft) + ' 秒') }}</text>
+							<view v-if="round > 1" class="cs-roundchip"><text class="cs-roundchip-t">第 {{ round }} 轮</text></view>
+							<view class="cs-howto" hover-class="eh-press" @click="openTutorial"><text class="cs-howto-t">玩法</text></view>
+						</view>
+
+						<view class="cs-wcard" :style="{ flexDirection: artRow ? 'row' : 'column', alignItems: 'center' }">
+							<view v-if="artUrl != ''" class="cs-pic" :style="{ width: artPx + 'px', height: artPx + 'px', marginRight: artRow ? '28px' : '0px', marginBottom: artRow ? '0px' : '12px', borderRadius: (artRow ? 22 : 20) + 'px' }">
+								<image class="cs-pic-img" :src="artUrl" mode="aspectFill" @error="artBroken" />
+							</view>
+							<view class="cs-info" :style="{ alignItems: artRow ? 'flex-start' : 'center', width: artRow ? (infoW + 'px') : '100%' }">
+								<cl-word :word="card.word" :syllables="card.syllables" :size="bigSize" :center="!artRow" ink="" />
+								<view class="eh-row cs-say" :style="{ justifyContent: artRow ? 'flex-start' : 'center' }">
+									<cl-ipa :phonetic="card.phonetic" mode="chip" :size="14" :center="true" />
+									<view class="cs-saygap" />
+									<cl-speak :size="36" :disabled="false" :ring="false" @tap="sayWord(card)" />
+								</view>
+								<view v-if="meanParts.pos != '' || meanParts.text != ''" class="cs-meanrow" :style="{ justifyContent: artRow ? 'flex-start' : 'center' }">
+									<text :class="artRow ? 'cs-mean' : 'cs-mean eh-text-center'">
+										<text v-if="meanParts.pos != ''" class="cs-pos">{{ meanParts.pos + '\u00a0' }}</text><text class="cs-mean">{{ meanParts.text }}</text>
+									</text>
+								</view>
+								<view v-if="hookFor(card.id) != ''" class="eh-inset cs-hook">
+									<text class="cs-hook-t"><text class="cs-hook-t">💡 </text><text class="cs-hook-t cs-hook-b">记忆妙招 </text><text class="cs-hook-t">{{ hookFor(card.id) }}</text></text>
+								</view>
+								<view v-else class="eh-row cs-hookbtn" :style="{ opacity: hookLoading ? 0.7 : 1 }" hover-class="eh-press" @click="fetchHook">
+									<image class="cs-bulb" :src="asset('/eh/ico/bulb.webp')" mode="aspectFit" />
+									<text class="cs-hookbtn-t">{{ hookLoading ? '妙招生成中…' : '记忆妙招' }}</text>
+								</view>
+								<view v-if="(card.example_sentence ?? '') != ''" class="cs-eg" :style="{ alignItems: artRow ? 'flex-start' : 'center' }">
+									<text :class="artRow ? 'cs-en' : 'cs-en eh-text-center'">
+										<text class="cs-en">{{ egParts(card)[0] }}</text><text class="cs-en cs-mark">{{ egParts(card)[1] }}</text><text class="cs-en">{{ egParts(card)[2] }}</text>
+									</text>
+									<text v-if="(card.example_translation ?? '') != ''" :class="artRow ? 'cs-zh' : 'cs-zh eh-text-center'">{{ card.example_translation }}</text>
+								</view>
+							</view>
+						</view>
+					</view>
+
+				</view>
+			</scroll-view>
+			<!-- 底部按钮 -->
+			<view ref="dockEl" class="cs-dock" :style="{ width: innerW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px', paddingTop: (wide ? 6 : 12) + 'px', paddingBottom: (14 + bottomInset) + 'px' }">
+				<view v-if="showReview" class="eh-btn eh-btn-primary cs-lg" hover-class="eh-btn-down" @click="tapReview">
+					<text class="eh-btn-t cs-lgt">{{ reviewKind == 'struggle' ? '记住了,继续' : '认识,继续' }}</text>
+				</view>
+				<view v-else-if="showTutorial" class="eh-btn eh-btn-primary cs-lg" hover-class="eh-btn-down" @click="tapTutorial">
+					<text class="eh-btn-t cs-lgt">知道了,开始</text>
+				</view>
+				<view v-else-if="showRoundSummary" class="cs-autonext">
+					<text class="cs-autonext-t">马上开始第 {{ round + 1 }} 轮</text>
+					<view class="cs-autobar" :style="{ width: Math.min(320, cardW - 40) + 'px' }"><view class="cs-autobar-fill" :style="{ width: autoPct + '%' }" /></view>
+				</view>
+				<view v-else-if="studyMode">
+					<text class="cs-dockhint eh-text-center"><text class="cs-dockhint cs-dockhint-b">不限时慢慢记</text><text class="cs-dockhint"> · 跟着发音多读几遍,记牢为止</text></text>
+					<view class="eh-btn eh-btn-primary cs-lg cs-mt6" hover-class="eh-btn-down" @click="tapStudied">
+						<text class="eh-btn-t cs-lgt">记住了,继续</text>
+					</view>
+					<text class="cs-docknote eh-text-center">这个词会进下一轮再考一次,记牢再走不吃亏</text>
+				</view>
+				<view v-else-if="cur != null">
+					<view class="eh-row cs-sort">
+						<view v-for="(c, i) in CHOICES" :key="c.cat" :class="sortClass(c)" :style="sortStyle(c, i)" @click="pick(c.cat)">
+							<text class="cs-em">{{ c.em }}</text>
+							<text :class="'cs-sortlab cs-t-' + c.tone">{{ c.label }}</text>
+							<text :class="'cs-sorthint cs-t-' + c.tone">{{ c.hint }}</text>
+						</view>
+					</view>
+					<view class="cs-moretime" hover-class="eh-press" @click="enterStudy">
+						<text class="cs-moretime-t">时间不够?不限时慢慢记</text>
+					</view>
+				</view>
+			</view>
+
+		</view>
+
+		<!-- 电脑 / 大平板横放: 右边侧栏(这一组的词、陌生的词) -->
+		<view v-if="wide" class="cs-side">
+			<cl-rank />
+			<view class="cs-sidecard">
+				<view class="eh-row cs-sidehead">
+					<text class="cs-sideh eh-grow">{{ groupLabel != '' ? groupLabel : ('这一组 · ' + words.length + ' 个词') }}</text>
+					<text class="cs-sidesm">{{ round > 1 ? ('熟悉 ' + familiarAll + '/' + words.length) : ('分完 ' + seenCount + ' 个') }}</text>
+				</view>
+				<view class="eh-row eh-wrap cs-map">
+					<view v-for="(w, i) in words" :key="w.id" :class="'cs-mapc ' + mapClass(w)" :style="{ width: mapCellW + 'px', marginLeft: (i % 5 == 0) ? '0px' : '6px' }">
+						<text :class="'cs-mapt ' + mapTextClass(w)">{{ i + 1 }}</text>
+					</view>
+				</view>
+				<view class="eh-row eh-wrap cs-legend">
+					<view class="eh-row cs-lg1"><view class="cs-lgdot" style="background-color: #E4F8E4" /><text class="cs-lgt1">熟悉 {{ tally[0] }}</text></view>
+					<view class="eh-row cs-lg1"><view class="cs-lgdot" style="background-color: #FFF5CC" /><text class="cs-lgt1">夹生 {{ tally[1] }}</text></view>
+					<view class="eh-row cs-lg1"><view class="cs-lgdot" style="background-color: #FFE6E6" /><text class="cs-lgt1">陌生 {{ tally[2] }}</text></view>
+				</view>
+			</view>
+			<view v-if="weakWords.length > 0 && !showReview" class="cs-sidecard cs-mt14">
+				<text class="cs-sideh">陌生的,听写前再看一遍</text>
+				<view v-for="(w, i) in weakShown" :key="w.id" :class="i > 0 ? 'eh-row cs-sw cs-swline' : 'eh-row cs-sw'">
+					<cl-speak :size="36" :disabled="false" :ring="false" @tap="sayWord(w)" />
+					<view class="eh-grow cs-swtext">
+						<text class="cs-swword">{{ w.word }}</text>
+						<text class="cs-swm">{{ meaningOf(w) }}{{ resultOf(w.id) == 'semi' ? ' · 夹生' : '' }}</text>
+					</view>
+				</view>
+				<text v-if="weakWords.length > 6" class="cs-more">还有 {{ weakWords.length - 6 }} 个,下一轮会再出来</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { type Word, EMPTY_WORD, meaningOf, meaningParts, type MeanParts, classifyTime, isPhrase, FAMILIAR_REVIEW_EVERY, PLAY_GAP, loadJson, writeJson, removeKey } from '@/common/classify'
+	import { findBlankRange } from '@/common/blankSentence'
+	import { asset, apiOrigin } from '@/common/env'
+	import { screen } from '@/common/screen'
+	import { play, loop, stop } from '@/common/audio'
+	import { memoryHook } from '@/common/learnApi'
+	import { errText } from '@/common/http'
+
+	const props = defineProps<{
+		words: Word[]
+		groupLabel: string
+		persistKey: string
+		paused: boolean
+		wide: boolean
+		areaW: number
+		areaH: number
+		bottomInset: number
+	}>()
+	const emit = defineEmits(['complete', 'mistakes', 'familiar', 'report', 'touch'])
+
+	type Choice = { cat: string; label: string; hint: string; em: string; tone: string }
+	const CHOICES: Choice[] = [
+		{ cat: 'familiar', label: '熟悉', hint: '一看就懂', em: '😎', tone: 'k1' },
+		{ cat: 'semi', label: '夹生', hint: '有点印象', em: '🤔', tone: 'k2' },
+		{ cat: 'unknown', label: '陌生', hint: '没见过', em: '😵', tone: 'k3' },
+	]
+	const TUT_STEPS = ['分类', '听写', '过关', '小结']
+
+	function copyMap(m: Map<number, string>): Map<number, string> {
+		const out = new Map<number, string>()
+		m.forEach((v: string, k: number) => { out.set(k, v) })
+		return out
+	}
+
+	// ---- 排版(和网页 eh.css 学习舞台同一套: 手机 / 平板正文最宽 760,900–1099 是 896;≥1100 卡片 720 + 28 + 侧栏 316) ----
+	const colW = computed((): number => (props.wide ? Math.min(720, props.areaW - 316 - 28 - 32) : props.areaW))
+	const innerW = computed((): number => (props.wide ? colW.value : Math.min(props.areaW, props.areaW >= 900 ? 896 : 760)))
+	const padX = computed((): number => (props.wide ? 0 : 16))
+	const cardW = computed((): number => innerW.value - padX.value * 2)
+	const cardPad = computed((): string => (screen.width >= 900 ? '18px 26px 24px' : screen.width >= 641 ? '16px 22px 20px' : '14px 16px 16px'))
+	const cardPadX = computed((): number => (screen.width >= 900 ? 26 : screen.width >= 641 ? 22 : 16))
+	const artMax = computed((): number => (screen.width >= 900 ? 300 : screen.width >= 641 ? 240 : 208))
+	const artMin = computed((): number => (screen.width >= 900 ? 120 : 92))
+	const artPx = ref(176)
+	const innerMin = computed((): number => props.areaH)
+	const mapCellW = computed((): number => Math.floor((316 - 34 - 24) / 5))  // 34 = 卡片左右内边距 16+16 + 边框 1+1
+
+	// ---- 状态(一轮一轮分) ----
+	function restore(): any {
+		const key = props.persistKey
+		if (key == '') return null
+		const s = loadJson(key)
+		if (s == null) return null
+		const savedAt = Number(s['savedAt'] ?? 0)
+		if (savedAt <= 0 || Date.now() - savedAt > 24 * 3600 * 1000) return null
+		const ids = s['roundWordIds']
+		if (!Array.isArray(ids) || (ids as any[]).length == 0) return null
+		const byId = new Map<number, Word>()
+		for (const w of props.words) byId.set(w.id, w)
+		const rw: Word[] = []
+		for (const id of (ids as any[])) {
+			const w = byId.get(Number(id))
+			if (w == null) return null
+			rw.push(w)
+		}
+		const res = new Map<number, string>()
+		const entries = s['results']
+		if (Array.isArray(entries)) {
+			for (const e of (entries as any[])) {
+				if (!Array.isArray(e)) continue
+				const pair = e as any[]
+				if (pair.length < 2) continue
+				const id = Number(pair[0])
+				if (byId.has(id)) res.set(id, String(pair[1]))
+			}
+		}
+		const idx = Math.min(Math.max(0, Number(s['currentIndex'] ?? 0)), rw.length - 1)
+		return { round: Math.max(1, Number(s['round'] ?? 1)), roundWords: rw, results: res, currentIndex: idx }
+	}
+	const restored = restore()
+	const roundWords = ref<Word[]>(restored != null ? (restored['roundWords'] as Word[]) : props.words.slice())
+	const currentIndex = ref<number>(restored != null ? (restored['currentIndex'] as number) : 0)
+	const round = ref<number>(restored != null ? (restored['round'] as number) : 1)
+	const results = ref<Map<number, string>>(restored != null ? (restored['results'] as Map<number, string>) : new Map<number, string>())
+	const timeLeft = ref<number>(10)
+	const isTransitioning = ref(false)
+	const showRoundSummary = ref(false)
+	const roundErrors = ref(0)
+	const showTutorial = ref(uni.getStorageSync('classify_tutorial_done') !== '1')
+	const familiarBuffer = ref<Word[]>([])
+	const showReview = ref(false)
+	const reviewWords = ref<Word[]>([])
+	const reviewKind = ref('familiar')
+	const studyMode = ref(false)
+	const lastPick = ref('')
+	const lastPickAt = ref('')
+	const hooks = ref<Map<number, string>>(new Map<number, string>())
+	const hookLoading = ref(false)
+	const broken = ref<string[]>([])
+	const autoPct = ref(0)
+
+	let unknownStreak: Word[] = []
+	let lock = false
+	let roundEnded = false
+	let timer = 0
+	let transitionTimer = 0
+	let roundTimer = 0
+	let autoTimer = 0
+	let shownAt = Date.now()
+	let audioKey = ''
+	let fitting = false
+
+	const cur = computed((): Word | null => (currentIndex.value < roundWords.value.length ? roundWords.value[currentIndex.value] : null))
+	/** 模板里用的当前词(没有时给空词,外面有 v-if 挡着) */
+	const card = computed((): Word => cur.value ?? EMPTY_WORD)
+	timeLeft.value = classifyTime(card.value.word)
+
+	function mediaUrl(u: string): string {
+		if (u.startsWith('http')) return u
+		if (u.startsWith('/api/')) return apiOrigin() + u
+		return asset(u)
+	}
+	const artUrl = computed((): string => {
+		const w = cur.value
+		if (w == null) return ''
+		const u = w.image_url
+		if (u == null || u == '') return ''
+		const full = mediaUrl(u)
+		return broken.value.indexOf(full) >= 0 ? '' : full
+	})
+	const artRow = computed((): boolean => artUrl.value != '' && screen.width >= 900)
+	const infoW = computed((): number => cardW.value - cardPadX.value * 2 - 2 - (artRow.value ? artPx.value + 28 : 0))
+	function artBroken() {
+		const u = artUrl.value
+		if (u != '') broken.value = broken.value.concat([u])
+	}
+
+	const bigSize = computed((): number => {
+		const w = cur.value
+		if (w == null) return 44
+		const max = screen.width >= 900 ? 58 : 44
+		const avail = infoW.value > 0 ? infoW.value : 260
+		const n = Math.max(1, w.word.length)
+		const fit = Math.floor(avail / (n * 0.6))
+		return Math.max(22, Math.min(max, fit))
+	})
+	const meanParts = computed((): MeanParts => meaningParts(card.value))
+	const timerPct = computed((): number => {
+		const w = cur.value
+		if (w == null) return 100
+		const max = classifyTime(w.word)
+		const pct = Math.max(0, Math.min(100, (timeLeft.value / max) * 100))
+		return Math.round(pct * 10) / 10
+	})
+
+	function resultOf(id: number): string { return results.value.get(id) ?? '' }
+	function hookFor(id: number): string { return hooks.value.get(id) ?? '' }
+	function egParts(w: Word): string[] {
+		const s = w.example_sentence ?? ''
+		const r = findBlankRange(s, w.word)
+		if (r == null) return [s, '', '']
+		return [s.substring(0, r.start), s.substring(r.start, r.end), s.substring(r.end)]
+	}
+
+	const reviewTitle = computed((): string => {
+		if (reviewKind.value == 'struggle') return reviewWords.value.length == 1 ? '先把这个记一记' : ('先把这 ' + reviewWords.value.length + ' 个记一记')
+		return '快速回顾一下'
+	})
+	const reviewSub = computed((): string => {
+		const n = reviewWords.value.length
+		if (reviewKind.value == 'struggle') {
+			if (n == 1) return '这个' + (isPhrase(reviewWords.value[0].word) ? '词组' : '词') + '有点难,这里不限时,记牢了再继续'
+			return '连着 ' + n + ' 个都没见过,不着急,慢慢看'
+		}
+		return '你标记了 ' + n + ' 个熟悉的词,确认都认识吗?'
+	})
+	const roundTally = computed((): number[] => {
+		const t = [0, 0, 0]
+		for (const w of roundWords.value) {
+			const r = results.value.get(w.id)
+			if (r == 'familiar') t[0]++
+			else if (r == 'semi') t[1]++
+			else if (r == 'unknown') t[2]++
+		}
+		return t
+	})
+	const tally = computed((): number[] => {
+		const t = [0, 0, 0]
+		results.value.forEach((v: string, k: number) => {
+			if (v == 'familiar') t[0]++
+			else if (v == 'semi') t[1]++
+			else t[2]++
+		})
+		return t
+	})
+	const familiarAll = computed((): number => tally.value[0])
+	const seenCount = computed((): number => results.value.size)
+	const weakWords = computed((): Word[] => {
+		const a: Word[] = []
+		for (const w of props.words) if (results.value.get(w.id) == 'unknown') a.push(w)
+		for (const w of props.words) if (results.value.get(w.id) == 'semi') a.push(w)
+		return a
+	})
+	const weakShown = computed((): Word[] => weakWords.value.slice(0, 6))
+
+	function mapClass(w: Word): string {
+		const r = results.value.get(w.id)
+		const cardOpen = !showReview.value && !showTutorial.value && !showRoundSummary.value
+		if (cardOpen && cur.value != null && cur.value!.id == w.id) return 'cs-map-cur'
+		if (r == 'familiar') return 'cs-map-ok'
+		if (r == 'semi') return 'cs-map-mid'
+		if (r == 'unknown') return 'cs-map-no'
+		return ''
+	}
+	function mapTextClass(w: Word): string {
+		const c = mapClass(w)
+		if (c == 'cs-map-cur') return 'cs-mapt-cur'
+		if (c == 'cs-map-ok') return 'cs-mapt-ok'
+		if (c == 'cs-map-mid') return 'cs-mapt-mid'
+		if (c == 'cs-map-no') return 'cs-mapt-no'
+		return ''
+	}
+
+	// 刚分的那颗按钮按下去(换词有 200ms 过渡),另外两颗变淡
+	const pickedNow = computed((): string => (isTransitioning.value && lastPickAt.value == (round.value + '-' + currentIndex.value) ? lastPick.value : ''))
+	function sortClass(c: Choice): string {
+		return 'cs-sortbtn cs-' + c.tone + (pickedNow.value == c.cat ? ' cs-picked' : '')
+	}
+	function sortStyle(c: Choice, i: number): any {
+		const dim = isTransitioning.value && pickedNow.value != c.cat
+		return { marginLeft: i > 0 ? '10px' : '0px', opacity: dim ? 0.55 : 1 }
+	}
+
+	// ---- 上报给外壳: 顶栏右上角第几个、步骤条走了多少 ----
+	function report() {
+		const len = roundWords.value.length
+		let count = ''
+		if (!showTutorial.value) {
+			count = showRoundSummary.value ? (len + '/' + len) : (Math.min(currentIndex.value + (showReview.value ? 0 : 1), len) + '/' + len)
+		}
+		emit('report', { count: count, progress: props.words.length > 0 ? familiarAll.value / props.words.length : 0 })
+	}
+
+	// ---- 防误触: 换一种卡之后 350ms 内的点击不算(「看看」和「下一个」常在同一个位置) ----
+	function markShown() { shownAt = Date.now() }
+	function tooSoon(): boolean { return Date.now() - shownAt < 350 }
+
+	// ---- 轮次断点(刷新 / 退出后 24 小时内回来原地接着分) ----
+	function saveRound() {
+		if (props.persistKey == '' || currentIndex.value >= roundWords.value.length) return
+		const ids: number[] = []
+		for (const w of roundWords.value) ids.push(w.id)
+		const entries: any[] = []
+		results.value.forEach((v: string, k: number) => { entries.push([k, v]) })
+		writeJson(props.persistKey, { round: round.value, roundWordIds: ids, results: entries, currentIndex: currentIndex.value, savedAt: Date.now() })
+	}
+
+	// ---- 发音: 循环读当前词(玩法 / 回顾卡 / 一轮小结 / 走神时停) ----
+	function syncAudio() {
+		const w = cur.value
+		const active = w != null && !showRoundSummary.value && !showTutorial.value && !showReview.value && !props.paused
+		const key = active ? (round.value + '-' + currentIndex.value + '-' + w!.id) : ''
+		if (key == audioKey) return
+		audioKey = key
+		stop()
+		if (active) {
+			const my = key
+			const word = w!
+			setTimeout(() => {
+				if (audioKey != my) return
+				loop(word.word, word.id, PLAY_GAP, 1000000, 1)
+			}, 300)
+		}
+	}
+
+	function sayWord(w: Word) {
+		play(w.word, w.id, 1)
+		// 点完喇叭隔一会儿接着循环读当前词(和网页一样)
+		audioKey = ''
+		setTimeout(() => { syncAudio() }, 1600)
+	}
+
+	// ---- 一轮结束 ----
+	function roundEnd(res: Map<number, string>) {
+		if (roundEnded) return
+		roundEnded = true
+		const errorWords: Word[] = []
+		const familiarIds: number[] = []
+		for (const w of roundWords.value) {
+			if (res.get(w.id) == 'familiar') familiarIds.push(w.id)
+			else errorWords.push(w)
+		}
+		if (familiarIds.length > 0) emit('familiar', familiarIds)
+		if (errorWords.length == 0) {
+			if (props.persistKey != '') removeKey(props.persistKey)
+			const out: any[] = []
+			res.forEach((v: string, k: number) => { out.push([k, v]) })
+			emit('complete', out)
+			return
+		}
+		const ids: number[] = []
+		for (const w of errorWords) ids.push(w.id)
+		emit('mistakes', ids)
+		roundErrors.value = errorWords.length
+		showRoundSummary.value = true
+		autoPct.value = 0
+		const started = Date.now()
+		if (autoTimer != 0) clearInterval(autoTimer)
+		autoTimer = setInterval(() => {
+			autoPct.value = Math.min(100, ((Date.now() - started) / 2000) * 100)
+			if (autoPct.value >= 100) { clearInterval(autoTimer); autoTimer = 0 }
+		}, 50)
+		roundTimer = setTimeout(() => {
+			roundTimer = 0
+			round.value = round.value + 1
+			roundWords.value = errorWords
+			currentIndex.value = 0
+			timeLeft.value = classifyTime(errorWords[0].word)
+			studyMode.value = false
+			showRoundSummary.value = false
+			familiarBuffer.value = []
+			unknownStreak = []
+			roundEnded = false
+		}, 2000)
+	}
+
+	function advanceWithCard(kind: string, list: Word[]) {
+		reviewWords.value = list
+		reviewKind.value = kind
+		const ni = currentIndex.value + 1
+		currentIndex.value = ni
+		timeLeft.value = classifyTime(ni < roundWords.value.length ? roundWords.value[ni].word : '')
+		studyMode.value = false
+		isTransitioning.value = false
+		lock = false
+		showReview.value = true
+	}
+
+	function afterPick(w: Word, cat: string, studied: boolean, res: Map<number, string>, newBuffer: Word[]) {
+		const isLast = currentIndex.value + 1 >= roundWords.value.length
+		if (cat == 'unknown') {
+			if (studied) {
+				unknownStreak = []
+			} else {
+				unknownStreak = unknownStreak.concat([w])
+				if (unknownStreak.length >= 3) {
+					const streak = unknownStreak
+					unknownStreak = []
+					advanceWithCard('struggle', streak)
+					return
+				}
+			}
+		} else {
+			unknownStreak = []
+		}
+		if (cat == 'familiar' && newBuffer.length >= FAMILIAR_REVIEW_EVERY && !isLast) {
+			familiarBuffer.value = []
+			advanceWithCard('familiar', newBuffer)
+			return
+		}
+		familiarBuffer.value = newBuffer
+		if (isLast) {
+			roundEnd(res)
+		} else {
+			const ni = currentIndex.value + 1
+			currentIndex.value = ni
+			timeLeft.value = classifyTime(roundWords.value[ni].word)
+		}
+		studyMode.value = false
+		isTransitioning.value = false
+		lock = false
+	}
+
+	function stopTimer() { if (timer != 0) { clearInterval(timer); timer = 0 } }
+
+	function classify(cat: string, studied: boolean) {
+		const w = cur.value
+		if (lock || w == null) return
+		lock = true
+		isTransitioning.value = true
+		lastPick.value = cat
+		lastPickAt.value = round.value + '-' + currentIndex.value
+		stopTimer()
+		const res = copyMap(results.value)
+		res.set(w.id, cat)
+		results.value = res
+		const newBuffer = cat == 'familiar' ? familiarBuffer.value.concat([w]) : familiarBuffer.value
+		const word = w
+		transitionTimer = setTimeout(() => {
+			transitionTimer = 0
+			afterPick(word, cat, studied, res, newBuffer)
+		}, 200)
+	}
+
+	function enterStudyRaw() {
+		if (lock || cur.value == null || studyMode.value) return
+		stopTimer()
+		studyMode.value = true
+	}
+
+	// ---- 倒计时(回顾 / 玩法 / 一轮小结 / 走神 / 不限时 都停) ----
+	function syncTimer() {
+		const run = !isTransitioning.value && !showRoundSummary.value && !showTutorial.value && !showReview.value && !props.paused && !studyMode.value && cur.value != null
+		if (!run) { stopTimer(); return }
+		if (timer != 0) return
+		timer = setInterval(() => {
+			if (timeLeft.value <= 0.1) {
+				stopTimer()
+				const w = cur.value
+				if (w != null && isPhrase(w.word)) enterStudyRaw()
+				else classify('unknown', false)
+				return
+			}
+			timeLeft.value = timeLeft.value - 0.1
+		}, 100)
+	}
+
+	function pick(cat: string) {
+		if (tooSoon() || isTransitioning.value) return
+		classify(cat, false)
+	}
+	function enterStudy() {
+		if (tooSoon() || isTransitioning.value) return
+		enterStudyRaw()
+	}
+	function tapStudied() {
+		if (tooSoon() || isTransitioning.value) return
+		classify('unknown', true)
+	}
+	function openTutorial() {
+		showTutorial.value = true
+	}
+	function tapTutorial() {
+		if (tooSoon()) return
+		showTutorial.value = false
+		uni.setStorageSync('classify_tutorial_done', '1')
+	}
+	function tapReview() {
+		if (tooSoon()) return
+		showReview.value = false
+		if (currentIndex.value >= roundWords.value.length && !roundEnded) roundEnd(results.value)
+	}
+
+	async function fetchHook() {
+		const w = cur.value
+		if (w == null || hookLoading.value) return
+		const id = w.id
+		hookLoading.value = true
+		let text = ''
+		try {
+			const r = await memoryHook(id)
+			text = String(r['hook'] ?? '')
+		} catch (e) {
+			text = errText(e, '妙招获取失败,先靠自己记~')
+		}
+		const m = copyMap(hooks.value)
+		m.set(id, text != '' ? text : '妙招获取失败,先靠自己记~')
+		hooks.value = m
+		hookLoading.value = false
+	}
+
+	// ---- 配图大小: 从最大往下试到整页不用滚(按钮整个露出来) ----
+	const cardEl = ref<UniElement | null>(null)
+	const dockEl = ref<UniElement | null>(null)
+	async function fitArt() {
+		if (fitting || artUrl.value == '') return
+		const c = cardEl.value
+		const d = dockEl.value
+		if (c == null || d == null) return
+		fitting = true
+		try {
+			const cr = await c.getBoundingClientRectAsync()
+			const dr = await d.getBoundingClientRectAsync()
+			const top = props.wide ? 18 : 8
+			const free = props.areaH - top - cr.height - dr.height
+			let next = artPx.value + Math.floor(free)
+			if (artRow.value) next = free >= 0 ? artMax.value : artPx.value + Math.floor(free)
+			next = Math.max(artMin.value, Math.min(artMax.value, next))
+			if (Math.abs(next - artPx.value) >= 2) artPx.value = next
+		} catch (e) { /* 量不出来就用现在的大小 */ }
+		fitting = false
+	}
+	function refit() {
+		setTimeout(() => { fitArt() }, 60)
+		setTimeout(() => { fitArt() }, 260)
+		// 第一张卡刚进页面时底下那排按钮还在排,量出来偏高(实测第一张图比后面小 30px),晚一点再量一次
+		setTimeout(() => { fitArt() }, 700)
+	}
+
+	// ---- 监听都放在最后(函数要先定义) ----
+	watch([currentIndex, showTutorial, showRoundSummary, showReview, results, round], () => { report(); saveRound(); markShown() }, { immediate: true })
+	watch(studyMode, () => { markShown() })
+	watch([cur, showRoundSummary, showTutorial, showReview, (): boolean => props.paused], () => { syncAudio() }, { immediate: true })
+	watch([isTransitioning, showRoundSummary, showTutorial, showReview, (): boolean => props.paused, studyMode, currentIndex], () => { syncTimer() }, { immediate: true })
+	watch([cur, (): number => props.areaH, (): number => props.areaW, showReview, showTutorial, showRoundSummary, studyMode, hooks], () => { refit() }, { immediate: true })
+
+	onUnmounted(() => {
+		stopTimer()
+		if (transitionTimer != 0) clearTimeout(transitionTimer)
+		if (roundTimer != 0) clearTimeout(roundTimer)
+		if (autoTimer != 0) clearInterval(autoTimer)
+		audioKey = 'gone'
+		stop()
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.cs-root { flex: 1; }
+	.cs-col { flex-direction: column; }
+	.cs-scroll { flex: 1; }
+	.cs-inner { flex-direction: column; }
+	.cs-mt6 { margin-top: 6px; }
+	.cs-mt14 { margin-top: 14px; }
+
+	.cs-card { background-color: $paper; border-radius: 26px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 14px 16px 16px; }
+	.cs-cardtop { min-height: 28px; margin-bottom: 12px; }
+	.cs-timer { flex: 1; height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; }
+	.cs-timer-fill { height: 6px; border-radius: 3px; }
+	.cs-secs { min-width: 46px; text-align: right; font-size: 13px; color: $ink3; font-weight: 700; font-family: 'HQNum'; margin-left: 10px; }
+	.cs-secs-low { color: $coral-deep; }
+	.cs-secs-free { color: $green-deep; font-family: sans-serif; }
+	.cs-roundchip { height: 24px; padding: 0 10px; border-radius: 12px; background-color: $orange-soft; justify-content: center; margin-left: 10px; }
+	.cs-roundchip-t { font-size: 12px; font-weight: 700; color: $orange-deep; }
+	.cs-howto { min-height: 28px; padding: 0 11px; border-radius: 14px; background-color: $paper2; justify-content: center; margin-left: 10px; }
+	.cs-howto-t { font-size: 12px; font-weight: 700; color: $ink2; }
+
+	.cs-wcard { flex-direction: column; }
+	.cs-pic { background-color: $paper2; overflow: hidden; border-width: 1px; border-style: solid; border-color: $line; }
+	.cs-pic-img { width: 100%; height: 100%; }
+	.cs-info { flex-direction: column; }
+	.cs-say { min-height: 36px; margin-top: 8px; }
+	.cs-saygap { width: 10px; }
+	.cs-meanrow { flex-direction: row; margin-top: 8px; }
+	.cs-mean { font-size: 20px; line-height: 27px; font-weight: 700; color: $ink; }
+	.cs-pos { font-size: 14px; font-weight: 700; color: $ink3; }
+	.cs-hookbtn { height: 34px; padding: 0 13px; border-radius: 17px; background-color: $yellow-soft; margin-top: 8px; align-self: center; }
+	.cs-bulb { width: 16px; height: 16px; margin-right: 6px; }
+	.cs-hookbtn-t { font-size: 13px; font-weight: 700; color: $yellow-deep; }
+	.cs-hook { margin-top: 8px; padding: 10px 12px; align-self: stretch; }
+	.cs-hook-t { font-size: 14px; line-height: 21px; color: $ink2; }
+	.cs-hook-b { font-weight: 700; color: $ink; }
+	.cs-eg { margin-top: 8px; flex-direction: column; }
+	.cs-en { font-size: 15px; line-height: 22px; font-weight: 400; color: $ink; }
+	.cs-mark { color: $orange-deep; font-weight: 700; }
+	.cs-zh { margin-top: 2px; font-size: 13px; line-height: 19px; color: $ink2; }
+
+	.cs-dock { flex-direction: column; }
+	.cs-lg { height: 58px; border-radius: 16px; }
+	.cs-lgt { font-size: 18px; }
+	.cs-sort { align-items: stretch; }
+	.cs-sortbtn { flex: 1; min-height: 76px; border-radius: 18px; align-items: center; justify-content: center; border-width: 2px; border-style: solid; border-color: rgba(0,0,0,0); padding: 6px 2px; }
+	.cs-k1 { background-color: $green-soft; box-shadow: 0 4px 0 #BFE8C6; }
+	.cs-k2 { background-color: $yellow-soft; box-shadow: 0 4px 0 #F2DC8C; }
+	.cs-k3 { background-color: $coral-soft; box-shadow: 0 4px 0 #F6C2C2; }
+	.cs-picked { transform: translateY(3px); box-shadow: none; border-color: rgba(0,0,0,0.12); }
+	.cs-em { font-size: 24px; line-height: 28px; }
+	.cs-sortlab { font-size: 16px; font-weight: 700; margin-top: 2px; }
+	.cs-sorthint { font-size: 11px; font-weight: 700; opacity: 0.8; margin-top: 2px; }
+	.cs-t-k1 { color: $green-deep; }
+	.cs-t-k2 { color: $yellow-deep; }
+	.cs-t-k3 { color: $coral-deep; }
+	.cs-moretime { height: 44px; padding: 0 10px; align-items: center; justify-content: center; align-self: center; margin-top: 6px; }
+	.cs-moretime-t { font-size: 15px; font-weight: 700; color: $ink2; }
+	.cs-dockhint { font-size: 13px; color: $ink2; }
+	.cs-dockhint-b { color: $green-deep; font-weight: 700; }
+	.cs-docknote { font-size: 12px; color: $ink3; margin-top: 6px; }
+	.cs-autonext { align-items: center; padding: 6px 0 4px; }
+	.cs-autonext-t { font-size: 14px; font-weight: 700; color: $ink2; }
+	.cs-autobar { width: 320px; height: 6px; border-radius: 3px; background-color: #EFE2D4; overflow: hidden; margin-top: 8px; }
+	.cs-autobar-fill { height: 6px; background-color: $orange; border-radius: 3px; }
+
+	/* 回顾卡 */
+	.cs-review { flex-direction: column; }
+	.cs-rvart { width: 72px; height: 72px; margin-right: 12px; }
+	.cs-rvhead { flex-direction: column; }
+	.cs-rvsub { margin-top: 4px; }
+	.cs-wl { flex-direction: column; margin-top: 12px; margin-bottom: 4px; }
+	.cs-wlrow { flex-direction: row; align-items: flex-start; padding: 11px 0; }
+	.cs-wlline { border-top-width: 1px; border-top-style: dashed; border-top-color: $line; }
+	.cs-wltext { flex-direction: column; margin-left: 12px; }
+	.cs-wlword { font-family: 'BoardWord'; font-weight: 700; font-size: 20px; line-height: 25px; }
+	.cs-wlhook { margin-top: 6px; }
+	.cs-wlhook-t { font-size: 13px; line-height: 19px; color: $yellow-deep; }
+
+	/* 玩法 / 一轮小结 */
+	.cs-tut { align-items: center; padding: 22px 18px; }
+	.cs-tutart { width: 120px; height: 120px; margin-bottom: 12px; }
+	.cs-tutlead { margin-top: 12px; max-width: 520px; }
+	.cs-tutsort { margin-top: 12px; width: 100%; max-width: 520px; align-items: stretch; }
+	.cs-tutsteps { margin-top: 12px; width: 100%; max-width: 520px; align-items: stretch; }
+	.cs-tutstep { flex: 1; background-color: $paper2; border-radius: 12px; padding: 8px 4px; align-items: center; }
+	.cs-tutnum { font-size: 20px; line-height: 24px; font-weight: 700; color: $orange-deep; font-family: 'HQNum'; }
+	.cs-tutstep-t { font-size: 12px; font-weight: 700; color: $ink2; }
+	.cs-tutnote { margin-top: 12px; max-width: 520px; }
+	.cs-stat3 { margin-top: 12px; width: 100%; max-width: 420px; align-items: stretch; }
+	.cs-stat { flex: 1; background-color: $paper; border-radius: 16px; border-width: 1px; border-style: solid; border-color: $line; padding: 10px 8px; align-items: center; box-shadow: 0 2px 0 $edge; }
+	.cs-stat-gap { margin-left: 8px; }
+	.cs-stat-v { font-size: 24px; line-height: 27px; font-weight: 700; font-family: 'HQNum'; }
+	.cs-stat-k { font-size: 12px; color: $ink2; }
+	.cs-c-yellow { color: $yellow-deep; }
+
+	/* 侧栏 */
+	.cs-side { width: 316px; margin-left: 28px; padding-top: 18px; flex-direction: column; }
+	.cs-sidecard { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 16px; }
+	.cs-sidehead { margin-bottom: 10px; }
+	.cs-sideh { lines: 1; text-overflow: ellipsis; font-size: 15px; font-weight: 700; color: $ink; }
+	.cs-sidesm { font-size: 12px; font-weight: 700; color: $ink3; margin-left: 8px; }
+	.cs-map { }
+	.cs-mapc { width: 50px; height: 32px; border-radius: 10px; background-color: $paper2; align-items: center; justify-content: center; margin-bottom: 6px; }
+	.cs-map-ok { background-color: $green-soft; }
+	.cs-map-mid { background-color: $yellow-soft; }
+	.cs-map-no { background-color: $coral-soft; }
+	.cs-map-cur { background-color: $paper; border-width: 2px; border-style: solid; border-color: $orange; }
+	.cs-mapt { font-size: 13px; font-weight: 700; color: $ink3; font-family: 'HQNum'; }
+	.cs-mapt-ok { color: $green-deep; }
+	.cs-mapt-mid { color: $yellow-deep; }
+	.cs-mapt-no { color: $coral-deep; }
+	.cs-mapt-cur { color: $orange-deep; }
+	.cs-legend { margin-top: 4px; }
+	.cs-lg1 { margin-right: 12px; margin-top: 6px; }
+	.cs-lgdot { width: 12px; height: 12px; border-radius: 4px; margin-right: 4px; border-width: 1px; border-style: solid; border-color: rgba(0,0,0,0.08); }
+	.cs-lgt1 { font-size: 12px; color: $ink2; }
+	.cs-sw { padding: 8px 0; }
+	.cs-swline { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.cs-swtext { flex-direction: column; margin-left: 10px; }
+	.cs-swword { lines: 1; text-overflow: ellipsis; font-family: 'BoardWord'; font-weight: 700; font-size: 16px; color: $ink; }
+	.cs-swm { lines: 1; text-overflow: ellipsis; font-size: 12px; color: $ink2; }
+	.cs-more { margin-top: 6px; font-size: 12px; color: $ink3; }
+</style>

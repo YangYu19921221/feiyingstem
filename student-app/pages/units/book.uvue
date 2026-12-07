@@ -1,0 +1,466 @@
+<template>
+	<!-- 一本书(网页 pages/UnitSelector.tsx + styles/pages/book.css): 顶上进度 + 「接着学」,下面单元列表,点单元弹选练法。
+	     规矩照旧: 严格模式锁定 / 顺序解锁只在整本可学时生效 / 「只能从作业进」且有作业直接走作业 / 没例句的练法置灰 / 开始作业先签到。
+	     ?focus= 从「我的作业」单元级分配跳过来,定位并打开那个单元的选练法。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<!-- 加载中 -->
+		<template v-if="loading && bookProgress == null">
+			<eh-top title="正在打开这本书…" lined />
+			<scroll-view direction="vertical" class="eh-grow">
+				<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: top + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+					<view class="bk-skel bk-skel-hero" />
+					<view class="bk-skel bk-skel-row bk-skel-first" />
+					<view class="bk-skel bk-skel-row" />
+					<view class="bk-skel bk-skel-row" />
+					<view class="bk-skel bk-skel-row" />
+				</view>
+			</scroll-view>
+		</template>
+
+		<!-- 没打开 -->
+		<template v-else-if="bookProgress == null">
+			<eh-top title="这本书" lined />
+			<scroll-view direction="vertical" class="eh-grow">
+				<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: top + 'px' }">
+					<view class="eh-card bk-state">
+						<eh-state kind="error" title="这本书没打开" :desc="(loadError != '' ? loadError : '没取到这本书的单元') + '。你的进度都在,再试一次;不行就先回书架。'">
+							<view class="eh-btn eh-btn-primary bk-state-btn" hover-class="eh-btn-down" @click="loadBookProgress()"><text class="eh-btn-t">再试一次</text></view>
+							<view class="bk-textbtn" hover-class="eh-press" @click="back"><text class="bk-textbtn-t">回书架</text></view>
+						</eh-state>
+					</view>
+				</view>
+			</scroll-view>
+		</template>
+
+		<!-- 正常 -->
+		<template v-else>
+			<eh-top :title="bookName" :sub="bookSub" lined />
+			<scroll-view direction="vertical" class="eh-grow" :scroll-into-view="scrollInto" scroll-with-animation>
+				<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: top + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+					<view :class="wide ? 'eh-row-top' : ''">
+						<!-- 左:进度 + 单元 -->
+						<view :style="{ width: leftW + 'px' }">
+							<ub-hero :book="heroBook" :width="leftW" :pct="pct" :done="bookDone" :label="heroLabel" :lines="heroLines" :cta="ctaLabel" :cta-green="current == null" @cta="heroAction" />
+
+							<!-- 老师布置的(手机在这里,电脑在右栏) -->
+							<view v-if="!wide && bookTasks.length > 0" class="bk-section">
+								<view class="eh-row eh-between bk-head">
+									<view class="eh-row"><text class="eh-h2">这本书里老师布置的</text><view class="bk-count"><text class="bk-count-t">{{ bookTasks.length }}</text></view></view>
+									<text class="eh-t-xs">做完自动消失</text>
+								</view>
+								<view class="eh-card bk-list">
+									<ub-booktask v-for="(t, ti) in bookTasks" :key="t['id']" :t="t" :line="ti > 0" @start="handleStartTask" />
+								</view>
+							</view>
+
+							<!-- 单元列表 -->
+							<view class="bk-section">
+								<view class="eh-row eh-between bk-head">
+									<text class="eh-h2">单元</text>
+									<text v-if="sortedUnits.length > 0" class="eh-t-xs">点一个单元选练法</text>
+								</view>
+								<view v-if="sortedUnits.length == 0" class="eh-card">
+									<eh-state kind="empty" title="这本书还没有单元" desc="老师加好单元就会出现在这里,不是你那边出了问题。" />
+								</view>
+								<view v-else class="eh-card bk-units">
+									<view v-for="(u, i) in sortedUnits" :key="u['unit_id']" :id="'u' + u['unit_id']" :class="i > 0 ? 'bk-unit-line' : ''">
+										<ub-unit :unit="u" :index="i" :current="i == firstIncompleteIndex" :lock="lockOf(u, i)" :flash="flashUnitId == Number(u['unit_id'])" @open="openUnit(u, i, false)" />
+									</view>
+								</view>
+							</view>
+						</view>
+
+						<!-- 右栏(电脑): 老师布置的 + 这本书的几个数 -->
+						<view v-if="wide" :style="{ width: rightW + 'px', marginLeft: '28px' }">
+							<view v-if="bookTasks.length > 0" class="bk-section-first">
+								<view class="eh-row eh-between bk-head">
+									<view class="eh-row"><text class="eh-h2">这本书里老师布置的</text><view class="bk-count"><text class="bk-count-t">{{ bookTasks.length }}</text></view></view>
+									<text class="eh-t-xs">做完自动消失</text>
+								</view>
+								<view class="eh-card bk-list">
+									<ub-booktask v-for="(t, ti) in bookTasks" :key="t['id']" :t="t" :line="ti > 0" @start="handleStartTask" />
+								</view>
+							</view>
+							<view :class="bookTasks.length > 0 ? 'bk-section' : 'bk-section-first'">
+								<view class="bk-head"><text class="eh-h2">这本书</text></view>
+								<ub-stats :items="statItems" />
+							</view>
+						</view>
+					</view>
+				</view>
+			</scroll-view>
+		</template>
+
+		<!-- 选练法 -->
+		<ub-sheet :open="sheetUnit != null" :center-w="680" :title="sheetUnit != null ? unitTitle(sheetUnit) : ''" @close="sheetUnitId = -1">
+			<ub-modes v-if="sheetUnit != null" :unit="sheetUnit" :locked="lockOf(sheetUnit, sheetIndex)['isLocked'] == true" :width="sheetBodyW" @start="onSheetStart" />
+		</ub-sheet>
+
+		<!-- 锁着的单元 -->
+		<ub-sheet :open="lockUnit != null && lockKind != ''" title="这个单元现在还不能学" @close="closeLock">
+			<view v-if="lockUnit != null && lockKind != ''">
+				<view class="eh-row-top bk-lock-head">
+					<image class="bk-lock-art" :src="asset(lockArt)" mode="aspectFit" />
+					<view class="eh-grow bk-lock-mid">
+						<text class="eh-h3">{{ unitTitle(lockUnit) }}</text>
+						<text class="eh-t-sm bk-lock-p">{{ lockDesc }}</text>
+						<text v-if="lockUnit!['has_progress'] == true" class="eh-t-xs bk-lock-p2">你以前在这里学过 {{ lockUnit!['completed_words'] }} / {{ lockUnit!['word_count'] }} 个词,记录都还在。</text>
+					</view>
+				</view>
+				<view v-if="lockKind == 'homework' && lockTask != null" class="eh-btn eh-btn-primary bk-lock-btn" hover-class="eh-btn-down" @click="lockToTask"><text class="eh-btn-t">去做这份作业</text></view>
+				<view v-else-if="lockKind == 'homework'" class="eh-btn eh-btn-primary bk-lock-btn" hover-class="eh-btn-down" @click="goHomework"><text class="eh-btn-t">去「我的作业」</text></view>
+				<view v-if="lockKind == 'seq' && lockIndex > 0" class="eh-btn eh-btn-primary bk-lock-btn" hover-class="eh-btn-down" @click="goPrevUnit"><text class="eh-btn-t bk-trunc">先去学 {{ unitTitle(sortedUnits[lockIndex - 1]) }}</text></view>
+				<view v-if="lockKind == 'assign'" class="eh-btn eh-btn-ghost bk-lock-btn" hover-class="eh-press" @click="closeLock"><text class="eh-btn-t-ink">知道了,去跟老师说</text></view>
+				<view class="eh-inset bk-lock-inset">
+					<text class="eh-t-sm eh-b">单元锁着,一般是这几种情况</text>
+					<view class="eh-row-top bk-whyrow"><text class="bk-why-e">📌</text><view class="eh-grow"><text class="eh-t-sm eh-b">只能从作业里进</text><text class="eh-t-sm bk-why-d">去「我的作业」找这份作业,从那里进。</text></view></view>
+					<view class="eh-row-top bk-whyrow bk-whyrow-line"><text class="bk-why-e">🔢</text><view class="eh-grow"><text class="eh-t-sm eh-b">先把上一单元学一学</text><text class="eh-t-sm bk-why-d">按顺序学,上一个学了这个自动打开。</text></view></view>
+					<view class="eh-row-top bk-whyrow bk-whyrow-line"><text class="bk-why-e">🙋</text><view class="eh-grow"><text class="eh-t-sm eh-b">老师还没分配</text><text class="eh-t-sm bk-why-d">跟老师说一声;手上有学习卡的,输兑换码也能开。</text></view></view>
+				</view>
+				<view v-if="lockKind == 'assign' && !isIos" class="bk-textbtn bk-textbtn-block" hover-class="eh-press" @click="goRedeem"><text class="bk-textbtn-t">我有兑换码,去兑换</text></view>
+				<view v-else class="bk-textbtn bk-textbtn-block" hover-class="eh-press" @click="closeLock"><text class="bk-textbtn-t">知道了</text></view>
+			</view>
+		</ub-sheet>
+
+		<!-- 做作业前先签到 -->
+		<ub-sheet :open="checkinTask != null" title="先签个到" @close="checkinTask = null">
+			<view v-if="checkinTask != null">
+				<view class="eh-row-top bk-lock-head">
+					<image class="bk-lock-art" :src="asset('/eh/art/checkin.webp')" mode="aspectFit" />
+					<view class="eh-grow bk-lock-mid"><text class="eh-t-sm bk-lock-p">签到后才能做作业,老师也能看到你今天来了。签好马上开始「{{ checkinTask!['title'] }}」。</text></view>
+				</view>
+				<view :class="checkinBusy ? 'eh-btn eh-btn-off bk-lock-btn' : 'eh-btn eh-btn-primary bk-lock-btn'" :hover-class="checkinBusy ? 'none' : 'eh-btn-down'" @click="checkinAndStart"><text :class="checkinBusy ? 'eh-btn-t-off' : 'eh-btn-t'">{{ checkinBusy ? '正在签到…' : '签到并开始' }}</text></view>
+				<view class="bk-textbtn bk-textbtn-block" hover-class="eh-press" @click="checkinTask = null"><text class="bk-textbtn-t">先不做</text></view>
+			</view>
+		</ub-sheet>
+
+		<!-- 整本学完 -->
+		<ub-sheet :open="showBookComplete" title="" @close="showBookComplete = false">
+			<view v-if="bookProgress != null" class="bk-won">
+				<image class="bk-won-art" :src="asset('/eh/art/result-great.webp')" mode="aspectFit" />
+				<text class="eh-h1 eh-text-center bk-won-t">{{ bookProgress!['book_name'] }}学完啦</text>
+				<text class="eh-t-sm eh-text-center bk-won-p">{{ allowedCount }} 个单元、{{ bookProgress!['word_count'] }} 个词,你都过了一遍。只庆祝这一次,以后再进来不会再弹。</text>
+				<view class="bk-won-stats"><ub-stats :items="wonStatItems" /></view>
+				<view class="eh-btn eh-btn-green bk-lock-btn" hover-class="eh-press" @click="goShelf"><text class="eh-btn-t">去书架选下一本</text></view>
+				<view class="bk-textbtn bk-textbtn-block" hover-class="eh-press" @click="showBookComplete = false"><text class="bk-textbtn-t">留在这里复习</text></view>
+			</view>
+		</ub-sheet>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad, pageTop } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { go, back } from '@/common/nav'
+	import { bookProgress as fetchBookProgress, startHomework, homeworkRoute, isNeedCheckin } from '@/common/ubApi'
+	import { myHomework, doCheckin } from '@/common/learnApi'
+	import { errText } from '@/common/http'
+	import { unitTitle, DAILY_GOAL } from '@/common/ubModel'
+
+	const bookId = ref(0)
+	const focusUnitId = ref(0)
+	const loading = ref(true)
+	const bookProgress = ref<any | null>(null)
+	const loadError = ref('')
+	const bookTasks = ref<any[]>([])
+	const sheetUnitId = ref(-1)
+	const lockUnitId = ref(-1)
+	const lockIndex = ref(-1)
+	const checkinTask = ref<any | null>(null)
+	const checkinBusy = ref(false)
+	const flashUnitId = ref(-1)
+	const showBookComplete = ref(false)
+	const scrollInto = ref('')
+	const taskBusy = ref(false)
+	let hasFocused = false
+	let firstLoaded = false
+
+	// iOS 上不显示兑换入口
+	const isIos = ref(false)
+
+	// ---- 排版 ----
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const top = computed((): number => pageTop())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	const leftW = computed((): number => wide.value ? Math.round((contentW.value - 28) * 1.45 / 2.45) : contentW.value)
+	const rightW = computed((): number => wide.value ? (contentW.value - 28 - leftW.value) : contentW.value)
+	const sheetBodyW = computed((): number => Math.min(screen.width, wide.value ? 680 : 560) - 36)
+
+	// ---- 派生数据 ----
+	const sortedUnits = computed((): any[] => {
+		if (bookProgress.value == null) return []
+		const us = (bookProgress.value!['units'] as any[]).slice()
+		us.sort((a: any, b: any): number => Number(a['unit_number'] ?? 0) - Number(b['unit_number'] ?? 0))
+		return us
+	})
+	const whitelistMode = computed((): boolean => sortedUnits.value.some((u: any): boolean => u['is_allowed'] === false))
+	function hasTaskFor(unitId: number): boolean {
+		return bookTasks.value.some((t: any): boolean => Number(t['unit_id']) == unitId)
+	}
+	const firstIncompleteIndex = computed((): number => sortedUnits.value.findIndex((u: any): boolean => u['is_completed'] != true && u['is_allowed'] !== false))
+	const current = computed((): any | null => {
+		const i = firstIncompleteIndex.value
+		return i >= 0 ? sortedUnits.value[i] : null
+	})
+	const allowedUnits = computed((): any[] => sortedUnits.value.filter((u: any): boolean => u['is_allowed'] !== false))
+	const allowedCount = computed((): number => allowedUnits.value.length)
+	const doneUnits = computed((): number => allowedUnits.value.filter((u: any): boolean => u['is_completed'] == true).length)
+	const pct = computed((): number => Number(bookProgress.value!['progress_percentage'] ?? 0))
+	const bookDone = computed((): boolean => pct.value >= 100)
+	const remainingWords = computed((): number => Math.max(Number(bookProgress.value!['word_count'] ?? 0) - Number(bookProgress.value!['completed_words'] ?? 0), 0))
+	const daysLeft = computed((): number => Math.ceil(remainingWords.value / DAILY_GOAL))
+	const totalSeconds = computed((): number => {
+		let s = 0
+		for (const u of sortedUnits.value) s += Number(u['total_study_time'] ?? 0)
+		return s
+	})
+	const totalTimeText = computed((): string => {
+		const s = totalSeconds.value
+		if (s == 0) return '--'
+		return s >= 3600 ? (s / 3600).toFixed(1) : String(Math.max(1, Math.round(s / 60)))
+	})
+	const totalTimeUnit = computed((): string => totalSeconds.value >= 3600 ? '小时' : '分钟')
+
+	const bookName = computed((): string => bookProgress.value != null ? String(bookProgress.value!['book_name'] ?? '') : '')
+	const bookSub = computed((): string => bookProgress.value != null ? (bookProgress.value!['unit_count'] + ' 单元 · ' + bookProgress.value!['word_count'] + ' 词') : '')
+	const heroBook = computed((): any => ({ name: bookProgress.value!['book_name'], grade_level: bookProgress.value!['grade_level'], volume: bookProgress.value!['volume'] }))
+	const heroLabel = computed((): string => bookDone.value ? (bookProgress.value!['word_count'] + ' 个词都学过了') : ('学过 ' + bookProgress.value!['completed_words'] + ' / ' + bookProgress.value!['word_count'] + ' 个词'))
+	const heroLines = computed((): any[] => {
+		if (remainingWords.value > 0) {
+			const line1 = whitelistMode.value
+				? [{ t: '老师给你开了 ', b: false }, { t: String(allowedCount.value), b: true }, { t: ' 个单元,学完 ', b: false }, { t: String(doneUnits.value), b: true }, { t: ' 个', b: false }]
+				: [{ t: '学完 ', b: false }, { t: String(doneUnits.value), b: true }, { t: ' / ' + allowedCount.value + ' 个单元', b: false }]
+			const line2 = [{ t: '按每天 ', b: false }, { t: String(DAILY_GOAL), b: true }, { t: ' 个新词,还要 ', b: false }, { t: daysLeft.value + ' 天', b: true }, { t: '学完', b: false }]
+			return [line1, line2]
+		}
+		return [[{ t: allowedCount.value + ' 个单元都学过了,隔几天回来复习一遍', b: false }]]
+	})
+	const ctaLabel = computed((): string => {
+		if (sortedUnits.value.length == 0) return ''
+		if (current.value != null) return (current.value!['has_progress'] == true ? '接着学 ' : '开始学 ') + unitTitle(current.value)
+		return '去书架选下一本'
+	})
+	const statItems = computed((): any[] => [
+		{ v: bookProgress.value!['completed_words'], of: '', k: '学过的词', tone: 'orange' },
+		{ v: doneUnits.value, of: '/' + allowedCount.value, k: '学完的单元', tone: '' },
+		{ v: totalTimeText.value, of: totalSeconds.value > 0 ? (' ' + totalTimeUnit.value) : '', k: '一共学了', tone: '' },
+	])
+	const wonStatItems = computed((): any[] => [
+		{ v: bookProgress.value!['completed_words'], of: '', k: '学过的词', tone: 'green' },
+		{ v: doneUnits.value, of: '/' + allowedCount.value, k: '单元', tone: '' },
+		{ v: totalTimeText.value, of: totalSeconds.value > 0 ? (' ' + totalTimeUnit.value) : '', k: '一共学了', tone: '' },
+	])
+
+	// ---- 锁的判断(和 handleStartLearning 同一套) ----
+	function lockOf(unit: any, index: number): any {
+		const isNotAllowed = unit['is_allowed'] === false
+		const hasTask = hasTaskFor(Number(unit['unit_id']))
+		const prev = index > 0 ? sortedUnits.value[index - 1] : null
+		const isSeqLocked = !whitelistMode.value && !hasTask && index > 0 && prev != null && prev['has_progress'] != true && prev['is_completed'] != true
+		const isLocked = isNotAllowed || isSeqLocked
+		const viaHomework = isNotAllowed && unit['homework_only'] == true && hasTask
+		let kind = ''
+		if (isLocked) kind = isNotAllowed ? (unit['homework_only'] == true ? 'homework' : 'assign') : 'seq'
+		return { isNotAllowed, hasTask, isSeqLocked, isLocked, viaHomework, kind }
+	}
+
+	// ---- 选练法 / 锁弹层 ----
+	const sheetUnit = computed((): any | null => sheetUnitId.value < 0 ? null : sortedUnits.value.find((u: any): boolean => Number(u['unit_id']) == sheetUnitId.value) ?? null)
+	const sheetIndex = computed((): number => sheetUnitId.value < 0 ? -1 : sortedUnits.value.findIndex((u: any): boolean => Number(u['unit_id']) == sheetUnitId.value))
+	const lockUnit = computed((): any | null => lockIndex.value < 0 ? null : (sortedUnits.value[lockIndex.value] ?? null))
+	const lockKind = computed((): string => (lockUnit.value != null && lockIndex.value >= 0) ? String(lockOf(lockUnit.value, lockIndex.value)['kind']) : '')
+	const lockTask = computed((): any | null => lockUnit.value != null ? (bookTasks.value.find((t: any): boolean => Number(t['unit_id']) == Number(lockUnit.value!['unit_id'])) ?? null) : null)
+	const lockArt = computed((): string => lockKind.value == 'homework' ? '/eh/art/st-homework-only.webp' : (lockKind.value == 'assign' ? '/eh/art/st-lock-book.webp' : '/eh/art/locked.webp'))
+	const lockDesc = computed((): string => {
+		if (lockKind.value == 'homework') return '老师把这个单元设成了「只能从作业里进」,去作业里点它就能学。'
+		if (lockKind.value == 'assign') return '这个单元还没有分配,请联系老师。老师给你开了就能学。'
+		if (lockKind.value == 'seq') return '要按顺序学:先把上一个单元学一学,这个就自动打开。'
+		return ''
+	})
+
+	function openUnit(unit: any, index: number, fromFocus: boolean) {
+		const l = lockOf(unit, index)
+		if (l['viaHomework'] == true && !fromFocus) {
+			handleStartLearning(Number(unit['unit_id']), 'classify', index)
+			return
+		}
+		if (l['kind'] != '') { lockUnitId.value = Number(unit['unit_id']); lockIndex.value = index; return }
+		sheetUnitId.value = Number(unit['unit_id'])
+	}
+
+	function handleStartLearning(unitId: number, mode: string, unitIndex: number) {
+		const unit = sortedUnits.value[unitIndex]
+		if (unit != null && unit['is_allowed'] === false) {
+			const task = bookTasks.value.find((t: any): boolean => Number(t['unit_id']) == unitId)
+			if (unit['homework_only'] == true && task != null) { handleStartTask(task); return }
+			uni.showToast({ title: unit['homework_only'] == true ? '这个单元要从作业里进入:回首页点「我的作业」开始' : '这个单元还没有分配,请联系老师', icon: 'none' })
+			return
+		}
+		if (!whitelistMode.value && !hasTaskFor(unitId) && unitIndex > 0) {
+			const prev = sortedUnits.value[unitIndex - 1]
+			if (prev['has_progress'] != true && prev['is_completed'] != true) { uni.showToast({ title: '请先完成上一个单元的学习', icon: 'none' }); return }
+		}
+		go('/student/units/' + unitId + '/' + mode)
+	}
+
+	async function handleStartTask(task: any) {
+		if (taskBusy.value) return
+		taskBusy.value = true
+		try {
+			const result = await startHomework(Number(task['id']))
+			go(homeworkRoute(result, Number(task['id'])))
+		} catch (e) {
+			if (isNeedCheckin(e)) { checkinTask.value = task }
+			else uni.showToast({ title: errText(e, '开始作业失败'), icon: 'none' })
+		} finally {
+			taskBusy.value = false
+		}
+	}
+
+	async function checkinAndStart() {
+		if (checkinTask.value == null || checkinBusy.value) return
+		checkinBusy.value = true
+		try { await doCheckin() } catch (e) { checkinBusy.value = false; uni.showToast({ title: '签到没成功,稍后再试', icon: 'none' }); return }
+		const task = checkinTask.value
+		checkinBusy.value = false
+		checkinTask.value = null
+		await handleStartTask(task)
+	}
+
+	function onSheetStart(mode: string) {
+		const u = sheetUnit.value
+		const idx = sheetIndex.value
+		sheetUnitId.value = -1
+		if (u != null) handleStartLearning(Number(u['unit_id']), mode, idx)
+	}
+
+	function heroAction() {
+		if (current.value != null) handleStartLearning(Number(current.value!['unit_id']), 'classify', firstIncompleteIndex.value)
+		else goShelf()
+	}
+
+	function closeLock() { lockUnitId.value = -1; lockIndex.value = -1 }
+	function lockToTask() { const t = lockTask.value; closeLock(); if (t != null) handleStartTask(t) }
+	function goHomework() { closeLock(); go('/student/homework') }
+	function goPrevUnit() { const idx = lockIndex.value; closeLock(); if (idx > 0) openUnit(sortedUnits.value[idx - 1], idx - 1, false) }
+	function goRedeem() { go('/subscription/redeem') }
+	function goShelf() { go('/student/learn') }
+
+	// 锁弹层开着时作业取到了、单元能学了 → 换成选练法(网页同款)
+	watch([lockUnitId, bookTasks], () => {
+		if (lockUnitId.value < 0) return
+		const u = sortedUnits.value[lockIndex.value]
+		if (u != null && lockOf(u, lockIndex.value)['kind'] == '') { const id = Number(u['unit_id']); closeLock(); sheetUnitId.value = id }
+	})
+
+	// ---- 加载 ----
+	async function loadBookProgress() {
+		try {
+			loading.value = true
+			loadError.value = ''
+			const data = await fetchBookProgress(bookId.value)
+			bookProgress.value = data
+			loadTasks()
+			maybeFocus()
+			maybeCelebrate()
+		} catch (e) {
+			loadError.value = errText(e, '网络断了一下')
+		} finally {
+			loading.value = false
+		}
+	}
+
+	function loadTasks() {
+		myHomework().then((all: any): void => {
+			if (bookProgress.value == null) return
+			const ids: number[] = []
+			for (const u of (bookProgress.value!['units'] as any[])) ids.push(Number(u['unit_id']))
+			bookTasks.value = (all as any[]).filter((h: any): boolean => ids.indexOf(Number(h['unit_id'])) >= 0 && h['is_locked'] != true && (h['status'] == 'pending' || h['status'] == 'in_progress'))
+		}).catch((): void => {})
+	}
+
+	function maybeCelebrate() {
+		if (bookProgress.value == null || pct.value < 100) return
+		const key = 'book-complete-fx-' + bookId.value
+		if (uni.getStorageSync(key)) return
+		uni.setStorageSync(key, '1')
+		showBookComplete.value = true
+	}
+
+	function maybeFocus() {
+		if (focusUnitId.value <= 0 || hasFocused) return
+		hasFocused = true
+		const index = sortedUnits.value.findIndex((u: any): boolean => Number(u['unit_id']) == focusUnitId.value)
+		setTimeout(() => {
+			scrollInto.value = 'u' + focusUnitId.value
+			flashUnitId.value = focusUnitId.value
+			if (index >= 0) openUnit(sortedUnits.value[index], index, true)
+			setTimeout(() => { flashUnitId.value = -1 }, 1800)
+		}, 150)
+	}
+
+	onLoad((q) => {
+		const b = q['bookId']
+		bookId.value = (typeof b === 'string' && b !== '') ? Number(b) : 0
+		const f = q['focus']
+		focusUnitId.value = (typeof f === 'string' && f !== '') ? Number(f) : 0
+		// #ifdef APP-IOS
+		isIos.value = true
+		// #endif
+		loadBookProgress()
+	})
+	onShow(() => {
+		refreshScreen()
+		// 从学习页回来静默刷新进度(不再显示骨架)
+		if (firstLoaded && bookId.value > 0) { fetchBookProgress(bookId.value).then((d: any): void => { bookProgress.value = d; loadTasks() }).catch((): void => {}) }
+		firstLoaded = true
+	})
+	// 安卓上 onShow 那一下量到的高度偶尔偏小,页面底下空一截;onReady 再量一次(PORTING-APP.md 骨架)
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.bk-skel { border-radius: 22px; background-color: #F3E9DE; }
+	.bk-skel-hero { height: 168px; }
+	.bk-skel-row { height: 66px; margin-top: 8px; }
+	.bk-skel-first { margin-top: 26px; }
+	.bk-state { max-width: 560px; align-self: center; margin-top: 24px; width: 100%; }
+	.bk-state-btn { min-width: 160px; }
+	.bk-textbtn { height: 44px; align-items: center; justify-content: center; }
+	.bk-textbtn-block { width: 100%; margin-top: 8px; }
+	.bk-textbtn-t { font-size: 15px; font-weight: 700; color: $orange-deep; }
+
+	.bk-section { margin-top: 24px; }
+	.bk-section-first { margin-top: 0; }
+	.bk-head { margin-bottom: 10px; }
+	.bk-count { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background-color: $orange-btn; align-items: center; justify-content: center; margin-left: 6px; }
+	.bk-count-t { font-size: 11px; font-weight: 700; color: #FFFFFF; }
+
+	.bk-list { overflow: hidden; }
+
+	.bk-units { overflow: hidden; }
+	.bk-unit-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+
+	.bk-lock-head { align-items: flex-start; }
+	.bk-lock-art { width: 84px; height: 84px; }
+	.bk-lock-mid { margin-left: 12px; }
+	.bk-lock-p { line-height: 21px; color: $ink2; margin-top: 4px; }
+	.bk-lock-p2 { color: $ink2; margin-top: 4px; }
+	.bk-lock-btn { width: 100%; margin-top: 16px; }
+	.bk-trunc { lines: 1; text-overflow: ellipsis; }
+	.bk-lock-inset { margin-top: 16px; }
+	.bk-whyrow { padding: 10px 0; }
+	.bk-whyrow-line { border-top-width: 1px; border-top-style: dashed; border-top-color: $line; }
+	.bk-why-e { width: 28px; font-size: 18px; text-align: center; }
+	.bk-why-d { color: $ink2; margin-top: 2px; }
+
+	.bk-won { align-items: center; }
+	.bk-won-art { width: 160px; height: 160px; }
+	.bk-won-t { margin-top: 8px; }
+	.bk-won-p { margin-top: 6px; line-height: 21px; color: $ink2; }
+	.bk-won-stats { width: 100%; margin-top: 16px; }
+</style>

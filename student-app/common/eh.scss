@@ -1,0 +1,133 @@
+/*
+ * 学生端「折纸课桌」设计,App / 小程序版。颜色和网页版 frontend/src/styles/eh.css 同一套(改颜色两边一起改)。
+ *
+ * 写法规矩(uni-app x 的 App 端只认 CSS 的一部分,写错了在小程序上看着对、在 App 上不生效):
+ * - 只用单个 class,不写标签选择器、不写 .a .b 这种嵌套(蒸汽模式不认关系选择器)。
+ * - 文字的颜色字号要写在 <text> 自己身上,父元素的不会传下来。所以文字类(eh-t-*、eh-c-*)要直接挂在 text 上。
+ * - 布局只有 flex(默认竖排)和绝对定位;横排一定写 eh-row。不用 gap,间距用 margin。
+ * - 阴影只写一层(App 不认多层叠加)。尺寸用 px,不用 rpx(平板上会放大一倍)。
+ * 每个页面 / 组件的 <style> 里 @import 这一份。
+ */
+$ground: #FFF8F0;
+$paper: #FFFFFF;
+$paper2: #FFF3E6;
+$line: #F0E2D2;
+$edge: #E9D6C2;
+$ink: #2B2118;
+$ink2: #6B5848;
+$ink3: #7A6655;
+$orange: #FF6B35;
+$orange-btn: #EE5A1F;
+$orange-deep: #C2410C;
+$orange-soft: #FFE8DC;
+$orange-edge: #B9400F;
+$sky: #1FA2E0;
+$sky-deep: #0A6FA3;
+$sky-soft: #E2F4FD;
+$sky-edge: #137FB3;
+$green-btn: #2FA84F;
+$green-deep: #1B7A34;
+$green-soft: #E4F8E4;
+$green-edge: #1F8A3E;
+$coral: #FF5757;
+$coral-deep: #C62828;
+$coral-soft: #FFE6E6;
+$navy: #2F5DA8;
+$navy-deep: #1F3F75;
+$navy-soft: #E6EEFA;
+$yellow: #FFD23F;
+$yellow-soft: #FFF5CC;
+$yellow-deep: #8A5A00;
+$amber-soft: #FFF1D6;
+$rose: #F25C7A;
+$rose-soft: #FFE6EC;
+$rose-deep: #B42348;
+
+/* ---- 布局 ---- */
+.eh-screen { background-color: $ground; }
+.eh-row { flex-direction: row; align-items: center; }
+.eh-row-top { flex-direction: row; align-items: flex-start; }
+.eh-wrap { flex-wrap: wrap; }
+.eh-grow { flex: 1; }
+.eh-center { align-items: center; justify-content: center; }
+.eh-between { justify-content: space-between; }
+
+/* ---- 文字(挂在 text 上) ---- */
+.eh-t-xs { font-size: 12px; color: $ink2; }
+.eh-t-sm { font-size: 13px; color: $ink2; line-height: 19px; }
+.eh-t-md { font-size: 15px; color: $ink; line-height: 22px; }
+.eh-t-lg { font-size: 17px; color: $ink; line-height: 24px; }
+.eh-h1 { font-size: 24px; line-height: 30px; font-weight: 700; color: $ink; }
+.eh-h2 { font-size: 18px; line-height: 24px; font-weight: 700; color: $ink; }
+.eh-h3 { font-size: 15px; line-height: 21px; font-weight: 700; color: $ink; }
+.eh-num { font-weight: 700; }
+.eh-b { font-weight: 700; }
+.eh-c-ink { color: $ink; }
+.eh-c-muted { color: $ink2; }
+.eh-c-faint { color: $ink3; }
+.eh-c-orange { color: $orange-deep; }
+.eh-c-green { color: $green-deep; }
+.eh-c-sky { color: $sky-deep; }
+.eh-c-coral { color: $coral-deep; }
+.eh-c-white { color: #FFFFFF; }
+.eh-text-center { text-align: center; }
+
+/* ---- 卡纸 ---- */
+.eh-card { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line;
+  box-shadow: 0 2px 0 $edge; }
+.eh-pad { padding: 16px; }
+.eh-pad-lg { padding: 20px; }
+.eh-inset { background-color: $paper2; border-radius: 16px; padding: 12px 14px; }
+.eh-press { opacity: 0.86; transform: translateY(2px); }
+
+/* ---- 按钮(厚卡纸,按下去会沉): view.eh-btn + text.eh-btn-t ---- */
+.eh-btn { flex-direction: row; align-items: center; justify-content: center; height: 52px; padding: 0 22px; border-radius: 16px; }
+.eh-btn-sm { height: 40px; padding: 0 14px; border-radius: 12px; }
+.eh-btn-primary { background-color: $orange-btn; box-shadow: 0 4px 0 $orange-edge; }
+.eh-btn-green { background-color: $green-btn; box-shadow: 0 4px 0 $green-edge; }
+.eh-btn-sky { background-color: $sky; box-shadow: 0 4px 0 $sky-edge; }
+.eh-btn-ghost { background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; box-shadow: 0 3px 0 $edge; }
+.eh-btn-off { background-color: #EFE6DC; box-shadow: 0 3px 0 #E0D3C5; }
+.eh-btn-t { font-size: 17px; font-weight: 700; color: #FFFFFF; }
+.eh-btn-t-sm { font-size: 14px; font-weight: 700; color: #FFFFFF; }
+.eh-btn-t-ink { font-size: 15px; font-weight: 700; color: $ink; }
+.eh-btn-t-off { font-size: 17px; font-weight: 700; color: #9C8B7B; }
+.eh-btn-down { transform: translateY(3px); box-shadow: 0 1px 0 $orange-edge; }
+
+/* ---- 小件 ---- */
+.eh-chip { flex-direction: row; align-items: center; height: 26px; padding: 0 10px; border-radius: 13px; background-color: $paper2;
+  margin-right: 6px; margin-bottom: 6px; }
+.eh-chip-t { font-size: 12px; font-weight: 700; color: $ink2; }
+.eh-chip-orange { background-color: $orange-soft; }
+.eh-chip-t-orange { font-size: 12px; font-weight: 700; color: $orange-deep; }
+.eh-chip-green { background-color: $green-soft; }
+.eh-chip-t-green { font-size: 12px; font-weight: 700; color: $green-deep; }
+.eh-tile-ico { width: 44px; height: 44px; border-radius: 14px; align-items: center; justify-content: center; }
+.eh-tile-img { width: 30px; height: 30px; }
+.eh-bg-orange { background-color: $orange-soft; }
+.eh-bg-sky { background-color: $sky-soft; }
+.eh-bg-green { background-color: $green-soft; }
+.eh-bg-yellow { background-color: $yellow-soft; }
+.eh-bg-coral { background-color: $coral-soft; }
+.eh-bg-navy { background-color: $navy-soft; }
+.eh-bg-amber { background-color: $amber-soft; }
+.eh-bg-rose { background-color: $rose-soft; }
+
+/* 列表行 */
+/* 网页是 min-height 64(含上下 padding);App 上 min-height 不含 padding,写 40 才是同样的 64 */
+.eh-li { flex-direction: row; align-items: center; padding: 12px 14px; min-height: 40px; }
+.eh-li-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+.eh-chevron { width: 18px; height: 18px; }
+
+/* 进度条: view.eh-bar 里放 view.eh-bar-fill,宽度用 style 写百分比 */
+.eh-bar { height: 8px; border-radius: 4px; background-color: #F2E6D9; overflow: hidden; }
+.eh-bar-fill { height: 8px; border-radius: 4px; background-color: $orange; }
+
+/* 输入框 */
+.eh-field { height: 52px; border-radius: 14px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper;
+  padding: 0 16px; font-size: 16px; color: $ink; }
+.eh-field-on { border-color: $orange; }
+
+/* 分区标题 */
+.eh-section { margin-top: 24px; }
+.eh-section-head { flex-direction: row; align-items: center; justify-content: space-between; margin-bottom: 10px; }

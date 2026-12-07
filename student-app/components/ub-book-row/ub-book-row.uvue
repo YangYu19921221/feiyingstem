@@ -1,0 +1,49 @@
+<template>
+	<!-- 「全部任务」页右边那一栏的一行(网页 components/studentTasks/BookTask.tsx 的 BookTaskRow)。 -->
+	<view class="eh-row ubr-row">
+		<view class="ubr-mini"><eh-jacket :book="jacketBook(a)" :width="46" :progress="pct" :reading="pct > 0 && a['is_completed'] != true" /></view>
+		<view class="eh-grow ubr-mid">
+			<text class="eh-h3 ubr-title">{{ titleLine }}</text>
+			<text :class="hot ? 'ubr-meta ubr-meta-hot' : 'ubr-meta'">{{ metaText }}</text>
+			<view class="ubr-bar"><view class="ubr-bar-i" :style="{ width: pct + '%' }" /></view>
+		</view>
+		<view :class="a['is_completed'] == true ? 'eh-btn eh-btn-sm eh-btn-off ubr-btn' : 'eh-btn eh-btn-sm eh-btn-ghost ubr-btn'" :hover-class="a['is_completed'] == true ? 'none' : 'eh-press'" @click="onOpen">
+			<text :class="a['is_completed'] == true ? 'ubr-btn-t-off' : 'ubr-btn-t'">{{ buttonText(a, true) }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { shortBook, jacketBook, pctOf, scopeShort, buttonText, assignerText, bookDeadlineChip, grantChip } from '@/common/ubModel'
+
+	const props = defineProps<{ a: any }>()
+	const emit = defineEmits(['open'])
+	const a = computed((): any => props.a)
+	const pct = computed((): number => pctOf(props.a))
+	const titleLine = computed((): string => shortBook(String(props.a['book_name'] ?? '')) + ' · ' + scopeShort(props.a))
+	const dl = computed((): any => bookDeadlineChip(props.a))
+	const grant = computed((): any => grantChip(props.a))
+	const hot = computed((): boolean => (dl.value != null && dl.value['tone'] == 'orange') || (grant.value != null && grant.value['tone'] == 'coral'))
+	const metaText = computed((): string => {
+		const parts: string[] = [assignerText(props.a)]
+		if (dl.value != null) parts.push(String(dl.value['text']))
+		if (grant.value != null) parts.push(String(grant.value['text']))
+		return parts.join(' · ')
+	})
+	function onOpen() { if (props.a['is_completed'] != true) emit('open', props.a) }
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.ubr-row { padding: 12px 14px; min-height: 40px; align-items: center; }
+	.ubr-mini { width: 46px; }
+	.ubr-mid { margin-left: 12px; margin-right: 8px; min-width: 0; }
+	.ubr-title { lines: 1; text-overflow: ellipsis; }
+	.ubr-meta { font-size: 12px; line-height: 17px; color: $ink2; margin-top: 2px; lines: 1; text-overflow: ellipsis; }
+	.ubr-meta-hot { color: $orange-deep; font-weight: 600; }
+	.ubr-bar { height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; margin-top: 8px; max-width: 220px; }
+	.ubr-bar-i { height: 6px; border-radius: 3px; background-color: $orange; }
+	.ubr-btn { }
+	.ubr-btn-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.ubr-btn-t-off { font-size: 14px; font-weight: 700; color: #9C8B7B; }
+</style>

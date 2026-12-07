@@ -1,0 +1,81 @@
+<template>
+	<!-- 已完成清单里的一行(网页 StudentHomework.tsx 的 doneRow())。
+	     单词作业有尝试记录: 整行可点开看记录;内容作业只写「做完了」。 -->
+	<view class="ud-item">
+		<view :class="clickable ? 'eh-row ud-li ud-btn' : 'eh-row ud-li'" :hover-class="clickable ? 'ud-li-down' : 'none'" @click="onRow">
+			<view class="eh-tile-ico" :style="{ backgroundColor: tileBg(item['tone']) }"><text class="ud-ico">{{ item['icon'] }}</text></view>
+			<view class="eh-grow ud-mid">
+				<text class="eh-h3 ud-title">{{ item['title'] }}</text>
+				<text class="ud-meta">{{ metaText }}</text>
+			</view>
+			<template v-if="isWord">
+				<view class="ud-sc">
+					<text :class="scGreen ? 'ud-sc-v ud-sc-green' : 'ud-sc-v'">{{ hw['best_score'] }}</text>
+					<text class="ud-sc-s">做了 {{ hw['attempts_count'] }} 次</text>
+				</view>
+				<image v-if="clickable" :class="expanded ? 'ud-chev ud-chev-up' : 'ud-chev'" src="/static/icons/chevron-ink.png" mode="aspectFit" />
+			</template>
+			<view v-else class="ud-donechip"><text class="ud-donechip-t">{{ doneText }}</text></view>
+		</view>
+		<view v-if="isWord && expanded" class="ud-hist">
+			<ub-hist :hw="hw" :tutor="item['tutor'] == true" :box="box" @retry="emit('retry', hw['id'])" />
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { tileBg, whenText, CONTENT_KIND } from '@/common/ubModel'
+
+	const props = withDefaults(defineProps<{ item: any; expanded?: boolean; box?: any }>(), { expanded: false, box: null })
+	const emit = defineEmits(['toggle', 'retry'])
+
+	const isWord = computed((): boolean => props.item['type'] == 'word')
+	const hw = computed((): any => props.item['hw'])
+	const ct = computed((): any => props.item['ct'])
+	const clickable = computed((): boolean => isWord.value && Number(hw.value['attempts_count'] ?? 0) > 0)
+	const scGreen = computed((): boolean => Number(hw.value['best_score'] ?? 0) >= Number(hw.value['target_score'] ?? 0))
+
+	const whenDone = computed((): string => {
+		const d = props.item['doneAt']
+		return d != null ? (whenText(d as Date, new Date()) + ' 做完') : ''
+	})
+	const chip0 = computed((): string => {
+		const cs = props.item['chips'] as any[]
+		return cs != null && cs.length > 0 ? String(cs[0]['text'] ?? '') : ''
+	})
+	const metaText = computed((): string => {
+		const parts: string[] = []
+		if (chip0.value != '') parts.push(chip0.value)
+		if (whenDone.value != '') parts.push(whenDone.value)
+		if (isWord.value) parts.push((props.item['tutor'] == true ? '过关线' : '目标') + ' ' + hw.value['target_score'])
+		return parts.join(' · ')
+	})
+	const doneText = computed((): string => {
+		const k = CONTENT_KIND[String(ct.value['kind'] ?? '')]
+		return k != null ? k.doneText : '做完了'
+	})
+
+	function onRow() {
+		if (clickable.value) emit('toggle', Number(hw.value['id']))
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.ud-item { }
+	.ud-li { padding: 12px 14px; min-height: 40px; }
+	.ud-li-down { background-color: #FFFBF6; }
+	.ud-ico { font-size: 22px; }
+	.ud-mid { margin-left: 12px; }
+	.ud-title { }
+	.ud-meta { font-size: 12px; line-height: 17px; color: $ink2; margin-top: 2px; }
+	.ud-sc { align-items: flex-end; margin-left: 8px; }
+	.ud-sc-v { font-size: 18px; line-height: 20px; font-family: 'HQNum'; font-weight: 700; color: $ink; }
+	.ud-sc-green { color: $green-deep; }
+	.ud-sc-s { font-size: 11px; line-height: 14px; color: $ink2; font-weight: 700; margin-top: 1px; }
+	.ud-chev { width: 16px; height: 16px; margin-left: 8px; transform: rotate(90deg); }
+	.ud-chev-up { transform: rotate(-90deg); }
+	.ud-donechip { height: 28px; padding: 0 10px; border-radius: 14px; background-color: $green-soft; align-items: center; justify-content: center; margin-left: 8px; }
+	.ud-donechip-t { font-size: 12px; font-weight: 700; color: $green-deep; }
+	.ud-hist { padding: 0 14px 10px 14px; }
+</style>

@@ -1,0 +1,42 @@
+<template>
+	<!-- 空 / 出错 / 锁着 / 加载(网页 components/eh/EhState + eh.css .eh-state)。
+	     规矩: 出错必须写原因 + 重试,不准出错时显示成「还没有」;锁着的写为什么锁、怎么开。
+	     按钮放在默认 slot 里(会排成一行居中)。 -->
+	<view v-if="kind == 'loading'" class="es-box">
+		<view class="es-skel" />
+		<view class="es-skel es-skel2" />
+		<text class="es-p">{{ title != '' ? title : '正在取…' }}</text>
+	</view>
+	<view v-else class="es-box">
+		<image class="es-art" :src="asset(artSrc)" mode="aspectFit" />
+		<text v-if="title != ''" class="eh-h2 eh-text-center es-title">{{ title }}</text>
+		<text v-if="desc != ''" class="es-p">{{ desc }}</text>
+		<view class="eh-row eh-wrap es-act">
+			<slot></slot>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { asset } from '@/common/env'
+	import { errorArtFor } from '@/common/ehArt'
+
+	const props = withDefaults(defineProps<{ kind: string; title?: string; desc?: string; art?: string }>(), { title: '', desc: '', art: '' })
+	const artSrc = computed((): string => {
+		if (props.art != '') return props.art
+		if (props.kind == 'error') return errorArtFor(props.title + ' ' + props.desc)
+		if (props.kind == 'locked') return '/eh/art/locked.webp'
+		return '/eh/art/empty.webp'
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.es-box { align-items: center; padding: 28px 16px; }
+	.es-art { width: 150px; height: 150px; margin-bottom: 8px; }
+	.es-title { margin-top: 4px; margin-bottom: 8px; }
+	.es-p { font-size: 14px; line-height: 21px; color: $ink2; text-align: center; max-width: 420px; }
+	.es-act { justify-content: center; margin-top: 8px; }
+	.es-skel { width: 100%; height: 72px; border-radius: 14px; background-color: #F3E9DE; margin-bottom: 8px; }
+	.es-skel2 { background-color: #F7EFE6; }
+</style>

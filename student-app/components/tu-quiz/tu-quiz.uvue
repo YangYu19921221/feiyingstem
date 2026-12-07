@@ -1,0 +1,212 @@
+<template>
+	<!-- 小鹰老师出的语法 / 句子小题(网页 components/tutor/QuizCard.tsx,后端 services/tutor_quiz):
+	     选择题 / 句子填空 / 连词成句。发下来的没有答案,交了服务器判分,判完显示正确答案和一句为什么;
+	     第一次交的接着请小鹰老师点评(submitted)。连词成句: 点下面的词按顺序放上去,点上面的词放回去(不用拖)。 -->
+	<view class="tq-card">
+		<text class="tq-t"><text class="tq-t">{{ '小练习' + (topic != '' ? (': ' + topic) : '') }}</text><text class="tq-t-s">{{ ' · 共 ' + items.length + ' 题' }}</text></text>
+		<view v-for="(it, i) in items" :key="i" class="tq-item">
+			<view class="eh-row tq-qq">
+				<text class="tq-qn">{{ (i + 1) + '.' }}</text>
+				<text class="eh-grow tq-qtext">{{ str(it['question']) }}</text>
+				<text v-if="graded != null && gOk(i)" class="tq-mark tq-mark-ok">✓</text>
+				<text v-else-if="graded != null" class="tq-mark tq-mark-no">✗</text>
+			</view>
+			<!-- 选择 -->
+			<template v-if="str(it['type']) == 'choice'">
+				<view v-for="(o, oi) in arr(it['options'])" :key="oi" :class="optCls(i, oi, str(o))" :hover-class="checked || busy ? 'none' : 'eh-press'" @click="pickOpt(i, oi)">
+					<view :class="letterCls(i, oi, str(o))"><text :class="letterTCls(i, oi, str(o))">{{ isRightOpt(i, str(o)) ? '✓' : LETTERS.charAt(oi) }}</text></view>
+					<text class="eh-grow tq-opt-t">{{ str(o) }}</text>
+				</view>
+			</template>
+			<!-- 填空 -->
+			<input v-else-if="str(it['type']) == 'fill'" :class="fillCls(i)" :value="answers[i]" :disabled="checked || busy" :maxlength="60"
+				placeholder="空里填什么" placeholder-class="tq-ph" confirm-type="done" :adjust-position="true" @input="(e: UniInputEvent) => setAns(i, e.detail.value)" />
+			<!-- 连词成句 -->
+			<template v-else-if="str(it['type']) == 'order'">
+				<text v-if="checked" :class="gOk(i) ? 'tq-ordered tq-ordered-ok' : 'tq-ordered tq-ordered-no'">{{ gYour(i) != '' ? gYour(i) : '没排' }}</text>
+				<template v-else>
+					<view class="eh-row eh-wrap tq-order">
+						<text v-if="orders[i].length == 0" class="tq-order-ph">点下面的词,按顺序排成一句话</text>
+						<view v-for="(ti, k) in orders[i]" :key="k" class="tq-tok tq-tok-on" hover-class="eh-press" @click="unpick(i, k)"><text class="tq-tok-t tq-tok-t-on">{{ str(arr(it['tokens'])[ti]) }}</text></view>
+					</view>
+					<view class="eh-row eh-wrap tq-toks">
+						<template v-for="(t, ti) in arr(it['tokens'])" :key="ti">
+							<view v-if="orders[i].indexOf(ti) < 0" class="tq-tok" hover-class="eh-press" @click="pickTok(i, ti)"><text class="tq-tok-t">{{ str(t) }}</text></view>
+						</template>
+					</view>
+				</template>
+			</template>
+			<view v-if="graded != null && (!gOk(i) || gExplain(i) != '')" class="tq-after">
+				<view v-if="!gOk(i)" class="eh-row tq-right">
+					<text class="tq-right-t"><text class="tq-right-t">正确: </text><text class="tq-right-b">{{ gAns(i) }}</text></text>
+					<view v-if="hasLetter(gAns(i))" class="eh-row tq-listen" hover-class="eh-press" @click="play(gAns(i), null)">
+						<image class="tq-listen-ico" src="/static/icons/speaker-sky.png" mode="aspectFit" /><text class="tq-listen-t">听</text>
+					</view>
+				</view>
+				<text v-if="gExplain(i) != ''" class="tq-explain">{{ gExplain(i) }}</text>
+			</view>
+		</view>
+		<view class="eh-row tq-foot">
+			<view v-if="!checked" :class="busy || !filled ? 'eh-btn eh-btn-off eh-grow tq-btn' : 'eh-btn eh-btn-primary eh-grow tq-btn'" :hover-class="busy || !filled ? 'none' : 'eh-btn-down'" @click="check">
+				<text :class="busy || !filled ? 'eh-btn-t eh-btn-t-off tq-btn-t' : 'eh-btn-t tq-btn-t'">{{ busy ? '在交…' : '交给小鹰老师' }}</text>
+			</view>
+			<template v-else>
+				<text class="eh-grow tq-score"><text class="tq-score">对了 </text><text class="tq-score-b">{{ String(right) }}</text><text class="tq-score">{{ ' / ' + items.length }}</text></text>
+				<view class="eh-btn eh-btn-ghost tq-btn tq-btn-sm" hover-class="eh-btn-down" @click="retry"><text class="eh-btn-t eh-btn-t-ink tq-btn-t">再做一遍</text></view>
+			</template>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { post, errText } from '@/common/http'
+	import { num, str, arr } from '@/common/mhText'
+	import { play } from '@/common/audio'
+
+	const LETTERS = 'ABCDEF'
+	const props = withDefaults(defineProps<{ quizId: number; topic: string; items: any[]; result: any | null }>(), { topic: '', result: null })
+	const emit = defineEmits(['submitted'])
+
+	/** 选择题存选了第几个(-1 = 没选),填空 / 连词成句存字 */
+	const picks = ref<number[]>([])
+	const answers = ref<string[]>([])
+	const orders = ref<number[][]>([])
+	const graded = ref<any[] | null>(null)
+	const busy = ref(false)
+
+	function init(fromResult: boolean) {
+		const prev = fromResult && props.result != null ? arr(props.result!['answers']) : []
+		picks.value = props.items.map((it: any, i: number): number => (str(it['type']) == 'choice' && i < prev.length && prev[i] != null ? num(prev[i]) : -1))
+		answers.value = props.items.map((it: any, i: number): string => (str(it['type']) != 'choice' && i < prev.length && prev[i] != null ? str(prev[i]) : ''))
+		orders.value = props.items.map((_: any): number[] => [])
+	}
+	init(true)
+	graded.value = props.result != null && arr(props.result!['results']).length > 0 ? arr(props.result!['results']) : null
+
+	const checked = computed((): boolean => graded.value != null)
+	const right = computed((): number => (graded.value != null ? graded.value!.filter((x: any): boolean => x['ok'] === true).length : 0))
+
+	function finalAnswers(): any[] {
+		return props.items.map((it: any, i: number): any => {
+			const t = str(it['type'])
+			if (t == 'choice') return picks.value[i] >= 0 ? picks.value[i] : null
+			if (t == 'order' && orders.value[i].length > 0) {
+				const toks = arr(it['tokens'])
+				return orders.value[i].map((ti: number): string => str(toks[ti])).join(' ')
+			}
+			return answers.value[i]
+		})
+	}
+	const filled = computed((): boolean => finalAnswers().some((a: any): boolean => a != null && String(a).trim() != ''))
+
+	function g(i: number): any | null {
+		const gs = graded.value
+		return gs != null && i < gs.length ? gs[i] : null
+	}
+	function gOk(i: number): boolean { const x = g(i); return x != null && x['ok'] === true }
+	function gAns(i: number): string { const x = g(i); return x != null ? str(x['answer']) : '' }
+	function gYour(i: number): string { const x = g(i); return x != null ? str(x['your']) : '' }
+	function hasLetter(s: string): boolean { return /[A-Za-z]/.test(s) }
+	function gExplain(i: number): string { const x = g(i); return x != null ? str(x['explain']) : '' }
+	function isRightOpt(i: number, o: string): boolean { return g(i) != null && o == gAns(i) }
+	function optState(i: number, oi: number, o: string): string {
+		const picked = picks.value[i] == oi
+		if (g(i) == null) return picked ? 'pick' : ''
+		if (isRightOpt(i, o)) return 'right'
+		if (picked && !gOk(i)) return 'wrong'
+		return 'dim'
+	}
+	function optCls(i: number, oi: number, o: string): string { const s = optState(i, oi, o); return s == '' ? 'eh-row tq-opt' : ('eh-row tq-opt tq-opt-' + s) }
+	function letterCls(i: number, oi: number, o: string): string { const s = optState(i, oi, o); return s == '' || s == 'dim' ? 'tq-letter' : ('tq-letter tq-letter-' + s) }
+	function letterTCls(i: number, oi: number, o: string): string { const s = optState(i, oi, o); return s == '' || s == 'dim' ? 'tq-letter-t' : 'tq-letter-t tq-letter-t-on' }
+	function fillCls(i: number): string {
+		if (g(i) == null) return 'eh-field tq-in'
+		return gOk(i) ? 'eh-field tq-in tq-in-ok' : 'eh-field tq-in tq-in-no'
+	}
+
+	function pickOpt(i: number, oi: number) {
+		if (checked.value || busy.value) return
+		picks.value = picks.value.map((v: number, j: number): number => (j == i ? oi : v))
+	}
+	function setAns(i: number, v: string) { answers.value = answers.value.map((x: string, j: number): string => (j == i ? v : x)) }
+	function pickTok(i: number, ti: number) {
+		if (busy.value) return
+		orders.value = orders.value.map((o: number[], j: number): number[] => (j == i ? o.concat([ti]) : o))
+	}
+	function unpick(i: number, k: number) {
+		if (busy.value) return
+		orders.value = orders.value.map((o: number[], j: number): number[] => (j == i ? o.filter((_: number, n: number): boolean => n != k) : o))
+	}
+
+	function check() {
+		if (busy.value || !filled.value) return
+		busy.value = true
+		const ans = finalAnswers()
+		post<any>('/student/tutor/quizzes/' + props.quizId + '/submit', { answers: ans } as UTSJSONObject).then((r: any) => {
+			busy.value = false
+			graded.value = arr(r['results'])
+			if (r['first'] === true) emit('submitted', { quizId: props.quizId, score: num(r['score']), total: num(r['total']), feedback: r['feedback'] === true, free: r['free'] === true } as UTSJSONObject)
+		}).catch((e: any) => {
+			busy.value = false
+			uni.showToast({ title: errText(e, '没交上去,再点一次'), icon: 'none' })
+		})
+	}
+	function retry() {
+		init(false)
+		graded.value = null
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.tq-card { margin-top: 10px; border-radius: 16px; background-color: $paper2; padding: 12px; }
+	.tq-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.tq-t-s { font-size: 13px; color: $ink3; }
+	.tq-item { margin-top: 12px; }
+	.tq-qq { align-items: flex-start; }
+	.tq-qn { font-family: 'HQNum'; font-size: 14px; font-weight: 700; color: $ink3; margin-right: 6px; }
+	.tq-qtext { font-size: 15px; line-height: 22px; color: $ink; }
+	.tq-mark { font-size: 18px; font-weight: 700; margin-left: 6px; }
+	.tq-mark-ok { color: $green-deep; }
+	.tq-mark-no { color: $coral-deep; }
+	.tq-opt { align-items: center; margin-top: 6px; padding: 8px 10px; border-radius: 12px; background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; }
+	.tq-opt-pick { border-color: $orange; background-color: $orange-soft; }
+	.tq-opt-right { border-color: $green-btn; background-color: $green-soft; }
+	.tq-opt-wrong { border-color: $coral; background-color: $coral-soft; }
+	.tq-opt-dim { opacity: 0.6; }
+	.tq-letter { width: 26px; height: 26px; border-radius: 8px; background-color: $paper2; align-items: center; justify-content: center; margin-right: 8px; }
+	.tq-letter-pick { background-color: $orange; }
+	.tq-letter-right { background-color: $green-btn; }
+	.tq-letter-wrong { background-color: $coral; }
+	.tq-letter-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.tq-letter-t-on { color: #FFFFFF; }
+	.tq-opt-t { font-size: 15px; font-family: 'BoardWord'; color: $ink; }
+	.tq-in { height: 46px; margin-top: 6px; font-family: 'BoardWord'; font-weight: 700; font-size: 17px; padding: 0 12px; }
+	.tq-in-ok { border-color: $green-btn; background-color: $green-soft; color: $green-deep; }
+	.tq-in-no { border-color: $coral; background-color: $coral-soft; }
+	.tq-ph { color: $ink3; font-size: 15px; }
+	.tq-order { margin-top: 6px; padding: 8px; border-radius: 12px; background-color: $paper; border-width: 1.5px; border-style: dashed; border-color: $edge; }
+	.tq-order-ph { font-size: 13px; color: $ink3; padding: 6px 2px; }
+	.tq-toks { margin-top: 8px; }
+	.tq-tok { padding: 7px 12px; border-radius: 10px; background-color: $paper; border-width: 1.5px; border-style: solid; border-color: $edge; margin-right: 6px; margin-bottom: 6px; }
+	.tq-tok-on { background-color: $orange-soft; border-color: $orange; }
+	.tq-tok-t { font-size: 16px; font-weight: 700; font-family: 'BoardWord'; color: $ink; }
+	.tq-tok-t-on { color: $orange-deep; }
+	.tq-ordered { margin-top: 6px; padding: 8px 10px; border-radius: 12px; font-size: 16px; font-family: 'BoardWord'; font-weight: 700; }
+	.tq-ordered-ok { background-color: $green-soft; color: $green-deep; }
+	.tq-ordered-no { background-color: $coral-soft; color: $coral-deep; }
+	.tq-after { margin-top: 8px; }
+	.tq-right { align-items: center; flex-wrap: wrap; }
+	.tq-right-t { font-size: 13px; color: $coral-deep; margin-right: 8px; }
+	.tq-right-b { font-size: 14px; font-weight: 700; color: $coral-deep; font-family: 'BoardWord'; }
+	.tq-listen { align-items: center; padding: 4px 8px; border-radius: 10px; background-color: $sky-soft; }
+	.tq-listen-ico { width: 14px; height: 14px; margin-right: 4px; }
+	.tq-listen-t { font-size: 13px; font-weight: 700; color: $sky-deep; }
+	.tq-explain { font-size: 13px; line-height: 19px; color: $ink2; margin-top: 4px; }
+	.tq-foot { align-items: center; margin-top: 12px; }
+	.tq-btn { height: 42px; padding: 0 14px; }
+	.tq-btn-sm { margin-left: 8px; }
+	.tq-btn-t { font-size: 15px; }
+	.tq-score { font-size: 14px; color: $ink2; }
+	.tq-score-b { font-size: 16px; font-weight: 700; color: $ink; font-family: 'HQNum'; }
+</style>

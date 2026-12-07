@@ -1,0 +1,288 @@
+<template>
+	<!-- 悬浮宠物(网页 components/FloatingPetWidget.tsx): 右下角站着自己的宠物。
+	     出现在哪儿和网页一样: 宽 ≥ 900(导航在左边)时在首页「今天」「学习」两格和几个列表页;
+	     手机上网页有底部导航的页面都不放它(index.css: 导航显示时藏掉),所以手机上只有句子背诵的单元列表有(phone)。
+	     点一下展开饱食度 / 快乐度 / 经验 和「查看宠物」;按住拖到别处,松手记住位置(这台设备,pet_pos)。
+	     30 秒没碰屏幕冒一句话;每 2 分钟看一眼,饿了 / 不开心冒一句提醒(话和网页同一份)。
+	     乐园、我的两格不出现(网页同样: 乐园上面已经站着宠物,我的底部是账号操作);学习页、答题页都不放。
+	     没养宠物(接口 404)、取不到就整个不画。 -->
+	<view v-if="pet != null && on" class="pf-root" :style="rootStyle">
+		<view v-if="below" class="pf-body" @click="onTap" @touchstart="onStart" @touchmove="onMove" @touchend="onEnd" @touchcancel="onEnd">
+			<view id="pf-art" class="pf-art"><pe-art :image="img" :gem="gem" :size="size" /></view>
+			<view class="pf-dot" :style="{ backgroundColor: dotColor }" />
+		</view>
+		<view v-if="bubbleOn" :class="below ? 'pf-bubble pf-bubble-b' : 'pf-bubble'">
+			<text class="pf-bubble-t">{{ bubble }}</text>
+		</view>
+		<view v-if="expanded" :class="below ? 'pf-panel pf-panel-b' : 'pf-panel'">
+			<text class="pf-name">{{ pet!['name'] }} · Lv.{{ pet!['level'] }}</text>
+			<view v-for="b in bars" :key="b.label" class="pf-bar">
+				<view class="eh-row pf-bar-head">
+					<text class="pf-bar-k eh-grow">{{ b.label }}</text>
+					<text class="pf-bar-k">{{ b.pct }}%</text>
+				</view>
+				<view class="pf-track"><view class="pf-fill" :style="{ width: b.pct + '%', backgroundColor: b.color }" /></view>
+			</view>
+			<view class="pf-go" hover-class="pf-go-down" @click="goPet"><text class="pf-go-t">查看宠物 →</text></view>
+		</view>
+		<view v-if="!below" class="pf-body" @click="onTap" @touchstart="onStart" @touchmove="onMove" @touchend="onEnd" @touchcancel="onEnd">
+			<view id="pf-art" class="pf-art"><pe-art :image="img" :gem="gem" :size="size" /></view>
+			<view class="pf-dot" :style="{ backgroundColor: dotColor }" />
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { get } from '@/common/http'
+	import { go } from '@/common/nav'
+	import { screen } from '@/common/screen'
+	import { getPetImage, getPetStage } from '@/common/petSpecies'
+
+	type Bar = { label: string; pct: number; color: string }
+
+	/** show: 现在这一格要不要它;phone: 手机上也放(默认只在宽 ≥ 900 时放);bottom: 底部导航占的高度(导航在左边时只有安全区);
+	 *  tick: 主页面从别的页回来 / 下拉刷新时 +1,重取一次宠物(学完饱食度会变);poke: 孩子碰了屏幕 +1(重新算 30 秒没动) */
+	const props = withDefaults(defineProps<{ show?: boolean; phone?: boolean; bottom?: number; tick?: number; poke?: number }>(), { show: true, phone: false, bottom: 0, tick: 0, poke: 0 })
+
+	const IDLE = ['我先休息一会儿，想学时叫我~', '准备好了，我就陪你出发！', '今天也可以慢慢来~']
+	const HUNGRY = ['补充一点能量，就能继续成长啦~', '有空时来看看我的能量吧！']
+	const UNHAPPY = ['我在这里等你，一起慢慢进步~', '做一道题，我们都会更有精神！']
+	const POS_KEY = 'pet_pos'
+	const EDGE = 12
+
+	const pet = ref<any | null>(null)
+	const bubble = ref('')
+	const bubbleOn = ref(false)
+	const expanded = ref(false)
+	const offX = ref(0)
+	const offY = ref(0)
+	let idleTimer = 0
+	let bubbleTimer = 0
+	let lowTimer = 0
+	let animTimer = 0
+
+	function num(v: any | null): number {
+		if (v == null) return 0
+		if (typeof v == 'number') return v as number
+		return parseFloat('' + v)
+	}
+	function pickOne(list: string[]): string { return list[Math.floor(Math.random() * list.length)] }
+
+	const on = computed((): boolean => props.show && (screen.rail || props.phone))
+	const size = computed((): number => (screen.width >= 640 ? 64 : 56))
+	const img = computed((): string => (pet.value != null ? getPetImage(pet.value!['species'] as string, num(pet.value!['evolution_stage'])) : ''))
+	const gem = computed((): boolean => {
+		if (pet.value == null) return false
+		return getPetStage(pet.value!['species'] as string, num(pet.value!['evolution_stage'])).isGem === true
+	})
+	const hunger = computed((): number => (pet.value != null ? Math.round(num(pet.value!['hunger'])) : 0))
+	const happiness = computed((): number => (pet.value != null ? Math.round(num(pet.value!['happiness'])) : 0))
+	const dotColor = computed((): string => {
+		const avg = (hunger.value + happiness.value) / 2
+		if (avg < 30) return '#f87171'
+		if (avg < 70) return '#facc15'
+		return '#4ade80'
+	})
+	const bars = computed((): Bar[] => {
+		const p = pet.value
+		if (p == null) return []
+		const need = num(p['xp_to_next_level'])
+		const xp = need > 0 ? Math.min(100, Math.round(num(p['experience']) / need * 100)) : 0
+		return [
+			{ label: '😋 饱食度', pct: Math.max(0, Math.min(100, hunger.value)), color: '#fb923c' } as Bar,
+			{ label: '💖 快乐度', pct: Math.max(0, Math.min(100, happiness.value)), color: '#f472b6' } as Bar,
+			{ label: '⭐ 经验', pct: xp, color: '#facc15' } as Bar,
+		]
+	})
+
+	// 位置: 默认右下角(底部导航上面),拖过就加上偏移;屏幕变了(转屏 / 分屏)按新尺寸夹回屏幕里
+	const homeLeft = computed((): number => screen.width - EDGE - size.value)
+	const homeTop = computed((): number => screen.height - props.bottom - EDGE - size.value)
+	function clampLeft(v: number): number { return Math.max(4, Math.min(screen.width - size.value - 4, v)) }
+	function clampTop(v: number): number { return Math.max(screen.topInset + 4, Math.min(screen.height - props.bottom - size.value - 4, v)) }
+	const bodyLeft = computed((): number => clampLeft(homeLeft.value + offX.value))
+	const bodyTop = computed((): number => clampTop(homeTop.value + offY.value))
+	/** 在屏幕左半边: 面板往右展开;在上面(上方放不下面板): 面板往下展开 */
+	const leftSide = computed((): boolean => bodyLeft.value + size.value / 2 < screen.width / 2)
+	const below = computed((): boolean => bodyTop.value < screen.topInset + 250)
+	const rootStyle = computed(() => {
+		const l = bodyLeft.value + 'px'
+		const r = (screen.width - bodyLeft.value - size.value) + 'px'
+		const t = bodyTop.value + 'px'
+		const b = (screen.height - bodyTop.value - size.value) + 'px'
+		if (leftSide.value && below.value) return { left: l, top: t, alignItems: 'flex-start' }
+		if (leftSide.value) return { left: l, bottom: b, alignItems: 'flex-start' }
+		if (below.value) return { right: r, top: t, alignItems: 'flex-end' }
+		return { right: r, bottom: b, alignItems: 'flex-end' }
+	})
+
+	function readPos() {
+		const raw = uni.getStorageSync(POS_KEY)
+		if (typeof raw != 'string' || raw == '') return
+		try {
+			const o = JSON.parse(raw as string) as UTSJSONObject
+			offX.value = num(o['x'])
+			offY.value = num(o['y'])
+		} catch (e) { /* 坏了就用默认位置 */ }
+	}
+
+	function hop(kind: string, times: number) {
+		const el = uni.getElementById('pf-art')
+		if (el == null) return
+		if (animTimer != 0) { clearTimeout(animTimer); animTimer = 0 }
+		let n = 0
+		const step = () => {
+			const e2 = uni.getElementById('pf-art')
+			if (e2 == null) return
+			if (n >= times * 2) { e2.style.setProperty('transform', 'translate(0px,0px)'); animTimer = 0; return }
+			const up = n % 2 == 0
+			e2.style.setProperty('transition-duration', '180ms')
+			if (kind == 'sad') e2.style.setProperty('transform', up ? 'translate(-4px,0px)' : 'translate(4px,0px)')
+			else e2.style.setProperty('transform', up ? 'translate(0px,-8px)' : 'translate(0px,0px)')
+			n++
+			animTimer = setTimeout(step, 190)
+		}
+		step()
+	}
+
+	function say(msg: string, kind: string, ms: number) {
+		bubble.value = msg
+		bubbleOn.value = true
+		if (kind == 'happy') hop('happy', 2)
+		else if (kind == 'sad') hop('sad', 1)
+		if (bubbleTimer != 0) clearTimeout(bubbleTimer)
+		bubbleTimer = setTimeout(() => { bubbleOn.value = false; bubbleTimer = 0 }, ms)
+	}
+
+	function resetIdle() {
+		if (idleTimer != 0) clearTimeout(idleTimer)
+		idleTimer = 0
+		if (!on.value || pet.value == null) return
+		idleTimer = setTimeout(() => { idleTimer = 0; say(pickOne(IDLE), 'idle', 4000) }, 30000)
+	}
+	function startLow() {
+		if (lowTimer != 0) clearInterval(lowTimer)
+		lowTimer = setInterval(() => {
+			if (!on.value || pet.value == null) return
+			if (hunger.value < 30) say(pickOne(HUNGRY), 'sad', 4000)
+			else if (happiness.value < 30) say(pickOne(UNHAPPY), 'sad', 4000)
+		}, 120000)
+	}
+	function stopAll() {
+		if (idleTimer != 0) { clearTimeout(idleTimer); idleTimer = 0 }
+		if (lowTimer != 0) { clearInterval(lowTimer); lowTimer = 0 }
+		if (bubbleTimer != 0) { clearTimeout(bubbleTimer); bubbleTimer = 0 }
+		if (animTimer != 0) { clearTimeout(animTimer); animTimer = 0 }
+	}
+
+	function load() {
+		get<any>('/student/pet').then((p: any) => {
+			pet.value = p
+			resetIdle()
+		}).catch((_: any) => { pet.value = null })
+	}
+
+	// 拖动: 动 8px 以上才算拖(否则是点);拖的时候直接改这一块的 transform,松手再记下位置
+	let pressX = 0
+	let pressY = 0
+	let dx = 0
+	let dy = 0
+	let dragging = false
+	let justDragged = false
+	function touchXY(e: UniTouchEvent, end: boolean): number[] {
+		const list = end ? e.changedTouches : e.touches
+		if (list.length == 0) return [0, 0]
+		return [list[0].clientX, list[0].clientY]
+	}
+	function onStart(e: UniTouchEvent) {
+		const p = touchXY(e, false)
+		pressX = p[0]
+		pressY = p[1]
+		dx = 0
+		dy = 0
+		dragging = false
+	}
+	function onMove(e: UniTouchEvent) {
+		const p = touchXY(e, false)
+		dx = p[0] - pressX
+		dy = p[1] - pressY
+		if (!dragging) {
+			if (dx * dx + dy * dy < 64) return
+			dragging = true
+			expanded.value = false
+			bubbleOn.value = false
+		}
+		e.preventDefault()
+		e.stopPropagation()
+		// 夹在屏幕里: 拖出去的那部分不跟手
+		const nx = clampLeft(bodyLeft.value + dx) - bodyLeft.value
+		const ny = clampTop(bodyTop.value + dy) - bodyTop.value
+		const el = uni.getElementById('pf-art')
+		if (el != null) {
+			el.style.setProperty('transition-duration', '0ms')
+			el.style.setProperty('transform', 'translate(' + nx + 'px,' + ny + 'px)')
+		}
+	}
+	function onEnd(_: UniTouchEvent) {
+		if (!dragging) return
+		dragging = false
+		justDragged = true
+		setTimeout(() => { justDragged = false }, 120)
+		const nl = clampLeft(bodyLeft.value + dx)
+		const nt = clampTop(bodyTop.value + dy)
+		offX.value = nl - homeLeft.value
+		offY.value = nt - homeTop.value
+		const el = uni.getElementById('pf-art')
+		if (el != null) el.style.setProperty('transform', 'translate(0px,0px)')
+		uni.setStorageSync(POS_KEY, JSON.stringify({ x: offX.value, y: offY.value }))
+		resetIdle()
+	}
+
+	function onTap() {
+		if (justDragged) return
+		expanded.value = !expanded.value
+		if (!bubbleOn.value) say(pickOne([IDLE[0], IDLE[1]]), 'happy', 2000)
+		resetIdle()
+	}
+	function goPet() {
+		expanded.value = false
+		go('/student/pet')
+	}
+
+	watch((): number => props.tick, () => { load() })
+	watch((): number => props.poke, () => { resetIdle() })
+	watch((): boolean => on.value, (v: boolean) => {
+		if (v) { resetIdle(); startLow() } else { expanded.value = false; bubbleOn.value = false; stopAll() }
+	})
+
+	onMounted(() => {
+		readPos()
+		load()
+		if (on.value) startLow()
+	})
+	onUnmounted(() => { stopAll() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pf-root { position: fixed; z-index: 50; flex-direction: column; }
+	.pf-body { position: relative; }
+	.pf-art { transition-property: transform; transition-duration: 180ms; }
+	.pf-dot { position: absolute; top: 0; right: 0; width: 12px; height: 12px; border-radius: 6px; border-width: 2px; border-style: solid; border-color: #ffffff; }
+	.pf-bubble { max-width: 180px; padding: 8px 12px; margin-bottom: 8px; border-radius: 16px; border-bottom-right-radius: 4px; background-color: #ffffff;
+		border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 6px 16px rgba(43, 33, 24, 0.14); }
+	.pf-bubble-b { margin-bottom: 0; margin-top: 8px; border-bottom-right-radius: 16px; border-top-right-radius: 4px; }
+	.pf-bubble-t { font-size: 14px; line-height: 20px; color: $ink2; font-weight: 600; }
+	.pf-panel { width: 192px; padding: 16px; margin-bottom: 8px; border-radius: 16px; background-color: #ffffff;
+		border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 10px 28px rgba(43, 33, 24, 0.18); }
+	.pf-panel-b { margin-bottom: 0; margin-top: 8px; }
+	.pf-name { font-size: 12px; font-weight: 700; color: $ink; margin-bottom: 8px; }
+	.pf-bar { margin-bottom: 8px; }
+	.pf-bar-head { margin-bottom: 2px; }
+	.pf-bar-k { font-size: 12px; color: $ink3; }
+	.pf-track { height: 6px; border-radius: 3px; background-color: #f3f4f6; overflow: hidden; }
+	.pf-fill { height: 6px; border-radius: 3px; }
+	.pf-go { margin-top: 4px; height: 40px; border-radius: 10px; background-color: #fff7ed; align-items: center; justify-content: center; }
+	.pf-go-down { background-color: #ffedd5; }
+	.pf-go-t { font-size: 12px; font-weight: 700; color: #c2410c; }
+</style>

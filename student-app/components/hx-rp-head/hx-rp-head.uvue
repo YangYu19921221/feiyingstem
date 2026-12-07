@@ -1,0 +1,79 @@
+<template>
+	<!-- 家长分享图的头图(网页 components/report/canvasKit.ts drawHeader): 浅色底 + 右上一道折痕 + 右边小鹰 + 左边 机构名 / 标题 / 几行说明 / 日期。
+	     网页是在 750 宽的画布上画的,这里所有尺寸都按 750 写、乘 k(= 图在屏幕上的宽 ÷ 750)。
+	     小鹰脚踩在下面成绩卡的上沿: 头图高 340,成绩卡在 300 处压上来(页面里成绩卡 marginTop -40k)。 -->
+	<view class="rh-root" :style="{ width: px(750), height: px(340), backgroundColor: tone.head }">
+		<!-- 折痕: 一块转了角度的大长方形,下沿正好压在折线上,露出来的那一角就是三角形 -->
+		<view class="rh-fold" :style="foldStyle" />
+		<image class="rh-art" :src="asset('/eh/art/' + tone.art + '.webp')" mode="aspectFit"
+			:style="{ left: px(474), top: px(56), width: px(250), height: px(250) }" />
+		<view class="rh-text" :style="{ left: px(40), top: px(44), width: px(422) }">
+			<text class="rh-org" :style="{ fontSize: px(24), lineHeight: px(32), color: tone.headInk }">{{ orgName != '' ? orgName : '学习报告' }}</text>
+			<text class="rh-title" :style="{ fontSize: px(titleSize), lineHeight: px(titleSize * 1.2), marginTop: px(12) }">{{ title }}</text>
+			<text v-for="(ln, i) in lines" :key="i" class="rh-line" :style="{ fontSize: px(26), lineHeight: px(38), marginTop: px(i == 0 ? 8 : 0) }">{{ ln }}</text>
+			<text class="rh-meta" :style="{ fontSize: px(22), lineHeight: px(32), marginTop: px(lines.length == 0 ? 8 : 2) }">{{ meta }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { asset } from '@/common/env'
+
+	type Tone = { main: string; soft: string; deep: string; head: string; headInk: string; art: string }
+
+	const props = withDefaults(defineProps<{ k: number; tier: string; orgName?: string; title: string; lines: string[]; meta?: string }>(),
+		{ orgName: '', meta: '' })
+
+	function px(v: number): string { return (v * props.k) + 'px' }
+
+	/** 三档配色(网页 TIER_COLOR): 低分不用红色,图要发到群里,蓝色是「还在路上」 */
+	const tone = computed((): Tone => {
+		if (props.tier == 'excellent') return { main: '#2FA84F', soft: '#E4F8E4', deep: '#1B7A34', head: '#FFE8DC', headInk: '#C2410C', art: 'result-great' } as Tone
+		if (props.tier == 'keep') return { main: '#1FA2E0', soft: '#E2F4FD', deep: '#0A6FA3', head: '#E2F4FD', headInk: '#0A6FA3', art: 'result-retry' } as Tone
+		return { main: '#EE5A1F', soft: '#FFE8DC', deep: '#C2410C', head: '#FFE8DC', headInk: '#C2410C', art: 'result-good' } as Tone
+	})
+
+	/** 标题 48 号,放不下一号一号缩到 34(和网页一样;字宽按中文 1 个字号、英文数字 0.6 个字号估) */
+	const titleSize = computed((): number => {
+		let w = 0
+		for (const ch of Array.from(props.title)) w += /[\x00-\x7F]/.test(ch) ? 0.6 : 1
+		let size = 48
+		while (size > 34 && w * size > 422) size -= 2
+		return size
+	})
+
+	/** 折痕三角: (0.56W, 0) → (W, 0) → (W, 0.62H),W = 750、H = 340 */
+	const foldStyle = computed((): any => {
+		const ax = 750 * 0.56
+		const ay = 0
+		const cx = 750
+		const cy = 340 * 0.62
+		const dx = cx - ax
+		const dy = cy - ay
+		const len = Math.sqrt(dx * dx + dy * dy)
+		const th = Math.atan2(dy, dx)
+		const mx = (ax + cx) / 2
+		const my = (ay + cy) / 2
+		// 长方形「上面」朝三角形那一侧(法线 (sinθ, -cosθ)),下沿过折线中点
+		const w0 = len + 400
+		const h0 = 400
+		const ccx = mx + Math.sin(th) * h0 / 2
+		const ccy = my - Math.cos(th) * h0 / 2
+		return {
+			left: px(ccx - w0 / 2), top: px(ccy - h0 / 2), width: px(w0), height: px(h0),
+			transform: 'rotate(' + (th * 180 / Math.PI) + 'deg)',
+		}
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.rh-root { position: relative; overflow: hidden; }
+	.rh-fold { position: absolute; background-color: rgba(255, 255, 255, 0.45); }
+	.rh-art { position: absolute; }
+	.rh-text { position: absolute; }
+	.rh-org { font-weight: 700; lines: 1; text-overflow: ellipsis; }
+	.rh-title { font-weight: 700; color: $ink; lines: 1; text-overflow: ellipsis; }
+	.rh-line { font-weight: 700; color: $ink2; lines: 1; text-overflow: ellipsis; }
+	.rh-meta { font-weight: 700; color: $ink3; lines: 1; text-overflow: ellipsis; }
+</style>

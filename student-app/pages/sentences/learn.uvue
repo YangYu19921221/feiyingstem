@@ -1,0 +1,417 @@
+<template>
+	<!-- 句子背诵 · 学习(网页 pages/SentenceLearning.tsx + components/sentence/* + styles/pages/sentences.css「上课舞台」那段,2026-12「折纸课桌」)。
+	     单元按服务端切好的组走,每组: 听读 → 连词成句 → 开口背 → 默写 → 过关检测(80 分);最后一组过关后「跟读整篇」(整单元连着播,不打分)→ 总结。
+	     - 错的句子放到本轮最后再来,一轮全对才进下一步(与分类学习同口径);每句只记首答
+	     - 开口背不用语音识别、不自评,只判真的开口说够了长度,孩子看不到对错
+	     - 断点: 服务端记已过关几组,明天再来从下一组开始;组内进度不存(一组 6-8 分钟)
+	     - 首答在每一步做完时上报(走可靠队列),过关检测通过再上报一次 group-pass(要等首答先落库,两条写同时到 SQLite 会撞写锁)
+	     - 只有过关检测推进记忆曲线(后端按 stage 区分,前端只管把首答报对)
+	     顶栏 ✕(先问再退)/ 单元第几组 / 第几句 + 五段步骤条;题卡在中间;主按钮在底部同一个位置;大平板(≥ 1100)右边侧栏列这一组的句子(开口背、默写、过关时只列中文,不露答案)和单元里每组过没过。
+	     没有的: 键盘快捷键(App 没键盘)、侧栏「键盘就能背」那张卡、宠物浮标的 correct / complete 事件(App 没有那个浮标)。 -->
+	<view class="eh-screen ln-root" :style="{ height: screen.height + 'px' }">
+		<!-- 加载中 / 出错 / 没有句子: 外面照样是学习舞台,版面不跳 -->
+		<sr-stage v-if="data == null || data.groups.length == 0" where="句子背诵" :names="noNames" :show-steps="false" @exit="leave" @touch="onTouch">
+			<view class="eh-card ln-state">
+				<eh-state v-if="loadError != ''" kind="error" title="这个单元没打开" :desc="loadError + '。背过的进度都记着,回去再点一次试试。'">
+					<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="leave"><text class="eh-btn-t">回去选单元</text></view>
+				</eh-state>
+				<eh-state v-else-if="data == null" kind="loading" title="正在取这个单元的句子…" />
+				<eh-state v-else kind="empty" title="这个单元还没有句子" desc="老师传好句子以后才能背。先换一个单元吧。">
+					<view class="eh-btn eh-btn-ghost" hover-class="eh-btn-down" @click="leave"><text class="eh-btn-t-ink">换一个单元</text></view>
+				</eh-state>
+			</view>
+		</sr-stage>
+
+		<sr-stage v-else :where="whereText" :count="countText" :names="stepNames" :cur="curStep" :ratio="ratio" :show-steps="showSteps"
+			:exit-text="midGroup ? exitText : ''" :asking="asking" :side="showSide" @ask="asking = true" @stay="asking = false" @exit="leave" @touch="onTouch">
+			<!-- 每一步开始前的过渡卡 -->
+			<sr-frame v-if="phase == 'intro'" :key="'i' + introStep + '-' + groupIdx" :dock="true">
+				<view :class="wide ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+					<text class="ln-step">{{ '第 ' + introStep + ' 步' }}</text>
+					<text class="eh-h2 ln-stepname">{{ STEP_NAMES[introStep - 1] }}</text>
+					<text class="eh-t-md ln-desc">{{ STEP_DESC[introStep - 1] }}</text>
+					<!-- 开组: 这一组有哪几句(一问一答放在一起背) -->
+					<view v-if="introStep == 1">
+						<text class="ln-label ln-mt16">{{ '第 ' + (groupIdx + 1) + ' 组 · ' + group.length + ' 句' }}</text>
+						<view v-for="s in group" :key="s.id" class="ln-sent">
+							<sr-marked :text="s.english" :marked="s.marked ?? ''" :size="wide ? 21 : 19" />
+							<text class="sr-zh sr-mt4">{{ s.chinese }}</text>
+						</view>
+						<text class="eh-t-sm ln-note">{{ groupNote }}</text>
+					</view>
+				</view>
+				<template #dock>
+					<view class="eh-btn eh-btn-primary sr-btn-lg" hover-class="eh-btn-down" @click="startStep(introStep)">
+						<text class="eh-btn-t">{{ introStep == 1 ? '开始第 ' + (groupIdx + 1) + ' 组' : '开始' + STEP_NAMES[introStep - 1] }}</text>
+					</view>
+				</template>
+			</sr-frame>
+
+			<sr-listen v-else-if="phase == 'listen'" :key="'l' + groupIdx" :items="group" @done="goIntro(2)" @meter="onMeter" />
+			<sr-round v-else-if="phase == 'arrange'" kind="arrange" :key="'a' + groupIdx" :items="group" @done="onArrangeDone" @meter="onMeter" />
+			<sr-speak v-else-if="phase == 'speak'" :key="'s' + groupIdx" :items="group" :unit-id="unitId" @done="goIntro(4)" @meter="onMeter" />
+			<sr-round v-else-if="phase == 'dictation'" kind="dictation" :key="'d' + groupIdx" :items="group" @done="onDictDone" @meter="onMeter" @touch="onTouch" />
+			<sr-exam v-else-if="phase == 'exam'" :key="'e' + groupIdx + '-' + examRun" :items="group" @done="onExamDone" @meter="onMeter" @touch="onTouch" />
+
+			<sr-frame v-else-if="phase == 'examResult'" :dock="true">
+				<sr-result :tone="examTone" :big="String(examScore)" small="分" :big-size="56" :title="examTitle" :confetti="examPassed" :art="'/eh/art/result-sentence-' + examTone + '.webp'" :stats="examStats" />
+				<view v-if="examWrong.length > 0" class="eh-card ln-redo">
+					<text class="eh-h3 ln-redo-h">这几句再记一记</text>
+					<view v-for="(r, i) in examWrong" :key="r.sentence.id" :class="i > 0 ? 'eh-li eh-li-line ln-redo-li' : 'eh-li ln-redo-li'">
+						<view class="eh-grow ln-redo-mid">
+							<sr-marked :text="r.sentence.english" :marked="r.sentence.marked ?? ''" :size="16" />
+							<text class="ln-redo-zh">{{ r.sentence.chinese }}</text>
+						</view>
+						<cl-speak :size="36" :disabled="false" :ring="false" @tap="speakSentence(r.sentence)" />
+					</view>
+				</view>
+				<template #dock>
+					<template v-if="examPassed">
+						<view class="eh-btn eh-btn-primary sr-btn-lg" hover-class="eh-btn-down" @click="onNext"><text class="eh-btn-t">{{ isLastGroup ? '最后一步:跟读整篇' : '下一组' }}</text></view>
+					</template>
+					<template v-else>
+						<view class="eh-btn eh-btn-primary sr-btn-lg" hover-class="eh-btn-down" @click="onRetry"><text class="eh-btn-t">再测一次</text></view>
+						<view class="eh-btn eh-btn-ghost sr-btn-lg sr-dock-sp" hover-class="eh-btn-down" @click="onRelearn"><text class="eh-btn-t-ink">这一组从头学</text></view>
+					</template>
+				</template>
+			</sr-frame>
+
+			<sr-read v-else-if="phase == 'readAlong'" :sentences="allSentences" @done="finishUnit" @meter="onMeter" />
+
+			<sr-frame v-else-if="phase == 'summary'" :dock="true">
+				<sr-result tone="great" big="背完了" small="" :big-size="40" :title="data.unit_name" :confetti="true" art="/eh/art/result-sentence-great.webp" :stats="summaryStats" />
+				<template #dock>
+					<view class="eh-btn eh-btn-primary sr-btn-lg" hover-class="eh-btn-down" @click="leave"><text class="eh-btn-t">换一个单元</text></view>
+					<view class="eh-btn eh-btn-ghost sr-btn-lg sr-dock-sp" hover-class="eh-btn-down" @click="again">
+						<image class="ln-btn-ico" src="/static/icons/history-ink.png" mode="aspectFit" /><text class="eh-btn-t-ink">从头再背一遍</text>
+					</view>
+				</template>
+			</sr-frame>
+
+			<!-- 大平板侧栏: 这一组的句子 + 单元里每组过没过 -->
+			<template #side>
+				<pr-side :cells="groupCells" map-title="这个单元" :map-small="allSentences.length + ' 句 · ' + data.groups.length + ' 组'" :legend="legend"
+					note="每组都过关后,整个单元跟读一遍。" :wrongs="noWrongs">
+					<template #top>
+						<view class="ln-side">
+							<view class="eh-row ln-side-h">
+								<text class="ln-side-h3 eh-grow">{{ '这一组 ' + group.length + ' 句' }}</text>
+								<text class="ln-side-small">{{ showEnglish ? '点喇叭听' : '英文先藏起来' }}</text>
+							</view>
+							<view v-for="(s, i) in group" :key="s.id" :class="i > 0 ? 'eh-row ln-sw ln-sw-line' : 'eh-row ln-sw'">
+								<view class="eh-grow">
+									<sr-marked v-if="showEnglish" :text="s.english" :marked="s.marked ?? ''" :size="15" />
+									<text :class="showEnglish ? 'ln-sw-m' : 'ln-sw-zh'">{{ s.chinese }}</text>
+								</view>
+								<cl-speak v-if="showEnglish" :size="36" :disabled="false" :ring="false" @tap="speakSentence(s)" />
+							</view>
+							<text v-if="!showEnglish" class="eh-t-xs ln-side-note">开口背、默写、过关时只给中文,英文在这里也不露。</text>
+						</view>
+					</template>
+				</pr-side>
+			</template>
+		</sr-stage>
+
+		<eh-focus v-if="phase != 'summary'" :nudge="nudge && data != null" :block="netIdle && data != null && !hidden" :hidden="hidden" :back-at="backAt" :back-ms="backMs"
+			:nudge-top="screen.topInset + 100" page="/student/sentences/learn" @wake="onTouch" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { back } from '@/common/nav'
+	import { errText } from '@/common/http'
+	import { earnFood } from '@/common/learnApi'
+	import { createNetTimer } from '@/common/netTime'
+	import { createStageLife } from '@/common/prLife'
+	import { srPlayOnce, srStop } from '@/common/srAudio'
+	import { STEP_NAMES, STEP_DESC, PASS_SCORE, sentenceText } from '@/common/srModel'
+	import type { FirstResult, SrStat } from '@/common/srModel'
+	import { getLearnUnit, submitSentenceRecords, submitSentenceGroupPass } from '@/common/srApi'
+	import type { LearnUnit, LearnSentence, SentenceAnswerIn } from '@/common/srApi'
+	import type { PrLegend, PrSideWord } from '@/common/prModel'
+
+	/** 步骤条每段对应的阶段名(从 0 数) */
+	const STEP_ORDER: string[] = ['listen', 'arrange', 'speak', 'dictation', 'exam']
+	const STEP_KINDS: string[] = ['listen', 'arrange', 'speak', 'dictation', 'exam']
+	const noNames: string[] = []
+	const noWrongs: PrSideWord[] = []
+	const stepNames: string[] = STEP_NAMES
+	const legend: PrLegend[] = [
+		{ swatch: '#E4F8E4', text: '过关了' },
+		{ swatch: 'cur', text: '在背' },
+		{ swatch: '#FFF3E6', text: '还没背' },
+	]
+
+	const unitId = ref(0)
+	const data = ref<LearnUnit | null>(null)
+	const loadError = ref('')
+	const groupIdx = ref(0)
+	/** intro / listen / arrange / speak / dictation / exam / examResult / readAlong / summary */
+	const phase = ref('intro')
+	const introStep = ref(1)
+	// 每进一次过关检测 +1: 重测换一套题序,但同一次检测里重渲染不能重新出题
+	const examRun = ref(0)
+	const examScore = ref(0)
+	const examWrong = ref<FirstResult[]>([])
+	const summaryStats = ref<SrStat[]>([])
+	/** 只给侧栏画「每组过没过」用(这次过了哪几组);断点照旧以服务端 groups_passed 为准 */
+	const passedNow = ref<number[]>([])
+	const asking = ref(false)
+	const meterPos = ref(0)
+	const meterTotal = ref(0)
+	let totalCorrect = 0
+	let totalAll = 0
+	let leaving = false
+
+	const wide = computed((): boolean => screen.width >= 900)
+
+	// ---- 发呆 / 切出 / 心跳 / 时长 ----
+	const net = createNetTimer()
+	const life = createStageLife(net, () => ({ unitId: 0, unitName: data.value != null ? '句子·' + data.value!.book_name + ' ' + data.value!.unit_name : '', ready: data.value != null }), true, false)
+	const nudge = life.nudge
+	const hidden = life.hidden
+	const backAt = life.backAt
+	const backMs = life.backMs
+	const netIdle = computed((): boolean => net.idle.value)
+	function onTouch() { life.touch() }
+
+	// ---- 派生 ----
+	const group = computed((): LearnSentence[] => {
+		const d = data.value
+		if (d == null || groupIdx.value >= d.groups.length) return []
+		return d.groups[groupIdx.value]
+	})
+	const allSentences = computed((): LearnSentence[] => {
+		const d = data.value
+		const out: LearnSentence[] = []
+		if (d == null) return out
+		for (const g of d.groups) for (const s of g) out.push(s)
+		return out
+	})
+	const isLastGroup = computed((): boolean => data.value != null && groupIdx.value + 1 >= data.value!.groups.length)
+	const examPassed = computed((): boolean => examScore.value >= PASS_SCORE)
+	const examTone = computed((): string => (!examPassed.value ? 'retry' : (examScore.value == 100 ? 'great' : 'good')))
+	const examTitle = computed((): string => (examPassed.value ? '过关了 · 第 ' + (groupIdx.value + 1) + ' 组背下来了' : '还差一点,' + PASS_SCORE + ' 分过关'))
+	const examStats = computed((): SrStat[] => [
+		{ v: String(group.value.length), k: '道题', tone: '' },
+		{ v: String(group.value.length - examWrong.value.length), k: '做对', tone: 'green' },
+		{ v: String(PASS_SCORE), k: '过关线', tone: '' },
+	])
+	const groupNote = computed((): string => {
+		let dialogue = false
+		let marked = false
+		for (const s of group.value) {
+			if (s.is_dialogue) dialogue = true
+			if (s.marked != null && s.marked != '') marked = true
+		}
+		return (dialogue ? '一问一答的几句放在一起背。' : '') + '五步做完、过关 ' + PASS_SCORE + ' 分,这一组就背下来了。' + (marked ? '橙色的是老师标的高频词。' : '')
+	})
+
+	// 退出: 学到一半先问一句(这一组没过关的部分不会存);别的时候直接退
+	const midGroup = computed((): boolean => {
+		const p = phase.value
+		if (p == 'intro' || p == 'listen' || p == 'arrange' || p == 'speak' || p == 'dictation' || p == 'exam') return true
+		return p == 'examResult' && examScore.value < PASS_SCORE
+	})
+	const exitText = computed((): string => {
+		const d = data.value
+		const kept = d != null && (groupIdx.value > 0 || d.groups_passed > 0)
+		return (kept ? '已经过关的组都记下了;' : '') + '第 ' + (groupIdx.value + 1) + ' 组还没过关,下次从这一组开头来。'
+	})
+	const whereText = computed((): string => {
+		const d = data.value
+		if (d == null) return '句子背诵'
+		if (phase.value == 'readAlong') return d.unit_name + ' · 跟读整篇'
+		if (phase.value == 'summary') return d.unit_name
+		return d.unit_name + ' · 第 ' + (groupIdx.value + 1) + '/' + d.groups.length + ' 组'
+	})
+	const showSteps = computed((): boolean => phase.value != 'readAlong' && phase.value != 'summary')
+	const curStep = computed((): number => {
+		if (phase.value == 'intro') return introStep.value - 1
+		if (phase.value == 'examResult') return examScore.value >= PASS_SCORE ? 5 : 4
+		return STEP_ORDER.indexOf(phase.value)
+	})
+	const countText = computed((): string => (meterTotal.value > 0 ? Math.min(meterPos.value + 1, meterTotal.value) + '/' + meterTotal.value : ''))
+	const ratio = computed((): number => (meterTotal.value > 0 ? meterPos.value / meterTotal.value : 0))
+	const showSide = computed((): boolean => phase.value != 'summary' && phase.value != 'readAlong')
+	// 听读之前英文都能看(开组、听读);连词成句开始英文藏起来,侧栏只列中文
+	const showEnglish = computed((): boolean => (phase.value == 'intro' && introStep.value == 1) || phase.value == 'listen')
+	/** 侧栏的「这个单元」格子: cur 在背 / ok 过关了 / 空串还没背 */
+	const groupCells = computed((): string[] => {
+		const d = data.value
+		const out: string[] = []
+		if (d == null) return out
+		for (let i = 0; i < d.groups.length; i++) {
+			const now = passedNow.value.indexOf(i) >= 0
+			const passed = now || i < Math.max(d.groups_passed, groupIdx.value) || d.groups_passed >= d.groups.length
+			const cur = i == groupIdx.value && !now
+			out.push(cur ? 'cur' : (passed ? 'ok' : ''))
+		}
+		return out
+	})
+
+	// ---- 取数 ----
+	async function loadUnit() {
+		if (unitId.value <= 0) { loadError.value = '没找到这个单元'; return }
+		try {
+			const d = await getLearnUnit(unitId.value)
+			data.value = d
+			// 断点: 已全过的单元从第 1 组重来;否则从下一组开始
+			groupIdx.value = d.groups_passed >= d.groups.length ? 0 : d.groups_passed
+		} catch (e) {
+			loadError.value = errText(e, '加载失败')
+		}
+	}
+
+	// ---- 阶段切换 ----
+	function setPhase(p: string) {
+		meterPos.value = 0
+		meterTotal.value = 0
+		phase.value = p
+	}
+	function onMeter(pos: number, total: number) {
+		meterPos.value = pos
+		meterTotal.value = total
+	}
+	function goIntro(step: number) {
+		introStep.value = step
+		setPhase('intro')
+	}
+	function startStep(step: number) {
+		if (step == 5) examRun.value = examRun.value + 1
+		setPhase(STEP_KINDS[step - 1])
+	}
+
+	/** 首答上报,返回 Promise(过关要等首答落库后再报) */
+	function report(stage: string, first: FirstResult[]): Promise<any> {
+		let right = 0
+		const answers: SentenceAnswerIn[] = []
+		for (const r of first) {
+			if (r.isCorrect) right++
+			const a: SentenceAnswerIn = { sentence_id: r.sentence.id, stage: stage, is_correct: r.isCorrect }
+			if (!r.isCorrect) a.answer = r.answer
+			answers.push(a)
+		}
+		totalCorrect += right
+		totalAll += first.length
+		// 已进可靠队列,稍后自动补交,所以失败不用管
+		return submitSentenceRecords(unitId.value, answers, net.takeDelta()).catch((): any => null)
+	}
+
+	function onArrangeDone(first: FirstResult[]) {
+		report('arrange', first)
+		goIntro(3)
+	}
+	function onDictDone(first: FirstResult[]) {
+		report('dictation', first)
+		goIntro(5)
+	}
+	function onExamDone(score: number, first: FirstResult[]) {
+		const sent = report('exam', first)
+		if (score >= PASS_SCORE) {
+			const gi = groupIdx.value
+			sent.then((): void => { submitSentenceGroupPass(unitId.value, gi, score).catch((): any => null) })
+			passedNow.value = passedNow.value.concat([gi])
+		}
+		examScore.value = score
+		examWrong.value = first.filter((r: FirstResult): boolean => !r.isCorrect)
+		setPhase('examResult')
+	}
+
+	function onNext() {
+		if (isLastGroup.value) setPhase('readAlong')
+		else {
+			groupIdx.value = groupIdx.value + 1
+			goIntro(1)
+		}
+	}
+	function onRetry() {
+		examRun.value = examRun.value + 1
+		setPhase('exam')
+	}
+	function onRelearn() { goIntro(1) }
+
+	function finishUnit() {
+		const d = data.value
+		const rate = totalAll > 0 ? Math.round(totalCorrect / totalAll * 100) : 0
+		summaryStats.value = [
+			{ v: String(allSentences.value.length), k: '句', tone: '' },
+			{ v: rate + '%', k: '第一次就做对', tone: 'green' },
+			{ v: String(d != null ? d.groups.length : 0), k: '组都过关', tone: '' },
+		]
+		if (totalAll > 0) earnFood(totalCorrect, totalAll, 'spelling').catch((): any => null)
+		setPhase('summary')
+	}
+	function again() {
+		totalCorrect = 0
+		totalAll = 0
+		groupIdx.value = 0
+		goIntro(1)
+	}
+
+	function speakSentence(s: LearnSentence) { srPlayOnce(sentenceText(s)) }
+
+	function leave() {
+		if (leaving) return
+		leaving = true
+		asking.value = false
+		back()
+	}
+
+	onLoad((q) => {
+		const raw = q['unitId']
+		unitId.value = typeof raw === 'string' && !isNaN(parseInt(raw as string)) ? parseInt(raw as string) : 0
+		loadUnit()
+	})
+	onShow(() => { refreshScreen(); life.show() })
+	onHide(() => { life.hide() })
+	onReady(() => { refreshScreen(); life.ready() })
+	onResize(() => { refreshScreen() })
+	onUnload(() => {
+		// 退出页面把没报的时长补上
+		const sec = net.takeDelta()
+		if (sec > 0 && unitId.value > 0) submitSentenceRecords(unitId.value, [], sec).catch((): any => null)
+		life.unload()
+		srStop()
+	})
+	// 系统返回键 / iOS 侧滑: 学到一半先问一句
+	onBackPress((options: OnBackPressOptions): boolean | null => {
+		if (leaving) return false
+		if (asking.value) { asking.value = false; return true }
+		if (data.value != null && midGroup.value) { asking.value = true; return true }
+		return false
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/sr.scss';
+
+	.ln-root { flex-direction: column; }
+	.ln-state { margin-top: 8px; }
+	.ln-mt16 { margin-top: 16px; }
+	.ln-step { font-family: 'HQNum'; font-weight: 700; font-size: 15px; line-height: 19px; color: $orange-deep; }
+	.ln-stepname { font-size: 22px; line-height: 28px; margin-top: 4px; }
+	.ln-desc { line-height: 26px; color: $ink2; margin-top: 8px; }
+	.ln-label { font-size: 12px; font-weight: 700; color: $ink2; }
+	.ln-sent { margin-top: 10px; padding: 12px 14px; border-radius: 18px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; }
+	.ln-note { margin-top: 12px; }
+	.ln-btn-ico { width: 20px; height: 20px; margin-right: 8px; }
+
+	.ln-redo { margin-top: 12px; padding: 0 0 4px; }
+	.ln-redo-h { padding: 14px 14px 2px; }
+	.ln-redo-li { min-height: 36px; }
+	.ln-redo-mid { margin-right: 10px; }
+	.ln-redo-zh { font-size: 13px; line-height: 19px; color: $ink2; margin-top: 2px; }
+
+	/* 侧栏「这一组」那张卡(pr-side 的 top slot) */
+	.ln-side { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 16px; margin-bottom: 14px; }
+	.ln-side-h { margin-bottom: 10px; }
+	.ln-side-h3 { font-size: 15px; font-weight: 700; color: $ink; }
+	.ln-side-small { font-size: 12px; font-weight: 700; color: $ink3; }
+	.ln-sw { padding-top: 8px; padding-bottom: 8px; }
+	.ln-sw-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.ln-sw-m { font-size: 12px; line-height: 17px; color: $ink2; margin-top: 2px; }
+	.ln-sw-zh { font-size: 14px; line-height: 20px; color: $ink; }
+	.ln-side-note { margin-top: 8px; }
+</style>

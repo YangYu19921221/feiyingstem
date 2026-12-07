@@ -1,0 +1,272 @@
+<template>
+	<!-- 书的进度(网页 pages/BookProgressDetail.tsx,和「一本书」同一套样子): 接下来学的先列 4 个、其余点开;学完的收起来。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<template v-if="loading">
+			<eh-top title="正在取进度…" lined />
+			<scroll-view direction="vertical" class="eh-grow">
+				<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: top + 'px' }">
+					<view class="pr-skel pr-skel-hero" />
+					<view class="pr-skel pr-skel-row pr-skel-first" />
+					<view class="pr-skel pr-skel-row" />
+					<view class="pr-skel pr-skel-row" />
+				</view>
+			</scroll-view>
+		</template>
+
+		<template v-else-if="progress == null || error != ''">
+			<eh-top title="教材进度" lined />
+			<scroll-view direction="vertical" class="eh-grow">
+				<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: top + 'px' }">
+					<view class="eh-card pr-state">
+						<eh-state kind="error" title="进度暂时没打开" :desc="error != '' ? error : '没有找到这本教材的进度数据。'">
+							<view class="eh-btn eh-btn-primary pr-state-btn" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t">重新加载</text></view>
+							<view class="pr-textbtn" hover-class="eh-press" @click="back"><text class="pr-textbtn-t">返回书架</text></view>
+						</eh-state>
+					</view>
+				</view>
+			</scroll-view>
+		</template>
+
+		<template v-else>
+			<eh-top :title="bookName" sub="学习进度" lined />
+			<scroll-view direction="vertical" class="eh-grow">
+				<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: top + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+					<view :class="wide ? 'eh-row-top' : ''">
+						<view :style="{ width: leftW + 'px' }">
+							<ub-hero :book="heroBook" :width="leftW" :pct="pct" :done="done" :label="heroLabel" :lines="heroLines" :cta="ctaLabel" :cta-green="nextDone" cta-icon @cta="heroAction" />
+
+							<view v-if="!wide" class="pr-mstats"><ub-stats :items="statItems" /></view>
+
+							<view class="pr-section">
+								<view class="pr-head"><text class="eh-h2">单元进度</text></view>
+
+								<view v-if="units.length == 0" class="eh-card">
+									<eh-state kind="empty" title="这本教材还没有单元" desc="老师添加单元后会显示在这里。" />
+								</view>
+								<template v-else>
+									<view v-if="upcoming.length > 0">
+										<view class="eh-row eh-between pr-subhead">
+											<text class="eh-h3 pr-muted">接下来学习</text>
+											<text class="eh-t-xs">{{ upcoming.length }} 个单元</text>
+										</view>
+										<view class="eh-card pr-list">
+											<view v-for="(u, i) in visibleUpcoming" :key="u['unit_id']" :class="i > 0 ? 'pr-row-line' : ''">
+												<view class="eh-row-top pr-row">
+													<view :class="unoClass(u)"><text :class="unoTextClass(u)">{{ u['is_completed'] == true ? '✓' : u['unit_number'] }}</text></view>
+													<view class="eh-grow pr-rowbody">
+														<text class="eh-h3 pr-uname">{{ unitTitle(u) }}</text>
+														<view class="eh-row eh-wrap pr-rowm">
+															<text class="pr-m">{{ u['completed_words'] }}/{{ u['word_count'] }} 个单词</text>
+															<text v-if="u['last_studied_at'] != null" class="pr-m">{{ studyDate(u['last_studied_at']) }}学习过</text>
+															<text v-if="u['learning_mode'] != null" class="pr-m">上次:{{ modeName(u['learning_mode']) }}</text>
+														</view>
+														<view class="eh-row pr-ubar">
+															<view class="pr-bar"><view class="pr-bar-i" :style="{ width: barPct(u) + '%', backgroundColor: u['is_completed'] == true ? '#2FA84F' : '#FF6B35' }" /></view>
+															<text class="pr-bar-n">{{ fixed0(u['progress_percentage']) }}%</text>
+														</view>
+													</view>
+													<view class="eh-btn eh-btn-sm eh-btn-ghost pr-rowact" hover-class="eh-press" @click="openUnit(u)"><text class="pr-rowact-t">{{ u['is_completed'] == true ? '再次复习' : (u['has_progress'] == true ? '继续学习' : '开始学习') }}</text></view>
+												</view>
+											</view>
+										</view>
+										<view v-if="upcoming.length > 4" class="pr-more" hover-class="eh-press" @click="showAllUpcoming = !showAllUpcoming"><text class="pr-more-t">{{ showAllUpcoming ? '收起后续单元' : ('查看其余 ' + (upcoming.length - 4) + ' 个单元') }}</text></view>
+									</view>
+
+									<view v-if="completedItems.length > 0" class="pr-done-sec">
+										<view class="eh-row eh-between pr-fold" hover-class="eh-press" @click="showCompleted = !showCompleted">
+											<view class="eh-grow">
+												<text class="pr-fold-b">已完成 {{ completedItems.length }} 个单元</text>
+												<text class="pr-fold-s">需要复习时再展开</text>
+											</view>
+											<image :class="showCompleted ? 'pr-fold-chev pr-fold-chev-up' : 'pr-fold-chev'" src="/static/icons/chevron-green.png" mode="aspectFit" />
+										</view>
+										<view v-if="showCompleted" class="eh-card pr-list pr-done-list">
+											<view v-for="(u, i) in completedItems" :key="u['unit_id']" :class="i > 0 ? 'pr-row-line' : ''">
+												<view class="eh-row-top pr-row">
+													<view :class="unoClass(u)"><text :class="unoTextClass(u)">✓</text></view>
+													<view class="eh-grow pr-rowbody">
+														<text class="eh-h3 pr-uname">{{ unitTitle(u) }}</text>
+														<view class="eh-row eh-wrap pr-rowm">
+															<text class="pr-m">{{ u['completed_words'] }}/{{ u['word_count'] }} 个单词</text>
+															<text v-if="u['last_studied_at'] != null" class="pr-m">{{ studyDate(u['last_studied_at']) }}学习过</text>
+															<text v-if="u['learning_mode'] != null" class="pr-m">上次:{{ modeName(u['learning_mode']) }}</text>
+														</view>
+														<view class="eh-row pr-ubar">
+															<view class="pr-bar"><view class="pr-bar-i" :style="{ width: barPct(u) + '%', backgroundColor: '#2FA84F' }" /></view>
+															<text class="pr-bar-n">{{ fixed0(u['progress_percentage']) }}%</text>
+														</view>
+													</view>
+													<view class="eh-btn eh-btn-sm eh-btn-ghost pr-rowact" hover-class="eh-press" @click="openUnit(u)"><text class="pr-rowact-t">再次复习</text></view>
+												</view>
+											</view>
+										</view>
+									</view>
+								</template>
+							</view>
+						</view>
+
+						<view v-if="wide" :style="{ width: rightW + 'px', marginLeft: '28px' }">
+							<view class="pr-head"><text class="eh-h2">这本书</text></view>
+							<ub-stats :items="statItems" />
+							<view class="eh-btn eh-btn-ghost pr-link" hover-class="eh-press" @click="goUnits"><text class="eh-btn-t-ink">看每个单元的练法</text></view>
+						</view>
+					</view>
+
+					<view v-if="!wide" class="pr-textbtn pr-bottomlink" hover-class="eh-press" @click="goUnits"><text class="pr-textbtn-t">看每个单元的练法</text></view>
+				</view>
+			</scroll-view>
+		</template>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad, pageTop } from '@/common/screen'
+	import { go, back } from '@/common/nav'
+	import { bookProgress as fetchBookProgress } from '@/common/ubApi'
+	import { errText } from '@/common/http'
+	import { unitTitle, fixed0, parseLocal, monthDayLong } from '@/common/ubModel'
+
+	const PROG_MODE: Record<string, string> = {
+		flashcard: '分类记忆', classify: '分类记忆', spelling: '拼写练习', fillblank: '单词填空', quiz: '选择练习',
+		dictation: '听写练习', sentencefill: '句子填空', exam: '单元测试', handwriting: '纸笔听写',
+	}
+
+	const bookId = ref(0)
+	const loading = ref(true)
+	const progress = ref<any | null>(null)
+	const error = ref('')
+	const showAllUpcoming = ref(false)
+	const showCompleted = ref(false)
+	let firstLoaded = false
+
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => pagePad())
+	const top = computed((): number => pageTop())
+	const innerW = computed((): number => Math.min(1180, screen.width))
+	const contentW = computed((): number => innerW.value - pad.value * 2)
+	const leftW = computed((): number => wide.value ? Math.round((contentW.value - 28) * 1.45 / 2.45) : contentW.value)
+	const rightW = computed((): number => wide.value ? (contentW.value - 28 - leftW.value) : contentW.value)
+
+	const units = computed((): any[] => progress.value != null ? (progress.value!['units'] as any[]) : [])
+	const pct = computed((): number => Number(progress.value!['progress_percentage'] ?? 0))
+	const done = computed((): boolean => pct.value >= 100)
+	const upcoming = computed((): any[] => units.value.filter((u: any): boolean => u['is_completed'] != true))
+	const completedItems = computed((): any[] => units.value.filter((u: any): boolean => u['is_completed'] == true))
+	const visibleUpcoming = computed((): any[] => showAllUpcoming.value ? upcoming.value : upcoming.value.slice(0, 4))
+	const completedCount = computed((): number => completedItems.value.length)
+	const remainingWords = computed((): number => Math.max(Number(progress.value!['word_count'] ?? 0) - Number(progress.value!['completed_words'] ?? 0), 0))
+
+	const nextUnit = computed((): any | null => {
+		const u = units.value.find((x: any): boolean => x['is_completed'] != true)
+		if (u != null) return u
+		return units.value.length > 0 ? units.value[units.value.length - 1] : null
+	})
+	const nextDone = computed((): boolean => nextUnit.value != null && nextUnit.value!['is_completed'] == true)
+
+	const heroBook = computed((): any => ({ name: progress.value!['book_name'], grade_level: progress.value!['grade_level'], volume: progress.value!['volume'] }))
+	const heroLabel = computed((): string => done.value ? '整本教材已经完成' : '继续保持,今天再前进一步')
+	const heroLines = computed((): any[] => {
+		if (remainingWords.value > 0) return [[{ t: '还剩 ', b: false }, { t: String(remainingWords.value), b: true }, { t: ' 个单词。先完成下一小段,不用一次学完。', b: false }]]
+		return [[{ t: '所有单词都已完成,可以回到单元里复习和巩固。', b: false }]]
+	})
+	const ctaLabel = computed((): string => {
+		if (nextUnit.value == null) return ''
+		return nextUnit.value!['is_completed'] == true ? '复习最后单元' : (nextUnit.value!['has_progress'] == true ? '继续下一单元' : '开始下一单元')
+	})
+	const statItems = computed((): any[] => [
+		{ v: progress.value!['completed_words'], of: '', k: '已学单词', tone: 'orange' },
+		{ v: progress.value!['word_count'], of: '', k: '全部单词', tone: '' },
+		{ v: completedCount.value, of: '/' + progress.value!['unit_count'], k: '完成单元', tone: '' },
+	])
+
+	const bookName = computed((): string => progress.value != null ? String(progress.value!['book_name'] ?? '') : '')
+	function barPct(u: any): number { return Math.min(100, Number(u['progress_percentage'] ?? 0)) }
+	function modeName(m: any): string { const k = String(m ?? ''); return PROG_MODE[k] != null ? PROG_MODE[k] : '学习练习' }
+	function studyDate(s: any): string { const d = parseLocal(s != null ? String(s) : ''); return d != null ? monthDayLong(d) : '' }
+	function unoClass(u: any): string {
+		if (u['is_completed'] == true) return 'pr-uno pr-uno-done'
+		if (u['has_progress'] == true) return 'pr-uno pr-uno-now'
+		return 'pr-uno'
+	}
+	function unoTextClass(u: any): string {
+		if (u['is_completed'] == true) return 'pr-uno-t pr-uno-t-done'
+		if (u['has_progress'] == true) return 'pr-uno-t pr-uno-t-now'
+		return 'pr-uno-t'
+	}
+
+	function openUnit(u: any) { go('/student/units/' + u['unit_id'] + '/classify') }
+	function heroAction() { if (nextUnit.value != null) go('/student/units/' + nextUnit.value!['unit_id'] + '/classify') }
+	function goUnits() { go('/student/books/' + bookId.value + '/units') }
+
+	async function load() {
+		try {
+			loading.value = true
+			error.value = ''
+			progress.value = await fetchBookProgress(bookId.value)
+		} catch (e) {
+			error.value = errText(e, '教材进度暂时没有加载出来，请重试一次。')
+		} finally {
+			loading.value = false
+		}
+	}
+
+	onLoad((q) => { const b = q['bookId']; bookId.value = (typeof b === 'string' && b !== '') ? Number(b) : 0; load() })
+	onShow(() => {
+		refreshScreen()
+		if (firstLoaded && bookId.value > 0) { fetchBookProgress(bookId.value).then((d: any): void => { progress.value = d }).catch((): void => {}) }
+		firstLoaded = true
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pr-skel { border-radius: 22px; background-color: #F3E9DE; }
+	.pr-skel-hero { height: 168px; }
+	.pr-skel-row { height: 66px; margin-top: 8px; }
+	.pr-skel-first { margin-top: 26px; }
+	.pr-state { max-width: 560px; align-self: center; margin-top: 24px; width: 100%; }
+	.pr-state-btn { min-width: 160px; }
+	.pr-textbtn { height: 44px; align-items: center; justify-content: center; }
+	.pr-textbtn-t { font-size: 15px; font-weight: 700; color: $orange-deep; }
+	.pr-bottomlink { margin-top: 16px; }
+
+	.pr-mstats { margin-top: 14px; }
+	.pr-section { margin-top: 24px; }
+	.pr-head { margin-bottom: 10px; }
+	.pr-muted { color: $ink2; }
+	.pr-subhead { margin-bottom: 10px; }
+
+	.pr-list { overflow: hidden; }
+	.pr-row-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.pr-row { padding: 12px 14px; align-items: flex-start; }
+	.pr-uno { width: 40px; height: 40px; border-radius: 14px; background-color: $paper2; align-items: center; justify-content: center; margin-top: 2px; }
+	.pr-uno-done { background-color: $green-btn; }
+	.pr-uno-now { background-color: $orange-btn; box-shadow: 0 3px 0 $orange-edge; }
+	.pr-uno-t { font-family: 'HQNum'; font-weight: 700; font-size: 17px; color: $ink2; }
+	.pr-uno-t-done { color: #FFFFFF; font-size: 18px; }
+	.pr-uno-t-now { color: #FFFFFF; }
+	.pr-rowbody { margin-left: 12px; min-width: 0; }
+	.pr-uname { }
+	.pr-rowm { margin-top: 3px; }
+	.pr-m { font-size: 12px; line-height: 17px; color: $ink2; margin-right: 12px; }
+	.pr-ubar { margin-top: 7px; }
+	.pr-bar { flex: 1; max-width: 220px; height: 6px; border-radius: 3px; background-color: #F2E6D9; overflow: hidden; }
+	.pr-bar-i { height: 6px; border-radius: 3px; }
+	.pr-bar-n { margin-left: 8px; font-size: 12px; font-family: 'HQNum'; font-weight: 700; color: $ink2; }
+	.pr-rowact { margin-left: 8px; align-self: center; }
+	.pr-rowact-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.pr-more { height: 44px; align-items: center; justify-content: center; margin-top: 10px; }
+	.pr-more-t { font-size: 15px; font-weight: 700; color: $orange-deep; }
+
+	.pr-done-sec { margin-top: 16px; }
+	.pr-fold { padding: 14px 16px; border-radius: 22px; background-color: $green-soft; border-width: 1px; border-style: solid; border-color: #BFE8C6; }
+	.pr-fold-b { font-size: 15px; font-weight: 700; color: $green-deep; }
+	.pr-fold-s { font-size: 12px; line-height: 16px; color: $green-deep; margin-top: 2px; }
+	/* 网页: 收起时箭头朝右,展开时朝下(旋 90°) */
+	.pr-fold-chev { width: 18px; height: 18px; }
+	.pr-fold-chev-up { transform: rotate(90deg); }
+	.pr-done-list { margin-top: 12px; }
+	.pr-link { width: 100%; margin-top: 12px; }
+</style>

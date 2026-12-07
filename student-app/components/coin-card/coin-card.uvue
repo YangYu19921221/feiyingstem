@@ -1,0 +1,129 @@
+<template>
+	<!-- 首页「我的金币」金色横幅,照网页版 components/MyCoinsCard.tsx 画: 大金币 + 余额 + 兑换奖励 / 规则,下面今天的任务和单词王战况。
+	     文字一句不改(「今天没布置任务,没有任务金币(不是漏发)」那几句是专门写给孩子不用再来问的)。 -->
+	<view class="cc-root" :style="{ borderRadius: big ? '24px' : '16px', paddingLeft: (big ? 24 : 14) + 'px', paddingRight: (big ? 24 : 14) + 'px',
+		paddingTop: (big ? 20 : 14) + 'px', paddingBottom: (big ? 20 : 14) + 'px' }">
+		<view class="eh-row">
+			<view class="eh-row eh-grow" hover-class="eh-press" @click="emit('detail')">
+				<view class="cc-coin" :style="{ width: coinD + 'px', height: coinD + 'px' }">
+					<image class="cc-coin-img" :style="{ width: coinD + 'px', height: coinD + 'px' }" src="/static/coin-gold.webp" mode="aspectFit" />
+					<text v-if="isKing" class="cc-crown">👑</text>
+				</view>
+				<view class="eh-grow cc-mid">
+					<view class="eh-row eh-wrap">
+						<text class="cc-label">我的金币</text>
+						<view v-if="isKing" class="cc-king">
+							<text class="cc-king-t">👑 今日单词王</text>
+						</view>
+					</view>
+					<view class="cc-numrow">
+						<text class="cc-num" :style="{ fontSize: (big ? 36 : 30) + 'px', lineHeight: (big ? 40 : 34) + 'px' }">{{ balance }}</text>
+						<text class="cc-unit">枚</text>
+					</view>
+				</view>
+			</view>
+			<view class="cc-right">
+				<view class="cc-shop" hover-class="eh-press" @click="emit('shop')">
+					<text class="cc-shop-t" :style="{ fontSize: (big ? 14 : 12) + 'px' }">🎁 兑换奖励</text>
+				</view>
+				<view class="cc-rules" hover-class="eh-press" @click="emit('rules')">
+					<text class="cc-rules-t">{{ rulesText }}</text>
+				</view>
+			</view>
+		</view>
+
+		<view v-if="today != null || race != null" class="cc-bottom">
+			<view v-if="today != null && tasksTotal > 0" class="eh-row eh-wrap">
+				<text class="cc-line-strong">今日任务 </text>
+				<text class="cc-line-strong cc-numfont">{{ today['tasks_done'] }}/{{ tasksTotal }}</text>
+				<view v-if="today['task_coin_earned'] === true" class="cc-pill">
+					<text class="cc-pill-green">✓ 金币已到手 +{{ today['task_reward'] }}</text>
+				</view>
+				<view v-else-if="today['tasks_all_done'] === true" class="cc-pill">
+					<text class="cc-pill-amber">全部完成{{ today['auto_coin'] === true ? '' : ',等老师加币' }}</text>
+				</view>
+				<text v-else class="cc-line"> · 还差 {{ tasksTotal - (today['tasks_done'] ?? 0) }} 个就能拿 +{{ today['task_reward'] }}</text>
+			</view>
+			<text v-if="today != null && tasksTotal === 0" class="cc-line cc-gap">今天老师还没布置任务,没有任务金币(不是漏发)</text>
+			<text v-if="yesterdayLine !== ''" class="cc-line cc-gap">{{ yesterdayLine }}</text>
+			<view v-if="race != null && raceTip !== ''" class="eh-row-top cc-gap">
+				<text :class="raceHot ? 'cc-race-hot' : 'cc-race'">{{ raceIcon }} </text>
+				<text :class="raceHot ? 'cc-race-hot eh-grow' : 'cc-race eh-grow'">{{ raceTip }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+
+	const props = defineProps<{
+		balance: number
+		today: any | null
+		race: any | null
+		isKing: boolean
+	}>()
+	const emit = defineEmits<{ (e: 'detail'): void; (e: 'shop'): void; (e: 'rules'): void }>()
+
+	// 网页版 sm(≥ 640)起金币、字号、圆角都大一号
+	const big = computed(() => screen.width >= 640)
+	const coinD = computed(() => (big.value ? 56 : 48))
+
+	const tasksTotal = computed((): number => (props.today != null ? (props.today['tasks_total'] ?? 0) : 0))
+	const rulesText = computed(() => {
+		const t = props.today
+		if (t != null && t['auto_coin'] === false) return '老师手动加币 · 看规则'
+		return '完成任务+' + (t != null ? (t['task_reward'] ?? 1) : 1) + ' · 单词王+' + (t != null ? (t['word_king_reward'] ?? 1) : 1) + ' · 规则'
+	})
+	const yesterdayLine = computed(() => {
+		const t = props.today
+		if (t == null) return ''
+		const y = t['yesterday']
+		if (y == null || (y['total'] ?? 0) <= 0 || y['coined'] === true) return ''
+		return '昨日任务 ' + y['done'] + '/' + y['total'] + (t['auto_coin'] === true ? ' · 当天没做完,金币未发(隔天补做不算哦)' : ' · 老师手动加币模式')
+	})
+	const raceTip = computed((): string => (props.race != null ? (props.race['tip'] ?? '') : ''))
+	const raceHot = computed(() => props.race != null && (props.race['level'] === 'chased' || props.race['level'] === 'tied'))
+	const raceIcon = computed(() => {
+		const l = props.race != null ? props.race['level'] : ''
+		// 没资格参评的几种别挂 👑,不然文案说「不评单词王」却顶着王冠
+		if (l === 'task_pending') return '📝'
+		if (l === 'no_task' || l === 'no_contest') return 'ℹ️'
+		if (l === 'behind' || l === 'idle') return '📖'
+		return '👑'
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	/* 网页版 bg-gradient-to-br from-amber-400 via-amber-400 to-yellow-300,border amber-300/50 */
+	.cc-root { background-image: linear-gradient(to bottom right, #FBBF24, #FBBF24, #FDE047); border-width: 1px; border-style: solid;
+		border-color: rgba(252, 211, 77, 0.5); box-shadow: 0 10px 15px rgba(245, 158, 11, 0.2); }
+	.cc-coin { position: relative; overflow: visible; }
+	.cc-coin-img { }
+	.cc-crown { position: absolute; top: -8px; right: -4px; font-size: 18px; }
+	.cc-mid { margin-left: 12px; }
+	.cc-label { font-size: 14px; font-weight: 700; color: rgba(120, 53, 15, 0.8); }
+	.cc-king { margin-left: 6px; padding: 2px 8px; border-radius: 10px; background-color: rgba(255, 255, 255, 0.7); }
+	.cc-king-t { font-size: 10px; font-weight: 700; color: #B45309; }
+	.cc-numrow { flex-direction: row; align-items: flex-end; margin-top: 2px; }
+	.cc-num { font-weight: 700; color: #FFFFFF; font-family: 'HQNum'; }
+	.cc-unit { margin-left: 6px; margin-bottom: 3px; font-size: 14px; color: rgba(120, 53, 15, 0.7); }
+	.cc-right { align-items: flex-end; margin-left: 8px; }
+	.cc-shop { height: 44px; padding: 0 12px; border-radius: 22px; background-color: rgba(255, 255, 255, 0.9); justify-content: center;
+		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+	.cc-shop-t { font-weight: 700; color: #B45309; }
+	.cc-rules { margin-top: 4px; padding: 2px 8px; border-radius: 10px; }
+	.cc-rules-t { font-size: 11px; color: rgba(120, 53, 15, 0.7); }
+	.cc-bottom { margin-top: 12px; padding-top: 10px; border-top-width: 1px; border-top-style: solid; border-top-color: rgba(255, 255, 255, 0.3); }
+	.cc-gap { margin-top: 6px; }
+	.cc-line { font-size: 12px; color: rgba(120, 53, 15, 0.65); line-height: 17px; }
+	.cc-line-strong { font-size: 12px; font-weight: 700; color: rgba(120, 53, 15, 0.85); line-height: 17px; }
+	.cc-numfont { font-family: 'HQNum'; }
+	.cc-pill { margin-left: 6px; padding: 2px 6px; border-radius: 9px; background-color: rgba(255, 255, 255, 0.7); }
+	.cc-pill-green { font-size: 10px; font-weight: 700; color: #047857; }
+	.cc-pill-amber { font-size: 10px; font-weight: 700; color: #B45309; }
+	.cc-race { font-size: 12px; color: rgba(120, 53, 15, 0.8); line-height: 17px; }
+	.cc-race-hot { font-size: 12px; font-weight: 700; color: #9F1239; line-height: 17px; }
+</style>

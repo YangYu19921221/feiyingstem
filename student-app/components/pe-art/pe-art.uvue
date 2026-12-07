@@ -1,0 +1,49 @@
+<template>
+	<!-- 宠物立绘(网页 PetPage 的 Art + components/PetArtwork):
+	     有图画图;伙伴蛋阶段没有立绘,画一个和「长大的路」同样的黄色蛋;
+	     晶耀 / 神话形态背后垫一圈淡青光、右下角一个宝石章。 -->
+	<view class="pa-box" :style="{ width: size + 'px', height: size + 'px' }">
+		<view v-if="gem && image != ''" class="pa-glow" :style="{ width: (size * 0.92) + 'px', height: (size * 0.92) + 'px', borderRadius: (size * 0.46) + 'px' }" />
+		<image v-if="image != ''" class="pa-img" :style="{ width: size + 'px', height: size + 'px', opacity: fade }" :src="src" mode="aspectFit" />
+		<image v-else :style="eggStyle" :class="fade < 1 ? 'pa-egg pa-egg-off' : 'pa-egg'" src="/static/pet/egg.png" mode="scaleToFill" />
+		<view v-if="gem && image != '' && size >= 64" class="pa-gem" :style="{ width: gemW + 'px', height: gemW + 'px', borderRadius: (gemW / 2) + 'px' }">
+			<text class="pa-gem-t" :style="{ fontSize: Math.round(gemW * 0.5) + 'px' }">◆</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { asset } from '@/common/env'
+
+	const props = withDefaults(defineProps<{ image?: string; size?: number; gem?: boolean; fade?: number; eggRatio?: number; variant?: string }>(),
+		{ image: '', size: 80, gem: false, fade: 1, eggRatio: 0.52, variant: '' })
+
+	/** variant: sil = 黑影(网页 brightness(0) opacity(.18),长大的路上还没到的样子) / gray = 灰度(没解锁的传说)。
+	 *  App 的 image 不认 CSS filter,所以这两种是提前做好的图,放在 App 里 static/pet/sil、static/pet/gray。 */
+	const src = computed((): string => {
+		const img = props.image
+		if (img.indexOf('/pets/') == 0 && (props.variant == 'sil' || props.variant == 'gray')) {
+			return '/static/pet/' + props.variant + '/' + img.substring(6)
+		}
+		return asset(img)
+	})
+
+	const gemW = computed(() => Math.max(20, Math.min(28, Math.round(props.size * 0.16))))
+	const eggStyle = computed(() => {
+		const w = Math.round(props.size * props.eggRatio)
+		const h = Math.round(w * 1.25)
+		return { width: w + 'px', height: h + 'px' }
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pa-box { position: relative; align-items: center; justify-content: center; overflow: visible; }
+	.pa-glow { position: absolute; background-color: rgba(103, 232, 249, 0.38); }
+	.pa-img { position: absolute; left: 0; top: 0; }
+	.pa-egg { }
+	.pa-egg-off { opacity: 0.45; }
+	.pa-gem { position: absolute; right: 0; bottom: 0; background-color: #FFFFFF; align-items: center; justify-content: center;
+		border-width: 2px; border-style: solid; border-color: #A5F3FC; }
+	.pa-gem-t { color: #06B6D4; font-weight: 700; }
+</style>

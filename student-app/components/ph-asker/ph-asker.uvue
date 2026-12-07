@@ -1,0 +1,209 @@
+<template>
+	<!-- 「听不懂就问老师」(网页 components/phonetics/VideoQuestionPanel.tsx + styles/pages/phonetics.css eh-pn-ask*)。
+	     刻意不做开放式论坛: 按视频提问,绑着课的上下文、自动带上播放位置,默认只有提问者和老师看得见,老师可一键公开成这节课的常见问答。
+	     「打音标」: 孩子要问的恰恰是 /æ/,而手机键盘打不出来,输入框下面一个按钮展开音标键(ph-pad),点了插进文字里,连点拼成 /bæd/。
+	     和网页的区别: App 的输入框没有「光标移动」事件,音标插在最后一次打字时的光标处(没打过字就是最后);位置在提交那一刻读(孩子边看边打,打完往往已经过去十几秒)。 -->
+	<view class="pa-card">
+		<view class="eh-row eh-wrap pa-head">
+			<text class="eh-h2 eh-grow pa-title">听不懂就问老师</text>
+			<view class="eh-chip"><text class="eh-chip-t">🔒 只有你和老师看得到</text></view>
+		</view>
+
+		<view :class="focused ? 'pa-composer pa-composer-on' : 'pa-composer'">
+			<textarea class="pa-ta" :style="{ height: (padOpen ? 52 : 78) + 'px' }" :value="text" :maxlength="MAX_QUESTION_LEN" placeholder="哪里没听懂?比如: /æ/ 的嘴巴要张多大?" placeholder-style="font-size: 16px; color: #7A6655;"
+				:adjust-position="true" :hold-keyboard="true" @input="onInput" @focus="focused = true" @blur="focused = false" />
+			<ph-pad v-if="padOpen" @key="insertIpa" @backspace="backspaceIpa" @close="padOpen = false" />
+			<view class="eh-row eh-wrap pa-crow">
+				<view class="pa-ipabtn" hover-class="eh-press" @click="togglePad"><text class="pa-ipabtn-i">/æ/</text><text class="pa-ipabtn-t">{{ padOpen ? '收起音标' : '打音标' }}</text></view>
+				<text v-if="left <= 60" class="pa-left">{{ '还能写 ' + left + ' 字' }}</text>
+				<view class="eh-grow" />
+				<view :class="canSend ? 'eh-btn eh-btn-sm eh-btn-primary' : 'eh-btn eh-btn-sm eh-btn-off'" :hover-class="canSend ? 'eh-btn-down' : ''" @click="submit">
+					<text :class="canSend ? 'eh-btn-t-sm' : 'eh-btn-t-off pa-sendoff'">{{ sending ? '发送中…' : '发给老师' }}</text>
+				</view>
+			</view>
+			<!-- 位置提示单独一行: 孩子知道老师会看到是哪一段,就不用在问题里再描述「刚才那个」 -->
+			<view class="eh-row pa-pos">
+				<text class="pa-pos-t">📍 </text>
+				<template v-if="composing && pos > 0">
+					<text class="pa-pos-t">老师会看到你问的是视频 </text>
+					<text class="pa-pos-t pa-pos-b">{{ fmtClock(pos) }}</text>
+					<text class="pa-pos-t"> 这里</text>
+				</template>
+				<text v-else class="pa-pos-t">会自动带上视频播到的位置</text>
+			</view>
+		</view>
+
+		<view class="pa-msg">
+			<text v-if="err != ''" class="pa-err">{{ err }}</text>
+			<text v-else-if="done" class="pa-ok">已经发给老师了,老师回答后会显示在下面</text>
+		</view>
+
+		<view v-if="rows.length > 0">
+			<text class="eh-t-sm eh-b pa-qh">这节课的问题</text>
+			<view v-for="q in rows" :key="q.id" class="pa-qi">
+				<view class="eh-row eh-wrap pa-qmeta">
+					<text class="pa-qwho">{{ q.is_mine ? '我问的' : (q.asker_name != null && q.asker_name != '' ? q.asker_name : '同学') }}</text>
+					<view v-if="q.position_seconds != null" class="eh-chip eh-chip-orange pa-qchip"><text class="eh-chip-t-orange">{{ '📍 视频 ' + fmtClock(q.position_seconds) }}</text></view>
+					<view v-if="q.is_public" class="eh-chip pa-qchip pa-chip-sky"><text class="eh-chip-t pa-chip-sky-t">大家都能看</text></view>
+					<view v-else-if="q.is_mine" class="eh-chip pa-qchip"><text class="eh-chip-t">只有老师能看</text></view>
+				</view>
+				<text class="pa-qtext">{{ q.content }}</text>
+				<view v-if="q.answer != null && q.answer != ''" class="pa-qans">
+					<text class="pa-qans-b">{{ (q.answered_by_name != null && q.answered_by_name != '' ? q.answered_by_name : '老师') + '回答' }}</text>
+					<text class="pa-qtext pa-qans-t">{{ q.answer }}</text>
+				</view>
+				<!-- 「等老师回答」必须写出来: 不写的话孩子看到自己的问题静静躺着,会以为没发出去,于是再问一遍 -->
+				<view v-else class="pa-qwait"><text class="pa-qwait-t">已经发给老师,等老师回答</text></view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { listQuestions, askQuestion, MAX_QUESTION_LEN, type PhQuestion } from '@/common/phApi'
+	import { errText } from '@/common/http'
+	import { fmtClock } from '@/common/phIpa'
+	import { insertIpaAt, backspaceIpaAt } from '@/common/ipaPhonemes'
+
+	const props = defineProps<{
+		videoId: number
+		/** 读「现在播到第几秒」。由播放舞台交上来,只在提交那一刻调 */
+		getPosition: () => number
+	}>()
+
+	const rows = ref<PhQuestion[]>([])
+	const text = ref('')
+	const sending = ref(false)
+	const err = ref('')
+	const done = ref(false)
+	const focused = ref(false)
+	const pos = ref(0)
+	const padOpen = ref(false)
+	// 光标位置: 点音标键时文字框常常没有焦点(手机上故意不聚焦,免得系统键盘弹回来),所以每次打字都记下来,音标插在这里
+	let caret = 0
+	// 上一次插完音标时光标停在哪: 光标还在这儿 = 接着拼进同一对斜杠
+	let joinAt = -1
+	let tick = 0
+
+	const left = computed((): number => MAX_QUESTION_LEN - text.value.length)
+	const canSend = computed((): boolean => text.value.trim() != '' && !sending.value)
+	const composing = computed((): boolean => focused.value || padOpen.value || text.value.trim().length > 0)
+
+	function reload() {
+		listQuestions(props.videoId).then((d: PhQuestion[]) => { rows.value = d }).catch((_: any) => { /* 列表拉不到不打断看视频,静默 */ })
+	}
+	function reset() {
+		rows.value = []
+		text.value = ''
+		done.value = false
+		err.value = ''
+		padOpen.value = false
+		caret = 0
+		joinAt = -1
+		reload()
+	}
+	watch(() => props.videoId, () => { reset() })
+
+	// 正在写问题时,每秒看一眼播到哪了,写在输入框下面「问的是 3:20 这里」。只在写的时候看,平时不跑
+	function startTick() {
+		if (tick != 0) return
+		const f = () => { pos.value = Math.floor(props.getPosition()) }
+		f()
+		tick = setInterval(f, 1000)
+	}
+	function stopTick() {
+		if (tick != 0) { clearInterval(tick); tick = 0 }
+	}
+	watch(composing, (v: boolean) => { if (v) startTick(); else stopTick() })
+
+	function onInput(e: UniInputEvent) {
+		const v = e.detail.value
+		text.value = v.length > MAX_QUESTION_LEN ? v.substring(0, MAX_QUESTION_LEN) : v
+		done.value = false
+		caret = typeof e.detail.cursor === 'number' ? (e.detail.cursor as number) : text.value.length
+		joinAt = -1   // 自己打了字,下一个音标另起一对斜杠
+	}
+	function applyEdit(r: { text: string; caret: number }) {
+		if (r.text.length > MAX_QUESTION_LEN) return
+		caret = r.caret
+		text.value = r.text
+		done.value = false
+	}
+	function insertIpa(ph: string) {
+		const r = insertIpaAt(text.value, caret, joinAt, ph)
+		if (r.text.length > MAX_QUESTION_LEN) return
+		joinAt = r.caret
+		applyEdit(r)
+	}
+	function backspaceIpa() {
+		const r = backspaceIpaAt(text.value, caret, joinAt)
+		joinAt = r.joined ? r.caret : -1
+		applyEdit(r)
+	}
+	function togglePad() {
+		// 手机上收起系统键盘,否则它盖住音标键
+		if (!padOpen.value) uni.hideKeyboard()
+		padOpen.value = !padOpen.value
+	}
+
+	async function submit() {
+		const content = text.value.trim()
+		if (content == '' || sending.value) return
+		sending.value = true
+		err.value = ''
+		try {
+			// 位置在提交这一刻读,不是打字开始那一刻
+			const p = Math.floor(props.getPosition())
+			const created = await askQuestion(props.videoId, content, p)
+			rows.value = [created].concat(rows.value)
+			text.value = ''
+			padOpen.value = false
+			caret = 0
+			joinAt = -1
+			done.value = true
+		} catch (e: any) {
+			// 后端给的原因(比如问得太快被限速)优先,拿不到再说检查网络
+			err.value = errText(e, '没发出去,检查一下网络再点一次')
+		}
+		sending.value = false
+	}
+
+	onMounted(() => { reload() })
+	onUnmounted(() => { stopTick() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.pa-card { background-color: $paper; border-radius: 22px; padding: 16px; }
+	.pa-head { margin-bottom: 2px; }
+	.pa-title { margin-right: 8px; }
+	.pa-composer { margin-top: 10px; padding: 8px 10px; border-width: 2px; border-style: solid; border-color: $edge; border-radius: 16px; background-color: $paper; }
+	.pa-composer-on { border-color: $orange; }
+	.pa-ta { width: 100%; font-size: 16px; line-height: 26px; color: $ink; padding: 4px 2px; background-color: rgba(0, 0, 0, 0); }
+	.pa-crow { margin-top: 6px; padding-top: 8px; border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.pa-ipabtn { flex-direction: row; align-items: center; height: 44px; padding: 0 12px; border-radius: 12px; background-color: $orange-soft; margin-right: 8px; }
+	.pa-ipabtn-i { font-size: 16px; font-weight: 800; color: $orange-deep; margin-right: 6px; }
+	.pa-ipabtn-t { font-size: 14px; font-weight: 800; color: $orange-deep; }
+	.pa-left { font-size: 12px; color: $ink2; }
+	.pa-sendoff { font-size: 14px; }
+	.pa-pos { margin-top: 6px; width: 100%; flex-wrap: wrap; }
+	.pa-pos-t { font-size: 13px; color: $ink2; }
+	.pa-pos-b { font-weight: 800; color: $ink; font-family: 'HQNum'; }
+	.pa-msg { min-height: 20px; margin-top: 8px; }
+	.pa-err { font-size: 13px; font-weight: 600; color: $coral-deep; }
+	.pa-ok { font-size: 13px; font-weight: 600; color: $green-deep; }
+	.pa-qh { margin-top: 8px; }
+	.pa-qi { margin-top: 10px; padding: 12px; border-width: 1px; border-style: solid; border-color: $line; border-radius: 16px; }
+	.pa-qmeta { }
+	.pa-qwho { font-size: 13px; font-weight: 800; color: $ink; margin-right: 6px; }
+	.pa-qchip { height: 24px; margin-bottom: 0px; }
+	.pa-chip-sky { background-color: $sky-soft; }
+	.pa-chip-sky-t { color: $sky-deep; }
+	.pa-qtext { font-size: 15px; line-height: 25px; color: $ink; margin-top: 6px; }
+	.pa-qans { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background-color: $green-soft; }
+	.pa-qans-b { font-size: 13px; font-weight: 800; color: $green-deep; }
+	.pa-qans-t { margin-top: 4px; }
+	.pa-qwait { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background-color: $yellow-soft; }
+	.pa-qwait-t { font-size: 13px; font-weight: 600; color: $yellow-deep; }
+</style>

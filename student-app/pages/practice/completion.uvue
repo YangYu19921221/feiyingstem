@@ -1,0 +1,203 @@
+<template>
+	<!-- 拼写 / 选择 / 选词填空做完后的成绩页(网页 pages/CompletionScreen.tsx + styles/pages/completion.css;网页靠 location.state 带成绩,App 靠本机 pr_completion):
+	     样子和听写练习的结算同一套(pr-result): 上面按分数换颜色的一块 + 小鹰 + 分数数上来,下面 答对 / 用时 / 星星 → 要多练的词(带喇叭)→ 宠物粮 → 学习建议 → 底部按钮。
+	     逻辑和网页一样: 进来查一次成就(有新的 2 秒后弹)、领一次宠物粮(能喂就给「喂一次」)、「再练这几个词」回到同一个练习(redirectTo)、
+	     另一个按钮回到孩子来的地方(练习页去成绩页用的是 redirectTo)。没有成绩数据(直接打开)时给空状态。 -->
+	<view class="eh-screen cp-root" :style="{ height: screen.height + 'px' }">
+		<view v-if="data == null" class="cp-empty" :style="{ paddingTop: (screen.topInset + 24) + 'px' }">
+			<eh-state kind="empty" title="还没有练习成绩" desc="做完一次练习后,这里会显示你的得分和要多练的单词。">
+				<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="goBack"><text class="eh-btn-t">返回学习中心</text></view>
+			</eh-state>
+		</view>
+		<pr-result v-else :art="art" :where="whereText" :score="pct" :title="title" :sub="data!.modeName + '做完了'" :facts="facts" :words="resultWords"
+			words-title="" :actions="actions" @close="goBack" @action="onAction" @speak="onSpeak">
+			<template #extra>
+				<view :class="pair ? 'eh-row-top' : ''">
+					<view v-if="food != null" :class="pair ? 'cp-card eh-grow cp-pair-l' : 'cp-card'">
+						<view class="eh-row">
+							<text class="eh-h3 eh-grow">得到宠物粮</text>
+							<text class="cp-food-n">+{{ food!['food_earned'] }}</text>
+						</view>
+						<view class="eh-row eh-wrap cp-why">
+							<text class="cp-why-t">基础 +{{ foodPart('base') }}</text>
+							<text class="cp-why-t">正确率 +{{ foodPart('accuracy_bonus') }}</text>
+							<text v-if="foodPart('mode_bonus') > 0" class="cp-why-t">模式 +{{ foodPart('mode_bonus') }}</text>
+							<text v-if="food!['is_first_today'] == true" class="cp-why-t">今天第一次练 +{{ foodPart('daily_bonus') }}</text>
+						</view>
+						<view class="eh-row cp-foot">
+							<view class="eh-row eh-grow">
+								<text class="cp-foot-t">一共有 </text><text class="cp-foot-n">{{ food!['food_balance'] }}</text><text class="cp-foot-t"> 份</text>
+							</view>
+							<view v-if="Number(food!['food_balance']) >= FEED_COST" :class="feeding ? 'eh-btn eh-btn-sm eh-btn-off' : 'eh-btn eh-btn-sm eh-btn-ghost'" hover-class="eh-btn-down" @click="handleFeed">
+								<text :class="feeding ? 'eh-btn-t-off cp-feed-t' : 'eh-btn-t-ink cp-feed-t'">{{ feeding ? '正在喂…' : ('喂宠物一次(用 ' + FEED_COST + ' 份)') }}</text>
+							</view>
+							<text v-else class="cp-low">攒够 {{ FEED_COST }} 份就能喂</text>
+						</view>
+						<text v-if="feedMessage != ''" class="cp-msg">{{ feedMessage }}</text>
+					</view>
+
+					<view :class="pair ? (food != null ? 'cp-card eh-grow cp-pair-r' : 'cp-card eh-grow') : (food != null ? 'cp-card cp-mt12' : 'cp-card')">
+						<view class="eh-row">
+							<image class="cp-bulb" :src="asset('/eh/ico/bulb.webp')" mode="aspectFit" />
+							<text class="eh-h3 cp-bulb-t">接下来怎么练</text>
+						</view>
+						<text v-if="pct >= 90" class="cp-tip">掌握得很好。可以去下一个单元,或者用拼写模式再练一遍,难度更高。</text>
+						<template v-else-if="pct >= 70">
+							<text class="cp-tip">用拼写模式把下面这几个词再写一写:</text>
+							<view v-if="weak.length > 0" class="eh-row eh-wrap cp-tipwords">
+								<view v-for="(w, i) in weak" :key="i" class="eh-chip eh-chip-orange"><text class="eh-chip-t-orange">{{ w.word }}</text></view>
+							</view>
+						</template>
+						<text v-else class="cp-tip">先回到分类模式把这些词重新认一遍,熟了再回来做这个练习。</text>
+					</view>
+				</view>
+			</template>
+		</pr-result>
+
+		<pr-achieve v-if="showAchieve" :list="unlocked" @close="showAchieve = false" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { back, pageFor } from '@/common/nav'
+	import { play } from '@/common/audio'
+	import { errText } from '@/common/http'
+	import { earnFood } from '@/common/learnApi'
+	import { checkAchievements, feedPet } from '@/common/prApi'
+	import { familyOfMode } from '@/common/ehArt'
+	import { takeCompletion, fmtSpent } from '@/common/prModel'
+	import type { PrCompletion, PrWeak, PrFact, PrResultWord, PrAction } from '@/common/prModel'
+
+	const FEED_COST = 5
+
+	const data = ref<PrCompletion | null>(null)
+	const unlocked = ref<any[]>([])
+	const showAchieve = ref(false)
+	const food = ref<any | null>(null)
+	const feeding = ref(false)
+	const feedMessage = ref('')
+	let achieveTimer = 0
+
+	const weak = computed((): PrWeak[] => (data.value != null ? data.value!.weakWords : []))
+	const pct = computed((): number => (data.value != null && data.value!.total > 0 ? Math.round((data.value!.score / data.value!.total) * 100) : 0))
+	const stars = computed((): number => (pct.value >= 90 ? 3 : (pct.value >= 70 ? 2 : (pct.value >= 50 ? 1 : 0))))
+	const art = computed((): string => (data.value != null ? (familyOfMode(data.value!.mode) ?? '') : ''))
+	const title = computed((): string => (pct.value >= 90 ? '表现非常出色' : (pct.value >= 70 ? '不错的成绩' : '继续努力会进步')))
+	const whereText = computed((): string => {
+		const d = data.value
+		if (d == null) return ''
+		return (d.unitName != '' ? d.unitName + ' · ' : '') + d.modeName
+	})
+	// 宠物粮和「接下来怎么练」: 手机上一块接一块;大平板上并排
+	const pair = computed((): boolean => screen.width >= 1100 && food.value != null)
+
+	const facts = computed((): PrFact[] => {
+		const d = data.value
+		if (d == null) return []
+		return [
+			{ v: String(d.score), small: '/' + d.total, k: '答对', tone: 'green' },
+			{ v: fmtSpent(d.timeSpent), small: '', k: d.timeSpent > 0 && d.total > 0 ? ('平均 ' + (d.timeSpent / d.total).toFixed(1) + ' 秒一题') : '用时', tone: '' },
+			{ v: String(stars.value), small: '', k: '星星', tone: 'stars' },
+		]
+	})
+	const resultWords = computed((): PrResultWord[] => {
+		const out: PrResultWord[] = []
+		for (let i = 0; i < weak.value.length; i++) {
+			const w = weak.value[i]
+			out.push({
+				key: w.word + '-' + i, head: w.word, mark: '', tail: '', sentence: false,
+				line: w.meaning, strike: '', suffix: w.attempts > 0 ? ' · 错了 ' + w.attempts + ' 次' : '', canSpeak: true,
+			})
+		}
+		return out
+	})
+	const actions = computed((): PrAction[] => {
+		if (weak.value.length > 0) return [{ label: '再练这 ' + weak.value.length + ' 个词', kind: 'primary' }, { label: '返回', kind: 'ghost' }]
+		return [{ label: '返回', kind: 'primary' }]
+	})
+
+	function foodPart(k: string): number {
+		const f = food.value
+		if (f == null) return 0
+		const b = f['breakdown']
+		return b != null ? Number(b[k] ?? 0) : 0
+	}
+
+	function goBack() { back() }
+	function onAction(i: number) {
+		const d = data.value
+		if (d == null) return
+		if (weak.value.length > 0 && i == 0) {
+			// redirectTo: 再练完回到成绩页时,「返回」仍是孩子最早来的地方(单元列表 / 作业),不在两张成绩页之间来回
+			uni.redirectTo({ url: pageFor('/student/units/' + d.unitId + '/' + d.mode) })
+			return
+		}
+		back()
+	}
+	function onSpeak(i: number) {
+		if (i < weak.value.length) play(weak.value[i].word, null, 1)
+	}
+
+	async function handleFeed() {
+		if (feeding.value) return
+		feeding.value = true
+		try {
+			const res = await feedPet()
+			feedMessage.value = String(res['message'] ?? '')
+			const pet = res['pet']
+			if (food.value != null && pet != null) {
+				const f = food.value
+				f['food_balance'] = pet['food_balance']
+				food.value = Object.assign({}, f)
+			}
+		} catch (e) {
+			feedMessage.value = errText(e, '这次没喂上,等一会儿再试')
+		}
+		feeding.value = false
+	}
+
+	onLoad(() => {
+		const d = takeCompletion()
+		data.value = d
+		if (d == null) return
+		// 成就和宠物粮都只领一次
+		checkAchievements(d.mode, d.score, d.total, d.timeSpent).then((list: any) => {
+			if (Array.isArray(list) && (list as any[]).length > 0) {
+				unlocked.value = list as any[]
+				// 成绩先看一会儿,再弹成就
+				achieveTimer = setTimeout(() => { showAchieve.value = true }, 2000)
+			}
+		}).catch(() => {})
+		earnFood(d.score, d.total, d.mode).then((res: any) => { food.value = res }).catch(() => {})
+	})
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+	onUnload(() => { if (achieveTimer != 0) clearTimeout(achieveTimer) })
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.cp-root { flex-direction: column; }
+	.cp-empty { flex: 1; align-items: center; padding-left: 20px; padding-right: 20px; }
+	.cp-card { background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 16px; }
+	.cp-mt12 { margin-top: 12px; }
+	.cp-pair-l { margin-right: 6px; }
+	.cp-pair-r { margin-left: 6px; }
+	.cp-food-n { font-family: 'HQNum'; font-weight: 700; font-size: 24px; color: $orange-deep; }
+	.cp-why { margin-top: 4px; }
+	.cp-why-t { font-size: 12px; color: $ink3; font-weight: 600; margin-right: 12px; }
+	.cp-foot { margin-top: 12px; padding-top: 12px; border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.cp-foot-t { font-size: 14px; color: $ink2; }
+	.cp-foot-n { font-family: 'HQNum'; font-weight: 700; font-size: 14px; color: $ink; }
+	.cp-feed-t { font-size: 14px; }
+	.cp-low { font-size: 12px; color: $ink3; font-weight: 600; }
+	.cp-msg { margin-top: 10px; font-size: 14px; color: $ink2; text-align: center; }
+	.cp-bulb { width: 26px; height: 26px; margin-right: 8px; }
+	.cp-bulb-t { }
+	.cp-tip { margin-top: 6px; font-size: 14px; line-height: 22px; color: $ink2; }
+	.cp-tipwords { margin-top: 10px; }
+</style>

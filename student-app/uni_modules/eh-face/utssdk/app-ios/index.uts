@@ -1,0 +1,31 @@
+import { FaceCount } from '../interface'
+import { CIImage, CIFormat } from 'CoreImage'
+import { CGSize, CGColorSpaceCreateDeviceRGB } from 'CoreGraphics'
+import { CGImagePropertyOrientation } from 'ImageIO'
+import { VNDetectFaceRectanglesRequest, VNImageRequestHandler } from 'Vision'
+
+// 系统的 Vision 人脸框检测(iOS 11 起就有,不联网)。帧是 RGBA 原始像素,先包成 CIImage 再交给 Vision。
+// 前置摄像头的帧方向不一定是正的: up / right / left 各试一次,看到就停。
+export const faceCount : FaceCount = function (data : ArrayBuffer, width : number, height : number) : number {
+	const w = width.toInt()
+	const h = height.toInt()
+	if (w <= 0 || h <= 0) return -1
+	const bytes = data.toData()
+	if (bytes.count < w * h * 4) return -1
+	const img = new CIImage(bitmapData = bytes, bytesPerRow = w * 4, size = new CGSize(width = w, height = h), format = CIFormat.RGBA8, colorSpace = CGColorSpaceCreateDeviceRGB())
+	const turns = [CGImagePropertyOrientation.up, CGImagePropertyOrientation.right, CGImagePropertyOrientation.left]
+	let ran = false
+	for (let i = 0; i < turns.length; i++) {
+		const req = new VNDetectFaceRectanglesRequest()
+		const handler = new VNImageRequestHandler(ciImage = img, orientation = turns[i])
+		try {
+			UTSiOS.try(handler.perform([req]))
+			ran = true
+		} catch (e) {
+			continue
+		}
+		const n = req.results?.count ?? 0
+		if (n > 0) return Number.from(n)
+	}
+	return ran ? 0 : -1
+}

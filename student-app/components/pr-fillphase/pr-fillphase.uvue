@@ -1,0 +1,596 @@
+<template>
+	<!-- 句子填空阶段(网页 components/classify/SentenceFillPhase.tsx,原型 learn/sentencefill.html): 外面是学习舞台(✕ / 在哪 / 第几个 + 每个词一段的进度),
+	     一张题卡,底部主按钮在同一个位置换字,大平板右边题号格。显示例句(目标词挖空)+ 中文翻译,孩子填入该词。没有例句 / 挖不出空的词自动跳过。
+	     判分按句子里那个空该填的形式(common/prSentenceFill.ts): 句子是 She sings a song 就判 sings,大小写不算错;写成原形 sing 单独提示「放进句子要变个样子」。
+	     一个词的流程: 第一次写 → 对: 下一个;错: 不给答案,提示首字母 + 字母个数(写成原形则提示要变形),再写一次;
+	                  第二次写 → 对: 改对了;错 / 任何时候点「不会,看答案」: 正确的词绿色填回句子 + 逐字母对比 + 自动朗读句子,照着写对一遍才能下一个。
+	     第一次没写对的词收进下一轮,全对才结束;一轮结束停在小结上,点「继续」才开始下一轮。
+	     防误跳: 出答案后 1 秒、判对后 0.4 秒、换题后 0.35 秒内的点击都不算。
+	     只把第一轮每个词的第一次作答发 first(放弃看答案也算一次做错);第一轮第一次写错之后看提示改对了 / 还是看了答案发 retry-outcome。
+	     没有的: 键盘回车、读句子时「正在读这一句」那个跳动的小柱子。 -->
+	<pr-stage :where="where" :sub="round > 1 ? ('第 ' + round + ' 轮 · 错词再练(不算成绩)') : ''" :count="countText" :steps="steps" :exit-text="exitText" :asking="asking"
+		:dock="true" :side="true" @ask="emit('ask')" @stay="emit('stay')" @exit="emit('exit')" @touch="emit('touch')">
+		<!-- 一轮写完 -->
+		<view v-if="showRoundSummary" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w pf-round' : 'pr-qcard pf-round'">
+			<image class="pf-roundart" :src="asset('/eh/art/result-good.webp')" mode="aspectFit" />
+			<text class="eh-h1 eh-text-center">第 {{ round }} 轮写完了</text>
+			<view class="eh-row pf-stat2">
+				<view class="pf-stat"><text class="pf-stat-v pf-green">{{ summary.correct }}</text><text class="pf-stat-k">{{ round == 1 ? '一次写对' : '这轮写对' }}</text></view>
+				<view class="pf-stat pf-ml8"><text class="pf-stat-v pf-orange">{{ summary.missed }}</text><text class="pf-stat-k">要再练</text></view>
+			</view>
+			<text class="eh-t-md eh-text-center pr-mt12 pf-muted">这 {{ summary.missed }} 个再写一遍,全写对就完成了。再练的这一轮不算成绩。</text>
+			<!-- 错得多时只摆前 12 个(一整单元 59 个词错 48 个,全摆出来要往下翻两屏,「继续」被挡在后面) -->
+			<view class="eh-row eh-wrap pf-chips">
+				<view v-for="w in summaryWords" :key="w.word.id" class="pf-chip"><text class="pf-chip-t">{{ w.word.word }}</text></view>
+				<view v-if="summary.missed > 12" class="pf-chip pf-chip-more"><text class="pf-chip-more-t">还有 {{ summary.missed - 12 }} 个</text></view>
+			</view>
+		</view>
+
+		<view v-else-if="current != null" :key="round + '-' + current.word.id" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
+			<!-- 顶栏: 题型 + 朗读 -->
+			<view class="eh-row pf-qhead">
+				<view class="pr-chip pr-chip-orange"><text class="pr-chip-t-orange">把句子补完整</text></view>
+				<view class="eh-row pf-readbtn">
+					<cl-speak :size="30" :disabled="false" :ring="false" @tap="readSentence" />
+					<text class="pf-readbtn-t" @click="readSentence">朗读句子</text>
+				</view>
+			</view>
+
+			<!-- 例句: 空里按字母画格子,边打边填;判对 / 出答案后变绿 -->
+			<view class="eh-row eh-wrap pf-sent">
+				<text v-for="(t, i) in beforeToks" :key="'b' + i" class="pf-w" :style="{ fontSize: fs + 'px', lineHeight: lh + 'px', marginRight: t.mr + 'px' }">{{ t.text }}</text>
+				<view :class="filled ? 'eh-row eh-wrap pf-gap pf-gap-done' : 'eh-row eh-wrap pf-gap'">
+					<view v-for="(g, gi) in gapGroups" :key="'g' + gi" class="eh-row pf-gw" :style="{ marginRight: gi < gapGroups.length - 1 ? '7px' : '0px' }">
+						<view v-for="(c, ci) in g" :key="'c' + ci" :class="'pf-lc pf-lc-' + c.kind + (filled && c.kind != 'punct' ? ' pf-lc-done' : '')" :style="{ minWidth: (c.kind == 'punct' ? 0 : Math.round(fs * 0.72)) + 'px', marginRight: ci < g.length - 1 ? '3px' : '0px' }">
+							<text :class="'pf-lct pf-lct-' + c.kind + (filled && c.kind != 'punct' ? ' pf-lct-done' : '')" :style="{ fontSize: fs + 'px', lineHeight: Math.round(fs * 1.25) + 'px' }">{{ c.ch == '' ? ' ' : c.ch }}</text>
+						</view>
+					</view>
+				</view>
+				<text v-for="(t, i) in afterToks" :key="'a' + i" class="pf-w" :style="{ fontSize: fs + 'px', lineHeight: lh + 'px', marginRight: t.mr + 'px' }">{{ t.text }}</text>
+			</view>
+
+			<view v-if="current.word.example_translation != null && current.word.example_translation != ''" class="eh-row-top pf-zh">
+				<view class="pf-zh-tag"><text class="pf-zh-tag-t">中文</text></view>
+				<text class="pf-zh-t eh-grow">{{ current.word.example_translation }}</text>
+			</view>
+
+			<!-- 作答 / 再写一次 -->
+			<view v-if="answering" class="pr-mt12">
+				<view v-if="stage == 'retry'" class="eh-row-top pf-tip">
+					<text class="pf-tip-em">{{ hint == 'base' ? '🧩' : '💡' }}</text>
+					<view class="eh-grow">
+						<view v-if="hint == 'base'" class="eh-row eh-wrap">
+							<text class="pf-tip-t">单词没错!放进这句话里要</text><text class="pf-tip-t pf-tip-b">变个样子</text><text class="pf-tip-t">(看看前面是谁、是什么时候),再改一下。</text>
+						</view>
+						<view v-else class="eh-row eh-wrap">
+							<text class="pf-tip-t">还差一点。首字母是 </text><text class="pf-tip-w">{{ expected.charAt(0) }}</text><text class="pf-tip-t">,一共 </text><text class="pf-tip-t pf-tip-b">{{ expectedLetters }}</text><text class="pf-tip-t"> 个字母,再写一次。</text>
+						</view>
+						<view class="eh-row eh-wrap pf-was">
+							<text class="pf-tip-t">你刚才写的:</text><text class="pf-was-w">{{ firstWrong }}</text>
+						</view>
+					</view>
+				</view>
+				<view class="pf-field pr-mt8">
+					<input v-if="answering" id="pr-sf-in" class="pf-input" type="text" :value="userInput" :maxlength="capLength" :focus="focusOn" confirm-type="done"
+						:placeholder="stage == 'retry' ? '再写一次…' : '在这里写单词…'" placeholder-style="font-size: 16px; font-weight: 600; color: #B9A794;" :adjust-position="true" :hold-keyboard="true"
+						@input="onInput" @confirm="onConfirm" @blur="focusOn = false" @focus="onInputFocus" />
+				</view>
+				<text class="pf-count">一共 {{ expectedLetters }} 个字母 · 已写 <text class="pf-count-n">{{ writtenLetters }}</text></text>
+			</view>
+
+			<!-- 写对了 -->
+			<view v-if="stage == 'correct'" class="pf-ok pr-mt12">
+				<view class="pf-okmark"><text class="pf-okmark-t">✓</text></view>
+				<text class="eh-h2 pf-green pr-mt8">{{ firstWrong != '' ? '改对了!' : '正确!' }}</text>
+				<view v-if="current.word.phonetic != null && current.word.phonetic != ''" class="pr-mt8"><cl-ipa :phonetic="current.word.phonetic" mode="chip" :size="14" :center="true" /></view>
+				<text v-if="meaningLine != ''" class="eh-t-sm pr-mt8 eh-text-center">{{ meaningLine }}</text>
+			</view>
+
+			<!-- 出答案 + 订正 -->
+			<view v-if="stage == 'revealed'" class="pr-mt12">
+				<view class="pf-ans">
+					<text class="pf-ans-k">正确答案</text>
+					<view v-if="sameAsBase" class="pf-ans-w"><cl-word :word="expected" :syllables="current.word.syllables" :size="40" :center="true" :ink="''" /></view>
+					<text v-else class="pf-ans-big">{{ expected }}</text>
+					<view v-if="current.word.phonetic != null && current.word.phonetic != ''" class="pr-mt4"><cl-ipa :phonetic="current.word.phonetic" mode="chip" :size="14" :center="true" /></view>
+					<view v-if="!sameAsBase" class="eh-row eh-wrap pf-base">
+						<text class="pf-base-t">原形 </text><text class="pf-base-w">{{ current.word.word }}</text><text class="pf-base-t">,放进这句话里要写成 </text><text class="pf-base-w pf-green">{{ expected }}</text>
+					</view>
+					<view v-if="diff != null" class="pf-diff">
+						<view class="eh-row pf-diff-r">
+							<text class="pf-diff-k">你写的</text>
+							<view class="eh-row eh-wrap eh-grow"><text v-for="(d, i) in diff!.got" :key="'x' + i" :class="d.ok ? 'pf-diff-w' : 'pf-diff-w pf-diff-x'">{{ d.ch }}</text></view>
+						</view>
+						<view class="eh-row pf-diff-r pr-mt4">
+							<text class="pf-diff-k">应该是</text>
+							<view class="eh-row eh-wrap eh-grow"><text v-for="(d, i) in diff!.want" :key="'y' + i" :class="d.ok ? 'pf-diff-w' : 'pf-diff-w pf-diff-add'">{{ d.ch }}</text></view>
+						</view>
+					</view>
+				</view>
+				<text class="pf-copylabel pr-mt12">照着写一遍再继续</text>
+				<view :class="copyOk ? 'pf-field pf-field-good pr-mt8' : (copyMiss ? 'pf-field pf-field-bad pr-mt8' : 'pf-field pr-mt8')">
+					<input id="pr-sf-copy" class="pf-input" type="text" :value="copyInput" :maxlength="capLength" :focus="focusOn" confirm-type="done"
+						:placeholder="expected" placeholder-style="font-size: 22px; font-weight: 700; color: #D9C8B6;" :adjust-position="true" :hold-keyboard="true"
+						@input="onCopyInput" @confirm="onConfirm" @blur="focusOn = false" @focus="onInputFocus" />
+				</view>
+				<text v-if="copyMiss && !copyOk" class="pf-miss pr-mt8">再对照上面的答案看一看</text>
+			</view>
+		</view>
+
+		<template #dock>
+			<template v-if="showRoundSummary">
+				<view class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="startNextRound"><text class="eh-btn-t">继续,再练 {{ summary.missed }} 个</text></view>
+			</template>
+			<template v-else-if="current != null">
+				<template v-if="answering">
+					<view :class="userInput.trim() == '' ? 'eh-btn eh-btn-off pr-lg' : 'eh-btn eh-btn-primary pr-lg'" hover-class="eh-btn-down" @click="handleSubmit">
+						<text :class="userInput.trim() == '' ? 'eh-btn-t-off' : 'eh-btn-t'">提交</text>
+					</view>
+					<view class="pr-textbtn" hover-class="eh-press" @click="onGiveUp"><text class="pr-textbtn-t">{{ stage == 'answer' && round == 1 && recordFirst ? '不会,看答案(算没写对)' : '不会,看答案' }}</text></view>
+				</template>
+				<template v-else-if="stage == 'revealed'">
+					<view :class="copyOk ? 'eh-btn eh-btn-primary pr-lg' : 'eh-btn eh-btn-off pr-lg'" hover-class="eh-btn-down" @click="handleCopySubmit">
+						<text :class="copyOk ? 'eh-btn-t' : 'eh-btn-t-off'">{{ copyOk ? '下一个' : '照着写对才能下一个' }}</text>
+					</view>
+					<text v-if="!copyOk" class="pf-dockhint">写对了按钮才亮</text>
+				</template>
+				<view v-else class="eh-btn eh-btn-green pr-lg" hover-class="eh-btn-down" @click="handleNext"><text class="eh-btn-t">下一个</text></view>
+			</template>
+		</template>
+
+		<template #side>
+			<pr-side :cells="mapCells" :map-title="'第 ' + round + ' 轮 ' + total + ' 句'" :map-small="'一次写对 ' + okCount + ' 句'" :legend="legend"
+				:note="round > 1 ? '错词再练这一轮不算成绩,全写对就完成了' : ''" :wrongs="noWrongs" :tips="noTips" />
+		</template>
+	</pr-stage>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { asset } from '@/common/env'
+	import { play } from '@/common/audio'
+	import { meaningOf } from '@/common/classify'
+	import type { Word } from '@/common/classify'
+	import { blankAnswer, checkFill, letterCount, letterDiff } from '@/common/prSentenceFill'
+	import type { DiffChar } from '@/common/prSentenceFill'
+	import { createTapGuard } from '@/common/prGuard'
+	import { vibrateWrong } from '@/common/prModel'
+	import type { PrFillResult, PrLegend, PrSideWord } from '@/common/prModel'
+	// #ifdef APP
+	import { noSuggest } from '@/uni_modules/eh-no-suggest'
+	// #endif
+
+	type Item = { word: Word; start: number; end: number; expected: string }
+	type Tok = { text: string; mr: number }
+	type GapCell = { ch: string; kind: string }
+
+	const props = withDefaults(defineProps<{
+		words: Word[]
+		/** 顶栏中间写在哪(「七上 Unit 3 · 句子填空」) */
+		where: string
+		/** 第一轮第一次作答要不要往外报(错词再练不报,也不记成绩) */
+		recordFirst: boolean
+		asking?: boolean
+	}>(), { asking: false })
+	// complete: 一整轮结束全对了(参数是第一轮每个词的结果);first: 第一轮第一次作答 {wordId, isCorrect, userAnswer};
+	// retry-outcome: 第一次写错之后 {wordId, fixed, secondAnswer};ask / stay / exit: 退出确认三件事(见 pr-stage);touch: 点了屏幕
+	const emit = defineEmits(['complete', 'first', 'retryOutcome', 'ask', 'stay', 'exit', 'touch'])
+
+	const REVEAL_GUARD_MS = 1000
+	const CORRECT_GUARD_MS = 400
+	const NEW_WORD_GUARD_MS = 350
+
+	// 只取能正确挖空的词,避免出现没有横线的坏句
+	function buildItems(): Item[] {
+		const out: Item[] = []
+		for (const w of props.words) {
+			const b = blankAnswer(w.example_sentence, w.word)
+			if (b != null) out.push({ word: w, start: b.start, end: b.end, expected: b.expected })
+		}
+		return out
+	}
+	const items: Item[] = buildItems()
+
+	const roundItems = ref<Item[]>(items.slice())
+	const currentIndex = ref(0)
+	const round = ref(1)
+	/** answer / retry / correct / revealed */
+	const stage = ref('answer')
+	/** '' / wrong / base */
+	const hint = ref('')
+	const userInput = ref('')
+	const firstWrong = ref('')
+	const lastWrong = ref('')
+	const copyInput = ref('')
+	const copyMiss = ref(false)
+	const showRoundSummary = ref(false)
+	const summary = ref<any>({ correct: 0, missed: 0 })
+	const summaryWords = ref<Item[]>([])
+	// 这一轮每个词的样子(只管显示: 进度条和侧栏的题号格)。ok = 这一轮第一次就写对,no = 要再练
+	const okIds = ref<number[]>([])
+	const noIds = ref<number[]>([])
+	const focusOn = ref(false)
+
+	// 跨渲染累积的数据放普通变量: 轮次结束时要读到最新值
+	let results: PrFillResult[] = []
+	let retryReported: number[] = []
+	let missed: Item[] = []
+	let guardUntil = 0
+	let focusTimer = 0
+	const guard = createTapGuard(350)
+	function guarded(): boolean { return Date.now() < guardUntil }
+	function guardFor(ms: number) { guardUntil = Date.now() + ms }
+
+	const total = computed((): number => roundItems.value.length)
+	const current = computed((): Item | null => (currentIndex.value < roundItems.value.length ? roundItems.value[currentIndex.value] : null))
+	const expected = computed((): string => (current.value != null ? current.value!.expected : ''))
+	const expectedLetters = computed((): number => letterCount(expected.value))
+	const capLength = computed((): number => Math.max(expected.value.length + 4, Math.ceil(expected.value.length * 1.5)))
+	const answering = computed((): boolean => stage.value == 'answer' || stage.value == 'retry')
+	const filled = computed((): boolean => stage.value == 'correct' || stage.value == 'revealed')
+	const writtenLetters = computed((): number => letterCount(userInput.value))
+	const sameAsBase = computed((): boolean => current.value != null && expected.value.toLowerCase() == current.value!.word.word.trim().toLowerCase())
+	const copyOk = computed((): boolean => current.value != null && checkFill(copyInput.value, expected.value, current.value!.word.word).correct)
+	const meaningLine = computed((): string => (current.value != null ? meaningOf(current.value!.word) : ''))
+	const wrongShown = computed((): string => (lastWrong.value != '' ? lastWrong.value : firstWrong.value))
+	const diff = computed((): any | null => (stage.value == 'revealed' && wrongShown.value != '' ? letterDiff(wrongShown.value, expected.value) : null))
+
+	// ---- 样子: 进度条 / 题号格 / 退出话 ----
+	const okCount = computed((): number => {
+		let n = 0
+		for (const it of roundItems.value) if (okIds.value.indexOf(it.word.id) >= 0) n++
+		return n
+	})
+	const answeredCount = computed((): number => okIds.value.length + noIds.value.length)
+	const countText = computed((): string => (showRoundSummary.value ? total.value + '/' + total.value : (currentIndex.value + 1) + '/' + total.value))
+	const steps = computed((): string[] => {
+		const out: string[] = []
+		for (let i = 0; i < roundItems.value.length; i++) {
+			const id = roundItems.value[i].word.id
+			if (okIds.value.indexOf(id) >= 0) out.push('done')
+			else if (noIds.value.indexOf(id) >= 0) out.push('miss')
+			else out.push(i == currentIndex.value && !showRoundSummary.value ? 'now' : 'todo')
+		}
+		return out
+	})
+	const mapCells = computed((): string[] => {
+		const out: string[] = []
+		for (let i = 0; i < roundItems.value.length; i++) {
+			const id = roundItems.value[i].word.id
+			if (okIds.value.indexOf(id) >= 0) out.push('ok')
+			else if (noIds.value.indexOf(id) >= 0) out.push('no')
+			else out.push(i == currentIndex.value && !showRoundSummary.value ? 'cur' : '')
+		}
+		return out
+	})
+	const legend = computed((): PrLegend[] => [
+		{ swatch: '#E4F8E4', text: round.value == 1 ? '一次写对' : '这轮写对' },
+		{ swatch: '#FFE6E6', text: '要再练' },
+		{ swatch: 'cur', text: '现在' },
+	])
+	const noWrongs: PrSideWord[] = []
+	const noTips: string[] = []
+	const exitText = computed((): string => {
+		if (!props.recordFirst) return '这是错词再练,不记成绩。退出后这一轮不保留。'
+		if (round.value > 1) return '第一轮写的都已经记下了。现在是错词再练,退出后不保留。'
+		if (answeredCount.value > 0) return '写过的 ' + answeredCount.value + ' 个词已经记下了。退出后这一轮不保留,下次从头写。'
+		return '退出后这一轮不保留,下次从头写。'
+	})
+
+	// ---- 句子排版: 词按空格切开排成一行行,空里按字母画格子,边打边填 ----
+	const fs = computed((): number => (screen.width >= 900 ? 32 : 24))
+	const lh = computed((): number => Math.round(fs.value * 1.8))
+	function flow(text: string): Tok[] {
+		const out: Tok[] = []
+		const words = text.split(' ').filter((x: string): boolean => x != '')
+		const endsSpace = text.length > 0 && text.charAt(text.length - 1) == ' '
+		for (let i = 0; i < words.length; i++) {
+			out.push({ text: words[i], mr: (i < words.length - 1 || endsSpace) ? Math.round(fs.value * 0.3) : 0 })
+		}
+		return out
+	}
+	const beforeToks = computed((): Tok[] => {
+		const c = current.value
+		if (c == null) return []
+		const s = c.word.example_sentence != null ? c.word.example_sentence! : ''
+		return flow(s.slice(0, c.start))
+	})
+	const afterToks = computed((): Tok[] => {
+		const c = current.value
+		if (c == null) return []
+		const s = c.word.example_sentence != null ? c.word.example_sentence! : ''
+		return flow(s.slice(c.end))
+	})
+	/** 空里每个词一组、每个字母一格: 打了的亮橙边、下一格是光标、判对 / 出答案后整块变绿 */
+	const gapGroups = computed((): GapCell[][] => {
+		const out: GapCell[][] = []
+		if (current.value == null) return out
+		const exp = expected.value
+		const typedLetters = filled.value ? '' : userInput.value.replace(/[^A-Za-z]/g, '')
+		let letterIdx = 0
+		for (const part of exp.split(' ')) {
+			const g: GapCell[] = []
+			for (let ci = 0; ci < part.length; ci++) {
+				const ch = part.charAt(ci)
+				if (!/[A-Za-z]/.test(ch)) { g.push({ ch: ch, kind: 'punct' }); continue }
+				const i = letterIdx
+				letterIdx++
+				if (filled.value) g.push({ ch: ch, kind: 'plain' })
+				else if (i < typedLetters.length) g.push({ ch: typedLetters.charAt(i), kind: 'typed' })
+				else if (i == 0 && hint.value == 'wrong') g.push({ ch: ch, kind: 'faint' })
+				else if (i == typedLetters.length) g.push({ ch: '', kind: 'cur' })
+				else g.push({ ch: '', kind: 'plain' })
+			}
+			out.push(g)
+		}
+		return out
+	})
+
+	// ---- 输入 / 光标 ----
+	function cleanInput(v: string): string {
+		const t = v.replace(/[^a-zA-Z '\-!?.,！？，。…]/g, '')
+		return t.length > capLength.value ? t.substring(0, capLength.value) : t
+	}
+	function guardInput(id: string) {
+		// #ifdef APP
+		noSuggest(id)
+		// #endif
+	}
+	function focusNow() {
+		if (current.value == null || showRoundSummary.value || stage.value == 'correct') return
+		focusOn.value = false
+		const id = stage.value == 'revealed' ? 'pr-sf-copy' : 'pr-sf-in'
+		setTimeout(() => { guardInput(id); focusOn.value = true }, 30)
+	}
+	function onInputFocus() { focusOn.value = true; guardInput(stage.value == 'revealed' ? 'pr-sf-copy' : 'pr-sf-in') }
+	function onInput(e: UniInputEvent) {
+		emit('touch')
+		userInput.value = cleanInput(e.detail.value)
+	}
+	function onCopyInput(e: UniInputEvent) {
+		emit('touch')
+		copyInput.value = cleanInput(e.detail.value)
+		copyMiss.value = false
+	}
+	function onConfirm() {
+		// 键盘上的「完成」: 出答案前交答案,出答案后交照着写的那一遍
+		if (stage.value == 'revealed') handleCopySubmit()
+		else handleSubmit()
+	}
+	function readSentence() {
+		const c = current.value
+		if (c != null && c.word.example_sentence != null) play(c.word.example_sentence!, null, 1)
+	}
+
+	// ---- 一个词的流程 ----
+	function markStatus(id: number, st: string) {
+		if (okIds.value.indexOf(id) >= 0 || noIds.value.indexOf(id) >= 0) return
+		if (st == 'ok') okIds.value = okIds.value.concat([id])
+		else noIds.value = noIds.value.concat([id])
+	}
+	function recordFirst(item: Item, isCorrect: boolean, input: string) {
+		if (round.value != 1) return
+		for (const r of results) if (r.wordId == item.word.id) return
+		results.push({
+			wordId: item.word.id, word: item.word.word, userInput: input, isCorrect: isCorrect,
+			sentence: item.word.example_sentence != null ? item.word.example_sentence! : '', expected: item.expected,
+		})
+		emit('first', { wordId: item.word.id, isCorrect: isCorrect, userAnswer: input })
+	}
+	/** 第一轮、第一次写错之后的结果,一个词只报一次 */
+	function reportRetry(item: Item, fixed: boolean, second: string) {
+		if (round.value != 1 || retryReported.indexOf(item.word.id) >= 0) return
+		retryReported.push(item.word.id)
+		emit('retryOutcome', { wordId: item.word.id, fixed: fixed, secondAnswer: fixed ? '' : second })
+	}
+	function markMissed(item: Item) {
+		let has = false
+		for (const m of missed) if (m.word.id == item.word.id) has = true
+		if (!has) missed = missed.concat([item])
+		markStatus(item.word.id, 'no')
+	}
+
+	function reveal(wrongInput: string) {
+		const c = current.value
+		if (c == null) return
+		if (stage.value == 'answer') {
+			recordFirst(c, false, wrongInput) // 第一次就点了看答案 = 一次做错
+			markMissed(c)
+		} else if (stage.value == 'retry') {
+			reportRetry(c, false, wrongInput) // 给了提示还是不会
+		}
+		lastWrong.value = wrongInput
+		copyInput.value = ''
+		copyMiss.value = false
+		stage.value = 'revealed'
+		guardFor(REVEAL_GUARD_MS)
+		if (c.word.example_sentence != null) play(c.word.example_sentence!, null, 1)
+		focusNow()
+	}
+	function onGiveUp() {
+		if (guarded()) return
+		reveal(stage.value == 'retry' ? '' : userInput.value)
+	}
+
+	function handleSubmit() {
+		const c = current.value
+		if (c == null || guarded() || userInput.value.trim() == '') return
+		if (stage.value != 'answer' && stage.value != 'retry') return
+		const result = checkFill(userInput.value, c.expected, c.word.word)
+		if (stage.value == 'answer') {
+			recordFirst(c, result.correct, userInput.value)
+			if (result.correct) {
+				markStatus(c.word.id, 'ok')
+				stage.value = 'correct'
+				guardFor(CORRECT_GUARD_MS)
+				play(c.word.word, c.word.id, 1)
+				return
+			}
+			markMissed(c)
+			firstWrong.value = userInput.value
+			hint.value = result.baseForm ? 'base' : 'wrong'
+			userInput.value = ''
+			stage.value = 'retry'
+			vibrateWrong()
+			focusNow()
+			return
+		}
+		// 第二次
+		if (result.correct) {
+			reportRetry(c, true, '')
+			stage.value = 'correct'
+			guardFor(CORRECT_GUARD_MS)
+			play(c.word.word, c.word.id, 1)
+			return
+		}
+		vibrateWrong()
+		reveal(userInput.value)
+	}
+
+	function handleRoundEnd() {
+		if (missed.length == 0) {
+			emit('complete', results)
+			return
+		}
+		summary.value = { correct: roundItems.value.length - missed.length, missed: missed.length }
+		summaryWords.value = missed.slice(0, 12)
+		showRoundSummary.value = true
+		// 小结出来 0.4 秒内的点击不算(上一题的「下一个」和「继续」在同一个位置)
+		guardFor(CORRECT_GUARD_MS)
+	}
+	function resetWord() {
+		stage.value = 'answer'
+		hint.value = ''
+		userInput.value = ''
+		firstWrong.value = ''
+		lastWrong.value = ''
+		copyInput.value = ''
+		copyMiss.value = false
+	}
+	/** 小结上点「继续」: 开始下一轮(只练这一轮没一次写对的词) */
+	function startNextRound() {
+		if (guarded() || !showRoundSummary.value) return
+		round.value = round.value + 1
+		roundItems.value = missed.slice()
+		missed = []
+		okIds.value = []
+		noIds.value = []
+		currentIndex.value = 0
+		resetWord()
+		showRoundSummary.value = false
+		guardFor(NEW_WORD_GUARD_MS)
+	}
+	function handleNext() {
+		if (guarded()) return
+		if (stage.value != 'correct' && stage.value != 'revealed') return
+		if (currentIndex.value + 1 >= roundItems.value.length) {
+			handleRoundEnd()
+			return
+		}
+		currentIndex.value = currentIndex.value + 1
+		resetWord()
+		guardFor(NEW_WORD_GUARD_MS)
+	}
+	function handleCopySubmit() {
+		if (guarded() || current.value == null) return
+		if (copyOk.value) handleNext()
+		else copyMiss.value = true
+	}
+
+	// 换题 / 换阶段: 聚焦答题框(出答案后聚焦订正框),延迟到动画结束再弹键盘
+	watch([currentIndex, round, stage, showRoundSummary], () => {
+		if (focusTimer != 0) clearTimeout(focusTimer)
+		if (current.value == null || showRoundSummary.value || stage.value == 'correct') return
+		focusTimer = setTimeout(() => { focusTimer = 0; focusNow() }, 300)
+	})
+
+	onMounted(() => {
+		guard.mark()
+		// 没有能挖空的词,直接完成
+		if (items.length == 0) emit('complete', [] as PrFillResult[])
+		else focusTimer = setTimeout(() => { focusTimer = 0; focusNow() }, 300)
+	})
+	onUnmounted(() => {
+		if (focusTimer != 0) clearTimeout(focusTimer)
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+
+	.pf-green { color: $green-deep; }
+	.pf-orange { color: $orange-deep; }
+	.pf-muted { color: $ink2; }
+	.pf-ml8 { margin-left: 8px; }
+
+	.pf-round { align-items: center; }
+	.pf-roundart { width: 120px; height: 120px; }
+	.pf-stat2 { margin-top: 14px; width: 320px; }
+	.pf-stat { flex: 1; background-color: $paper; border-radius: 16px; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; padding: 10px 8px; align-items: center; }
+	.pf-stat-v { font-family: 'HQNum'; font-weight: 700; font-size: 24px; line-height: 28px; }
+	.pf-stat-k { font-size: 12px; font-weight: 600; color: $ink2; }
+	.pf-chips { justify-content: center; margin-top: 12px; }
+	.pf-chip { height: 34px; padding: 0 14px; border-radius: 17px; background-color: $orange-soft; margin: 0 4px 6px; align-items: center; justify-content: center; }
+	.pf-chip-more { background-color: $paper2; }
+	.pf-chip-t { font-family: 'BoardWord'; font-weight: 700; font-size: 14px; color: $orange-deep; }
+	.pf-chip-more-t { font-size: 14px; font-weight: 700; color: $ink2; }
+
+	.pf-qhead { justify-content: space-between; }
+	.pf-readbtn { min-height: 40px; padding: 0 12px 0 5px; border-radius: 20px; background-color: $sky-soft; }
+	.pf-readbtn-t { font-size: 13px; font-weight: 700; color: $sky-deep; margin-left: 6px; }
+	.pf-sent { margin-top: 16px; align-items: center; }
+	.pf-w { font-family: 'BoardWord'; font-weight: 600; color: $ink; }
+	.pf-gap { padding: 2px 6px; margin: 0 2px; border-radius: 12px; background-color: $orange-soft; align-items: center; }
+	.pf-gap-done { background-color: $green-soft; }
+	.pf-gw { align-items: flex-end; }
+	.pf-lc { align-items: center; border-bottom-width: 3px; border-bottom-style: solid; border-bottom-color: $edge; }
+	.pf-lc-typed { border-bottom-color: $orange; }
+	.pf-lc-cur { border-bottom-color: $orange; }
+	.pf-lc-faint { border-bottom-color: #E0A800; }
+	.pf-lc-punct { border-bottom-color: rgba(0, 0, 0, 0); }
+	.pf-lc-done { border-bottom-color: $green-btn; }
+	.pf-lct { font-family: 'BoardWord'; font-weight: 600; color: $ink; text-align: center; }
+	.pf-lct-faint { color: $yellow-deep; opacity: 0.6; }
+	.pf-lct-punct { color: $ink3; }
+	.pf-lct-done { color: $green-deep; }
+
+	.pf-zh { margin-top: 14px; padding: 12px 14px; border-radius: 16px; background-color: $paper2; }
+	.pf-zh-tag { padding: 0 5px; border-radius: 6px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; margin-top: 3px; margin-right: 8px; }
+	.pf-zh-tag-t { font-size: 11px; font-weight: 700; color: $ink3; }
+	.pf-zh-t { font-size: 15px; color: $ink2; }
+
+	.pf-tip { padding: 10px 12px; border-radius: 14px; background-color: $yellow-soft; }
+	.pf-tip-em { font-size: 18px; margin-right: 8px; }
+	.pf-tip-t { font-size: 13px; line-height: 19px; font-weight: 600; color: $yellow-deep; }
+	.pf-tip-b { font-weight: 700; }
+	.pf-tip-w { font-family: 'BoardWord'; font-size: 18px; font-weight: 700; color: $yellow-deep; }
+	.pf-was { margin-top: 2px; }
+	.pf-was-w { font-family: 'BoardWord'; font-size: 13px; font-weight: 700; color: $ink2; text-decoration-line: line-through; }
+	.pf-field { height: 58px; border-radius: 14px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper; padding: 0 16px; justify-content: center; }
+	.pf-field-good { border-color: $green-btn; }
+	.pf-field-bad { border-color: $coral; }
+	.pf-input { height: 54px; font-family: 'BoardWord'; font-weight: 700; font-size: 22px; color: $ink; text-align: center; }
+	.pf-count { text-align: center; font-size: 13px; color: $ink2; margin-top: 8px; }
+	.pf-count-n { font-family: 'HQNum'; font-weight: 700; color: $ink; }
+
+	.pf-ok { align-items: center; }
+	.pf-okmark { width: 64px; height: 64px; border-radius: 32px; background-color: $green-btn; box-shadow: 0 4px 0 $green-edge; align-items: center; justify-content: center; }
+	.pf-okmark-t { font-size: 34px; font-weight: 700; color: #FFFFFF; }
+
+	.pf-ans { padding: 14px; border-radius: 18px; background-color: $green-soft; align-items: center; }
+	.pf-ans-k { font-size: 12px; font-weight: 700; color: $green-deep; }
+	.pf-ans-w { margin-top: 2px; }
+	.pf-ans-big { font-family: 'BoardWord'; font-weight: 700; font-size: 40px; line-height: 46px; color: $green-deep; text-align: center; }
+	.pf-base { justify-content: center; margin-top: 6px; }
+	.pf-base-t { font-size: 13px; color: $ink2; }
+	.pf-base-w { font-family: 'BoardWord'; font-size: 13px; font-weight: 700; color: $ink; }
+	.pf-diff { margin-top: 10px; background-color: $paper; border-radius: 12px; padding: 10px 12px; align-self: stretch; }
+	.pf-diff-r { align-items: flex-start; }
+	.pf-diff-k { width: 44px; font-size: 13px; color: $ink2; margin-right: 10px; }
+	.pf-diff-w { font-family: 'BoardWord'; font-size: 20px; font-weight: 700; color: $ink2; }
+	.pf-diff-x { color: $coral-deep; text-decoration-line: line-through; }
+	.pf-diff-add { color: $green-deep; text-decoration-line: underline; }
+	.pf-copylabel { text-align: center; font-weight: 700; font-size: 15px; color: $ink; }
+	.pf-miss { text-align: center; font-size: 13px; color: $coral-deep; font-weight: 700; }
+	.pf-dockhint { text-align: center; font-size: 12px; color: $ink3; margin-top: 8px; }
+</style>

@@ -1,0 +1,98 @@
+<template>
+	<!-- 「音标怎么打」(网页 components/phonetics/IpaHowTo.tsx skin="eh"): 第一次打开键盘自动放一遍,键盘右上角「怎么打?」随时再看。
+	     用真的键和真的格子演示打 bed: 看词 → 点 b → 点橙色的 e → 点 d → 交。每步约 2.6 秒自动换下一步,下面的圆点可以点回任意一步;
+	     点「下一步」或圆点就不再自动放。页面用 v-if 控制有没有,关掉发 close。 -->
+	<eh-sheet title="音标怎么打" @close="emit('close')">
+		<view class="phh-demo">
+			<view class="eh-row phh-wordrow">
+				<text class="phh-word">bed</text>
+				<text class="phh-mean">床</text>
+			</view>
+			<ph-slots :slots="slots" :editable="[0, 1, 2]" :cursor="cursor" :correct="[]" size="lg" />
+			<view class="phh-keys">
+				<ph-key v-for="k in DEMO_KEYS" :key="k" :k="k" :demo="true" :pressed="pressing == k" />
+			</view>
+			<view v-if="last" class="eh-btn eh-btn-primary phh-fake"><text class="eh-btn-t">看看对不对</text></view>
+		</view>
+
+		<text class="phh-text"><text class="phh-text-b">{{ '第 ' + (step + 1) + ' 步 ' }}</text><text class="phh-text">{{ STEPS[step]['text'] }}</text></text>
+		<text v-if="last" class="eh-t-sm phh-stress">有的词格子最前面印着 ˈ,那是重音记号,已经帮你印好了,不用填。</text>
+
+		<view class="eh-row phh-foot">
+			<view class="eh-row eh-grow phh-dots">
+				<view v-for="(s, i) in STEPS" :key="i" class="phh-dotbtn" @click="goto(i)">
+					<view :class="i == step ? 'phh-dot phh-dot-on' : 'phh-dot'" />
+				</view>
+			</view>
+			<view v-if="!last" class="eh-btn eh-btn-sm eh-btn-ghost phh-next" hover-class="eh-btn-down" @click="goto(step + 1)"><text class="eh-btn-t-ink">下一步</text></view>
+			<view class="eh-btn eh-btn-sm eh-btn-primary" hover-class="eh-btn-down" @click="emit('close')"><text class="eh-btn-t-sm">我会了,开始写</text></view>
+		</view>
+	</eh-sheet>
+</template>
+
+<script setup lang="ts">
+	const emit = defineEmits(['close'])
+
+	const ANSWER = ['b', 'e', 'd']
+	/** 演示键盘: 三个要按的键 + 几个旁边的键,看着像一小块真键盘 */
+	const DEMO_KEYS = ['p', 'b', 't', 'd', 'æ', 'e', 'ɪ']
+	const STEPS: any[] = [
+		{ press: '', text: '先看单词 bed(床),心里读一读。三个格子 = 三个音,一格放一个音' },
+		{ press: 'b', text: '第一个音是 /b/:点 b 这个键。点了会读出 /b/ 这个音,听着像就对了' },
+		{ press: 'e', text: '中间是元音,元音都是橙色键:点 e' },
+		{ press: 'd', text: '最后一个音 /d/:点 d。格子会自己跳到下一格' },
+		{ press: '', text: '填满了,点下面的「看看对不对」(整页版叫「交卷」)。点错了按「退格」' },
+	]
+	const STEP_MS = [2600, 2800, 2600, 2600, 3600]
+
+	const step = ref(0)
+	const auto = ref(true)
+	let timer = 0
+
+	const filled = computed((): number => {
+		let n = 0
+		for (let i = 1; i <= step.value; i++) { if (String(STEPS[i]['press']) != '') n++ }
+		return n
+	})
+	const slots = computed((): (string | null)[] => ANSWER.map((p: string, i: number): string | null => (i < filled.value ? p : null)))
+	const cursor = computed((): number => (filled.value < ANSWER.length ? filled.value : -1))
+	const pressing = computed((): string => String(STEPS[step.value]['press']))
+	const last = computed((): boolean => step.value == STEPS.length - 1)
+
+	function arm() {
+		if (timer != 0) { clearTimeout(timer); timer = 0 }
+		if (!auto.value) return
+		timer = setTimeout(() => {
+			timer = 0
+			step.value = (step.value + 1) % STEPS.length
+			arm()
+		}, STEP_MS[step.value])
+	}
+	function goto(i: number) {
+		auto.value = false
+		step.value = i
+		arm()
+	}
+	onMounted(() => { arm() })
+	onUnmounted(() => { if (timer != 0) clearTimeout(timer) })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.phh-demo { margin-top: 10px; padding: 18px 14px 14px; border-radius: 18px; background-color: $paper2; align-items: center; }
+	.phh-wordrow { margin-bottom: 12px; }
+	.phh-word { font-size: 40px; line-height: 46px; font-weight: 700; color: $ink; font-family: 'BoardWord'; }
+	.phh-mean { font-size: 15px; font-weight: 600; color: $ink2; margin-left: 8px; }
+	.phh-keys { flex-direction: row; width: 100%; margin-top: 12px; padding-left: 4px; }
+	.phh-fake { width: 100%; margin-top: 10px; height: 46px; }
+	.phh-text { margin-top: 14px; min-height: 60px; font-size: 16px; line-height: 27px; color: $ink; }
+	.phh-text-b { font-size: 16px; line-height: 27px; font-weight: 700; color: $orange-deep; }
+	.phh-stress { margin-top: 4px; }
+	.phh-foot { margin-top: 16px; }
+	.phh-dots { }
+	.phh-dotbtn { width: 24px; height: 36px; align-items: center; justify-content: center; }
+	.phh-dot { width: 8px; height: 8px; border-radius: 4px; background-color: $edge; }
+	.phh-dot-on { width: 20px; background-color: $orange; }
+	.phh-next { margin-right: 8px; }
+</style>

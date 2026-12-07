@@ -1,0 +1,82 @@
+<template>
+	<!-- 一本书顶上那张进度卡(网页 book.css .eh-bk-hero / .eh-bk-prog-hero,两页同一个样子):
+	     手机: 书封 92 | 百分比 + 条 + 一两句话,主按钮在下面整宽;≥ 900: 书封 124 占两行,主按钮在右边底下。
+	     lines: 每行一组 [{ t: 字, b: true = 加粗用数字字体 }](网页 .eh-bk-pace 里的 <b>)。 -->
+	<view class="eh-card" :style="{ width: width + 'px', padding: pad + 'px' }">
+		<view class="eh-row-top">
+			<eh-jacket :book="book" :width="coverW" :progress="pct" :reading="!done" />
+			<view class="eh-grow" :style="{ marginLeft: gapX + 'px', minHeight: (wide ? coverH : 0) + 'px' }">
+				<view class="eh-row eh-wrap uh-pctrow">
+					<text :class="done ? 'uh-pct uh-c-green' : 'uh-pct uh-c-orange'" :style="{ fontSize: pctSize + 'px', lineHeight: Math.round(pctSize * 1.2) + 'px' }">{{ fixed0(pct) }}%</text>
+					<text class="uh-label">{{ label }}</text>
+				</view>
+				<view class="uh-bar">
+					<view class="uh-bar-i" :style="{ width: Math.min(100, Math.max(0, pct)) + '%', backgroundColor: done ? '#2FA84F' : '#FF6B35' }" />
+				</view>
+				<view class="uh-pace">
+					<text v-for="(ln, li) in lines" :key="li" class="uh-pace-t"><text v-for="(s, si) in ln" :key="si" :class="s['b'] == true ? 'uh-pace-t uh-pace-b' : 'uh-pace-t'">{{ s['t'] }}</text></text>
+				</view>
+				<template v-if="wide && cta != ''">
+					<view class="eh-grow" />
+					<view :class="ctaGreen ? 'eh-btn eh-btn-green uh-cta' : 'eh-btn eh-btn-primary uh-cta'" :hover-class="ctaGreen ? 'uh-down-green' : 'eh-btn-down'" @click="emit('cta')">
+						<image v-if="ctaIcon" class="uh-cta-ico" src="/static/icons/play-white.png" mode="aspectFit" />
+						<text class="eh-btn-t uh-cta-t" :style="{ maxWidth: ctaTextW + 'px' }">{{ cta }}</text>
+					</view>
+				</template>
+			</view>
+		</view>
+		<view v-if="!wide && cta != ''" :class="ctaGreen ? 'eh-btn eh-btn-green uh-cta' : 'eh-btn eh-btn-primary uh-cta'" :hover-class="ctaGreen ? 'uh-down-green' : 'eh-btn-down'" @click="emit('cta')">
+			<image v-if="ctaIcon" class="uh-cta-ico" src="/static/icons/play-white.png" mode="aspectFit" />
+			<text class="eh-btn-t uh-cta-t" :style="{ maxWidth: ctaTextW + 'px' }">{{ cta }}</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+	import { fixed0 } from '@/common/ubModel'
+
+	const props = withDefaults(defineProps<{
+		book: any
+		width: number
+		pct: number
+		done: boolean
+		label: string
+		lines: any[]
+		cta?: string
+		ctaGreen?: boolean
+		ctaIcon?: boolean
+	}>(), { cta: '', ctaGreen: false, ctaIcon: false })
+	const emit = defineEmits(['cta'])
+
+	const wide = computed((): boolean => screen.width >= 900)
+	const pad = computed((): number => (wide.value ? 20 : 16))
+	const gapX = computed((): number => (wide.value ? 22 : 16))
+	const coverW = computed((): number => (wide.value ? 124 : 92))
+	const coverH = computed((): number => (coverW.value * 350) / 248)
+	const pctSize = computed((): number => (wide.value ? 38 : 32))
+	/** 主按钮里的字最多多宽(网页 eh-trunc: 放不下就省略) */
+	const ctaTextW = computed((): number => {
+		const inner = props.width - pad.value * 2 - (wide.value ? coverW.value + gapX.value : 0)
+		return Math.max(60, inner - 44 - (props.ctaIcon ? 26 : 0))
+	})
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	/* 网页 baseline 对齐;App 没有 baseline,底对齐 + 小字往上抬一点 */
+	.uh-pctrow { align-items: flex-end; }
+	.uh-pct { font-family: 'HQNum'; font-weight: 700; margin-right: 6px; }
+	.uh-c-orange { color: $orange-deep; }
+	.uh-c-green { color: $green-deep; }
+	.uh-label { font-size: 13px; line-height: 19px; font-weight: 700; color: $ink2; margin-bottom: 1px; }
+	.uh-bar { height: 10px; border-radius: 5px; background-color: #F2E6D9; overflow: hidden; margin-top: 8px; }
+	.uh-bar-i { height: 10px; border-radius: 5px; }
+	.uh-pace { margin-top: 8px; }
+	.uh-pace-t { font-size: 13px; line-height: 20px; color: $ink2; }
+	.uh-pace-b { color: $ink; font-family: 'HQNum'; font-weight: 700; }
+	.uh-cta { margin-top: 14px; }
+	.uh-cta-ico { width: 18px; height: 18px; margin-right: 8px; }
+	.uh-cta-t { lines: 1; text-overflow: ellipsis; }
+	.uh-down-green { transform: translateY(3px); box-shadow: 0 1px 0 $green-edge; }
+</style>

@@ -1,0 +1,525 @@
+<template>
+	<!-- 看直播(网页 pages/StudentLiveWatch.tsx + hooks/useLiveSocket + components/DanmakuOverlay)。
+	     App 里一律放 HLS(hls_url): iOS 原生只认它,安卓播放器也认;网页上安卓走的 FLV 低延迟那条 App 没有。
+	     播放地址是按人签的短时票据,快过期时续签 —— 续签只换「下次重连用的地址」,不重建播放器(重建就是画面黑一下)。
+	     断了自己恢复: 播放器报错 / 流结束了(老师断网重推)/ 在放却 10 秒画面不动 → 自动重连,间隔 1→2→4→8→15 秒,画面动起来清零。
+	     老师还没开播每 5 秒自动再试;下课了停下。原生全屏会丢水印和弹幕,所以不给原生全屏按钮(手机横过来画面会变大)。 -->
+	<view class="lw-screen" :style="{ height: (screen.height - kbH) + 'px' }">
+		<!-- 顶栏 -->
+		<view class="lw-top" :style="{ paddingTop: (screen.topInset + 6) + 'px' }">
+			<view class="eh-row lw-top-in" :style="{ width: frameW + 'px' }">
+				<view class="lw-back" hover-class="eh-press" @click="leave"><image class="lw-back-ico" src="/static/icons/back-white.png" mode="aspectFit" /></view>
+				<view class="eh-grow pr-ml8">
+					<text class="lw-top-t">{{ title != '' ? title : '线上课堂' }}</text>
+					<view v-if="status == 'playing'" class="eh-row lw-top-subrow">
+						<view class="lw-dot" :style="{ opacity: blinkOn ? 1 : 0.35 }" />
+						<text class="lw-top-sub">直播中</text>
+					</view>
+					<text v-else class="lw-top-sub">{{ subText }}</text>
+				</view>
+			</view>
+		</view>
+
+		<scroll-view direction="vertical" class="eh-grow" :scroll-top="scrollTop">
+			<view :style="{ width: frameW + 'px', alignSelf: 'center', paddingTop: wide ? '16px' : '0px' }">
+				<!-- 画面 -->
+				<view :class="wide ? 'lw-frame lw-frame-w' : 'lw-frame'" :style="{ width: frameW + 'px', height: frameH + 'px' }">
+					<video v-if="status == 'playing' && playSrc != ''" :key="videoKey" id="lwvid" class="lw-video" :style="{ width: frameW + 'px', height: videoH + 'px' }"
+						:src="playSrc" :controls="true" :autoplay="true" :show-fullscreen-btn="false" :show-progress="false" :enable-progress-gesture="false"
+						:page-gesture="false" object-fit="contain"
+						@play="onPlay" @pause="onPause" @timeupdate="onTimeUpdate" @ended="onStreamFail" @error="onStreamFail" />
+
+					<!-- 弹幕: 从水印下面一行开始、到控制条上面为止,不压水印也不压控制条 -->
+					<view v-if="status == 'playing' && danmakuOn && shownDanmaku.length > 0" class="lw-dm" :style="{ width: dmW + 'px', top: '34px', bottom: (wide ? 52 : 60) + 'px' }">
+						<view v-for="d in shownDanmaku" :key="num(d['id'])" class="lw-dm-i">
+							<text class="lw-dm-t"><text :class="str(d['role']) == 'teacher' ? 'lw-dm-n lw-dm-n-t' : 'lw-dm-n'">{{ str(d['name']) + ' ' }}</text><text class="lw-dm-c">{{ str(d['content']) }}</text></text>
+						</view>
+					</view>
+
+					<!-- 身份水印。录播那份是服务端烧进画面的;任何浮层都不压它 -->
+					<text v-if="watermark != '' && status == 'playing'" :class="wide ? 'lw-wm lw-wm-w' : 'lw-wm'" :style="{ maxWidth: (frameW - 16) + 'px' }">{{ watermark }}</text>
+
+					<!-- 没在放的时候盖一层: 插画 + 一句话 + 按钮 -->
+					<view v-if="status != 'playing'" class="lw-ov">
+						<image :class="wide ? 'lw-ov-img lw-ov-img-w' : 'lw-ov-img'" :src="asset(ovArt)" mode="aspectFit" />
+						<text class="eh-h2 lw-ov-h">{{ ovTitle }}</text>
+						<text class="lw-ov-p">{{ ovDesc }}</text>
+						<view v-if="status == 'ended'" class="eh-btn eh-btn-primary lw-ov-btn" hover-class="eh-btn-down" @click="leave"><text class="eh-btn-t lw-ov-btn-t">返回</text></view>
+						<view v-else-if="status != 'loading'" class="eh-row lw-ov-acts">
+							<view v-if="notClass" class="eh-btn eh-btn-primary lw-ov-btn" hover-class="eh-btn-down" @click="leave"><text class="eh-btn-t lw-ov-btn-t">返回</text></view>
+							<view :class="notClass ? 'eh-btn lw-ov-ghost lw-ov-btn pr-ml8' : 'eh-btn eh-btn-primary lw-ov-btn'" hover-class="eh-btn-down" @click="retryNow">
+								<text :class="notClass ? 'eh-btn-t lw-ov-ghost-t lw-ov-btn-t' : 'eh-btn-t lw-ov-btn-t'">{{ status == 'waiting' ? '现在再试一次' : '重新连接' }}</text>
+							</view>
+						</view>
+					</view>
+				</view>
+
+				<!-- 自动重连提示: 画面下面一条,不挡画面和水印;弹幕和心跳照常 -->
+				<view v-if="status == 'playing' && reconnecting > 0" :class="wide ? 'eh-row lw-rebar lw-rebar-w' : 'eh-row lw-rebar'">
+					<view class="lw-pulse" :style="{ opacity: blinkOn ? 1 : 0.35 }" />
+					<text class="eh-grow lw-rebar-t">{{ (reconnecting <= 2 ? '画面断了,正在重新连接…' : ('还没连上,继续重试中(第 ' + reconnecting + ' 次)')) + (wsOpen ? ' 弹幕照常能发。' : '') }}</text>
+					<view v-if="reconnecting > 2" class="eh-btn lw-rebar-btn" hover-class="eh-btn-down" @click="reconnectNow"><text class="lw-rebar-btn-t">立即重连</text></view>
+				</view>
+
+				<!-- 弹幕发送区: 只在直播中 -->
+				<view v-if="status == 'playing'" :class="wide ? 'lw-dmbar lw-dmbar-w' : 'lw-dmbar'">
+					<view class="eh-row lw-dmrow">
+						<view :class="danmakuOn ? 'lw-tog lw-tog-on' : 'lw-tog'" hover-class="eh-press" @click="danmakuOn = !danmakuOn">
+							<text :class="danmakuOn ? 'lw-tog-t lw-tog-t-on' : 'lw-tog-t'">{{ danmakuOn ? '弹幕开' : '弹幕关' }}</text>
+						</view>
+						<input class="eh-grow lw-in" :value="draft" :disabled="muted" :maxlength="200" confirm-type="send" :adjust-position="false"
+							:placeholder="muted ? '老师已暂停你发言' : '说点什么…'" placeholder-style="color: rgba(255,255,255,0.55)"
+							@input="onDraft" @confirm="sendDanmaku" @focus="onInFocus" />
+						<view :class="canSend ? 'eh-row eh-btn eh-btn-primary lw-send' : 'eh-row eh-btn lw-send lw-send-off'" :hover-class="canSend ? 'eh-btn-down' : 'none'" @click="sendDanmaku">
+							<image class="lw-send-ico" src="/static/icons/send-white.png" mode="aspectFit" />
+							<text v-if="screen.width >= 360" :class="canSend ? 'lw-send-t' : 'lw-send-t lw-send-t-off'">发送</text>
+						</view>
+					</view>
+					<text v-if="sendError != ''" class="lw-hint lw-hint-err">{{ sendError }}</text>
+					<view v-else-if="wsFailed" class="eh-row lw-hintrow">
+						<text class="lw-hint lw-hint-warn">弹幕连接断开</text>
+						<view class="lw-hint-btn" hover-class="eh-press" @click="wsRetry"><text class="lw-hint-btn-t">重试</text></view>
+					</view>
+					<text v-else-if="!wsOpen" class="lw-hint">弹幕连接中…</text>
+					<text v-else class="lw-hint">{{ muted ? '老师暂停了你发弹幕,还能照常看课。' : '一次最多 200 个字' }}</text>
+				</view>
+				<text v-if="status == 'playing' && reconnecting == 0 && kbH == 0" :class="wide ? 'lw-info lw-info-w' : 'lw-info'">画面卡住会自己重新连接,不用退出再进。手机横过来看,画面更大。</text>
+				<view :style="{ height: (kbH > 0 ? 8 : 20 + screen.bottomInset) + 'px' }" />
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { post, errStatus, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { getToken } from '@/common/auth'
+	import { num, str, arr } from '@/common/mhText'
+	import { BattleSocket } from '@/common/battleSocket'
+
+	const HEARTBEAT_SEC = 30
+	const MAX_DANMAKU_KEPT = 200
+	const MAX_SHOWN = 8
+	const RECONNECT_DELAYS: number[] = [1000, 2000, 4000, 8000, 15000]
+	const STALL_MS = 10000
+	const WAIT_RETRY_MS = 5000
+	const NOT_CLASS_MSG = '这节课不是你的班级'
+	const WS_MAX_RECONNECT = 5
+
+	const sid = ref(0)
+	/** loading / waiting / ended / playing / error */
+	const status = ref('loading')
+	const message = ref('')
+	const title = ref('')
+	const watermark = ref('')
+	/** 当前播放器用的地址: 只在(重)建播放器时换,续签不碰它 */
+	const playSrc = ref('')
+	const videoKey = ref(0)
+	const reconnecting = ref(0)
+	const blinkOn = ref(true)
+	const kbH = ref(0)
+	const scrollTop = ref(0)
+
+	// 最新一次 join 拿到的地址和过期时间(秒)
+	let credHls = ''
+	let credExp = 0
+	let attempt = 0
+	let reconnectTimer = 0
+	let renewTimer = 0
+	let waitTimer = 0
+	let stallTimer = 0
+	let heartTimer = 0
+	let blinkTimer = 0
+	let kbId = 0
+	let alive = true
+	let hidden = false
+	let blurred = false
+	let videoPlaying = false
+	let lastT = 0
+	let lastProgressAt = 0
+
+	const wide = computed((): boolean => screen.width >= 900)
+	/** 大屏: 画面宽度按屏幕高度收,顶栏和弹幕条都留在屏内(网页 (100dvh - 270px) × 16/9 + 48) */
+	const frameW = computed((): number => {
+		if (!wide.value) return screen.width
+		return Math.floor(Math.min(1180, screen.width - 48, (screen.height - 270) * 16 / 9))
+	})
+	const videoH = computed((): number => Math.round(frameW.value * 9 / 16))
+	/** 手机上画面只有两百来像素高,没在放的时候撑高一点,话和按钮放得下 */
+	const frameH = computed((): number => (status.value != 'playing' && screen.width < 640 ? Math.max(300, videoH.value) : videoH.value))
+	const dmW = computed((): number => Math.min(300, Math.round(frameW.value * 0.46)))
+
+	const notClass = computed((): boolean => status.value == 'error' && message.value == NOT_CLASS_MSG)
+	const ovArt = computed((): string => {
+		if (status.value == 'loading' || status.value == 'waiting') return '/eh/art/classroom.webp'
+		if (status.value == 'ended') return '/eh/art/result-good.webp'
+		if (notClass.value) return '/eh/art/locked.webp'
+		return '/eh/art/error.webp'
+	})
+	const ovTitle = computed((): string => {
+		if (status.value == 'loading') return '正在连接…'
+		if (status.value == 'waiting') return '老师还没开始上课'
+		if (status.value == 'ended') return message.value != '' ? message.value : '这节课已经下课了'
+		if (notClass.value) return NOT_CLASS_MSG
+		return message.value != '' ? message.value : '进入直播间失败,请重试'
+	})
+	const ovDesc = computed((): string => {
+		if (status.value == 'loading') return '马上就进教室。'
+		if (status.value == 'waiting') return '开播后会自动进来,不用一直点。'
+		if (status.value == 'ended') return '下课的课都在「线上课堂」里,有回放的会写「可以看回放」。'
+		if (notClass.value) return '可能是链接发错了,或者你还没进这个班。跟老师说一声就好。'
+		return '多半是网络不太好。网好了点「重新连接」。'
+	})
+	const subText = computed((): string => {
+		if (status.value == 'waiting') return '还没开始 · 开播后自动进来'
+		if (status.value == 'ended') return '已下课'
+		if (status.value == 'error') return notClass.value ? '进不去这节课' : '没连上'
+		return '正在连接…'
+	})
+
+	// ---------------------------------------------------------------- 进教室 / 续签 / 重连
+	function clearTimer(t: number): number {
+		if (t != 0) clearTimeout(t)
+		return 0
+	}
+
+	/** 换一次播放地址。enter = 照实显示原因;renew = 只有下课了才停;reconnect = 网络错继续重连 */
+	function join(mode: string): Promise<boolean> {
+		return post<any>('/student/live/sessions/' + sid.value + '/join', {}).then((c: any): boolean => {
+			if (!alive) return false
+			credHls = str(c['hls_url'])
+			credExp = num(c['expires_at'])
+			title.value = str(c['title'])
+			watermark.value = str(c['watermark'])
+			scheduleRenew()
+			if (mode != 'renew') status.value = 'playing'
+			return true
+		}).catch((e: any): boolean => {
+			if (!alive) return false
+			const st = errStatus(e)
+			const msg = errText(e, '')
+			if (st == 409 && msg.indexOf('下课') >= 0) {
+				status.value = 'ended'
+				message.value = '这节课已经下课了'
+				onLeavePlaying()
+			} else if (mode == 'renew') {
+				// 续签失败: 已经连上的流不受影响,下次重连时再换
+			} else if (mode == 'reconnect' && (st == 0 || st >= 500)) {
+				// 网络 / 服务器临时出错: 调用方接着排下一次重连
+			} else if (st == 409) {
+				status.value = 'waiting'
+				message.value = '老师还没开始上课,开播后会自动进来'
+				onLeavePlaying()
+			} else if (st == 403) {
+				status.value = 'error'
+				message.value = NOT_CLASS_MSG
+				onLeavePlaying()
+			} else {
+				status.value = 'error'
+				message.value = '进入直播间失败,请重试'
+				onLeavePlaying()
+			}
+			return false
+		})
+	}
+
+	/** join 成功就(重)建播放器;重连时网络还没好就接着排下一次 */
+	function startPlayback(mode: string) {
+		join(mode).then((ok: boolean) => {
+			if (!alive) return
+			if (ok) {
+				playSrc.value = credHls
+				videoKey.value = videoKey.value + 1
+				lastProgressAt = Date.now()
+				lastT = 0
+				onEnterPlaying()
+			} else if (mode == 'reconnect' && attempt > 0) {
+				scheduleReconnect()
+			}
+		})
+	}
+
+	function scheduleReconnect() {
+		if (reconnectTimer != 0 || status.value != 'playing') return
+		const n = attempt
+		attempt = n + 1
+		reconnecting.value = n + 1
+		reconnectTimer = setTimeout(() => {
+			reconnectTimer = 0
+			startPlayback('reconnect')
+		}, RECONNECT_DELAYS[Math.min(n, RECONNECT_DELAYS.length - 1)])
+	}
+	function reconnectNow() {
+		reconnectTimer = clearTimer(reconnectTimer)
+		startPlayback('reconnect')
+	}
+	function retryNow() {
+		status.value = 'loading'
+		startPlayback('enter')
+	}
+
+	/** 票据快过期时续签: 只换地址(下次重连用),顺带确认这节课还在上 */
+	function scheduleRenew() {
+		renewTimer = clearTimer(renewTimer)
+		const msLeft = credExp * 1000 - Date.now() - 30000
+		renewTimer = setTimeout(() => {
+			renewTimer = 0
+			join('renew')
+		}, Math.max(10000, msLeft))
+	}
+
+	// ---------------------------------------------------------------- 在放 / 不在放
+	function onEnterPlaying() {
+		if (waitTimer != 0) { clearInterval(waitTimer); waitTimer = 0 }
+		if (stallTimer == 0) stallTimer = setInterval(checkStall, 2000)
+		if (heartTimer == 0) heartTimer = setInterval(sendHeartbeat, HEARTBEAT_SEC * 1000)
+		if (ws == null && !wsFailed.value) wsConnect()
+	}
+	/** 下课 / 出错 / 等开播: 别再排重连、别再记心跳,弹幕连接也关掉 */
+	function onLeavePlaying() {
+		reconnectTimer = clearTimer(reconnectTimer)
+		attempt = 0
+		reconnecting.value = 0
+		if (stallTimer != 0) { clearInterval(stallTimer); stallTimer = 0 }
+		if (heartTimer != 0) { clearInterval(heartTimer); heartTimer = 0 }
+		playSrc.value = ''
+		videoPlaying = false
+		wsClose()
+		if (status.value == 'waiting') {
+			if (waitTimer == 0) waitTimer = setInterval(() => { if (status.value == 'waiting') startPlayback('enter') }, WAIT_RETRY_MS)
+		} else if (waitTimer != 0) {
+			clearInterval(waitTimer)
+			waitTimer = 0
+		}
+	}
+
+	function onPlay() { videoPlaying = true; lastProgressAt = Date.now() }
+	function onPause() { videoPlaying = false }
+	function onStreamFail() {
+		// 播放器报错 / 服务器把流关了(老师断网 / 重新开播): 重连
+		if (status.value == 'playing') scheduleReconnect()
+	}
+	function onTimeUpdate(e: UniVideoTimeUpdateEvent) {
+		const t = e.detail.currentTime
+		if (t > lastT + 0.1) {
+			lastT = t
+			lastProgressAt = Date.now()
+			if (attempt > 0) {
+				attempt = 0
+				reconnecting.value = 0
+			}
+		}
+	}
+	/** 在放(没暂停、没切到后台)但画面 10 秒没往前走 = 卡死了 */
+	function checkStall() {
+		const now = Date.now()
+		if (hidden || !videoPlaying || status.value != 'playing') {
+			lastProgressAt = now
+			return
+		}
+		if (now - lastProgressAt > STALL_MS) {
+			lastProgressAt = now
+			scheduleReconnect()
+		}
+	}
+	/** 观看心跳 + 切屏计数(和网页同一个口径);正在重连、画面没在动,这段不算观看时长 */
+	function sendHeartbeat() {
+		if (status.value != 'playing' || attempt > 0) return
+		post<any>('/student/live/sessions/' + sid.value + '/heartbeat', { seconds: HEARTBEAT_SEC, blurred: blurred }).catch(() => {})
+		blurred = false
+	}
+
+	// ---------------------------------------------------------------- 弹幕
+	const danmaku = ref<any[]>([])
+	const danmakuOn = ref(true)
+	const muted = ref(false)
+	const draft = ref('')
+	const sendError = ref('')
+	const wsOpen = ref(false)
+	const wsFailed = ref(false)
+	let ws: BattleSocket | null = null
+	let wsAttempt = 0
+	let wsTimer = 0
+	let wsBeat = 0
+	let errTimer = 0
+
+	const shownDanmaku = computed((): any[] => danmaku.value.slice(Math.max(0, danmaku.value.length - MAX_SHOWN)))
+	const canSend = computed((): boolean => !muted.value && draft.value.trim() != '' && wsOpen.value)
+
+	function appendDanmaku(items: any[]) {
+		const merged = danmaku.value.concat(items)
+		danmaku.value = merged.length > MAX_DANMAKU_KEPT ? merged.slice(merged.length - MAX_DANMAKU_KEPT) : merged
+	}
+
+	function wsConnect() {
+		if (!alive || status.value != 'playing' || getToken() == '') return
+		const s = new BattleSocket('/live/ws/' + sid.value, false)
+		ws = s
+		s.on('history', (e: any) => { danmaku.value = arr(e['items']) })
+		s.on('danmaku_batch', (e: any) => { appendDanmaku(arr(e['items'])) })
+		s.on('deleted', (e: any) => {
+			const id = num(e['id'])
+			danmaku.value = danmaku.value.filter((d: any): boolean => num(d['id']) != id)
+		})
+		s.on('cleared', (_: any) => { danmaku.value = [] })
+		s.on('you_are_muted', (_: any) => { muted.value = true })
+		s.on('you_are_unmuted', (_: any) => { muted.value = false })
+		s.on('error', (e: any) => {
+			if (str(e['code']) == 'muted') muted.value = true
+			sendError.value = str(e['message']) != '' ? str(e['message']) : '发送失败'
+			errTimer = clearTimer(errTimer)
+			errTimer = setTimeout(() => { errTimer = 0; sendError.value = '' }, 2500)
+		})
+		s.on('close', (_: any) => { onWsDown(s) })
+		s.connect(() => {
+			if (ws !== s) return
+			wsOpen.value = true
+			wsFailed.value = false
+			wsAttempt = 0
+			if (wsBeat == 0) wsBeat = setInterval(() => {
+				if (ws != null) ws!.send({ type: 'heartbeat' } as UTSJSONObject)
+			}, 15000)
+		}, () => { onWsDown(s) })
+	}
+	function onWsDown(s: BattleSocket) {
+		if (ws !== s) return
+		wsOpen.value = false
+		if (wsBeat != 0) { clearInterval(wsBeat); wsBeat = 0 }
+		ws = null
+		s.close()
+		if (!alive || status.value != 'playing') return
+		if (wsAttempt < WS_MAX_RECONNECT) {
+			const delay = Math.min(1000 * Math.pow(2, wsAttempt), 8000)
+			wsAttempt++
+			wsTimer = clearTimer(wsTimer)
+			wsTimer = setTimeout(() => { wsTimer = 0; wsConnect() }, delay)
+		} else {
+			wsFailed.value = true
+		}
+	}
+	function wsClose() {
+		wsTimer = clearTimer(wsTimer)
+		if (wsBeat != 0) { clearInterval(wsBeat); wsBeat = 0 }
+		const s = ws
+		ws = null
+		wsOpen.value = false
+		if (s != null) s.close()
+	}
+	function wsRetry() {
+		wsAttempt = 0
+		wsFailed.value = false
+		wsClose()
+		wsConnect()
+	}
+
+	function onDraft(e: UniInputEvent) { draft.value = e.detail.value }
+	function sendDanmaku() {
+		const text = draft.value.trim()
+		if (text == '' || muted.value || ws == null) return
+		if (ws!.send({ type: 'danmaku', content: text } as UTSJSONObject)) draft.value = ''
+	}
+	function onInFocus() {
+		// 键盘弹出后把输入条滚进屏内
+		setTimeout(() => { scrollTop.value = scrollTop.value == 99999 ? 99998 : 99999 }, 120)
+	}
+
+	function leave() {
+		const pages = getCurrentPages()
+		if (pages.length > 1) uni.navigateBack({})
+		else go('/student/live')
+	}
+
+	onLoad((q: OnLoadOptions) => {
+		sid.value = parseInt(q['id'] ?? '0')
+		startPlayback('enter')
+		kbId = uni.onKeyboardHeightChange((r: OnKeyboardHeightChangeResult) => { kbH.value = r.height })
+	})
+	onShow(() => {
+		refreshScreen()
+		hidden = false
+		if (blinkTimer == 0) blinkTimer = setInterval(() => { blinkOn.value = !blinkOn.value }, 700)
+		uni.setNavigationBarColor({ frontColor: '#ffffff', backgroundColor: '#2B2118' })
+	})
+	onHide(() => {
+		hidden = true
+		blurred = true
+		if (blinkTimer != 0) { clearInterval(blinkTimer); blinkTimer = 0 }
+	})
+	onUnload(() => {
+		alive = false
+		reconnectTimer = clearTimer(reconnectTimer)
+		renewTimer = clearTimer(renewTimer)
+		errTimer = clearTimer(errTimer)
+		if (waitTimer != 0) { clearInterval(waitTimer); waitTimer = 0 }
+		if (stallTimer != 0) { clearInterval(stallTimer); stallTimer = 0 }
+		if (heartTimer != 0) { clearInterval(heartTimer); heartTimer = 0 }
+		if (blinkTimer != 0) { clearInterval(blinkTimer); blinkTimer = 0 }
+		wsClose()
+		if (kbId != 0) uni.offKeyboardHeightChange(kbId)
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.lw-screen { background-color: $ink; }
+	.lw-top { background-color: $ink; border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: rgba(255, 255, 255, 0.08); align-items: center; }
+	.lw-top-in { align-items: center; min-height: 56px; padding: 4px 12px 8px; }
+	.lw-back { width: 44px; height: 44px; border-radius: 12px; background-color: rgba(255, 255, 255, 0.1); align-items: center; justify-content: center; }
+	.lw-back-ico { width: 20px; height: 20px; }
+	.lw-top-t { font-size: 16px; line-height: 21px; font-weight: 700; color: #FFFFFF; lines: 1; text-overflow: ellipsis; }
+	.lw-top-subrow { align-items: center; margin-top: 2px; }
+	.lw-top-sub { font-size: 12px; line-height: 17px; color: rgba(255, 255, 255, 0.72); margin-top: 2px; }
+	.lw-dot { width: 8px; height: 8px; border-radius: 4px; background-color: $rose; margin-right: 6px; margin-top: 2px; }
+	.lw-frame { background-color: #000000; overflow: hidden; }
+	.lw-frame-w { border-radius: 18px; }
+	.lw-video { position: absolute; left: 0; top: 0; }
+	.lw-wm { position: absolute; top: 8px; right: 8px; padding: 3px 8px; border-radius: 6px; background-color: rgba(0, 0, 0, 0.42); color: rgba(255, 255, 255, 0.86); font-size: 11px; line-height: 15px; z-index: 6; }
+	.lw-wm-w { font-size: 12px; top: 10px; right: 10px; }
+	.lw-dm { position: absolute; right: 0; justify-content: flex-end; padding: 0 8px; overflow: hidden; z-index: 4; }
+	.lw-dm-i { align-self: flex-end; padding: 4px 10px; border-radius: 12px; background-color: rgba(0, 0, 0, 0.35); margin-top: 6px; }
+	.lw-dm-t { font-size: 14px; line-height: 19px; color: rgba(255, 255, 255, 0.95); }
+	.lw-dm-n { font-weight: 700; color: #00D9FF; font-size: 14px; }
+	.lw-dm-n-t { color: #FFD23F; }
+	.lw-dm-c { color: rgba(255, 255, 255, 0.95); font-size: 14px; }
+	.lw-ov { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 7; background-color: #2B2118; align-items: center; justify-content: center; padding: 16px; }
+	.lw-ov-img { width: 72px; height: 72px; margin-bottom: 6px; }
+	.lw-ov-img-w { width: 108px; height: 108px; }
+	.lw-ov-h { color: #FFFFFF; text-align: center; }
+	.lw-ov-p { font-size: 14px; line-height: 21px; color: rgba(255, 255, 255, 0.82); text-align: center; margin-top: 4px; margin-bottom: 12px; max-width: 420px; }
+	.lw-ov-acts { justify-content: center; }
+	.lw-ov-btn { height: 46px; padding: 0 18px; }
+	.lw-ov-btn-t { font-size: 15px; }
+	.lw-ov-ghost { background-color: rgba(255, 255, 255, 0.1); border-width: 1.5px; border-style: solid; border-color: rgba(255, 255, 255, 0.3); box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); }
+	.lw-ov-ghost-t { color: #FFFFFF; }
+	.lw-rebar { align-items: center; padding: 10px 14px; background-color: $amber-soft; }
+	.lw-rebar-w { border-radius: 14px; margin-top: 10px; }
+	.lw-pulse { width: 10px; height: 10px; border-radius: 5px; background-color: $yellow-deep; margin-right: 10px; }
+	.lw-rebar-t { font-size: 14px; line-height: 20px; font-weight: 700; color: $ink; }
+	.lw-rebar-btn { height: 36px; padding: 0 12px; border-radius: 10px; background-color: #FFFFFF; margin-left: 10px; box-shadow: 0 2px 0 $edge; }
+	.lw-rebar-btn-t { font-size: 13px; font-weight: 700; color: $ink; }
+	.lw-dmbar { padding: 10px 12px 4px; border-top-width: 1px; border-top-style: solid; border-top-color: rgba(255, 255, 255, 0.08); }
+	.lw-dmbar-w { border-top-width: 0px; padding: 12px 0 4px; }
+	.lw-dmrow { align-items: center; }
+	.lw-tog { height: 44px; padding: 0 12px; border-radius: 12px; background-color: rgba(255, 255, 255, 0.1); justify-content: center; margin-right: 8px; }
+	.lw-tog-on { background-color: rgba(31, 162, 224, 0.28); }
+	.lw-tog-t { font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, 0.72); }
+	.lw-tog-t-on { color: $sky-soft; }
+	.lw-in { height: 44px; border-radius: 12px; background-color: rgba(255, 255, 255, 0.1); color: #FFFFFF; padding: 0 12px; font-size: 16px; }
+	.lw-send { height: 44px; padding: 0 14px; margin-left: 8px; align-items: center; }
+	.lw-send-off { background-color: rgba(255, 255, 255, 0.12); box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); }
+	.lw-send-ico { width: 16px; height: 16px; }
+	.lw-send-t { font-size: 15px; font-weight: 700; color: #FFFFFF; margin-left: 6px; }
+	.lw-send-t-off { color: rgba(255, 255, 255, 0.5); }
+	.lw-hintrow { align-items: center; margin-top: 6px; }
+	.lw-hint { font-size: 12px; line-height: 17px; color: rgba(255, 255, 255, 0.62); margin-top: 6px; }
+	.lw-hint-err { color: $coral-soft; font-weight: 700; }
+	.lw-hint-warn { color: #FFB020; font-weight: 700; margin-top: 0px; }
+	.lw-hint-btn { height: 32px; padding: 0 10px; border-radius: 8px; background-color: rgba(255, 255, 255, 0.12); margin-left: 6px; justify-content: center; }
+	.lw-hint-btn-t { font-size: 12px; font-weight: 700; color: #FFFFFF; }
+	.lw-info { font-size: 13px; line-height: 21px; color: rgba(255, 255, 255, 0.62); padding: 6px 12px 0; }
+	.lw-info-w { padding: 4px 0 0; }
+</style>

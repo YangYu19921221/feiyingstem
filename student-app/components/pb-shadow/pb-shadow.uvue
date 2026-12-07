@@ -1,0 +1,156 @@
+<template>
+	<!-- 挑战同学的影子(网页 components/pet/ShadowChallenge.tsx)。影子 = 同学的宠物 + 他平时答题的水平,电脑替他打,不用他在线。
+	     规则在后端 services/pet_shadow(只能挑战同班的、一个同学一天一次、吃一场对战场数)。只列正向的东西,不排名次。
+	     点「挑战」发 start(同学的 id),页面去开这一场;「我的影子战报」在这里自己取(取的时候顺手标成看过)。 -->
+	<view v-if="data != null && data['enabled'] === true">
+		<view class="eh-section-head">
+			<text class="eh-h2">挑战同学的影子</text>
+			<view class="eh-row pbs-logbtn" hover-class="eh-press" @click="toggleLogs">
+				<text class="pbs-link-t">我的影子战报</text>
+				<view v-if="unseen > 0" class="pbs-badge"><text class="pbs-badge-t">{{ unseen }}</text></view>
+			</view>
+		</view>
+		<text class="pbs-p pbs-sub">用同学的宠物和他平时答题的水平来打,不用他在线。一个同学一天一次。</text>
+
+		<view v-if="logsOpen" class="eh-inset pbs-mt8">
+			<text v-if="record != null" class="pbs-ink"><text class="pbs-ink">你的影子一共</text><text class="pbs-ink pbs-b">{{ '守住了 ' + num(record!['defended']) + ' 次' }}</text><text class="pbs-ink">{{ (num(record!['lost']) > 0 ? (',被打败 ' + num(record!['lost']) + ' 次') : '') + '。' }}</text><text class="pbs-muted">{{ ' 平时对战答得越准越快,影子越难打。' }}</text></text>
+			<text v-if="logsBusy" class="pbs-muted pbs-mt4">正在取战报…</text>
+			<view v-if="logsErr" class="eh-row eh-wrap pbs-mt4">
+				<text class="pbs-ink">战报没取到,网络好像不太顺。</text>
+				<view class="pbs-inline" hover-class="eh-press" @click="fetchLogs"><text class="pbs-link-t">再试一次</text></view>
+			</view>
+			<text v-if="logs != null && logItems.length == 0" class="pbs-muted pbs-mt4">还没有同学来挑战你的影子。</text>
+			<view v-if="logItems.length > 0" class="pbs-mt8">
+				<view v-for="(l, i) in logItems" :key="i" :class="i > 0 ? 'eh-row pbs-log pbs-mt6' : 'eh-row pbs-log'">
+					<text class="eh-grow pbs-log-t"><text class="pbs-log-t pbs-b">{{ l['challenger_name'] }}</text><text class="pbs-log-t">{{ ' 来挑战,' }}</text><text :class="l['owner_won'] === true ? 'pbs-log-t pbs-b pbs-green' : 'pbs-log-t pbs-b pbs-orange'">{{ l['owner_won'] === true ? '你的影子守住了' : '影子被打败了' }}</text></text>
+					<text class="pbs-when">{{ whenText(l['at']) }}</text>
+				</view>
+			</view>
+		</view>
+
+		<text v-if="error != ''" class="pbs-err pbs-mt8">{{ error }}</text>
+		<view v-if="blockReason != '' && items.length > 0" class="eh-inset pbs-mt8"><text class="pbs-ink">{{ blockReason }}</text></view>
+
+		<view v-if="items.length == 0" class="eh-card eh-pad pbs-empty pbs-mt8">
+			<image class="pbs-emptyart" :src="asset('/eh/art/pl-shadow.webp')" mode="aspectFit" />
+			<text class="pbs-muted pbs-center">{{ reasonText }}</text>
+		</view>
+		<view v-else class="eh-card pbs-list pbs-mt8">
+			<view v-for="(s, i) in shown" :key="s['user_id']" :class="i > 0 ? 'eh-row pbs-row pbs-line' : 'eh-row pbs-row'">
+				<image :class="s['challenged_today'] === true ? 'pbs-img pbs-img-done' : 'pbs-img'" :src="asset(getPetImage(s['species'] as string, num(s['evolution_stage'])))" mode="aspectFit" />
+				<view class="eh-grow pbs-mid">
+					<text class="eh-h3">{{ s['name'] + '的影子' }}</text>
+					<text class="pbs-muted">{{ s['pet_name'] + ' Lv.' + num(s['level']) + ' · ' + (s['challenged_today'] === true ? '今天打过了' : ('平时答对 ' + num(s['accuracy']) + '%')) }}</text>
+				</view>
+				<view :class="isOff(s) ? 'eh-btn eh-btn-sm eh-btn-off pbs-btn' : 'eh-btn eh-btn-sm eh-btn-primary pbs-btn'"
+					:hover-class="isOff(s) ? 'none' : 'eh-btn-down'" @click="tapStart(s)">
+					<text :class="isOff(s) ? 'pbs-btn-t-off' : 'eh-btn-t-sm'">{{ starting == num(s['user_id']) ? '进场…' : (s['challenged_today'] === true ? '明天再来' : '挑战') }}</text>
+				</view>
+			</view>
+			<view v-if="items.length > 6" class="pbs-more pbs-line" hover-class="eh-press" @click="showAll = !showAll">
+				<text class="pbs-more-t">{{ showAll ? '收起' : ('看全部 ' + items.length + ' 位同学') }}</text>
+			</view>
+		</view>
+		<view v-if="record != null && !logsOpen && (num(record!['defended']) > 0 || num(record!['lost']) > 0)" class="eh-inset pbs-mt8">
+			<text class="pbs-ink"><text class="pbs-ink">你的影子一共</text><text class="pbs-ink pbs-b">{{ '守住了 ' + num(record!['defended']) + ' 次' }}</text><text class="pbs-ink">{{ (num(record!['lost']) > 0 ? (',被打败 ' + num(record!['lost']) + ' 次') : '') + '。影子用的是你最近答题的样子,背得越熟越难打。' }}</text></text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { get } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { getPetImage } from '@/common/petSpecies'
+	import { num } from '@/common/mhText'
+	import { whenText } from '@/common/pbHall'
+
+	const props = withDefaults(defineProps<{ data: any | null; starting?: number; blockReason?: string; error?: string }>(),
+		{ starting: -1, blockReason: '', error: '' })
+	const emit = defineEmits(['start'])
+
+	const logs = ref<any[] | null>(null)
+	const logsOpen = ref(false)
+	const logsBusy = ref(false)
+	const logsErr = ref(false)
+	const seen = ref(false)
+	const showAll = ref(false)
+
+	const items = computed((): any[] => {
+		const d = props.data
+		if (d == null) return []
+		const v = d['items']
+		return Array.isArray(v) ? (v as any[]) : []
+	})
+	const unseen = computed((): number => (seen.value || props.data == null ? 0 : num(props.data!['unseen'])))
+	const record = computed((): any | null => (props.data != null ? (props.data!['my_record'] ?? null) : null))
+	const logItems = computed((): any[] => (logs.value != null ? logs.value! : []))
+	const shown = computed((): any[] => (showAll.value ? items.value : items.value.slice(0, 6)))
+	const busy = computed((): boolean => props.starting >= 0)
+	const reasonText = computed((): string => {
+		const r = props.data != null ? props.data!['reason'] : null
+		return typeof r == 'string' && (r as string) != '' ? (r as string) : '班里还没有别的同学养宠物,等他们领了伙伴就能挑战了。'
+	})
+
+	function isOff(s: any): boolean {
+		return s['challenged_today'] === true || busy.value || props.blockReason != ''
+	}
+	function tapStart(s: any) {
+		if (isOff(s)) return
+		emit('start', num(s['user_id']))
+	}
+
+	function fetchLogs() {
+		logsBusy.value = true
+		logsErr.value = false
+		get<any>('/student/battle/shadow-logs', { query: { mark: 1 } }).then((r) => {
+			const v = r != null ? r['items'] : null
+			logs.value = Array.isArray(v) ? (v as any[]) : []
+			seen.value = true
+			logsBusy.value = false
+		}).catch(() => {
+			logsErr.value = true
+			logsBusy.value = false
+		})
+	}
+	function toggleLogs() {
+		if (logsOpen.value) { logsOpen.value = false; return }
+		logsOpen.value = true
+		if (logs.value == null && !logsBusy.value) fetchLogs()
+	}
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pbs-logbtn { min-height: 40px; }
+	.pbs-link-t { font-size: 13px; font-weight: 700; color: $orange-deep; }
+	.pbs-badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background-color: $coral; align-items: center; justify-content: center; margin-left: 6px; }
+	.pbs-badge-t { font-size: 11px; font-weight: 700; color: #FFFFFF; }
+	.pbs-p { font-size: 13px; line-height: 21px; color: $ink2; }
+	.pbs-sub { margin-top: -6px; }
+	.pbs-ink { font-size: 13px; line-height: 21px; color: $ink; }
+	.pbs-muted { font-size: 13px; line-height: 21px; color: $ink2; }
+	.pbs-b { font-weight: 700; }
+	.pbs-green { color: $green-deep; }
+	.pbs-orange { color: $orange-deep; }
+	.pbs-center { text-align: center; }
+	.pbs-inline { margin-left: 6px; }
+	.pbs-log { justify-content: space-between; }
+	.pbs-log-t { font-size: 13px; line-height: 20px; color: $ink; }
+	.pbs-when { font-size: 12px; color: $ink2; margin-left: 8px; }
+	.pbs-err { font-size: 13px; font-weight: 700; color: $coral-deep; }
+	.pbs-empty { align-items: center; }
+	.pbs-emptyart { width: 96px; height: 96px; margin-bottom: 6px; }
+	.pbs-list { overflow: hidden; }
+	.pbs-row { padding: 12px 14px; }
+	.pbs-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
+	.pbs-img { width: 52px; height: 52px; }
+	.pbs-img-done { opacity: 0.5; }
+	.pbs-mid { margin-left: 12px; margin-right: 12px; }
+	.pbs-btn { min-width: 84px; }
+	.pbs-btn-t-off { font-size: 14px; font-weight: 700; color: #9C8B7B; }
+	.pbs-more { height: 44px; align-items: center; justify-content: center; }
+	.pbs-more-t { font-size: 15px; font-weight: 700; color: $ink2; }
+	.pbs-mt4 { margin-top: 4px; }
+	.pbs-mt6 { margin-top: 6px; }
+	.pbs-mt8 { margin-top: 8px; }
+</style>

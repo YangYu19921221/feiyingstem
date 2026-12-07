@@ -1,0 +1,412 @@
+<template>
+	<!-- 「乐园」这一格,照网页版 pages/StudentPlayHub.tsx 画: 我的伙伴(今天还能打几场、闯下一关)→ 闯关地图一小段 → 全班打大怪;
+	     右边(手机接在下面): PK / 单词竞赛 / 光荣榜 / 成就,场数怎么来。
+	     规矩(记忆 feedback_game_serves_learning): 玩法都长在背单词上,场数来自做完作业;数字和说法都是后端给的,这里只摆出来。
+	     ≥ 900 宽左右两栏(1.45 : 1,网页 .eh-split)。 -->
+	<view class="pl-root" :style="{ paddingLeft: side + 'px', paddingRight: side + 'px', paddingTop: topPad + 'px' }">
+		<view class="eh-row pl-head">
+			<view class="eh-grow">
+				<text class="eh-h1">乐园</text>
+				<text class="eh-t-sm">背得越多,伙伴越强</text>
+			</view>
+			<view class="eh-btn eh-btn-ghost eh-btn-sm" hover-class="eh-press" @click="goPath('/student/pet')">
+				<text class="pl-btn-ghost-t">我的宠物</text>
+			</view>
+		</view>
+
+		<view :class="split ? 'eh-row-top' : ''">
+			<view :style="{ width: mainW + 'px' }">
+				<!-- 我的伙伴 -->
+				<view v-if="petState === 'loading'" class="pl-skel" />
+				<view v-else-if="petState === 'error'" class="eh-card pl-state">
+					<image class="pl-state-art" :src="asset('/eh/art/st-busy.webp')" mode="aspectFit" />
+					<text class="eh-h3 eh-text-center">伙伴没取到</text>
+					<text class="eh-t-sm eh-text-center">网络慢或服务器忙,再试一次。</text>
+					<view class="eh-btn eh-btn-primary eh-btn-sm pl-state-btn" hover-class="eh-btn-down" @click="loadPet">
+						<text class="eh-btn-t-sm">再试一次</text>
+					</view>
+				</view>
+				<view v-else-if="pet == null" class="pl-slab pl-slab-orange" :style="slabPad">
+					<image class="pl-mascot" :style="mascotBox" :src="asset('/eh/art/pet-friend.webp')" mode="aspectFit" />
+					<text class="pl-slab-h1">领养第一只伙伴</text>
+					<text class="pl-slab-sub pl-mt8" :style="{ width: (slabInnerW * 0.6) + 'px' }">有 120 个伙伴家族可以选。背单词长经验,长大了能闯关、对战。</text>
+					<view class="pl-btn-white pl-btn-lg pl-mt16" hover-class="pl-btn-white-down" @click="goPath('/student/pet')">
+						<text class="pl-btn-white-t">去领养</text>
+					</view>
+				</view>
+				<view v-else-if="pet['is_injured'] === true" class="pl-slab pl-slab-sky" :style="slabPad">
+					<image class="pl-mascot pl-hurt" :style="mascotBox" :src="petUrl" mode="aspectFit" />
+					<text class="pl-slab-meta">{{ pet['name'] }} · Lv.{{ pet['level'] }}</text>
+					<text class="pl-slab-h1">{{ pet['name'] }}受伤了</text>
+					<view class="pl-hp" :style="infoBox">
+						<view class="eh-row">
+							<text class="pl-hp-t eh-grow">体力</text>
+							<text class="pl-hp-t pl-num">{{ pet['current_hp'] }}/{{ maxHp }}</text>
+						</view>
+						<view class="pl-bar-on">
+							<view class="pl-bar-on-i" :style="{ width: hpPct + '%' }" />
+						</view>
+					</view>
+					<view class="eh-row pl-mt16">
+						<view class="pl-btn-white" hover-class="pl-btn-white-down" @click="goPath('/student/pet/heal')">
+							<text class="pl-btn-white-t">去恢复训练</text>
+						</view>
+					</view>
+					<text class="pl-slab-sub pl-mt8" :style="{ width: (slabInnerW * 0.6) + 'px' }">不答也没关系,休息一阵它会自己好。</text>
+				</view>
+				<view v-else class="pl-slab pl-slab-amber" :style="slabPad">
+					<image class="pl-mascot" :style="mascotBox" :src="petUrl" mode="aspectFit" />
+					<text class="pl-slab-meta">{{ pet['name'] }} · Lv.{{ pet['level'] }}</text>
+					<text class="pl-slab-h1">{{ ticketLine !== '' ? ticketLine : '和伙伴去闯关' }}</text>
+					<view v-if="tickets != null && tickets['enabled'] === true" class="eh-row eh-wrap pl-ticket" :style="infoBox">
+						<view v-for="s in moreSources" :key="s['key']" class="pl-ticket-chip">
+							<text class="pl-ticket-t">{{ s['label'] }}</text>
+						</view>
+					</view>
+					<view class="eh-row pl-mt16">
+						<view v-if="next != null" :class="noTickets ? 'pl-btn-white pl-btn-white-off' : 'pl-btn-white'"
+							:hover-class="noTickets ? 'none' : 'pl-btn-white-down'" @click="startTrial">
+							<text :class="noTickets ? 'pl-btn-white-t pl-btn-white-t-off' : 'pl-btn-white-t'">{{ noTickets ? '今天的场数用完了' : (starting ? '正在进场…' : ('闯第 ' + next + ' 关')) }}</text>
+						</view>
+						<view class="pl-btn-text" hover-class="eh-press" @click="goPath('/student/pet/battle-hall')">
+							<text class="pl-btn-text-t">对战大厅 →</text>
+						</view>
+					</view>
+				</view>
+
+				<!-- 闯关地图一小段 -->
+				<view v-if="pet != null && trial != null && area != null" class="ln-section">
+					<view class="eh-row pl-section-head">
+						<image class="pl-flags" :src="asset('/eh/ico/flags.webp')" mode="aspectFit" />
+						<text class="eh-h2 eh-grow">闯关 · {{ area['name'] }}</text>
+						<view class="pl-link" hover-class="eh-press" @click="goPath('/student/pet/battle-hall')">
+							<text class="pl-link-t">看地图</text>
+						</view>
+					</view>
+					<view class="eh-card eh-pad" hover-class="eh-press" @click="pet['is_injured'] === true ? goPath('/student/pet/heal') : startTrial()">
+						<view class="eh-row">
+							<text class="eh-h3 eh-grow">{{ next != null ? '下一关: 第 ' + next + ' 关' : '这一圈闯完了' }}</text>
+							<view v-if="pet['is_injured'] === true" class="pl-chip pl-chip-coral"><text class="pl-chip-t pl-chip-t-coral">伙伴受伤,先恢复</text></view>
+							<view v-else class="pl-chip pl-chip-sky"><text class="pl-chip-t pl-chip-t-sky">已经拿了 {{ trial['total_stars'] ?? 0 }} 颗星</text></view>
+						</view>
+						<view class="eh-row-top pl-map">
+							<template v-for="(s, i) in area['stages']" :key="s['stage']">
+								<view v-if="i > 0" :class="s['cleared'] === true ? 'pl-path pl-path-done' : 'pl-path'" />
+								<view class="pl-stage">
+									<view :class="stageClass(s)">
+										<text :class="stageTextClass(s)">{{ s['stage'] }}</text>
+									</view>
+									<text class="pl-stars">{{ s['boss'] === true && s['cleared'] !== true ? '守关' : ((s['stars'] ?? 0) > 0 ? '★'.repeat(s['stars']) : '') }}</text>
+								</view>
+							</template>
+						</view>
+						<text class="eh-t-sm pl-mt8">一个不错拿 3 星 · 打赢了体力回满</text>
+					</view>
+				</view>
+
+				<!-- 全班打大怪 -->
+				<view v-if="boss != null && boss['enabled'] === true && boss['has_class'] === true && boss['boss'] != null" class="ln-section">
+					<view class="eh-row pl-section-head">
+						<text class="eh-h2 eh-grow">全班打大怪</text>
+						<text v-if="boss['class_name'] != null" class="eh-t-sm">{{ boss['class_name'] }}</text>
+					</view>
+					<view class="eh-card eh-pad" hover-class="eh-press" @click="goPath('/student/pet/battle-hall')">
+						<view class="eh-row">
+							<image class="pl-boss-img" :src="bossUrl" mode="aspectFit" />
+							<view class="eh-grow pl-boss-mid">
+								<view class="eh-row">
+									<text class="eh-h3 eh-grow">{{ boss['boss']['name'] }}</text>
+									<text class="eh-t-sm pl-num pl-ink">{{ boss['defeated'] === true ? '打倒了!' : fmt(boss['hp_left'] ?? 0) + ' / ' + fmt(boss['hp_max'] ?? 0) }}</text>
+								</view>
+								<view class="pl-bar">
+									<view class="pl-bar-i" :style="{ width: bossPct + '%' }" />
+								</view>
+								<text class="eh-t-sm pl-mt4">{{ (boss['joined'] ?? 0) > 0 ? '全班 ' + boss['joined'] + ' 人出过力' : '把老师布置的做完,就能打它' }}</text>
+							</view>
+						</view>
+						<view v-if="boss['mine'] != null" class="eh-inset eh-row pl-mt12">
+							<image class="pl-mine-art" :src="asset('/eh/art/pl-boss.webp')" mode="aspectFit" />
+							<view class="eh-grow pl-mine-mid">
+								<view class="eh-row eh-wrap">
+									<text class="pl-mine-b">我今天出了 {{ boss['mine']['today'] }}</text>
+									<text class="pl-mine-t">(最多 {{ boss['mine']['today_cap'] }})</text>
+								</view>
+								<text class="eh-t-sm">做完任务、做完今日复习、多学单词都算 · 打对战不加伤害</text>
+							</view>
+						</view>
+						<text v-if="boss['reward'] != null && boss['reward']['can_claim'] === true" class="pl-claim pl-mt8">打倒了,去领 {{ boss['reward']['food'] }} 粮食 + {{ boss['reward']['xp'] }} 经验 ›</text>
+					</view>
+				</view>
+			</view>
+
+			<!-- 右边一栏 -->
+			<view :style="split ? { width: sideW + 'px', marginLeft: '24px' } : {}">
+				<view :class="split ? '' : 'ln-section'">
+					<view class="eh-row pl-section-head">
+						<text class="eh-h2">和同学比一比</text>
+					</view>
+					<view class="eh-card">
+						<view class="eh-li" hover-class="eh-press" @click="goPath('/pk/lobby')">
+							<image class="pl-row-art" :src="asset('/eh/art/pl-pk.webp')" mode="aspectFit" />
+							<view class="eh-grow pl-row-mid">
+								<text class="eh-h3">PK 竞技场</text>
+								<text class="pl-meta">老师建好房间,输 6 位邀请码进去比快</text>
+							</view>
+							<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+						</view>
+						<view class="eh-li eh-li-line" hover-class="eh-press" @click="goPath('/student/competition')">
+							<view class="eh-tile-ico eh-bg-sky"><image class="eh-tile-img" :src="asset('/eh/ico/bolt.webp')" mode="aspectFit" /></view>
+							<view class="eh-grow pl-row-mid">
+								<text class="eh-h3">单词竞赛</text>
+								<text class="pl-meta">和全校同学比答题,攒段位积分</text>
+							</view>
+							<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+						</view>
+						<view class="eh-li eh-li-line" hover-class="eh-press" @click="goPath('/student/leaderboard')">
+							<view class="eh-tile-ico eh-bg-yellow"><image class="eh-tile-img" :src="asset('/eh/ico/trophy.webp')" mode="aspectFit" /></view>
+							<view class="eh-grow pl-row-mid">
+								<text class="eh-h3">光荣榜</text>
+								<text class="pl-meta">看看自己排在哪,再背几个能往前</text>
+							</view>
+							<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+						</view>
+						<view class="eh-li eh-li-line" hover-class="eh-press" @click="goPath('/student/achievements')">
+							<view class="eh-tile-ico eh-bg-amber"><image class="eh-tile-img" :src="asset('/eh/ico/medal.webp')" mode="aspectFit" /></view>
+							<view class="eh-grow pl-row-mid">
+								<text class="eh-h3">成就徽章</text>
+								<text class="pl-meta">连续学、学满多少词,都有徽章</text>
+							</view>
+							<image class="eh-chevron" src="/static/icons/chevron-off.png" mode="aspectFit" />
+						</view>
+					</view>
+				</view>
+				<view v-if="tickets != null && tickets['enabled'] === true && ticketLines.length > 0" class="ln-section">
+					<view class="eh-row pl-section-head">
+						<text class="eh-h2">场数怎么来</text>
+					</view>
+					<view class="eh-card eh-pad">
+						<text v-for="l in ticketLines" :key="l" class="eh-t-sm pl-line">{{ l }}</text>
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, contentWidth, pagePad } from '@/common/screen'
+	import { get, post, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { go } from '@/common/nav'
+	import { num } from '@/common/mhText'
+	import { getPetImage, getPetMaxHp } from '@/common/petSpecies'
+
+	const props = defineProps<{ tick: number }>()
+
+	const pet = ref<any | null>(null)
+	const petState = ref<'loading' | 'ok' | 'error'>('loading')
+	const tickets = ref<any | null>(null)
+	const trial = ref<any | null>(null)
+	const boss = ref<any | null>(null)
+
+	// ---- 排版 ----
+	const pad = computed(() => pagePad())
+	const side = computed(() => pad.value + Math.max(0, (contentWidth() - 1180) / 2))
+	const inner = computed(() => Math.min(1180, contentWidth()) - pad.value * 2)
+	const topPad = computed(() => (screen.width >= 900 ? 28 : 14) - 4)
+	const split = computed(() => screen.width >= 900)
+	const mainW = computed(() => (split.value ? ((inner.value - 24) * 1.45) / 2.45 : inner.value))
+	const sideW = computed(() => (split.value ? (inner.value - 24) / 2.45 : inner.value))
+	const slabPadX = computed(() => (split.value ? 26 : 18))
+	const slabInnerW = computed(() => mainW.value - slabPadX.value * 2)
+	const slabPad = computed(() => ({
+		paddingLeft: slabPadX.value + 'px', paddingRight: slabPadX.value + 'px',
+		paddingTop: (split.value ? 24 : 18) + 'px', paddingBottom: (split.value ? 24 : 18) + 'px',
+	}))
+	/** 网页乐园页 .eh-ph-slab .eh-mascot 写死 150(压过通用石板在宽屏的 190) */
+	const mascotBox = { width: '150px', height: '150px' }
+	/** 网页: ≥ 900 宽这两块最多占 62%;更窄的屏幕右边留 120 给宠物 */
+	const infoBox = computed(() => (split.value ? { width: (slabInnerW.value * 0.62) + 'px' } : { paddingRight: '120px' }))
+
+	// ---- 伙伴 ----
+	const petUrl = computed(() => (pet.value != null ? asset(getPetImage(pet.value['species'], pet.value['evolution_stage'] ?? 0)) : ''))
+	const maxHp = computed(() => (pet.value != null ? getPetMaxHp(pet.value['level'] ?? 1, pet.value['evolution_stage'] ?? 0, pet.value['species']) : 0))
+	const hpPct = computed(() => (maxHp.value > 0 ? Math.round(((pet.value!['current_hp'] ?? 0) / maxHp.value) * 100) : 0))
+
+	const next = computed((): number | null => (trial.value != null ? (trial.value['next_stage'] ?? null) : null))
+	const area = computed((): any | null => {
+		const t = trial.value
+		if (t == null) return null
+		const areas = (t['areas'] ?? []) as any[]
+		for (const a of areas) {
+			if (((a['stages'] ?? []) as any[]).some((s: any) => s['stage'] === next.value)) return a
+		}
+		return areas.length > 0 ? areas[0] : null
+	})
+	const noTickets = computed(() => tickets.value != null && tickets.value['enabled'] === true && (tickets.value['left'] ?? 0) <= 0)
+	const ticketLine = computed(() => {
+		const t = tickets.value
+		if (t == null) return ''
+		if (t['enabled'] !== true) return '今天不限场数'
+		return '今天还能打 ' + (t['left'] ?? 0) + ' 场'
+	})
+	const moreSources = computed((): any[] => {
+		const t = tickets.value
+		if (t == null) return []
+		return ((t['sources'] ?? []) as any[]).filter((s: any) => s['more'] === true).slice(0, 3)
+	})
+	const ticketLines = computed((): string[] => (tickets.value != null ? ((tickets.value['lines'] ?? []) as string[]) : []))
+
+	const bossUrl = computed(() => {
+		const b = boss.value
+		if (b == null || b['boss'] == null) return ''
+		return asset(getPetImage(b['boss']['species'], b['boss']['evolution_stage'] ?? 0))
+	})
+	const bossPct = computed(() => {
+		const b = boss.value
+		if (b == null || (b['hp_max'] ?? 0) <= 0) return 0
+		return Math.max(0, Math.round(((b['hp_left'] ?? 0) / b['hp_max']) * 100))
+	})
+
+	function stageClass(s: any): string {
+		let c = 'pl-node'
+		if (s['cleared'] === true) c += ' pl-node-done'
+		if (s['stage'] === next.value) c += ' pl-node-now'
+		if (s['boss'] === true) c += ' pl-node-boss'
+		return c
+	}
+	function stageTextClass(s: any): string {
+		if (s['stage'] === next.value) return 'pl-node-t pl-node-t-now'
+		if (s['cleared'] === true) return 'pl-node-t pl-node-t-done'
+		return 'pl-node-t'
+	}
+	function fmt(n: number): string {
+		return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+	}
+
+	function goPath(route: string) {
+		go(route)
+	}
+	/** 闯关: 开打这一关(吃一场),进对战页;没进去写原因、重新取一下场数 */
+	const starting = ref(false)
+	function startTrial() {
+		if (next.value == null || starting.value) return
+		if (pet.value != null && pet.value['is_injured'] === true) { goPath('/student/pet/heal'); return }
+		if (noTickets.value) return
+		starting.value = true
+		post<any>('/student/battle/trial/' + next.value + '/start', {}).then((b) => {
+			starting.value = false
+			go('/student/pet/battle/' + num(b['id']))
+		}).catch((e: any) => {
+			starting.value = false
+			uni.showToast({ title: errText(e, '没进去,稍后再试'), icon: 'none' })
+			get<any>('/student/battles/tickets').then((r) => { tickets.value = r }).catch(() => {})
+		})
+	}
+
+	// ---- 取数据 ----
+	function loadPet() {
+		petState.value = pet.value == null ? 'loading' : petState.value
+		get<any>('/student/pet').then((p) => { pet.value = p; petState.value = 'ok' }).catch((e: any) => {
+			// 没有宠物是 404,那是「去领养」;别的错写原因 + 再试一次,不显示成「还没有」
+			if (e != null && e['status'] === 404) { pet.value = null; petState.value = 'ok' } else petState.value = 'error'
+		})
+	}
+	function load() {
+		loadPet()
+		get<any>('/student/battles/tickets').then((r) => { tickets.value = r }).catch(() => { tickets.value = null })
+		get<any>('/student/battle/trial').then((r) => { trial.value = r }).catch(() => { trial.value = null })
+		get<any>('/student/battle/class-boss').then((r) => { boss.value = r }).catch(() => { boss.value = null })
+	}
+
+	watch(() => props.tick, () => { load() }, { immediate: true })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.pl-root { padding-bottom: 28px; }
+	.pl-head { padding-top: 4px; padding-bottom: 14px; }
+	.pl-btn-ghost-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.pl-skel { height: 190px; border-radius: 26px; background-color: $paper2; }
+	.pl-state { align-items: center; padding: 18px 12px; }
+	.pl-state-art { width: 120px; height: 120px; margin-bottom: 8px; }
+	.pl-state-btn { margin-top: 12px; }
+
+	/* 彩色大卡(网页 .eh-slab) */
+	.pl-slab { position: relative; border-radius: 26px; overflow: hidden; }
+	.pl-slab-orange { background-color: $orange; box-shadow: 0 4px 0 $orange-edge; }
+	.pl-slab-sky { background-color: #1595D3; box-shadow: 0 4px 0 #0E6E9E; }
+	.pl-slab-amber { background-color: #F59E0B; box-shadow: 0 4px 0 #B87406; }
+	.pl-mascot { position: absolute; right: -8px; bottom: -6px; }
+	.pl-hurt { opacity: 0.8; }
+	.pl-slab-meta { font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, 0.88); }
+	.pl-slab-h1 { margin-top: 2px; font-size: 24px; line-height: 30px; font-weight: 700; color: #FFFFFF; }
+	.pl-slab-sub { font-size: 13px; line-height: 19px; color: rgba(255, 255, 255, 0.88); }
+	.pl-ticket { margin-top: 10px; }
+	.pl-ticket-chip { padding: 4px 10px; border-radius: 14px; background-color: rgba(255, 255, 255, 0.2); margin-right: 6px; margin-bottom: 6px; }
+	.pl-ticket-t { font-size: 12px; font-weight: 700; color: #FFFFFF; }
+	.pl-hp { margin-top: 10px; }
+	.pl-hp-t { font-size: 13px; font-weight: 700; color: #FFFFFF; }
+	.pl-bar-on { height: 10px; border-radius: 5px; background-color: rgba(255, 255, 255, 0.3); overflow: hidden; margin-top: 4px; }
+	.pl-bar-on-i { height: 10px; border-radius: 5px; background-color: #FFFFFF; }
+	.pl-btn-white { flex-direction: row; height: 52px; padding: 0 22px; border-radius: 16px; align-items: center; justify-content: center;
+		background-color: #FFFFFF; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.18); }
+	.pl-btn-lg { height: 58px; }
+	.pl-btn-white-down { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0, 0, 0, 0.18); }
+	.pl-btn-white-off { opacity: 0.7; }
+	.pl-btn-white-t { font-size: 17px; font-weight: 700; color: $orange-deep; }
+	.pl-btn-white-t-off { color: $ink3; }
+	.pl-btn-text { height: 44px; padding: 0 10px; justify-content: center; margin-left: 8px; }
+	.pl-btn-text-t { font-size: 15px; font-weight: 700; color: #FFFFFF; }
+	.pl-mt4 { margin-top: 4px; }
+	.pl-mt8 { margin-top: 8px; }
+	.pl-mt12 { margin-top: 12px; }
+	.pl-mt16 { margin-top: 16px; }
+	.pl-num { font-family: 'HQNum'; }
+	.pl-ink { color: $ink; }
+
+	.ln-section { margin-top: 26px; }
+	.pl-section-head { margin-bottom: 10px; }
+	.pl-flags { width: 28px; height: 28px; margin-right: 8px; }
+	.pl-link { height: 40px; padding: 0 10px; justify-content: center; }
+	.pl-link-t { font-size: 14px; font-weight: 700; color: $orange-deep; }
+	.pl-chip { height: 28px; padding: 0 10px; border-radius: 14px; justify-content: center; }
+	.pl-chip-t { font-size: 12px; font-weight: 700; }
+	.pl-chip-sky { background-color: $sky-soft; }
+	.pl-chip-t-sky { color: $sky-deep; }
+	.pl-chip-coral { background-color: $coral-soft; }
+	.pl-chip-t-coral { color: $coral-deep; }
+
+	/* 闯关这一段的小地图 */
+	.pl-map { margin-top: 12px; }
+	.pl-stage { align-items: center; }
+	.pl-node { width: 38px; height: 38px; border-radius: 19px; align-items: center; justify-content: center; background-color: $paper2;
+		border-width: 2px; border-style: solid; border-color: $line; }
+	.pl-node-done { background-color: $green-soft; border-color: #BFE8C6; }
+	.pl-node-now { background-color: $orange-btn; border-color: $orange-btn; box-shadow: 0 3px 0 $orange-edge; }
+	.pl-node-boss { border-style: dashed; border-color: $coral; }
+	.pl-node-t { font-size: 14px; font-weight: 700; color: $ink3; font-family: 'HQNum'; }
+	.pl-node-t-done { color: $green-deep; }
+	.pl-node-t-now { color: #FFFFFF; }
+	.pl-path { flex: 1; height: 4px; border-radius: 2px; background-color: $line; margin-top: 17px; }
+	.pl-path-done { background-color: #BFE8C6; }
+	.pl-stars { height: 14px; margin-top: 2px; font-size: 10px; color: $yellow-deep; text-align: center; }
+
+	/* 全班打大怪 */
+	.pl-boss-img { width: 64px; height: 64px; }
+	.pl-boss-mid { margin-left: 12px; }
+	.pl-bar { height: 10px; border-radius: 5px; background-color: #F2E6D9; overflow: hidden; margin-top: 4px; }
+	.pl-bar-i { height: 10px; border-radius: 5px; background-color: $coral; }
+	.pl-mine-art { width: 44px; height: 44px; }
+	.pl-mine-mid { margin-left: 12px; }
+	.pl-mine-b { font-size: 13px; font-weight: 700; color: $ink; }
+	.pl-mine-t { font-size: 13px; color: $ink2; }
+	.pl-claim { font-size: 13px; font-weight: 700; color: $green-deep; }
+
+	/* 和同学比一比 */
+	.pl-row-art { width: 44px; height: 44px; }
+	.pl-row-mid { margin-left: 12px; margin-right: 12px; }
+	.pl-meta { font-size: 12px; color: $ink2; line-height: 17px; }
+	.pl-line { padding-top: 3px; padding-bottom: 3px; }
+</style>

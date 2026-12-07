@@ -1,0 +1,305 @@
+<template>
+	<!-- 默写纸(网页 pages/HandwritingSheet.tsx): 四线三格,两种版本 —— 听写版只印题号(配合「纸笔听写」App 报词),自默版印中文(看中文写英文)。
+	     词序和分组与「纸笔听写」同源(题号也一样: 第 2 组从 21 起),写完拍照回 App 批改。
+	     网页能直接打印 / 下载 PDF;App 里改成「保存图片」(截下整张纸存进相册,发给家长或拿去打印店)和「分享 / 打印」(系统分享面板,iPhone 上能直接选「打印」)。
+	     纸面照网页的样子画(四线三格: 上下实线、中间两条虚线;2026-08-07 用户定稿);右上角印孩子自己的宠物(取不到就不印,宠物是点缀不能挡打印)。 -->
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<pr-status v-if="loading" kind="loading" :where="where" loading-text="正在排默写纸…" />
+		<pr-status v-else-if="error == EMPTY_UNIT" kind="empty" :where="where" title="这个单元还没有词" message="老师往单元里加了词以后,这里就能打印默写纸了。" />
+		<pr-load-error v-else-if="error != '' || groups.length == 0" :where="where" title="默写纸没排出来" :message="error != '' ? error : '加载失败'" @retry="load" />
+
+		<template v-else>
+			<eh-top title="默写纸" :sub="topSub" :lined="true" />
+			<!-- 版本 / 组 -->
+			<view class="hs-tools">
+				<view class="eh-row hs-tabs">
+					<view :class="tpl == 'blank' ? 'hs-tab hs-tab-on' : 'hs-tab'" hover-class="eh-press" @click="tpl = 'blank'"><text :class="tpl == 'blank' ? 'hs-tab-t hs-tab-t-on' : 'hs-tab-t'">听写版</text></view>
+					<view :class="tpl == 'cn' ? 'hs-tab hs-tab-on' : 'hs-tab'" hover-class="eh-press" @click="tpl = 'cn'"><text :class="tpl == 'cn' ? 'hs-tab-t hs-tab-t-on' : 'hs-tab-t'">自默版</text></view>
+				</view>
+				<scroll-view v-if="groups.length > 1" direction="horizontal" class="hs-grps" :show-scrollbar="false">
+					<view class="eh-row hs-grps-in">
+						<view v-for="(g, gi) in groups" :key="gi" :class="gi == groupIndex ? 'eh-row hs-gchip hs-gchip-on' : 'eh-row hs-gchip'" hover-class="eh-press" @click="groupIndex = gi">
+							<text :class="gi == groupIndex ? 'hs-gchip-t hs-gchip-t-on' : 'hs-gchip-t'">{{ '第 ' + (gi + 1) + ' 组 ' }}</text>
+							<text :class="gi == groupIndex ? 'hs-gchip-n hs-gchip-t-on' : 'hs-gchip-n'">{{ groupSpan(gi) }}</text>
+						</view>
+					</view>
+				</scroll-view>
+				<text class="hs-info">{{ tpl == 'blank' ? '听写版只印题号: 打印好以后打开「纸笔听写」,App 按同样的顺序报词,写完拍照批改。' : '自默版印着中文: 看中文写英文,写完在「纸笔听写」里拍照批改(顺序和这张纸一样)。' }}</text>
+			</view>
+
+			<scroll-view direction="vertical" class="eh-grow">
+				<view class="hs-body">
+					<view class="hs-shadow" :style="{ width: paperW + 'px' }">
+						<!-- 截图只截这一层(白底直角) -->
+						<view ref="paperRef" class="hs-paper" :style="{ padding: paperPad + 'px' }">
+							<!-- 页眉 -->
+							<view class="hs-head">
+								<view v-if="petImg != ''" class="hs-pet">
+									<view class="hs-pet-ring"><image class="hs-pet-img" :src="asset(petImg)" mode="aspectFit" /></view>
+									<text class="hs-pet-t">{{ petName + ' 陪你听写' }}</text>
+								</view>
+								<text class="hs-title" :style="{ paddingLeft: (petImg != '' ? 70 : 0) + 'px', paddingRight: (petImg != '' ? 70 : 0) + 'px' }">英语听写默写纸</text>
+								<text class="hs-sub" :style="{ paddingLeft: (petImg != '' ? 70 : 0) + 'px', paddingRight: (petImg != '' ? 70 : 0) + 'px' }">{{ unitName + (groups.length > 1 ? (' · 第 ' + (groupIndex + 1) + ' 组(第 ' + (startNo + 1) + '~' + (startNo + words.length) + ' 题)') : '') }}</text>
+								<view class="eh-row eh-wrap hs-meta" :style="{ paddingRight: (petImg != '' ? 76 : 0) + 'px' }">
+									<text class="hs-meta-t">姓名:____________</text>
+									<text class="hs-meta-t">日期:____________</text>
+									<text class="hs-meta-t">得分:__________</text>
+								</view>
+							</view>
+
+							<!-- 题目行: 听写版两列(按行流动 1,2 换行 3,4,和报词顺序、拍照的阅读顺序一致);自默版单列(要留中文那一栏) -->
+							<view v-if="tpl == 'blank'">
+								<view v-for="(row, ri) in pairs" :key="ri" class="eh-row hs-row">
+									<view v-for="(w, ci) in row" :key="w.id" :class="ci > 0 ? 'eh-row hs-cell hs-cell-ml' : 'eh-row hs-cell'">
+										<text class="hs-no">{{ (startNo + ri * 2 + ci + 1) + '.' }}</text>
+										<view class="hs-grid">
+											<view class="hs-line hs-l0" />
+											<view class="hs-dash hs-l1" />
+											<view class="hs-dash hs-l2" />
+											<view class="hs-line hs-l3" />
+										</view>
+									</view>
+									<view v-if="row.length == 1" class="hs-cell hs-cell-ml" />
+								</view>
+							</view>
+							<view v-else>
+								<view v-for="(w, i) in words" :key="w.id" class="eh-row hs-row">
+									<text class="hs-no">{{ (startNo + i + 1) + '.' }}</text>
+									<text class="hs-cn" :style="{ width: cnW + 'px' }"><text class="hs-cn-pos">{{ w.part_of_speech != null && w.part_of_speech != '' ? (w.part_of_speech + ' ') : '' }}</text><text class="hs-cn-m">{{ w.meaning ?? '' }}</text></text>
+									<view class="hs-grid">
+										<view class="hs-line hs-l0" />
+										<view class="hs-dash hs-l1" />
+										<view class="hs-dash hs-l2" />
+										<view class="hs-line hs-l3" />
+									</view>
+								</view>
+							</view>
+
+							<text class="hs-foot">{{ '写完后用「纸笔听写」拍照,AI 自动批改 · 共 ' + words.length + ' 题' }}</text>
+						</view>
+					</view>
+				</view>
+			</scroll-view>
+
+			<view class="eh-row hs-dock" :style="{ paddingBottom: (12 + screen.bottomInset) + 'px' }">
+				<view :class="busy ? 'eh-btn eh-btn-off eh-grow hs-btn' : 'eh-btn eh-btn-ghost eh-grow hs-btn'" :hover-class="busy ? 'none' : 'eh-btn-down'" @click="saveImage">
+					<text :class="busy ? 'eh-btn-t eh-btn-t-off hs-btn-t' : 'eh-btn-t eh-btn-t-ink hs-btn-t'">{{ busyKind == 'save' ? '正在保存…' : '保存图片' }}</text>
+				</view>
+				<view v-if="canShare" :class="busy ? 'eh-btn eh-btn-off eh-grow hs-btn pr-ml8' : 'eh-btn eh-btn-primary eh-grow hs-btn pr-ml8'" :hover-class="busy ? 'none' : 'eh-btn-down'" @click="shareImage">
+					<text :class="busy ? 'eh-btn-t eh-btn-t-off hs-btn-t' : 'eh-btn-t hs-btn-t'">{{ busyKind == 'share' ? '正在准备…' : '分享 / 打印' }}</text>
+				</view>
+			</view>
+		</template>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen } from '@/common/screen'
+	import { get, errText } from '@/common/http'
+	import { asset } from '@/common/env'
+	import { num, str } from '@/common/mhText'
+	import { startLearning } from '@/common/learnApi'
+	import { toWords, splitIntoGroups } from '@/common/classify'
+	import type { Word } from '@/common/classify'
+	import { intArg } from '@/common/prModel'
+	import { getPetImage } from '@/common/petSpecies'
+
+	const EMPTY_UNIT = '该单元暂时没有单词'
+
+	const unitId = ref(0)
+	const unitName = ref('')
+	const allWords = ref<Word[]>([])
+	const gradeLevel = ref<string | null>(null)
+	const groupSize = ref(0)
+	const loading = ref(true)
+	const error = ref('')
+	/** blank 听写版 / cn 自默版 */
+	const tpl = ref('blank')
+	const groupIndex = ref(0)
+	const petImg = ref('')
+	const petName = ref('')
+	const paperRef = ref<UniElement | null>(null)
+	const busy = ref(false)
+	const busyKind = ref('')
+	let canShareFlag = false
+	// #ifdef APP
+	canShareFlag = true
+	// #endif
+	const canShare = canShareFlag
+	let startGroup = 0
+
+	const where = computed((): string => (unitName.value != '' ? unitName.value + ' · 默写纸' : '默写纸'))
+	const groups = computed((): Word[][] => (allWords.value.length > 0 ? splitIntoGroups(allWords.value, gradeLevel.value, groupSize.value) : []))
+	const words = computed((): Word[] => (groupIndex.value < groups.value.length ? groups.value[groupIndex.value] : []))
+	const startNo = computed((): number => {
+		let n = 0
+		for (let i = 0; i < groupIndex.value && i < groups.value.length; i++) n += groups.value[i].length
+		return n
+	})
+	const pairs = computed((): Word[][] => {
+		const out: Word[][] = []
+		for (let i = 0; i < words.value.length; i += 2) out.push(words.value.slice(i, i + 2))
+		return out
+	})
+	const topSub = computed((): string => unitName.value + (groups.value.length > 1 ? (' · 第 ' + (groupIndex.value + 1) + '/' + groups.value.length + ' 组') : '') + ' · ' + words.value.length + ' 个词')
+	/** 纸宽: 屏上照 A4 比例看(最宽 794 ≈ A4 在屏上的宽度) */
+	const paperW = computed((): number => Math.min(794, screen.width - 24))
+	const paperPad = computed((): number => (paperW.value >= 600 ? 40 : 18))
+	const cnW = computed((): number => (paperW.value >= 600 ? 144 : 110))
+
+	function groupSpan(gi: number): string {
+		let from = 1
+		for (let i = 0; i < gi; i++) from += groups.value[i].length
+		const to = from + groups.value[gi].length - 1
+		return from == to ? String(from) : (from + '–' + to)
+	}
+
+	function load() {
+		loading.value = true
+		error.value = ''
+		startLearning(unitId.value, 'handwriting', 0, 0).then((data: any) => {
+			const info = data['unit_info']
+			unitName.value = info != null ? str(info['name']) : ''
+			gradeLevel.value = info != null && info['grade_level'] != null ? str(info['grade_level']) : null
+			groupSize.value = info != null ? num(info['group_size']) : 0
+			const ws = toWords(data['words'])
+			if (ws.length == 0) {
+				error.value = str(data['message']) != '' ? str(data['message']) : EMPTY_UNIT
+				return
+			}
+			allWords.value = ws
+			groupIndex.value = Math.max(0, Math.min(startGroup, groups.value.length - 1))
+		}).catch((e: any) => {
+			error.value = errText(e, '加载失败')
+		}).finally(() => { loading.value = false })
+	}
+	function loadPet() {
+		get<any>('/student/pet').then((p: any) => {
+			if (p == null || str(p['species']) == '') return
+			petImg.value = getPetImage(str(p['species']), num(p['evolution_stage']))
+			petName.value = str(p['name'])
+		}).catch(() => { /* 没领养 / 取不到: 不印宠物 */ })
+	}
+
+	/** 截下整张纸: 等一帧让图摆稳;截不了给 '' */
+	function snap(done: (path: string) => void) {
+		const el = paperRef.value
+		if (el == null) { done(''); return }
+		setTimeout(() => {
+			let handled = false
+			// #ifdef APP
+			handled = true
+			el.takeSnapshot({
+				success: (res: TakeSnapshotSuccess) => { done(res.tempFilePath) },
+				fail: () => { done('') },
+			})
+			// #endif
+			if (!handled) done('')
+		}, 80)
+	}
+	function saveImage() {
+		if (busy.value) return
+		busy.value = true
+		busyKind.value = 'save'
+		snap((path: string) => {
+			if (path == '') {
+				busy.value = false
+				busyKind.value = ''
+				uni.showToast({ title: '纸没截下来,再试一次', icon: 'none' })
+				return
+			}
+			uni.saveImageToPhotosAlbum({
+				filePath: path,
+				success: () => { busy.value = false; busyKind.value = ''; uni.showToast({ title: '存好了,在相册里,发给家长或拿去打印', icon: 'none', duration: 2500 }) },
+				fail: () => { busy.value = false; busyKind.value = ''; uni.showToast({ title: '没存进相册: 要在系统设置里允许 App 用相册', icon: 'none', duration: 3000 }) },
+			})
+		})
+	}
+	function shareImage() {
+		if (busy.value) return
+		busy.value = true
+		busyKind.value = 'share'
+		snap((path: string) => {
+			if (path == '') {
+				busy.value = false
+				busyKind.value = ''
+				uni.showToast({ title: '纸没截下来,再试一次', icon: 'none' })
+				return
+			}
+			// #ifdef APP
+			try {
+				uni.shareWithSystem({
+					type: 'image',
+					imageUrl: path,
+					success: () => { busy.value = false; busyKind.value = '' },
+					fail: () => { busy.value = false; busyKind.value = ''; uni.showToast({ title: '没有分享成功,可以先保存图片', icon: 'none' }) },
+				})
+			} catch (e) {
+				busy.value = false
+				busyKind.value = ''
+				uni.showToast({ title: '这台设备分享不了,可以先保存图片', icon: 'none' })
+			}
+			// #endif
+		})
+	}
+
+	onLoad((q: OnLoadOptions) => {
+		unitId.value = intArg(q['unitId'])
+		startGroup = Math.max(0, intArg(q['g']) - 1)
+		if (q['t'] == 'cn') tpl.value = 'cn'
+		load()
+		loadPet()
+	})
+	onShow(() => { refreshScreen() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/pr.scss';
+	.hs-tools { padding: 10px 12px 6px; }
+	.hs-tabs { align-self: flex-start; padding: 3px; border-radius: 14px; background-color: $paper2; }
+	.hs-tab { height: 36px; padding: 0 16px; border-radius: 11px; justify-content: center; }
+	.hs-tab-on { background-color: $paper; box-shadow: 0 1px 0 $edge; }
+	.hs-tab-t { font-size: 14px; font-weight: 700; color: $ink3; }
+	.hs-tab-t-on { color: $ink; }
+	.hs-grps { margin-top: 10px; }
+	.hs-grps-in { align-items: center; }
+	.hs-gchip { align-items: center; height: 34px; padding: 0 12px; border-radius: 17px; background-color: $paper2; margin-right: 8px; }
+	.hs-gchip-on { background-color: $orange-soft; }
+	.hs-gchip-t { font-size: 13px; font-weight: 700; color: $ink2; }
+	.hs-gchip-n { font-size: 13px; font-family: 'HQNum'; color: $ink2; }
+	.hs-gchip-t-on { color: $orange-deep; }
+	.hs-info { font-size: 12px; line-height: 18px; color: $ink3; margin-top: 8px; }
+	.hs-body { align-items: center; padding: 6px 0 20px; }
+	.hs-shadow { border-radius: 14px; overflow: hidden; border-width: 1px; border-style: solid; border-color: #E2E8F0; box-shadow: 0 6px 18px rgba(110, 62, 18, 0.12); background-color: #FFFFFF; }
+	.hs-paper { background-color: #FFFFFF; }
+	.hs-head { margin-bottom: 18px; }
+	.hs-pet { position: absolute; right: 0; top: 0; width: 70px; align-items: center; }
+	.hs-pet-ring { width: 56px; height: 56px; border-radius: 28px; border-width: 1px; border-style: solid; border-color: #CBD5E1; background-color: #FFFFFF; align-items: center; justify-content: center; }
+	.hs-pet-img { width: 48px; height: 48px; }
+	.hs-pet-t { font-size: 10px; line-height: 13px; color: #6B7280; margin-top: 3px; text-align: center; }
+	.hs-title { font-size: 20px; font-weight: 700; color: #111827; text-align: center; }
+	.hs-sub { font-size: 13px; color: #6B7280; text-align: center; margin-top: 4px; margin-bottom: 12px; }
+	.hs-meta { justify-content: space-between; border-bottom-width: 2px; border-bottom-style: solid; border-bottom-color: #1F2937; padding-bottom: 6px; }
+	.hs-meta-t { font-size: 13px; color: #4B5563; margin-right: 12px; }
+	.hs-row { align-items: flex-end; margin-bottom: 18px; }
+	.hs-cell { flex: 1; align-items: flex-end; }
+	.hs-cell-ml { margin-left: 20px; }
+	.hs-no { width: 30px; text-align: right; font-size: 13px; color: #6B7280; margin-right: 8px; padding-bottom: 8px; }
+	.hs-cn { font-size: 13px; line-height: 17px; color: #374151; margin-right: 8px; padding-bottom: 8px; }
+	.hs-cn-pos { font-size: 13px; color: #9CA3AF; }
+	.hs-cn-m { font-size: 13px; color: #374151; }
+	/* 四线三格: 上下实线、中间两条虚线 */
+	.hs-grid { flex: 1; height: 44px; }
+	.hs-line { position: absolute; left: 0; right: 0; height: 0px; border-top-width: 1px; border-top-style: solid; border-top-color: #94A3B8; }
+	.hs-dash { position: absolute; left: 0; right: 0; height: 0px; border-top-width: 1px; border-top-style: dashed; border-top-color: #94A3B8; }
+	.hs-l0 { top: 0px; }
+	.hs-l1 { top: 14px; }
+	.hs-l2 { top: 29px; }
+	.hs-l3 { top: 43px; }
+	.hs-foot { font-size: 11px; color: #9CA3AF; text-align: center; margin-top: 14px; }
+	.hs-dock { padding: 12px 12px 0; border-top-width: 1px; border-top-style: solid; border-top-color: $line; background-color: $ground; }
+	.hs-btn { height: 52px; }
+	.hs-btn-t { font-size: 16px; }
+</style>

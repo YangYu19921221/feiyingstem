@@ -1,0 +1,128 @@
+<template>
+	<!-- 学生端主页面: 一页装下 今天 / 学习 / 乐园 / 我的 四格(切格子不换页,各格的内容和滚动位置留着)。
+	     不用系统自带的 tabBar: 它只能在底部,平板上要挪到左边竖栏。「问老师」点了进单独的一页(和网页版一样)。 -->
+	<view class="eh-screen mn-root" :style="{ height: screen.height + 'px', flexDirection: rail ? 'row' : 'column' }" @touchstart="poke++">
+		<eh-nav v-if="rail" :tabs="tabs" :current="tab" :rail="true" :top-inset="screen.topInset" :bottom-inset="screen.bottomInset"
+			:height="screen.height" @pick="pick" />
+
+		<view class="mn-col">
+		<!-- 状态栏那一条(小程序还有右上角胶囊)单独垫一块底色: 往上滑的内容不从时间、电量后面透出来 -->
+		<view class="mn-status" :style="{ height: screen.topInset + 'px' }" />
+		<scroll-view class="mn-body" direction="vertical" :scroll-top="scrollTop" :refresher-enabled="true"
+			:refresher-triggered="refreshing" @refresherrefresh="onRefresh">
+			<view class="mn-inner">
+				<view v-if="offline" class="mn-offline">
+					<text class="mn-offline-t">网络断了,学习记录会先存在这台设备上,联网后自动传</text>
+				</view>
+				<!-- 没登录时一个格子都不画: 不然格子先去取数据、吃个 401,登录页会冒出「登录过期了」 -->
+				<tab-today v-if="authed && visited.indexOf('today') >= 0" v-show="tab === 'today'" :tick="ticks['today'] ?? 0" />
+				<tab-learn v-if="authed && visited.indexOf('learn') >= 0" v-show="tab === 'learn'" :tick="ticks['learn'] ?? 0" />
+				<tab-play v-if="authed && visited.indexOf('play') >= 0" v-show="tab === 'play'" :tick="ticks['play'] ?? 0" />
+				<tab-me v-if="authed && visited.indexOf('me') >= 0" v-show="tab === 'me'" :tick="ticks['me'] ?? 0" />
+			</view>
+		</scroll-view>
+		</view>
+
+		<eh-nav v-if="!rail" :tabs="tabs" :current="tab" :rail="false" :top-inset="screen.topInset" :bottom-inset="screen.bottomInset"
+			:height="0" @pick="pick" />
+		<!-- 悬浮宠物: 只在「今天」「学习」两格,且宽 ≥ 900 才有(网页手机上有底部导航时藏掉,也不在乐园、我的里出现) -->
+		<eh-petfloat v-if="authed" :show="pageShown && (tab === 'today' || tab === 'learn')" :bottom="petBottom"
+			:tick="(ticks['today'] ?? 0) + (ticks['learn'] ?? 0)" :poke="poke" />
+		<!-- App 新版本提示(网页 UpdateNudge): 有新版底部一条,太旧了盖住首页(规则 common/appUpdate.ts) -->
+		<eh-update v-if="authed" :bottom="petBottom" :tick="showSeq" />
+		<!-- 新功能公告: 弹一次,说清在哪儿点(和网页同一份公告) -->
+		<eh-whatsnew v-if="authed" />
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, TABBAR_HEIGHT } from '@/common/screen'
+	import { getToken } from '@/common/auth'
+	import { get } from '@/common/http'
+	import { go } from '@/common/nav'
+
+	type NavTab = { id: string; label: string; icon: string }
+
+	const TODAY: NavTab = { id: 'today', label: '今天', icon: 't_today' }
+	const LEARN: NavTab = { id: 'learn', label: '学习', icon: 't_learn' }
+	const ASK: NavTab = { id: 'ask', label: '问老师', icon: '' }
+	const PLAY: NavTab = { id: 'play', label: '乐园', icon: 't_play' }
+	const ME: NavTab = { id: 'me', label: '我的', icon: 't_me' }
+
+	const tab = ref('today')
+	const visited = ref<string[]>(['today'])
+	const ticks = reactive<Record<string, number>>({ today: 0, learn: 0, play: 0, me: 0 })
+	const tutorOn = ref(false)
+	const refreshing = ref(false)
+	const scrollTop = ref(0)
+	const offline = ref(false)
+	const authed = ref(false)
+	let shownOnce = false
+	const pageShown = ref(true)
+	const poke = ref(0)
+	const showSeq = ref(0)
+	/** 悬浮宠物、新版本提示离屏幕底边多远: 导航在底部时站在导航上面,在左边时只让开安全区 */
+	const petBottom = computed((): number => (screen.rail ? screen.bottomInset : TABBAR_HEIGHT + screen.bottomInset))
+
+	const rail = computed(() => screen.rail)
+	const tabs = computed((): NavTab[] => (tutorOn.value ? [TODAY, LEARN, ASK, PLAY, ME] : [TODAY, LEARN, PLAY, ME]))
+
+	function pick(id: string) {
+		if (id === 'ask') {
+			go('/student/tutor')
+			return
+		}
+		if (id === tab.value) {
+			// 再点一下当前格子: 回到顶上
+			scrollTop.value = scrollTop.value === 0 ? 0.1 : 0
+			return
+		}
+		tab.value = id
+		if (visited.value.indexOf(id) < 0) visited.value.push(id)
+		else ticks[id] = (ticks[id] ?? 0) + 1
+	}
+
+	function onRefresh() {
+		refreshing.value = true
+		ticks[tab.value] = (ticks[tab.value] ?? 0) + 1
+		setTimeout(() => { refreshing.value = false }, 800)
+	}
+
+	onLoad((q) => {
+		if (getToken() === '') {
+			uni.reLaunch({ url: '/pages/login/login' })
+			return
+		}
+		authed.value = true
+		// 从子页面「去书架」「去乐园」这类按钮回来: 直接打开那一格
+		const t = q['tab']
+		if (t === 'learn' || t === 'play' || t === 'me') pick(t as string)
+		get<any>('/student/tutor/status').then((s) => { tutorOn.value = s['enabled'] === true }).catch(() => { tutorOn.value = false })
+		uni.onNetworkStatusChange((r) => { offline.value = !r.isConnected })
+	})
+
+	onShow(() => {
+		refreshScreen()
+		// 从学习页回来: 当前这一格重取一遍(做完一件,地图上要盖章)
+		if (shownOnce) ticks[tab.value] = (ticks[tab.value] ?? 0) + 1
+		shownOnce = true
+		pageShown.value = true
+		showSeq.value++
+	})
+
+	onHide(() => { pageShown.value = false })
+
+	onResize(() => { refreshScreen() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.mn-root { }
+	.mn-col { flex: 1; }
+	.mn-status { background-color: $ground; }
+	.mn-body { flex: 1; }
+	.mn-inner { padding-top: 4px; }
+	.mn-offline { margin-left: 16px; margin-right: 16px; margin-bottom: 8px; padding: 10px 12px; border-radius: 12px; background-color: $yellow-soft; }
+	.mn-offline-t { font-size: 13px; color: $yellow-deep; }
+</style>
