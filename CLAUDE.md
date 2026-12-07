@@ -332,6 +332,11 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
+- ✅ 录音接口认 App 录的 wav(2026-12-07 14:13 **已部署生产**,提交 d01a1aa;学生端 App(student-app/,uni-app x)录的是 wav,
+  开口背 / 例句跟读 / 读音标 / 问小鹰老师说一句以前只收网页的 webm / mp4): 判格式真源 services/audio_format.py;
+  4 个原有文件(api/v1/phonetic_reading.py、read_aloud.py、student/sentence_learning.py、tutor.py)生产 == d01a1aa^ 无 drift 整推 + 新文件,
+  两个服务都重启。备份 /root/eh_code_before_appwav_20261207_1413.tgz。**回滚**: 解出 tgz 覆盖、重启两个服务。
+  测试 tests/test_sentence_speech.py、test_tutor_voice.py。⚠️ 没带登录真传一段 wav 试过,App 测试包装上后录一次看
 - ✅ 作业能布置「填句」+ 选词填空词形 + 做完交作业(2026-12-05 **已部署生产**,提交 55bcca4;用户「布置的任务点进去是选词,时态不对,
   结算后一直在第一个单元循环;课本里的填句才对」):
   ①作业「填空练习」= fillblank,路由是选词填空(FillBlankPractice),老师以为是课本里的填句。学习模式加「填句练习」(sentencefill,
