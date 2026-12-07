@@ -137,3 +137,43 @@ def _done(v):
     f = asyncio.get_running_loop().create_future()
     f.set_result(v)
     return f
+
+
+# ---------- App 传的 wav(student-app 录音是 wav,类型各端写法不一) ----------
+
+def _wav(n=4000):
+    import struct
+    body = b"\x00\x00" * n
+    return b"RIFF" + struct.pack("<I", 36 + len(body)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16) \
+        + b"data" + struct.pack("<I", len(body)) + body
+
+
+def test_audio_ext_recognises_app_wav_by_header():
+    from app.services.audio_format import audio_ext, audio_mime
+    w = _wav(100)
+    assert audio_ext("audio/wav", w) == ".wav"
+    assert audio_ext("audio/x-wav", w) == ".wav"
+    assert audio_ext("application/octet-stream", w) == ".wav"   # 安卓 / iOS 有的端这么写
+    assert audio_ext(None, w) == ".wav"
+    assert audio_ext("audio/webm;codecs=opus", b"\x1aE\xdf\xa3") == ".webm"
+    assert audio_ext("application/octet-stream", b"not audio at all") is None
+    assert audio_mime("application/octet-stream", w) == "audio/wav"
+
+
+async def test_upload_accepts_app_wav_even_as_octet_stream(client, db_session, speech_dir):
+    stu, _, _, u, s, _ = await _setup(db_session)
+    tok = _make_token(stu.id)
+    for name, ctype in (("a.wav", "audio/wav"), ("a.wav", "application/octet-stream")):
+        r = await client.post("/api/v1/student/sentences/speech",
+                              headers={"Authorization": f"Bearer {tok}"},
+                              data={"sentence_id": str(s.id), "unit_id": str(u.id)},
+                              files={"audio": (name, _wav(), ctype)})
+        assert r.status_code == 200, r.text
+    rows = (await db_session.execute(select(SentenceSpeech))).scalars().all()
+    assert len(rows) == 2 and all(r.file_path.endswith(".wav") for r in rows)
+    # 认不出来的照旧拒收
+    r = await client.post("/api/v1/student/sentences/speech",
+                          headers={"Authorization": f"Bearer {tok}"},
+                          data={"sentence_id": str(s.id), "unit_id": str(u.id)},
+                          files={"audio": ("a.bin", b"x" * 3000, "application/octet-stream")})
+    assert r.status_code == 400

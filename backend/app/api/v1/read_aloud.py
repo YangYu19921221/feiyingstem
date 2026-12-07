@@ -33,7 +33,7 @@ from app.services.scope_service import can_enter_unit, deny_message
 student_router = APIRouter()
 teacher_router = APIRouter()
 
-_MIME = {"audio/webm": ".webm", "audio/mp4": ".m4a", "audio/ogg": ".ogg", "audio/mpeg": ".mp3"}
+from app.services.audio_format import MIME_BY_EXT, audio_ext, main_type
 
 
 async def _read_aloud_homework_grants(db: AsyncSession, student_id: int, unit: Unit) -> bool:
@@ -101,16 +101,17 @@ async def upload_read_aloud(
     item = next((s for s in (await ra.eligible_sentences(db, [unit_id]))[unit_id] if s["word_id"] == word_id), None)
     if item is None:
         raise HTTPException(400, "这个词不在这个单元,或没有能跟读的例句")
-    ctype = (audio.content_type or "").split(";")[0].strip().lower()
-    if ctype not in _MIME:
-        raise HTTPException(400, f"不支持的音频格式: {ctype}")
     data = await audio.read(settings.MAX_SENTENCE_SPEECH_SIZE + 1)
+    # App 录的是 wav,类型各端写法不一(services/audio_format)
+    ext = audio_ext(audio.content_type, data)
+    if ext is None:
+        raise HTTPException(400, f"不支持的音频格式: {main_type(audio.content_type)}")
     if len(data) > settings.MAX_SENTENCE_SPEECH_SIZE:
         raise HTTPException(413, "录音太长")
     if len(data) < 2000:
         raise HTTPException(400, "录音是空的")
     os.makedirs(ra.AUDIO_DIR, exist_ok=True)
-    name = f"{student.id}_{unit_id}_{word_id}_{secrets.token_hex(8)}{_MIME[ctype]}"
+    name = f"{student.id}_{unit_id}_{word_id}_{secrets.token_hex(8)}{ext}"
     with open(ra.audio_path(name), "wb") as f:
         f.write(data)
     db.add(ReadAloudRecording(
@@ -180,7 +181,7 @@ async def read_aloud_audio(rid: int, db: AsyncSession = Depends(get_db),
     if not path or not os.path.exists(path):
         raise HTTPException(410, f"录音只保留 {ra.KEEP_DAYS} 天,这条已经删除")
     ext = os.path.splitext(path)[1]
-    media = {v: k for k, v in _MIME.items()}.get(ext, "application/octet-stream")
+    media = MIME_BY_EXT.get(ext, "application/octet-stream")
     # 孩子的声音: 不让代理和浏览器缓存
     return FileResponse(path, media_type=media, headers={"Cache-Control": "no-store"})
 

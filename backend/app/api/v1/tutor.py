@@ -441,12 +441,14 @@ async def upload_voice(audio: UploadFile = File(...), db: AsyncSession = Depends
         raise HTTPException(403, reason)
     if not sentence_speech.is_available():
         raise HTTPException(503, "服务器暂时听不了语音,打字问吧")
-    ext = tutor_voice.ext_for(audio.content_type)
-    if ext is None:
-        raise HTTPException(400, "这段录音的格式不支持,打字问吧")
     raw = await audio.read(tutor_voice.MAX_BYTES + 1)
     if not raw:
         raise HTTPException(400, "没录到声音,再按住说一次")
+    # App 录的是 wav,各端带的类型写法不一(audio/x-wav、octet-stream…): 先看类型,对不上再看文件头(services/audio_format)
+    from app.services.audio_format import audio_ext
+    ext = tutor_voice.ext_for(audio.content_type) or audio_ext(audio.content_type, raw)
+    if ext is None:
+        raise HTTPException(400, "这段录音的格式不支持,打字问吧")
     if len(raw) > tutor_voice.MAX_BYTES:
         raise HTTPException(400, f"说得太长了,一次说 {tutor_voice.MAX_SECONDS} 秒以内")
     await check_rate(str(student.id), "tutor_voice", [(60, 10), (3600, 60)])

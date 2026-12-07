@@ -40,7 +40,7 @@ ALLOWED_AUDIO_MIME = {
     "audio/mp4", "audio/mp4;codecs=mp4a.40.2",
     "audio/mpeg", "audio/ogg",
 }
-_EXT = {"audio/webm": ".webm", "audio/mp4": ".m4a", "audio/mpeg": ".mp3", "audio/ogg": ".ogg"}
+_EXT = {"audio/webm": ".webm", "audio/mp4": ".m4a", "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "audio/wav": ".wav"}
 
 
 def _visible_item_q(base):
@@ -260,7 +260,9 @@ async def judge_and_save(
         raise HTTPException(status_code=413, detail="录音太大")
 
     # 先落档:判定可能失败,但孩子的录音不能丢
-    ctype = (audio.content_type or "audio/webm").split(";")[0].strip().lower()
+    # App 录的是 wav,类型常写成 application/octet-stream(services/audio_format 看文件头认)
+    from app.services.audio_format import audio_mime
+    ctype = audio_mime(audio.content_type, data)
     reading_id = await _save_audio(db, current_user, it, data, ctype, duration_ms)
 
     # 闭集候选 = 本节全部词。不让模型在 392 个音素里自由猜,而是问「更像哪个词」

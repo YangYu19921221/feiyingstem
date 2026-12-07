@@ -73,6 +73,23 @@ async def test_rejects(client, db_session, monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_app_wav_without_proper_type(client, db_session, monkeypatch, tmp_path):
+    """App(student-app)录的是 wav,uni.uploadFile 带的类型各端不一(octet-stream / audio/x-wav): 看文件头认出来,存成 .wav"""
+    monkeypatch.setattr(tv, "AUDIO_DIR", str(tmp_path))
+    users = await _env(db_session)
+    h = _h(users["s"].id)
+    monkeypatch.setattr(sentence_speech, "is_available", lambda: True)
+    wav = b"RIFF" + (36).to_bytes(4, "little") + b"WAVEfmt " + b"\0" * 2000
+    for ctype in ("application/octet-stream", "audio/x-wav"):
+        r = await client.post("/api/v1/student/tutor/voice", files={"audio": ("voice.wav", wav, ctype)}, headers=h)
+        assert r.status_code == 200, r.text
+    assert sorted(os.path.splitext(f)[1] for f in os.listdir(tmp_path)) == [".wav", ".wav"]
+    # 不是 wav 的 octet-stream 照旧拒收
+    r = await client.post("/api/v1/student/tutor/voice", files={"audio": ("x.bin", b"x" * 3000, "application/octet-stream")}, headers=h)
+    assert r.status_code == 400
+
+
+@pytest.mark.asyncio
 async def test_purge(db_session, tmp_path, monkeypatch):
     monkeypatch.setattr(tv, "AUDIO_DIR", str(tmp_path))
     users = await _env(db_session)

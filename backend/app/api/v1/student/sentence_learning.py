@@ -165,7 +165,7 @@ from app.core.config import settings
 from app.core.tenancy import current_org_id
 from app.models.sentence_speech import SentenceSpeech
 
-_SPEECH_MIME = {"audio/webm": ".webm", "audio/mp4": ".m4a", "audio/ogg": ".ogg", "audio/mpeg": ".mp3"}
+from app.services.audio_format import audio_ext, main_type
 
 
 @router.post("/sentences/speech")
@@ -183,16 +183,17 @@ async def upload_speech(
         Sentence.id == sentence_id, Sentence.unit_id == unit_id))).scalar_one_or_none()
     if ok is None:
         raise HTTPException(400, "句子不属于这个单元")
-    ctype = (audio.content_type or "").split(";")[0].strip().lower()
-    if ctype not in _SPEECH_MIME:
-        raise HTTPException(400, f"不支持的音频格式: {ctype}")
     data = await audio.read(settings.MAX_SENTENCE_SPEECH_SIZE + 1)
+    # App 录的是 wav,类型各端写法不一(services/audio_format)
+    ext = audio_ext(audio.content_type, data)
+    if ext is None:
+        raise HTTPException(400, f"不支持的音频格式: {main_type(audio.content_type)}")
     if len(data) > settings.MAX_SENTENCE_SPEECH_SIZE:
         raise HTTPException(413, "录音太长")
     if len(data) < 2000:
         raise HTTPException(400, "录音是空的")
     _os.makedirs(settings.SENTENCE_SPEECH_DIR, exist_ok=True)
-    name = f"{current_user.id}_{sentence_id}_{_secrets.token_hex(8)}{_SPEECH_MIME[ctype]}"
+    name = f"{current_user.id}_{sentence_id}_{_secrets.token_hex(8)}{ext}"
     with open(_os.path.join(settings.SENTENCE_SPEECH_DIR, name), "wb") as f:
         f.write(data)
     db.add(SentenceSpeech(user_id=current_user.id, sentence_id=sentence_id, unit_id=unit_id,
