@@ -82,6 +82,7 @@
 			{ "name": "宠物", "path": "pages/pet/pet", "query": "" },
 			{ "name": "单元考试 unit 113", "path": "pages/exam/exam", "query": "unitId=113" },
 			{ "name": "分类记忆 unit 113", "path": "pages/classify/classify", "query": "unitId=113&devPhase=recap&devGroup=2" },
+			{ "name": "分类记忆 unit 113 从头(看配图)", "path": "pages/classify/classify", "query": "unitId=113" },
 			{ "name": "开发: 页面目录", "path": "pages/dev/dev", "query": "" }
 		]
 	}

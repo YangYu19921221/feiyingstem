@@ -88,6 +88,13 @@ function start(url: string, key: string, authed: boolean, rate: number, done: ((
 	sound.playing = false
 	sound.failed = false
 	// #ifdef APP
+	// 打进安装包的(音标键的声音,见 env.asset)本来就在本机,直接放
+	if (url.startsWith('/static/')) {
+		c.src = url
+		try { c.playbackRate = rate } catch (e) { /* 老基础库没有 */ }
+		c.play()
+		return
+	}
 	fetchLocal(url, authed, (path: string | null) => {
 		if (my !== token) return
 		if (path == null) { sound.key = ''; sound.failed = true; fireEnd(); return }
@@ -157,7 +164,9 @@ export function preloadPhonemes(keys: string[]): void {
 	const urls: string[] = []
 	for (const k of keys) {
 		const p = phonemeAudioUrl(k)
-		if (p != null) urls.push(asset(p))
+		if (p == null) continue
+		const u = asset(p)
+		if (!u.startsWith('/static/')) urls.push(u)
 	}
 	let next = 0
 	const worker = (): void => {

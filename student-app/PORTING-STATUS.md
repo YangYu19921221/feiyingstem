@@ -91,7 +91,25 @@
 - 多张图一起传: uni.uploadFile 的 files: [{ name, uri }]
 - 等编译: `tail -n 1` 看最后一行到「进入页面 / 失败 / error」;差量编译会连着来好几次,要一次次等
 
-## 后端要跟着 App 一起上线的改动
+## 图标、启动图、打进包里的图(12-07 下午)
+
+- **App 图标**: 橙色折纸渐变底 + 白色飞鹰踩在一本打开的书上。static/logo/icon-1024.png(iOS,不带透明)、icon-72 / 96 / 144 / 192.png(安卓,圆角);
+  manifest 里安卓四档、iOS appstore 一张(其余尺寸 HBuilderX 打包时按它生成)。出图脚本不在仓库里(本机 /tmp/eh_sa/icon/make_icon.py),鹰的形状取自 frontend/public/brand/eagle-mark.png
+- **启动图**(云打包才生效,运行到模拟器看不到): 米白底 #FFF8F0,中间圆角图标 +「飞鹰AI英语」(AI 橙色)+「陪你每天学一点英语」。
+  安卓 splash/android/xhdpi、xxhdpi.9.png(点九图,上下左右空白处拉伸,图标那块不变形);安卓 12 以上走系统启动界面: splash/android12/icon-*(圆形里的图标)+ brand-*(底部的名字);
+  iOS splash/ios/LaunchScreen.zip(DCloud 的 CustomStoryboard 模板: 改了背景色、换了中间的图、去掉底部文字)。字体: 站酷快乐体(OFL)+ Baloo 2(OFL),没用苹果系统字体
+- **界面图打进安装包**(scripts/sync-app-art.mjs,check-shared.mjs 会一起核对): 小鹰插画、入口小图标、书封、登录页一周场景、过关背景、对战场地、闯关地图、
+  音标键的声音、工具卡片图、徽章、技能 / 粒子特效图等 304 个文件 17.8MB,抄进 static/app/web(App 专用目录,小程序不带);
+  common/appArt.ts 是生成的清单,asset() 在 App 上只对清单里的地址读本机,别的照旧去线上(宠物立绘 38MB、单词配图 1.3GB、app-version.json)。
+  **网页那边换了 / 加了图,跑一遍 `node student-app/scripts/sync-app-art.mjs` 再打包**(不跑的话新图从线上取,不会裂)。
+  音标键的声音在包里时直接放,不再先下载(phSound)。iPhone 模拟器上首页小鹰和闯关地图从包里读出来了;安卓整份编译通过
+- **云打包**: appid 已有(__UNI__98DD620);12-07 预检卡在「DCloud 账号没绑手机号」,要先在 dev.dcloud.net.cn 账号信息里绑手机。
+  安卓包名用 com.feiyingsteam.english、DCloud 云端证书(androidpacktype 3);iOS 要苹果开发者账号和证书
+
+## 后端要跟着 App 一起上线的改动(12-07 14:13 已部署生产,提交 d01a1aa)
+
+- 5 个文件(4 个原有的生产 == d01a1aa^ 无 drift 整推 + 新文件 services/audio_format.py),两个服务都重启,启动日志 0 报错;没登录调这 4 个录音接口回 401。
+  备份 /root/eh_code_before_appwav_20261207_1413.tgz(4 个原有文件)。**回滚**: 解出 tgz 覆盖、重启两个服务(audio_format.py 留着没人引用)。⚠️ 没带登录真传一段 wav 试过
 
 - 录音收 wav(services/audio_format.py): App 录的是 wav,开口背 / 例句跟读 / 读音标判定以前只收网页的 webm / mp4,App 传上来会被拒(12-06 改,tests/test_sentence_speech.py 两例)
   - 涉及文件: api/v1/read_aloud.py、api/v1/phonetic_reading.py、api/v1/student/sentence_learning.py、services/audio_format.py

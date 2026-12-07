@@ -1,65 +1,88 @@
 {
-    "name": "飞鹰AI英语",
-    "appid": "",
-    "description": "飞鹰AI英语 学生端(手机、平板、微信小程序)",
-    "versionName": "1.0.0",
-    "versionCode": "100",
-    "uni-app-x": {
-        "vapor": true,
-        "styleIsolationVersion": "2",
-        "vapor-render-target": "bytecode",
-        "vapor-default-script-lang": "ts"
-    },
-    "quickapp": {},
-    "mp-weixin": {
-        "appid": "",
-        "setting": {
-            "urlCheck": false
-        },
-        "usingComponents": true,
-        "resizable": true
-    },
-    "mp-alipay": {
-        "usingComponents": true
-    },
-    "mp-baidu": {
-        "usingComponents": true
-    },
-    "mp-toutiao": {
-        "usingComponents": true
-    },
-    "vueVersion": "3",
-    "app": {
-        "distribute": {
-            "icons": {
-                "android": {
-                    "hdpi": "",
-                    "xhdpi": "",
-                    "xxhdpi": "",
-                    "xxxhdpi": ""
-                }
-            }
-        }
-    },
-    "app-android": {
-        "distribute": {
-            "modules": {},
-            "icons": {
-                "hdpi": "",
-                "xhdpi": "",
-                "xxhdpi": "",
-                "xxxhdpi": ""
-            },
-            "splashScreens": {
-                "default": {}
-            }
-        }
-    },
-    "app-ios": {
-        "distribute": {
-            "modules": {},
-            "icons": {},
-            "splashScreens": {}
-        }
-    }
+	"name": "飞鹰AI英语",
+	"appid": "__UNI__98DD620",
+	"description": "飞鹰AI英语 学生端(手机、平板、微信小程序)",
+	"versionName": "1.0.0",
+	"versionCode": "100",
+	"uni-app-x": {
+		"vapor": true,
+		"styleIsolationVersion": "2",
+		"vapor-render-target": "bytecode",
+		"vapor-default-script-lang": "ts"
+	},
+	"quickapp": {},
+	"mp-weixin": {
+		"appid": "",
+		"setting": {
+			"urlCheck": false
+		},
+		"usingComponents": true,
+		"resizable": true
+	},
+	"mp-alipay": {
+		"usingComponents": true
+	},
+	"mp-baidu": {
+		"usingComponents": true
+	},
+	"mp-toutiao": {
+		"usingComponents": true
+	},
+	"vueVersion": "3",
+	"app": {
+		"distribute": {
+			"icons": {
+				"android": {
+					"hdpi": "static/logo/icon-72.png",
+					"xhdpi": "static/logo/icon-96.png",
+					"xxhdpi": "static/logo/icon-144.png",
+					"xxxhdpi": "static/logo/icon-192.png"
+				}
+			}
+		}
+	},
+	"app-android": {
+		"distribute": {
+			"modules": {},
+			"icons": {
+				"hdpi": "static/logo/icon-72.png",
+				"xhdpi": "static/logo/icon-96.png",
+				"xxhdpi": "static/logo/icon-144.png",
+				"xxxhdpi": "static/logo/icon-192.png"
+			},
+			"splashScreens": {
+				"default": {
+					"xhdpi": "splash/android/xhdpi.9.png",
+					"xxhdpi": "splash/android/xxhdpi.9.png"
+				},
+				"background": "#FFF8F0",
+				"icon": {
+					"xhdpi": "splash/android12/icon-xhdpi.png",
+					"xxhdpi": "splash/android12/icon-xxhdpi.png",
+					"xxxhdpi": "splash/android12/icon-xxxhdpi.png"
+				},
+				"brand": {
+					"xhdpi": "splash/android12/brand-xhdpi.png",
+					"xxhdpi": "splash/android12/brand-xxhdpi.png",
+					"xxxhdpi": "splash/android12/brand-xxxhdpi.png"
+				}
+			}
+		}
+	},
+	"app-ios": {
+		"distribute": {
+			"modules": {},
+			"icons": {
+				"appstore": "static/logo/icon-1024.png"
+			},
+			"splashScreens": {
+				"storyboard": "splash/ios/LaunchScreen.zip"
+			}
+		}
+	},
+	"web": {
+		"router": {
+			"mode": ""
+		}
+	}
 }

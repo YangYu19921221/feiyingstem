@@ -48,4 +48,12 @@ for (const [webRel, appRel, headLines] of PAIRS) {
   const r = spawnSync(process.execPath, args, { stdio: 'inherit' });
   if (r.status !== 0) bad++;
 }
+// 打进 App 安装包的界面图(static/app/web + common/appArt.ts)是 sync-app-art.mjs 从网页 public 抄的,一起核对 / 一起更新
+{
+  const { spawnSync } = await import('node:child_process');
+  const args = [path.join(root, 'student-app/scripts/sync-app-art.mjs')];
+  if (!fix) args.push('--check');
+  const r = spawnSync(process.execPath, args, { stdio: 'inherit' });
+  if (r.status !== 0) bad++;
+}
 process.exit(bad ? 1 : 0);
