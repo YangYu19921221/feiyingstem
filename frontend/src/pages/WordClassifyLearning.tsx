@@ -1,6 +1,7 @@
 /**
  * 单词分类记忆学习模式 - 主页面
- * 管理5个阶段的流转：分类 → 语音校验 → 听写 → 过关检测 → 总结
+ * 管理各阶段的流转：分类 →(语音校验,现在跳过)→ 连连看 → 听写 → 过关检测 →(最后一组)单元复习 → 总结
+ * 连连看(2026-12-08)不记分、不写学习记录,规则见 components/classify/matchModel.ts
  * 支持分组学习：小学每组10个，初中/高中每组20个
  */
 import { getErrorMessage } from '../utils/errorMessage';
@@ -51,6 +52,8 @@ import { useAudio, preloadAudio } from '../hooks/useAudio';
 import useIdleDetector from '../hooks/useIdleDetector';
 import useNetActiveTime from '../hooks/useNetActiveTime';
 import GroupExamPhase from '../components/classify/GroupExamPhase';
+import MatchPhase from '../components/classify/MatchPhase';
+import { shouldPlayMatch } from '../components/classify/matchModel';
 import { autopilotApi } from '../api/autopilot';
 import UnitRecapPhase from '../components/classify/recap/UnitRecapPhase';
 import { dispatchPetEvent } from '../utils/petEventBus';
@@ -60,7 +63,7 @@ import { shortName } from '../utils/ehCover';
 import { ClassifyStageContext, type StageReport } from '../components/classify/stageContext';
 import '../styles/pages/classify.css';
 
-type Phase = 'classify' | 'speechVerify' | 'dictation' | 'exam' | 'unitRecap' | 'summary';
+type Phase = 'classify' | 'speechVerify' | 'match' | 'dictation' | 'exam' | 'unitRecap' | 'summary';
 type DictationSource = 'normal' | 'recap';
 
 /** 存档 key 用的当前用户标识(取不到时用 anon,不影响单人设备) */
@@ -351,7 +354,7 @@ const WordClassifyLearning = () => {
               // 存档里的 classifyResults 已覆盖「当前组」的全部单词。
               // 否则（例如学生只误触进出、分类还没做完就退出）强制回落到 classify，
               // 避免出现「还没分类就直接进听写」。
-              const validPhases: Phase[] = ['classify', 'dictation', 'exam', 'unitRecap'];
+              const validPhases: Phase[] = ['classify', 'match', 'dictation', 'exam', 'unitRecap'];
               let restored: Phase = validPhases.includes(saved.phase) ? saved.phase : 'classify';
               if (restored !== 'classify') {
                 // 计算当前组应有的单词 id，校验分类是否完整
@@ -520,11 +523,16 @@ const WordClassifyLearning = () => {
     }).catch(() => {});
   }, [unitId, netSeconds, takeSessionDelta]);
 
-  // 阶段1完成：分类结束 → 跳过语音校验，直接进入听写
+  // 阶段1完成：分类结束 → 跳过语音校验 → 连连看(一组不到 3 个词不玩)→ 听写
   const handleClassifyComplete = (results: Map<number, WordCategory>) => {
     setClassifyResults(results);
-    setPhase('dictation');
+    setPhase(shouldPlayMatch(currentGroupWords.length) ? 'match' : 'dictation');
   };
+
+  // 连连看连完 → 听写
+  const handleMatchComplete = useCallback(() => {
+    setPhase('dictation');
+  }, []);
 
   const handleSpeechVerifyNext = () => {
     goToNextSpeechWord();
@@ -1060,13 +1068,19 @@ const WordClassifyLearning = () => {
     ? `第 ${currentGroupIndex + 1} 组 · ${currentGroupWords.length} 个词`
     : hwGroupIndex ? `第 ${hwGroupIndex} 组 · ${currentGroupWords.length} 个词` : `${currentGroupWords.length} 个词`;
 
-  // 步骤条: 每一组 分类 → 听写 → 过关 →(最后一组多一步复习)→ 小结。语音校验算在分类里(现在是跳过的)
-  const stepNames = isLastGroup ? ['分类', '听写', '过关', '复习', '小结'] : ['分类', '听写', '过关', '小结'];
+  // 步骤条: 每一组 分类 → 连连看 → 听写 → 过关 →(最后一组多一步复习)→ 小结。
+  // 语音校验算在分类里(现在是跳过的);一组不到 3 个词没有连连看那一格
+  const hasMatch = shouldPlayMatch(currentGroupWords.length);
+  const stepNames = [
+    '分类', ...(hasMatch ? ['连连看'] : []), '听写', '过关', ...(isLastGroup ? ['复习'] : []), '小结',
+  ];
   const stepNow = (() => {
+    const at = (name: string) => Math.max(0, stepNames.indexOf(name));
     if (phase === 'classify' || phase === 'speechVerify') return 0;
-    if (phase === 'dictation') return dictationSource === 'recap' ? 3 : 1;
-    if (phase === 'exam') return 2;
-    if (phase === 'unitRecap') return 3;
+    if (phase === 'match') return at('连连看');
+    if (phase === 'dictation') return dictationSource === 'recap' ? at('复习') : at('听写');
+    if (phase === 'exam') return at('过关');
+    if (phase === 'unitRecap') return at('复习');
     return stepNames.length; // 小结: 全部走完
   })();
 
@@ -1333,6 +1347,20 @@ const WordClassifyLearning = () => {
               onNext={handleSpeechVerifyNext}
               onSkip={handleSpeechSkip}
               playAudio={playAudio}
+            />
+          </div>
+        )}
+
+        {/* 阶段2.5：连连看(英文和中文对上,再去听写) */}
+        {phase === 'match' && (
+          <div key={`match-${currentGroupIndex}`} className="eh-cl-phase">
+            <MatchPhase
+              words={currentGroupWords}
+              onComplete={handleMatchComplete}
+              playAudio={playAudio}
+              bestKey={unitId && unitId !== '0'
+                ? `eh_match_best_${localProgressUid()}_${unitId}${groupKeySuffix}_g${currentGroupIndex}` : undefined}
+              paused={isIdle}
             />
           </div>
         )}

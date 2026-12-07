@@ -1,0 +1,232 @@
+/* 分类记忆「连连看」(2026-12-08) 组件 components/classify/MatchPhase.tsx,规则 components/classify/matchModel.ts
+ * 布局沿用 classify-steps.css 的 .eh-cs 骨架(题目区 / 底栏 / 电脑右栏),这里只管棋盘。
+ * 棋盘是一张三列网格: 英文 | 中间那条缝(画线)| 中文,一行一对卡,同一行两张一样高。
+ * 连上的卡留在原位变淡,不重排(重排会让孩子点到挪过来的别的卡)。
+ * 一屏放下: 390×844、375×667、1366×768 不滚;320×568 一版 5 对也放得下。 */
+
+.eh-mm-head { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.eh-mm-head .eh-chip b { font-family: var(--font-num); font-weight: 800; margin: 0 2px; }
+.eh-mm-combo { flex: 1; display: flex; justify-content: center; min-width: 0; }
+.eh-mm-clock { display: inline-flex; align-items: center; gap: 4px; font-size: 15px; color: var(--ink-2); min-width: 52px; justify-content: flex-end; }
+.eh-mm-clock svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.eh-mm-tip { margin: 0; text-align: center; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+
+
+/* ---------- 棋盘 ---------- */
+.eh-mm-board {
+  --mm-gap: 34px;            /* 中间画线那条缝 */
+  --mm-row: 8px;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--mm-gap) minmax(0, 1fr);
+  grid-auto-rows: auto;
+  row-gap: var(--mm-row);
+  align-items: stretch;
+  padding: 2px 0 6px;
+}
+@container (min-width: 520px) { .eh-mm-board { --mm-gap: 56px; --mm-row: 10px; } }
+@container (min-width: 700px) { .eh-mm-board { --mm-gap: 84px; --mm-row: 12px; } }
+.eh-mm-colhead { grid-row: 1; font-size: 12px; font-weight: 800; color: var(--ink-3); letter-spacing: .08em; padding: 0 4px; }
+.eh-mm-colhead.is-en { grid-column: 1; }
+.eh-mm-colhead.is-cn { grid-column: 3; text-align: right; }
+
+/* 一张卡: 卡纸 + 底边,和全站的卡一个质感 */
+.eh-mm-tile {
+  position: relative; display: flex; align-items: center; gap: 8px;
+  /* 高屏上卡片跟着长高,别在下面空一大块(330 ≈ 顶栏 + 步骤条 + 这一版那一行 + 提示 + 列名) */
+  min-height: clamp(54px, calc((100dvh - 330px) / var(--mm-rows, 5) - var(--mm-row, 8px)), 82px);
+  padding: 8px 14px; border-radius: 16px;
+  background: var(--paper); border: 2px solid var(--line);
+  box-shadow: 0 3px 0 var(--edge), 0 10px 18px -16px rgba(110, 62, 18, .4);
+  color: var(--ink); text-align: left; cursor: pointer;
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  transition: transform .16s var(--ease), border-color .16s, background-color .2s, box-shadow .16s, opacity .3s;
+}
+.eh-mm-tile.is-en { grid-column: 1; }
+.eh-mm-tile.is-cn { grid-column: 3; justify-content: flex-end; text-align: right; padding-left: 16px; }
+/* 新一版进场: 英文从左、中文从右滑进来。只在进场那一小会儿挂 is-enter —— 一直挂着的话,
+ * 连对 / 连错的动画一结束 animation 换回进场这一个,卡片会再滑进来一次 */
+.eh-mm-tile.is-enter.is-en { animation: eh-mm-in-l .26s var(--ease) var(--d, 0ms) backwards; }
+.eh-mm-tile.is-enter.is-cn { animation: eh-mm-in-r .26s var(--ease) var(--d, 0ms) backwards; }
+@media (hover: hover) and (pointer: fine) {
+  .eh-mm-tile:not(:disabled):not(.is-sel):not(.is-over):not(.is-hint):not(.is-bad):hover { border-color: var(--edge); transform: translateY(-1px); }
+}
+.eh-mm-tile:not(:disabled):not(.is-sel):active { transform: translateY(2px); box-shadow: 0 1px 0 var(--edge); }
+/* 宽的时候卡片也宽,字放中间(靠外边的话一对英文中文隔得太远) */
+@container (min-width: 700px) {
+  .eh-mm-tile { padding: 10px 18px; }
+  .eh-mm-tile .eh-mm-en { text-align: center; }
+  .eh-mm-tile.is-cn { justify-content: center; text-align: center; }
+}
+
+.eh-mm-en { font-family: var(--font-word); font-weight: 700; font-size: 20px; line-height: 1.15; overflow-wrap: break-word; hyphens: none; flex: 1; min-width: 0; }
+.eh-mm-en.is-long { font-size: 17px; }
+.eh-mm-en.is-xlong { font-size: 15px; }
+@container (min-width: 700px) {
+  .eh-mm-en { font-size: 24px; }
+  .eh-mm-en.is-long { font-size: 20px; }
+  .eh-mm-en.is-xlong { font-size: 17px; }
+}
+.eh-mm-cn {
+  font-size: 15px; hyphens: none; font-weight: 700; line-height: 1.3; min-width: 0;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word;
+}
+@container (min-width: 700px) { .eh-mm-cn { font-size: 17px; } }
+.eh-mm-pos { font-size: 11px; font-weight: 700; color: var(--ink-3); margin-right: .35em; }
+@container (min-width: 700px) { .eh-mm-pos { font-size: 12px; } }
+
+/* 小喇叭: 选中英文时在卡片右上角亮出来,告诉他刚才读的是这个。挂在卡片边上不占地方(占地方的话窄屏上 section 会被挤断) */
+.eh-mm-sound {
+  position: absolute; top: -10px; right: 10px; width: 24px; height: 24px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--sky); color: #fff; box-shadow: 0 2px 0 var(--sky-edge);
+  opacity: 0; transform: scale(.6); transition: opacity .15s, transform .22s var(--ease); pointer-events: none;
+}
+.eh-mm-sound svg { width: 15px; height: 15px; }
+.eh-mm-sound .speaker-body { fill: currentColor; }
+.eh-mm-sound .speaker-wave { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.eh-mm-sound .speaker-wave.w3 { display: none; }
+.eh-mm-tile.is-sel .eh-mm-sound, .eh-mm-tile.is-ok .eh-mm-sound { opacity: 1; transform: none; }
+.eh-mm-tile.is-ok .eh-mm-sound { background: var(--green-btn); box-shadow: 0 2px 0 var(--green-edge); }
+
+/* 键盘提示(只在有鼠标的屏幕上): 贴在卡片左上角 */
+.eh-mm-key { position: absolute; top: -8px; left: 10px; height: 18px; min-width: 18px; font-size: 11px;
+  background: var(--paper-2); border: 1px solid var(--edge); color: var(--ink-2); border-radius: 6px; }
+.eh-mm-tile.is-cn .eh-mm-key { left: auto; right: 10px; }
+
+/* 钉子: 线挂在这里。英文卡在右边沿、中文卡在左边沿,一半露在缝里 */
+.eh-mm-pin {
+  position: absolute; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%;
+  background: var(--paper); border: 2.5px solid var(--edge); transition: background-color .15s, border-color .15s, transform .2s var(--ease);
+}
+.eh-mm-tile.is-en .eh-mm-pin { right: -8px; }
+.eh-mm-tile.is-cn .eh-mm-pin { left: -8px; }
+
+/* 选中: 橙色描边、抬起来一点,钉子变橙 */
+.eh-mm-tile.is-sel { border-color: var(--orange); background: #FFF5EF; transform: translateY(-2px);
+  box-shadow: 0 5px 0 #F7C3A8, 0 14px 22px -14px rgba(238, 90, 31, .55); }
+.eh-mm-tile.is-sel .eh-mm-pin { background: var(--orange); border-color: var(--orange-edge); transform: scale(1.15); }
+
+/* 拖着线经过一张能连的卡 */
+.eh-mm-tile.is-over { border-color: var(--orange); background: #FFF8F3; }
+.eh-mm-tile.is-over .eh-mm-pin { background: var(--orange); border-color: var(--orange-edge); transform: scale(1.3); }
+
+/* 连对: 两张一起绿一下、跳一下,打个勾 */
+.eh-mm-tile.is-ok { border-color: var(--green-btn); background: var(--green-soft); color: var(--green-deep);
+  box-shadow: 0 3px 0 #BFE8C6; animation: eh-mm-pop .42s var(--ease); }
+.eh-mm-tile.is-ok .eh-mm-pin { background: var(--green-btn); border-color: var(--green-edge); }
+.eh-mm-tile.is-ok .eh-mm-pos { color: var(--green-deep); }
+
+/* 连错: 红一下、左右抖 */
+.eh-mm-tile.is-bad { border-color: var(--coral); background: var(--coral-soft); color: var(--coral-deep);
+  box-shadow: 0 3px 0 #F6C2C2; animation: eh-mm-shake .38s ease-in-out; }
+.eh-mm-tile.is-bad .eh-mm-pin { background: var(--coral); border-color: var(--coral-deep); }
+
+/* 已经连上: 留在原位,变成浅底虚线,字淡下去,角上一个绿勾 */
+.eh-mm-tile.is-done { background: var(--paper-2); border: 2px dashed #E7D3BE; box-shadow: none; cursor: default; color: var(--ink-3); }
+.eh-mm-tile.is-done .eh-mm-en, .eh-mm-tile.is-done .eh-mm-cn { opacity: .62; }
+.eh-mm-tile.is-done .eh-mm-pin { background: var(--green-btn); border-color: var(--green-edge); opacity: .5; }
+.eh-mm-tile.is-done .eh-mm-key { display: none; }
+.eh-mm-check {
+  position: absolute; top: 50%; width: 22px; height: 22px; margin-top: -11px; border-radius: 50%;
+  background: var(--green-btn); box-shadow: 0 2px 0 var(--green-edge);
+  animation: eh-mm-stamp .34s var(--ease) both;
+}
+.eh-mm-check::after { content: ''; position: absolute; left: 7px; top: 4px; width: 6px; height: 11px;
+  border: solid #fff; border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+.eh-mm-tile.is-en .eh-mm-check { right: 12px; }
+.eh-mm-tile.is-cn .eh-mm-check { left: 14px; }
+.eh-mm-tile.is-en.is-done .eh-mm-en { padding-right: 24px; }
+.eh-mm-tile.is-cn.is-done .eh-mm-cn { padding-left: 24px; }
+.eh-mm-tile.is-ok .eh-mm-check { display: none; }
+
+/* 同一张连错了两次: 把它的另一半指出来(天蓝虚线框慢慢呼吸 + 一只手) */
+.eh-mm-tile.is-hint { border-color: var(--sky); border-style: dashed; background: var(--sky-soft); animation: eh-mm-breathe 1.1s ease-in-out infinite; }
+.eh-mm-tile.is-hint::after { content: '👆'; position: absolute; bottom: -12px; font-size: 20px; line-height: 1; }
+.eh-mm-tile.is-en.is-hint::after { right: 14px; }
+.eh-mm-tile.is-cn.is-hint::after { left: 18px; }
+
+/* 第一版还没碰过: 第一张英文轻轻招手,告诉他从这里点起 */
+.eh-mm-tile.is-invite { animation: eh-mm-invite 1.6s ease-in-out .9s 3; }
+
+/* ---------- 线 ---------- */
+.eh-mm-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 2; }
+.eh-mm-line path { fill: none; stroke-width: 4; stroke-linecap: round; }
+.eh-mm-line circle { stroke: #fff; stroke-width: 2; }
+.eh-mm-line.is-live path { stroke: var(--orange); stroke-dasharray: 2 9; stroke-width: 4; opacity: .9; }
+.eh-mm-line.is-live.is-snap path { stroke-dasharray: none; }
+.eh-mm-line.is-live circle { fill: var(--orange); }
+.eh-mm-line.is-ok path { stroke: var(--green-btn); stroke-dasharray: 1; stroke-dashoffset: 1; animation: eh-mm-draw .22s var(--ease) forwards, eh-mm-fade .26s ease-in .62s forwards; }
+.eh-mm-line.is-ok circle { fill: var(--green-btn); animation: eh-mm-fade .26s ease-in .62s forwards; }
+.eh-mm-line.is-bad path { stroke: var(--coral); stroke-dasharray: 1; stroke-dashoffset: 1; animation: eh-mm-draw .18s var(--ease) forwards, eh-mm-fade .2s ease-in .3s forwards; }
+.eh-mm-line.is-bad circle { fill: var(--coral); animation: eh-mm-fade .2s ease-in .3s forwards; }
+
+/* 连对时线中间迸出 6 片小纸屑(品牌色,不用渐变) */
+.eh-mm-burst { position: absolute; width: 0; height: 0; z-index: 3; pointer-events: none; }
+.eh-mm-burst i { position: absolute; left: -3px; top: -5px; width: 6px; height: 10px; border-radius: 2px; background: var(--yellow);
+  transform: rotate(var(--a)) translateY(0); opacity: 0; animation: eh-mm-confetti .62s var(--ease) .1s forwards; }
+.eh-mm-burst i:nth-child(3n+2) { background: var(--orange); }
+.eh-mm-burst i:nth-child(3n) { background: var(--green); }
+
+/* 一版连完: 一枚斜着盖下去的章 */
+.eh-mm-board.is-clear .eh-mm-tile { opacity: .55; }
+.eh-mm-clearbanner {
+  position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content; z-index: 4;   /* 居中不用 transform: 动画要用它 */
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 14px 26px; border-radius: 18px; background: var(--paper); border: 3px solid var(--green-btn);
+  box-shadow: 0 4px 0 var(--green-edge), 0 18px 34px -16px rgba(31, 138, 62, .5);
+  color: var(--green-deep); font-size: 22px; font-weight: 900; white-space: nowrap;
+}
+.eh-mm-clearbanner small { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+
+/* ---------- 电脑右栏: 每一版一小格进度 ---------- */
+.eh-mm-boards { display: flex; gap: 6px; margin: 2px 0 10px; }
+.eh-mm-boards span { flex: 1; height: 8px; border-radius: 999px; background: #F2E6D9; overflow: hidden; }
+.eh-mm-boards span i { display: block; height: 100%; border-radius: inherit; background: var(--orange); transition: width .35s var(--ease); }
+.eh-mm-boards span.is-done i { background: var(--green-btn); }
+
+/* ---------- 小结 ---------- */
+.eh-mm-result { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.eh-mm-resultart { width: 128px; height: 128px; object-fit: contain; margin-top: -4px; }
+.eh-mm-resultsub { margin: -4px 0 0; font-size: 14px; }
+.eh-mm-stats { width: 100%; }
+.eh-mm-stats .eh-v small { font-size: 14px; color: var(--ink-3); margin-left: 1px; }
+.eh-mm-best { margin: 0; font-size: 13px; font-weight: 700; color: var(--orange-deep); background: var(--orange-soft); border-radius: 999px; padding: 5px 14px; }
+.eh-mm-review { width: 100%; text-align: left; background: var(--paper-2); border-radius: 16px; padding: 12px 14px; }
+.eh-mm-review ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.eh-mm-review li { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+.eh-mm-revword { font-size: 18px; flex: none; }
+.eh-mm-revcn { font-size: 14px; font-weight: 600; color: var(--ink-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (min-width: 520px) { .eh-mm-review ul { grid-template-columns: 1fr 1fr; column-gap: 16px; } }
+
+/* ---------- 动效 ---------- */
+@keyframes eh-mm-pop { 0% { transform: scale(1); } 40% { transform: scale(1.05); } 100% { transform: scale(1); } }
+@keyframes eh-mm-shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
+@keyframes eh-mm-stamp { 0% { transform: scale(.3); opacity: 0; } 70% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes eh-mm-breathe { 0%, 100% { box-shadow: 0 3px 0 #B9E2F7, 0 0 0 0 rgba(31, 162, 224, .0); } 50% { box-shadow: 0 3px 0 #B9E2F7, 0 0 0 6px rgba(31, 162, 224, .18); } }
+@keyframes eh-mm-invite { 0%, 100% { transform: translateY(0); } 30% { transform: translateY(-4px); } 55% { transform: translateY(0); } }
+@keyframes eh-mm-in-l { from { opacity: 0; transform: translateX(-18px); } }
+@keyframes eh-mm-in-r { from { opacity: 0; transform: translateX(18px); } }
+@keyframes eh-mm-draw { to { stroke-dashoffset: 0; } }
+@keyframes eh-mm-fade { to { opacity: 0; } }
+@keyframes eh-mm-confetti {
+  0% { opacity: 1; transform: rotate(var(--a)) translateY(0) scale(1); }
+  100% { opacity: 0; transform: rotate(var(--a)) translateY(-34px) scale(.6); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-mm-tile, .eh-mm-tile.is-enter.is-en, .eh-mm-tile.is-enter.is-cn, .eh-mm-tile.is-ok, .eh-mm-tile.is-bad, .eh-mm-tile.is-hint, .eh-mm-tile.is-invite, .eh-mm-check { animation: none; transition: none; }
+  .eh-mm-tile.is-sel { transform: none; }
+  .eh-mm-line.is-ok path, .eh-mm-line.is-bad path { animation: eh-mm-fade .01s linear .6s forwards; stroke-dashoffset: 0; }
+  .eh-mm-burst { display: none; }
+}
+
+/* 320 这种窄手机: 卡片里的留白和字号收一点 */
+@media (max-width: 359px) {
+  .eh-mm-tipdrag { display: none; }
+  .eh-mm-tile { padding: 8px 10px; }
+  .eh-mm-tile.is-cn { padding-left: 12px; }
+  .eh-mm-en { font-size: 18px; }
+  .eh-mm-en.is-long { font-size: 15px; }
+  .eh-mm-en.is-xlong { font-size: 14px; }
+  .eh-mm-cn { font-size: 14px; }
+}

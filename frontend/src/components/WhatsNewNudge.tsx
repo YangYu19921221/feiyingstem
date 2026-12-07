@@ -23,6 +23,8 @@ const MAX_SHOWN = 3;
 /** 学习中的全屏页面不打断(答题、对战、考试、大屏) */
 const QUIET_PATTERNS = [
   '/learn', '/dictation', '/spelling', '/quiz', '/fillblank', '/sentencefill', '/read-aloud',
+  // 分类记忆(作业里的 flashcard 也是这一页): 12-08 以前漏了,孩子分类 / 连连看到一半会弹公告
+  '/classify', '/flashcard',
   '/exam', '/handwriting', '/pk/arena', '/battle', '/bigscreen', '/competition',
   '/phonics', '/phonetics', '/reading/',
   // 直播: 学生看直播时公告会盖住画面,老师开播时会挡住开播按钮
