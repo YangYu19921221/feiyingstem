@@ -323,13 +323,21 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
   if (phase === 'result') {
     const wrongAnswers: WrongAnswer[] = results
       .filter(r => !r.isCorrect)
-      .map(r => ({
-        id: r.id,
-        word: r.word.word,
-        syllables: r.word.syllables,
-        correctAnswer: r.correctAnswer,
-        userAnswer: r.userAnswer,
-      }));
+      .map(r => {
+        const mp = posMeaningParts(r.word);
+        return {
+          id: r.id,
+          word: r.word.word,
+          syllables: r.word.syllables,
+          correctAnswer: r.correctAnswer,
+          userAnswer: r.userAnswer,
+          pos: mp.pos,
+          meaning: mp.text,
+          phonetic: r.word.phonetic,
+          qtype: r.type,
+          wordId: r.word.id,
+        };
+      });
     const elapsedSeconds = totalQuestions * 15 - timeLeft;
     return (
       <VictoryScreen

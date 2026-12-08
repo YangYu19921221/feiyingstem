@@ -25,6 +25,7 @@ import { getPetDefinition, getPetFinalStage } from '../../config/petSpecies';
 import { useAudio } from '../../hooks/useAudio';
 import useAccidentalTapGuard from '../../hooks/useAccidentalTapGuard';
 import { useVictoryCert, type VictoryCert } from './victory/useVictoryCert';
+import { EhIpaLine } from './DictationPhase';
 import { drawVictoryCert, type VictoryCertImage } from './victory/drawVictoryCert';
 import '../../styles/pages/result.css';
 
@@ -36,6 +37,16 @@ export interface WrongAnswer {
   syllables?: string | null;
   correctAnswer: string;
   userAnswer: string;
+  /** 这个词的词性(可能空;释义里本来带词性的就空着) */
+  pos?: string | null;
+  /** 这个词的中文(不带词性) */
+  meaning?: string | null;
+  /** 音标 */
+  phonetic?: string | null;
+  /** 这道题考的是什么: 看英文选中文 / 看中文选英文 / 听音写词 / 看中文拼写 */
+  qtype?: 'en_to_cn' | 'cn_to_en' | 'listening' | 'spelling';
+  /** 单词 id(读音按 id 取,一词多音时读对) */
+  wordId?: number;
 }
 
 interface Props {
@@ -587,25 +598,38 @@ export default function VictoryScreen({
                 <span className="eh-chip">{wrongCount} 个</span>
               </div>
               {shownWrong.map(w => {
+                // 每个错词都把英文和中文摆在一起: 英文(彩色音节)+ 音标,下面一行「词性 中文」,再下面是他这次答的
+                const hasMeaning = !!(w.meaning || w.pos);
                 const sameAsWord = w.correctAnswer.trim().toLowerCase() === w.word.trim().toLowerCase();
+                const verb = w.qtype === 'en_to_cn' || w.qtype === 'cn_to_en' ? '你选了 ' : w.qtype ? '你写的 ' : sameAsWord ? '你写的 ' : '你答 ';
                 return (
                   <div key={w.id} className="eh-rs-wl">
                     <button
                       type="button"
                       className="eh-speak eh-sm"
                       aria-label={`听 ${w.word}`}
-                      onClick={() => { void playAudio(w.word); }}
+                      onClick={() => { void playAudio(w.word, undefined, w.wordId); }}
                     >
                       <EhIcon name="speaker" />
                     </button>
                     <div className="eh-grow">
-                      <div className="eh-word eh-rs-wword">
-                        <ColoredWord word={w.word} syllables={w.syllables} />
+                      <div className="eh-rs-wtop">
+                        <span className="eh-word eh-rs-wword">
+                          <ColoredWord word={w.word} syllables={w.syllables} />
+                        </span>
+                        <EhIpaLine phonetic={w.phonetic} className="eh-rs-wipa" />
                       </div>
+                      {hasMeaning ? (
+                        <div className="eh-rs-wmean">
+                          {w.pos && <span className="eh-rs-wpos">{w.pos}</span>}
+                          {w.meaning}
+                        </div>
+                      ) : !sameAsWord && (
+                        <div className="eh-rs-wmean">{w.correctAnswer}</div>
+                      )}
                       <div className="eh-rs-yours">
-                        {!sameAsWord && <>正确 <b>{w.correctAnswer}</b>{' · '}</>}
                         {w.userAnswer
-                          ? <>{sameAsWord ? '你写的 ' : '你答 '}<span className="eh-strike">{w.userAnswer}</span></>
+                          ? <>{verb}<span className="eh-strike">{w.userAnswer}</span></>
                           : '这题没答'}
                       </div>
                     </div>
