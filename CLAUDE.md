@@ -332,7 +332,12 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
-- ✅ 分类记忆加「连连看」(2026-12-08 做完,**没部署**(用户「测试没问题就提交同时也不部署上线」);用户「在分类加个中英文连连看…设计到最牛」):
+- ✅ 过关检测成绩页错词中英文一起显示(2026-12-08,提交 6858fac,和连连看一起上线;用户「分类学习过关最后 错的单词需要中英文都需要显示出来」):
+  VictoryScreen「这几个再看一眼」每个错词 = 英文(彩色音节)+ 音标、下面「词性 中文」、再下面「你选了 / 你写的」划掉;以前看中文选英文 / 听写 / 拼写错的只列英文。
+  WrongAnswer 多带 pos / meaning / phonetic / qtype / wordId(GroupExamPhase 给),读音按 id。本机预览页 390 / 320 看过无横向溢出
+- ✅ 分类记忆加「连连看」(2026-12-08 做完;**12-08 22:0x 已部署生产**(用户「上线部署」),纯前端,干净 worktree 构建 mxer79wi 整推(上一版 mxa55yfs,
+  补了 3 张 .gitignore 挡住的 eagle-original-cutout*.png),备份 frontend/dist_bak_20261208_match;公网 version.json 和入口脚本一致、分类页脚本 200。
+  **回滚**: 把 dist_bak_20261208_match 换回 dist;用户「在分类加个中英文连连看…设计到最牛」):
   每组 分类 → **连连看** → 听写 → 过关,步骤条多一格「连连看」;一组不到 3 个词(最后一组只剩 1–2 个)不玩直接听写。
   **规则真源 components/classify/matchModel.ts 文件头**(纯函数),组件 components/classify/MatchPhase.tsx,样式 styles/pages/classify-match.css(类名 eh-mm-)。
   ①一版最多 6 对,按词数平均分(10 = 5+5、20 = 5×4、13 = 5+4+4),第一版是这一组前面的词;拼写一样 / 中文一样的两个词能分开就不放一版
