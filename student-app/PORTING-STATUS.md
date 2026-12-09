@@ -104,6 +104,13 @@
   **网页那边换了 / 加了图,跑一遍 `node student-app/scripts/sync-app-art.mjs` 再打包**(不跑的话新图从线上取,不会裂)。
   音标键的声音在包里时直接放,不再先下载(phSound)。iPhone 模拟器上首页小鹰和闯关地图从包里读出来了;安卓整份编译通过
 - **云打包**: appid 已有(__UNI__98DD620);12-07 预检卡在「DCloud 账号没绑手机号」,要先在 dev.dcloud.net.cn 账号信息里绑手机。
+- **安卓包放在自己服务器上下载**(2026-12-09,1.0.1 / versionCode 101,云端证书,和 12-07 那版签名一样能直接覆盖装):
+  下载页 https://es.feiyingsteam.com/download/(微信里打开会提示去浏览器),安装包固定地址 /download/feiying-english.apk,另留一份 feiying-english-1.0.1.apk。
+  文件在生产 /www/wwwroot/english-helper/download/(**不在 dist 里**,前端整推 dist 删不到它);nginx 两个入口(域名 + IP:3000)都 include eh/download.inc,
+  每条下载限 600KB/s(12M 出口,不限的话一个人下载就把正在上课的孩子卡住),50MB 约 90 秒。改前的 vhost 备份 *.conf.bak_download_20261209。
+  **发新版**: manifest 的 versionName / versionCode 加一 → `cli pack --project <student-app 绝对路径> --platform android --android.packagename com.feiyingsteam.english --android.androidpacktype 3 --safemode true --async true --json true`
+  → `cli pack artifact --ticket …` 拿下载地址 → 下载后 rsync 到上面那个目录(两个名字都换)、改 download/index.html 的版本号 → frontend/public/app-version.json 的 latest / notes 改了,把这个文件单独 rsync 进 dist(装着旧版的 App 首页就会提示更新)。
+  打包前先跑 sync-app-art.mjs / check-shared.mjs。⚠️ 12-09 这版 whatsNewData.ts 没重新生成: 网页新加的「连连看」公告 App 里没有这个功能,同步会让 App 弹一条用不了的公告
   安卓包名用 com.feiyingsteam.english、DCloud 云端证书(androidpacktype 3);iOS 要苹果开发者账号和证书
 
 ## 后端要跟着 App 一起上线的改动(12-07 14:13 已部署生产,提交 d01a1aa)

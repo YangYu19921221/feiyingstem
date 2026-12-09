@@ -2,8 +2,8 @@
 	"name": "飞鹰AI英语",
 	"appid": "__UNI__98DD620",
 	"description": "飞鹰AI英语 学生端(手机、平板、微信小程序)",
-	"versionName": "1.0.0",
-	"versionCode": "100",
+	"versionName": "1.0.1",
+	"versionCode": "101",
 	"uni-app-x": {
 		"vapor": true,
 		"styleIsolationVersion": "2",

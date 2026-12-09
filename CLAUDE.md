@@ -332,6 +332,10 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
+- ✅ 学生端安卓 App 放在自己服务器上下载(2026-12-09,用户「安卓打个包放在我服务器上下载 国内的」): 1.0.1(versionCode 101)云打包,
+  下载页 **https://es.feiyingsteam.com/download/**,文件在生产 /www/wwwroot/english-helper/download/(不在 dist 里,整推前端删不到),
+  nginx eh/download.inc(两个入口都 include,每条下载限 600KB/s),app-version.json 的 latest 改成 1.0.1、android_url 指过去。
+  怎么发新版、注意什么写在 student-app/PORTING-STATUS.md「云打包」那条下面。没在真手机上装过这一版(12-07 那版装过)
 - ✅ 过关检测成绩页错词中英文一起显示(2026-12-08,提交 6858fac,和连连看一起上线;用户「分类学习过关最后 错的单词需要中英文都需要显示出来」):
   VictoryScreen「这几个再看一眼」每个错词 = 英文(彩色音节)+ 音标、下面「词性 中文」、再下面「你选了 / 你写的」划掉;以前看中文选英文 / 听写 / 拼写错的只列英文。
   WrongAnswer 多带 pos / meaning / phonetic / qtype / wordId(GroupExamPhase 给),读音按 id。本机预览页 390 / 320 看过无横向溢出

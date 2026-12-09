@@ -1,7 +1,7 @@
 {
-  "latest": "1.0.0",
+  "latest": "1.0.1",
   "min": "1.0.0",
-  "notes": "",
+  "notes": "新图标和启动画面;界面图片装进了安装包,打开更快、没网也有图",
   "ios_url": "",
-  "android_url": ""
+  "android_url": "https://es.feiyingsteam.com/download/feiying-english.apk"
 }
