@@ -52,6 +52,22 @@
   .eh-cs-narrow-only { display: none !important; }
   .eh-cs-roundtag { display: none; }   /* 侧栏标题已经写着第几轮 */
 }
+/* 大屏电脑: 外壳放宽到 1240 / 1400 时(classify.css 同一个断点),题目卡和侧栏跟着放宽,不在中间缩成 720 */
+@media (min-width: 1440px) and (min-height: 860px) {
+  @container (min-width: 1200px) {
+    .eh-cs-grid { grid-template-columns: minmax(0, 860px) 340px; column-gap: 40px; }
+  }
+}
+@media (min-width: 1800px) and (min-height: 1000px) {
+  @container (min-width: 1360px) {
+    .eh-cs-grid { grid-template-columns: minmax(0, 980px) 380px; }
+  }
+}
+@media (min-width: 2200px) and (min-height: 1250px) {
+  @container (min-width: 1600px) {
+    .eh-cs-grid { grid-template-columns: minmax(0, 1180px) 420px; }
+  }
+}
 /* 手指点的屏幕上不印键盘快捷键 */
 .eh-cs-fine { display: none; }
 @media (hover: hover) and (pointer: fine) { .eh-cs-fine { display: initial; } .eh-cs-fine.eh-cs-block { display: block; } }

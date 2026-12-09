@@ -230,3 +230,33 @@
   .eh-mm-en.is-xlong { font-size: 14px; }
   .eh-mm-cn { font-size: 14px; }
 }
+
+/* ---------- 大屏电脑(2026-12-09): 棋盘放宽以后卡片跟着长高、字跟着变大,别在下面空一大块 ---------- */
+@container (min-width: 820px) { .eh-mm-board { --mm-gap: 110px; --mm-row: 14px; } }
+@media (min-width: 1440px) and (min-height: 860px) {
+  .eh-mm-tile { min-height: clamp(54px, calc((100dvh - 330px) / var(--mm-rows, 5) - var(--mm-row, 8px)), 104px); border-radius: 18px; }
+  .eh-mm-tip { font-size: 14px; }
+  .eh-mm-colhead { font-size: 13px; }
+  .eh-mm-en { font-size: 28px; }
+  .eh-mm-en.is-long { font-size: 23px; }
+  .eh-mm-en.is-xlong { font-size: 19px; }
+  .eh-mm-cn { font-size: 19px; }
+  .eh-mm-pos { font-size: 13px; }
+}
+@media (min-width: 1800px) and (min-height: 1000px) {
+  .eh-mm-tile { min-height: clamp(54px, calc((100dvh - 330px) / var(--mm-rows, 5) - var(--mm-row, 8px)), 120px); }
+  .eh-mm-en { font-size: 32px; }
+  .eh-mm-en.is-long { font-size: 26px; }
+  .eh-mm-en.is-xlong { font-size: 21px; }
+  .eh-mm-cn { font-size: 21px; }
+}
+@media (min-width: 2200px) and (min-height: 1250px) {
+  .eh-mm-tile { min-height: clamp(54px, calc((100dvh - 330px) / var(--mm-rows, 5) - var(--mm-row, 8px)), 150px); border-radius: 22px; }
+  .eh-mm-board { --mm-gap: 150px; --mm-row: 18px; }
+  .eh-mm-tip { font-size: 16px; }
+  .eh-mm-en { font-size: 40px; }
+  .eh-mm-en.is-long { font-size: 32px; }
+  .eh-mm-en.is-xlong { font-size: 26px; }
+  .eh-mm-cn { font-size: 26px; }
+  .eh-mm-pos { font-size: 16px; }
+}

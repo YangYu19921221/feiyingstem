@@ -83,6 +83,27 @@
   .eh-cl-top .eh-line1, .eh-cl-top .eh-steps, .eh-cl-top .eh-task-strip { max-width: 1064px; }
 }
 
+/* 大屏电脑(2026-12-09,用户「大屏幕 PC 端适配不好,周边有点空」): 1920×1080 上舞台只有 1064 宽,两边各空 400 多。
+ * ≥1440 宽且 ≥860 高: 整个学习舞台(顶栏、每一步)放宽到 1240 = 题目卡 860 + 间距 40 + 侧栏 340;
+ * ≥1800 宽且 ≥1000 高: 1400 = 980 + 40 + 380。矮屏(笔记本 1440×800 这类)不放宽,不然卡片高了一屏放不下。
+ * 里面每一步自己的两栏在 classify-steps.css 同一个断点放宽,连连看的卡片在 classify-match.css 跟着长高 */
+@media (min-width: 1440px) and (min-height: 860px) {
+  .eh-cl-phase { max-width: 1240px; }
+  .eh-cl-top .eh-line1, .eh-cl-top .eh-steps, .eh-cl-top .eh-task-strip { max-width: 1240px; }
+  .eh-cl-stage:has(> .eh-cl-phase > .eh-stage-side) { grid-template-columns: 1fr minmax(0, 860px) 340px 1fr; column-gap: 40px; }
+}
+@media (min-width: 1800px) and (min-height: 1000px) {
+  .eh-cl-phase { max-width: 1400px; }
+  .eh-cl-top .eh-line1, .eh-cl-top .eh-steps, .eh-cl-top .eh-task-strip { max-width: 1400px; }
+  .eh-cl-stage:has(> .eh-cl-phase > .eh-stage-side) { grid-template-columns: 1fr minmax(0, 980px) 380px 1fr; }
+}
+
+@media (min-width: 2200px) and (min-height: 1250px) {
+  .eh-cl-phase { max-width: 1640px; }
+  .eh-cl-top .eh-line1, .eh-cl-top .eh-steps, .eh-cl-top .eh-task-strip { max-width: 1640px; }
+  .eh-cl-stage:has(> .eh-cl-phase > .eh-stage-side) { grid-template-columns: 1fr minmax(0, 1180px) 420px 1fr; }
+}
+
 /* 平板横放(900–1099): 听写 / 过关在 896 宽里自己摆侧栏,顶栏和分类卡也跟着 896,换步骤时左右边不跳 */
 @media (min-width: 900px) and (max-width: 1099px) {
   .eh-cl-top .eh-line1, .eh-cl-top .eh-steps, .eh-cl-top .eh-task-strip { max-width: 896px; }
