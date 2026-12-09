@@ -116,6 +116,20 @@
   iPhone 模拟器上看过: 停在第 N 个词时第 N+1、N+2 张已经取回来,翻到时不再现取)。iPhone 模拟器上连连看整版连完到结束页;**没在真安卓手机上试**
   **12-09 22:06 已放到下载页**(云打包,排队约 1 小时;签名 SHA-1 7e96c41e… 和 1.0.1 一样,能直接覆盖装),download/ 下 feiying-english.apk 和 feiying-english-1.0.2.apk 两份,
   1.0.1 那份留着;app-version.json 的 latest 改成 1.0.2(装着 1.0.1 的手机首页会提示更新)
+- **本地打包**(12-10,用户「你本地打不了包?」→「你帮我操作」;不用排云打包的队): `bash student-app/scripts/build-android.sh`。
+  打包工程的配置在 student-app/android-local(进 git,照 DCloud uni-app x 蒸汽模式原生 SDK 5.39 示例删减;模块清单 app/build.gradle 的 AARS),
+  原生 SDK / Gradle / 编出来的东西在 ~/feiying-android-build(不进 git,第一次跑自动下载)。签名用 DCloud 云端证书(开发者中心下载的,
+  SHA-1 7e96c41e… 和云打包一样,能直接覆盖装),证书、密码、离线打包 AppKey 在 ~/.feiying-android/(只有这个用户能读,不进 git;**换电脑要拷过去**)。
+  ⚠️ 这台电脑开着代理 127.0.0.1:7897,Gradle 走代理只有 100KB/s → android-local/gradle.properties 让它直连国内镜像;Gradle 本体从阿里云镜像下、
+  按 services.gradle.org 的官方校验和核对(腾讯云镜像那份对不上,别用)。第一次编译约 35 分钟(下依赖),之后几分钟。
+  导出的资源用到的每个内置模块都要在 AARS 里(脚本核对,漏了直接停);.so 压缩放(和云打包一样),开发用的框架文件不打进包。
+  HBuilderX 升级了要换脚本里的 SDK_URL(原生 SDK 版本必须和 HBuilderX 一致)。
+- **热更新**(12-10,用户「现在支持热更新吗」→「现在就做」): 1.0.3 起的安装包能收热更新(安卓;iOS / 小程序不做)。
+  只改了页面 / 逻辑 / 图片时不用孩子重新装: manifest 的 versionName 加一 → 提交 → `bash student-app/scripts/publish-wgt.sh "这一版多了什么"`。
+  App 那边规则在 common/hotUpdate.ts 文件头: app-version.json 里 wgt 那段 → 连 Wi-Fi 时随机等 5–60 秒后台下(用手机流量先问)→
+  核对大小和 sha256 → uni.installWgt → 下次打开就是新的,首页提示「点一下重启就用上了」。装不上的版本记下不再试,网络失败一天最多 3 次。
+  **动了原生部分的改动不能热更新**(新的内置模块、改了 uni_modules 下的原生插件、HBuilderX 升级了): publish-wgt.sh 拿 native-base.json
+  (build-android.sh 打整包时写的)核对,不一样就拦下,要发整包。热更新包约 25MB(图片占大头),放在服务器 download/wgt/。
   安卓包名用 com.feiyingsteam.english、DCloud 云端证书(androidpacktype 3);iOS 要苹果开发者账号和证书
 
 ## 后端要跟着 App 一起上线的改动(12-07 14:13 已部署生产,提交 d01a1aa)

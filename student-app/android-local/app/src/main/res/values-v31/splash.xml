@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="UniAppX.Activity.SplashScreenTheme" parent="UniAppX.Activity.DefaultTheme">
+        <item name="android:windowSplashScreenBackground">@color/uniappx_splashscreen_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/uniappx_splashscreen_icon</item>
+        <item name="android:windowSplashScreenBrandingImage">@drawable/uniappx_splashscreen_brand</item>
+    </style>
+</resources>

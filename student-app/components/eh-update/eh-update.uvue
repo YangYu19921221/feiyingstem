@@ -1,13 +1,20 @@
 <template>
 	<!-- 新版本提示(网页 components/UpdateNudge.tsx;规则见 common/appUpdate.ts):
 	     有新版 → 底部一条深色提示「✨ 有新版本 · 点一下去更新」,右边 ✕ 先关掉(下次打开 App 再出);
-	     版本太旧(低于 min)→ 盖住首页的弹层,关不掉,只能去更新。 -->
+	     版本太旧(低于 min)→ 盖住首页的弹层,关不掉,只能去更新。
+	     热更新(common/hotUpdate.ts,不用重新装): 用手机流量时问一句「现在更新」;下好装好了「点一下重启就用上了」。 -->
 	<view class="up-root">
 	<view v-if="u.level == 'soft' && !closed" class="up-pill" :style="{ bottom: (bottom + 12) + 'px', left: pillLeft + 'px', width: pillW + 'px' }">
 		<view class="eh-row up-main" hover-class="up-down" @click="go">
 			<text class="up-t">{{ u.url != '' ? '✨ 有新版本 · 点一下去更新' : '✨ 有新版本 · 到应用商店搜「飞鹰AI英语」更新' }}</text>
 		</view>
 		<view class="up-x" hover-class="up-down" @click="closed = true"><text class="up-x-t">✕</text></view>
+	</view>
+	<view v-else-if="u.level != 'force' && hotShown && !hotClosed" class="up-pill" :style="{ bottom: (bottom + 12) + 'px', left: pillLeft + 'px', width: pillW + 'px' }">
+		<view class="eh-row up-main" hover-class="up-down" @click="hotTap">
+			<text class="up-t">{{ hotText }}</text>
+		</view>
+		<view v-if="hot.stage != 'downloading'" class="up-x" hover-class="up-down" @click="hotClosed = true"><text class="up-x-t">✕</text></view>
 	</view>
 	<eh-sheet v-if="u.level == 'force'" title="要更新一下才能接着用" :dismissible="false">
 		<text class="eh-t-sm">这台设备上的飞鹰AI英语是 {{ u.current }} 版,太旧了,有的功能已经用不了。更新到 {{ u.latest != '' ? u.latest : '新版' }} 就好了,学习记录都在,不会丢。</text>
@@ -20,7 +27,8 @@
 
 <script setup lang="ts">
 	import { screen } from '@/common/screen'
-	import { checkAppUpdate, openUpdate } from '@/common/appUpdate'
+	import { fetchVersionFile, appUpdateFrom, openUpdate } from '@/common/appUpdate'
+	import { hot, considerHotUpdate, startHotUpdateNow, restartForHotUpdate } from '@/common/hotUpdate'
 	import type { AppUpdate } from '@/common/appUpdate'
 
 	/** bottom: 底部导航占的高度,提示条站在它上面;tick: 主页面每次回到前台 +1,隔够 30 分钟再查一次 */
@@ -35,7 +43,24 @@
 
 	function check() {
 		lastCheck = Date.now()
-		checkAppUpdate().then((r: AppUpdate) => { u.value = r })
+		fetchVersionFile().then((o: UTSJSONObject | null) => {
+			if (o == null) return
+			u.value = appUpdateFrom(o)
+			if (u.value.level != 'force') considerHotUpdate(o)
+		})
+	}
+
+	// ---- 热更新 ----
+	const hotClosed = ref(false)
+	const hotShown = computed((): boolean => hot.stage == 'ask' || hot.stage == 'ready' || (hot.stage == 'downloading' && hot.manual))
+	const hotText = computed((): string => {
+		if (hot.stage == 'ready') return '✨ 新内容装好了 · 点一下重启就用上了'
+		if (hot.stage == 'downloading') return '正在下载新内容 ' + hot.percent + '%'
+		return '✨ 有新内容(约 ' + hot.sizeMB + 'MB) · 连上 Wi-Fi 会自动更新,点这里现在更新'
+	})
+	function hotTap() {
+		if (hot.stage == 'ready') restartForHotUpdate()
+		else if (hot.stage == 'ask') startHotUpdateNow()
 	}
 	function go() {
 		if (!openUpdate(u.value)) uni.showToast({ title: '到应用商店搜「飞鹰AI英语」更新', icon: 'none' })

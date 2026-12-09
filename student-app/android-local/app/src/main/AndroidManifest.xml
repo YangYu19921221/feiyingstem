@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 照云打包 1.0.1 的 AndroidManifest 写的(aapt2 dump 出来对过): 启动页就是 UniAppActivity,权限一样。
+     ${dcloudAppKey} 由 app/build.gradle 从 ~/.feiying-android/dcloud.properties 读进来(离线打包 AppKey,不进 git) -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
+    <application
+        android:name="io.dcloud.uniappxv.UniApplication"
+        android:icon="@mipmap/icon"
+        android:label="@string/app_name"
+        android:allowBackup="true"
+        android:largeHeap="true"
+        android:supportsRtl="true"
+        android:requestLegacyExternalStorage="true"
+        android:enableOnBackInvokedCallback="false"
+        tools:replace="android:allowBackup,android:icon,android:label">
+        <activity
+            android:name="io.dcloud.uniappxv.UniAppActivity"
+            android:configChanges="orientation|keyboardHidden|screenSize|mcc|mnc|fontScale|keyboard|smallestScreenSize|screenLayout|uiMode"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:screenOrientation="user"
+            android:theme="@style/UniAppX.Activity.SplashScreenTheme"
+            android:windowSoftInputMode="adjustResize"
+            tools:replace="android:exported,android:theme,android:configChanges,android:windowSoftInputMode,android:label">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <meta-data android:name="DCLOUD_UNI_APPID" android:value="__UNI__98DD620" />
+        <meta-data android:name="DCLOUD_CHANNEL" android:value="feiying" />
+        <meta-data android:name="dcloud_appkey" android:value="${dcloudAppKey}" />
+    </application>
+</manifest>

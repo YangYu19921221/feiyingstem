@@ -10,6 +10,8 @@
  * - 文件取不到 / 写坏了: 什么都不提示(不能因为这个文件挡住孩子学习)。
  * 发一个新版 App: 先在商店上架,再改 latest(和 notes),部署网页。
  * 微信小程序自己会更新(微信管),不走这里。
+ * 只改了页面 / 逻辑 / 图片的新版本走热更新(common/hotUpdate.ts,同一个文件里的 wgt 那段),不用孩子重新装。
+ * 这里的 appVersion 是安装包的版本;装过热更新以后它不变(热更新的版本看 hotUpdate.wgtVersion)。
  */
 import { asset, isDevBuild } from './env'
 
@@ -60,35 +62,44 @@ function str(o: UTSJSONObject, k: string): string {
 	return typeof v == 'string' ? (v as string).trim() : ''
 }
 
-/** 取线上那个小文件,算出要不要提示 */
-export function checkAppUpdate(): Promise<AppUpdate> {
-	return new Promise<AppUpdate>((resolve) => {
-		const current = appVersion()
-		if (current == '') { resolve(NONE); return }
+/** 取线上那个小文件(整包提示和热更新共用这一次请求);取不到 / 写坏了返回 null */
+export function fetchVersionFile(): Promise<UTSJSONObject | null> {
+	return new Promise<UTSJSONObject | null>((resolve) => {
 		uni.request({
 			url: asset('/app-version.json') + '?_=' + Date.now(),
 			method: 'GET',
 			timeout: 8000,
 			success: (res) => {
-				if (res.statusCode != 200 || res.data == null || typeof res.data != 'object') { resolve(NONE); return }
-				const o = res.data as UTSJSONObject
-				const latest = str(o, 'latest')
-				const min = str(o, 'min')
-				let url = ''
-				// #ifdef APP-IOS
-				url = str(o, 'ios_url')
-				// #endif
-				// #ifdef APP-ANDROID
-				url = str(o, 'android_url')
-				// #endif
-				let level = 'none'
-				if (min != '' && compareVersion(current, min) < 0) level = 'force'
-				else if (latest != '' && compareVersion(current, latest) < 0) level = 'soft'
-				resolve({ level: level, current: current, latest: latest, notes: str(o, 'notes'), url: url } as AppUpdate)
+				if (res.statusCode != 200 || res.data == null || typeof res.data != 'object') { resolve(null); return }
+				resolve(res.data as UTSJSONObject)
 			},
-			fail: (_) => { resolve(NONE) },
+			fail: (_) => { resolve(null) },
 		})
 	})
+}
+
+/** 按那个小文件算出要不要提示装新的安装包 */
+export function appUpdateFrom(o: UTSJSONObject): AppUpdate {
+	const current = appVersion()
+	if (current == '') return NONE
+	const latest = str(o, 'latest')
+	const min = str(o, 'min')
+	let url = ''
+	// #ifdef APP-IOS
+	url = str(o, 'ios_url')
+	// #endif
+	// #ifdef APP-ANDROID
+	url = str(o, 'android_url')
+	// #endif
+	let level = 'none'
+	if (min != '' && compareVersion(current, min) < 0) level = 'force'
+	else if (latest != '' && compareVersion(current, latest) < 0) level = 'soft'
+	return { level: level, current: current, latest: latest, notes: str(o, 'notes'), url: url } as AppUpdate
+}
+
+/** 取线上那个小文件,算出要不要提示 */
+export function checkAppUpdate(): Promise<AppUpdate> {
+	return fetchVersionFile().then((o): AppUpdate => (o == null ? NONE : appUpdateFrom(o)))
 }
 
 /** 打开应用商店 / 下载页;没填链接返回 false */

@@ -1,0 +1,38 @@
+{
+  "version": "1.0.3",
+  "since": "1.0.3",
+  "native": {
+    "hbuilderx": "5.39.2026120809",
+    "compilerVersion": "5.39",
+    "compilerRuleVersion": 2,
+    "modules": [
+      "uni-camera",
+      "uni-clipboard",
+      "uni-createInnerAudioContext",
+      "uni-exit",
+      "uni-fileSystemManager",
+      "uni-form",
+      "uni-getAppAuthorizeSetting",
+      "uni-getAppBaseInfo",
+      "uni-getElementById",
+      "uni-getNetworkType",
+      "uni-getSystemInfo",
+      "uni-install-wgt",
+      "uni-keyboard",
+      "uni-media",
+      "uni-network",
+      "uni-previewImage",
+      "uni-prompt",
+      "uni-recorder",
+      "uni-shareWithSystem",
+      "uni-storage",
+      "uni-vibrate",
+      "uni-video",
+      "uni-websocket"
+    ],
+    "uts": {
+      "eh-face": "2dd93cd4739117cff843eb56cba8884347f4e988fa7cef51ea88ee2d812072c5",
+      "eh-no-suggest": "ab50a2da07f21c26c690a862d4fbacff6334f991c7a77f279d0e36554bba5f43"
+    }
+  }
+}

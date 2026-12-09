@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 启动画面: 和云打包一样(米白底 #FFF8F0;安卓 12 以上用系统启动界面: 圆形图标 + 底部名字) -->
+<resources>
+    <color name="uniappx_splashscreen_background">#FFF8F0</color>
+    <style name="UniAppX.Activity.SplashScreenTheme" parent="UniAppX.Activity.DefaultTheme">
+        <item name="android:windowBackground">@drawable/uniappx_splashscreen</item>
+        <item name="android:windowTranslucentStatus">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

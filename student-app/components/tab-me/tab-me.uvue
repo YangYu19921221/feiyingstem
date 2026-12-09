@@ -105,6 +105,8 @@
 						<view class="eh-grow me-li-mid"><text class="eh-h3 me-danger">退出登录</text></view>
 					</view>
 				</view>
+				<!-- 版本: 热更新装上以后前面是新内容的版本,括号里是安装包的(孩子说「我这里没有」时让他看这一行) -->
+				<text v-if="versionText != ''" class="eh-t-sm me-version">{{ versionText }}</text>
 			</view>
 		</view>
 	</view>
@@ -116,10 +118,18 @@
 	import { getUser, displayName, clearAuth } from '@/common/auth'
 	import { asset, isIosApp, PROD_ORIGIN } from '@/common/env'
 	import { go } from '@/common/nav'
+	import { appVersion } from '@/common/appUpdate'
+	import { wgtVersion } from '@/common/hotUpdate'
 
 	const props = defineProps<{ tick: number }>()
 
 	const showRedeem = !isIosApp()
+	const versionText = computed((): string => {
+		const nat = appVersion()
+		if (nat == '') return ''
+		const res = wgtVersion()
+		return res != '' && res != nat ? ('飞鹰AI英语 ' + res + '(安装包 ' + nat + ')') : ('飞鹰AI英语 ' + nat)
+	})
 	const user = getUser()
 	const name = ref(displayName(user))
 	// 改了用户名回来要跟着变: 每次切回「我的」(tick 变)重读一次本机存的用户
@@ -222,6 +232,7 @@
 
 <style lang="scss">
 	@import '@/common/eh.scss';
+	.me-version { margin-top: 18px; text-align: center; color: $ink3; }
 
 	.me-root { padding-bottom: 28px; }
 	.me-title { padding-top: 6px; padding-bottom: 12px; }
