@@ -22,7 +22,7 @@ android {
 
     defaultConfig {
         applicationId "com.feiyingsteam.english"
-        minSdk 24
+        minSdk 23  // 和云打包一样(安卓 6 起)
         targetSdk 36
         versionCode vCode
         versionName vName
