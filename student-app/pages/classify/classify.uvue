@@ -90,6 +90,12 @@
 				:paused="netIdle" :wide="wide" :area-w="screen.width" :area-h="areaH" :bottom-inset="screen.bottomInset"
 				@complete="onClassifyComplete" @mistakes="onRoundMistakes" @familiar="onRoundFamiliar" @report="onStageReport" />
 
+			<!-- 分完类先连连看(英文和中文对上),一组不到 3 个词不玩 -->
+			<cl-match v-else-if="phase == 'match'" :key="'match-' + groupIndex + '-' + relearnSeq"
+				:words="groupWords" :best-key="matchBestKey" :paused="netIdle" :hidden="hidden"
+				:area-w="screen.width" :area-h="areaH" :bottom-inset="screen.bottomInset"
+				@complete="onMatchDone" @report="onStageReport" @touch="onTouch" />
+
 			<!-- 第二步: 听写 -->
 			<cl-dict v-else-if="phase == 'dictation'" :key="'dict-' + groupIndex + '-' + dictSource"
 				:words="dictSource == 'recap' ? recapRetry : groupWords" :copy-required="practiceKind == 'review' ? 1 : 3" :paused="netIdle" :hidden="hidden"
@@ -170,6 +176,7 @@
 		myHomework, presenceBeat, presenceSwitch, reportStuckWord, submitGroupExam, autopilotAttempt, submitHomework, earnFood, createReviewRecords,
 	} from '@/common/learnApi'
 	import { setCamBeat } from '@/common/camPresence'
+	import { shouldPlayMatch } from '@/common/matchModel'
 	import { learningReportLeft, saveLearningReportInput, type ReportWord, type DictItem } from '@/common/mhReport'
 
 	type GroupResult = { classify: any[]; dict: DictResult[]; words: Word[] }
@@ -287,14 +294,28 @@
 		return n + ' 个词'
 	})
 	/** 最后一组多一步「复习」(单元复习) */
-	const stepNames = computed((): string[] => (isLastGroup.value ? ['分类', '听写', '过关', '复习', '小结'] : ['分类', '听写', '过关', '小结']))
+	/** 这一组玩不玩连连看(不到 3 个词不玩,步骤条上也不画这一格) */
+	const hasMatch = computed((): boolean => shouldPlayMatch(groupWords.value.length))
+	const stepNames = computed((): string[] => {
+		const out: string[] = ['分类']
+		if (hasMatch.value) out.push('连连看')
+		out.push('听写', '过关')
+		if (isLastGroup.value) out.push('复习')
+		out.push('小结')
+		return out
+	})
 	const stepNow = computed((): number => {
 		const p = phase.value
-		if (p == 'classify') return 0
-		if (p == 'dictation') return dictSource.value == 'recap' ? 3 : 1
-		if (p == 'exam' || p == 'result') return 2
-		if (p == 'recap') return 3
-		return stepNames.value.length
+		const names = stepNames.value
+		let name = '小结'
+		if (p == 'classify') name = '分类'
+		else if (p == 'match') name = '连连看'
+		else if (p == 'dictation') name = dictSource.value == 'recap' ? '复习' : '听写'
+		else if (p == 'exam' || p == 'result') name = '过关'
+		else if (p == 'recap') name = '复习'
+		else return names.length
+		const i = names.indexOf(name)
+		return i >= 0 ? i : names.length
 	})
 	const phaseName = computed((): string => {
 		const i = stepNow.value
@@ -410,7 +431,7 @@
 					familiarSubmitted = []
 					if (Array.isArray(fs)) for (const id of (fs as any[])) familiarSubmitted.push(Number(id))
 					let restored = String(saved['phase'] ?? 'classify')
-					if (restored != 'classify' && restored != 'dictation' && restored != 'exam' && restored != 'recap') restored = 'classify'
+					if (restored != 'classify' && restored != 'match' && restored != 'dictation' && restored != 'exam' && restored != 'recap') restored = 'classify'
 					if (restored != 'classify') {
 						const ids: number[] = []
 						for (const w of list.slice(gi * size, (gi + 1) * size)) ids.push(w.id)
@@ -597,10 +618,18 @@
 
 	function onClassifyComplete(res: any[]) {
 		classifyResults.value = res
+		phase.value = shouldPlayMatch(groupWords.value.length) ? 'match' : 'dictation'
+		stageProgress.value = -1
+		stageCount.value = ''
+	}
+	/** 连连看完了 → 听写(连连看不记分、不交学习记录) */
+	function onMatchDone() {
 		phase.value = 'dictation'
 		stageProgress.value = -1
 		stageCount.value = ''
 	}
+	/** 连连看的个人最快用时(按人 + 单元 + 组记在本机,只和自己上次比) */
+	const matchBestKey = computed((): string => (unitId.value > 0 ? ('eh_match_best_' + uidStr() + '_' + unitId.value + keySuffix.value + '_g' + groupIndex.value) : ''))
 
 	function onStageReport(r: any) {
 		stageCount.value = String(r['count'] ?? '')

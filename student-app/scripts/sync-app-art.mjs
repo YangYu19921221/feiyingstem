@@ -21,8 +21,9 @@ const check = process.argv.includes('--check');
 // [目录(相对 public), 文件名要满足的规则, 要不要进子目录]。只收 App 代码里真用到的格式(网页另有 jpg 兜底版本,App 用不上)
 const RULES = [
   ['eh/art', /\.webp$/, false],
+  ['eh/art', /^hub-.*\.jpg$/, false],
   ['eh/ico', /\.webp$/, false],
-  ['eh/covers', /\.jpg$/, false],
+  ['eh/covers', /\.jpg$/, true],
   ['board-art', /\.webp$/, true],
   ['victory', /-[mw]\.webp$/, false],
   ['battle-arena', /\.jpg$/, false],

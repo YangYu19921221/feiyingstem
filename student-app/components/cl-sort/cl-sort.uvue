@@ -181,6 +181,8 @@
 				<text v-if="weakWords.length > 6" class="cs-more">还有 {{ weakWords.length - 6 }} 个,下一轮会再出来</text>
 			</view>
 		</view>
+		<!-- 后面两个词的配图先悄悄取回来(看不见),翻到它时直接出图 -->
+		<image v-for="u in nextArts" :key="u" class="cs-prefetch" :src="u" mode="aspectFill" />
 	</view>
 </template>
 
@@ -321,6 +323,18 @@
 		const u = artUrl.value
 		if (u != '') broken.value = broken.value.concat([u])
 	}
+	/** 后面两个词的配图(先取回来放进图片缓存,翻到它时不用再等网络) */
+	const nextArts = computed((): string[] => {
+		const out: string[] = []
+		const list = roundWords.value
+		for (let i = currentIndex.value + 1; i < list.length && out.length < 2; i++) {
+			const u = list[i].image_url
+			if (u == null || u == '') continue
+			const full = mediaUrl(u)
+			if (broken.value.indexOf(full) < 0) out.push(full)
+		}
+		return out
+	})
 
 	const bigSize = computed((): number => {
 		const w = cur.value
@@ -693,6 +707,8 @@
 
 <style lang="scss">
 	@import '@/common/eh.scss';
+
+	.cs-prefetch { position: absolute; left: -40px; top: 0px; width: 16px; height: 16px; opacity: 0; }
 
 	.cs-root { flex: 1; }
 	.cs-col { flex-direction: column; }

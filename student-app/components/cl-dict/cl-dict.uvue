@@ -148,6 +148,8 @@
 				</view>
 			</view>
 		</view>
+		<!-- 后面两个词的配图先悄悄取回来(看不见),翻到它时直接出图 -->
+		<image v-for="u in nextArts" :key="u" class="cd-prefetch" :src="u" mode="aspectFill" />
 	</view>
 </template>
 
@@ -286,6 +288,18 @@
 		const u = artUrl.value
 		if (u != '') broken.value = broken.value.concat([u])
 	}
+	/** 后面两个词的配图(先取回来放进图片缓存,翻到它时不用再等网络) */
+	const nextArts = computed((): string[] => {
+		const out: string[] = []
+		const list = roundWords.value
+		for (let i = currentIndex.value + 1; i < list.length && out.length < 2; i++) {
+			const u = list[i].image_url
+			if (u == null || u == '' || !isDictationArtSafe(u)) continue
+			const full = mediaUrl(u)
+			if (broken.value.indexOf(full) < 0) out.push(full)
+		}
+		return out
+	})
 	/** 图的大小跟着屏幕高度走(网页: 宽 = (屏高 - 470) × 1.613,最大 300;拼错要照着写时缩小给正确写法让地方) */
 	const artW = computed((): number => {
 		const H = screen.height
@@ -659,6 +673,8 @@
 
 <style lang="scss">
 	@import '@/common/eh.scss';
+
+	.cd-prefetch { position: absolute; left: -40px; top: 0px; width: 16px; height: 16px; opacity: 0; }
 
 	.cd-root { flex: 1; }
 	.cd-col { flex-direction: column; align-items: center; }

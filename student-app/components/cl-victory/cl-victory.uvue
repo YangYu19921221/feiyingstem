@@ -100,10 +100,16 @@
 							<view class="cv-chip"><text class="cv-chip-t">{{ wrong.length }} 个</text></view>
 						</view>
 						<view v-for="(w, i) in shownWrong" :key="w.id" :class="i > 0 ? 'eh-row cv-wl cv-wl-line' : 'eh-row cv-wl'">
-							<cl-speak :size="40" :disabled="false" :ring="false" @tap="say(w.word)" />
+							<cl-speak :size="40" :disabled="false" :ring="false" @tap="sayW(w)" />
 							<view class="eh-grow cv-wltext">
-								<cl-word :word="w.word" :syllables="w.syllables" :size="19" :center="false" ink="" />
-								<text class="cv-yours"><text v-if="!sameAsWord(w)" class="cv-yours">正确 </text><text v-if="!sameAsWord(w)" class="cv-yours cv-yours-ok">{{ w.correctAnswer }}</text><text v-if="!sameAsWord(w)" class="cv-yours"> · </text><text class="cv-yours">{{ w.userAnswer != '' ? (sameAsWord(w) ? '你写的 ' : '你答 ') : '这题没答' }}</text><text v-if="w.userAnswer != ''" class="cv-yours cv-strike">{{ w.userAnswer }}</text></text>
+								<!-- 英文 + 音标、下面「词性 中文」、再下面这次选的 / 写的(网页 12-08: 错的词中英文都要显示) -->
+								<view class="eh-row eh-wrap cv-wtop">
+									<cl-word :word="w.word" :syllables="w.syllables" :size="19" :center="false" ink="" />
+									<view v-if="w.phonetic != null && w.phonetic != ''" class="cv-wipa"><cl-ipa :phonetic="w.phonetic" mode="line" :size="14" :center="false" /></view>
+								</view>
+								<text v-if="w.meaning != '' || w.pos != ''" class="cv-wmean"><text v-if="w.pos != ''" class="cv-wpos">{{ w.pos + ' ' }}</text><text class="cv-wmean">{{ w.meaning }}</text></text>
+								<text v-else-if="!sameAsWord(w)" class="cv-wmean">{{ w.correctAnswer }}</text>
+								<text class="cv-yours"><text class="cv-yours">{{ w.userAnswer != '' ? answerVerb(w) : '这题没答' }}</text><text v-if="w.userAnswer != ''" class="cv-yours cv-strike">{{ w.userAnswer }}</text></text>
 							</view>
 						</view>
 						<view v-if="wrong.length > WRONG_PREVIEW" class="cv-more" hover-class="eh-press" @click="showAll = !showAll"><text class="cv-more-t">{{ showAll ? '收起' : ('看全部 ' + wrong.length + ' 个') }}</text></view>
@@ -197,10 +203,16 @@
 							<view class="cv-chip"><text class="cv-chip-t">{{ wrong.length }} 个</text></view>
 						</view>
 						<view v-for="(w, i) in shownWrong" :key="w.id" :class="i > 0 ? 'eh-row cv-wl cv-wl-line' : 'eh-row cv-wl'">
-							<cl-speak :size="40" :disabled="false" :ring="false" @tap="say(w.word)" />
+							<cl-speak :size="40" :disabled="false" :ring="false" @tap="sayW(w)" />
 							<view class="eh-grow cv-wltext">
-								<cl-word :word="w.word" :syllables="w.syllables" :size="19" :center="false" ink="" />
-								<text class="cv-yours"><text v-if="!sameAsWord(w)" class="cv-yours">正确 </text><text v-if="!sameAsWord(w)" class="cv-yours cv-yours-ok">{{ w.correctAnswer }}</text><text v-if="!sameAsWord(w)" class="cv-yours"> · </text><text class="cv-yours">{{ w.userAnswer != '' ? (sameAsWord(w) ? '你写的 ' : '你答 ') : '这题没答' }}</text><text v-if="w.userAnswer != ''" class="cv-yours cv-strike">{{ w.userAnswer }}</text></text>
+								<!-- 英文 + 音标、下面「词性 中文」、再下面这次选的 / 写的(网页 12-08: 错的词中英文都要显示) -->
+								<view class="eh-row eh-wrap cv-wtop">
+									<cl-word :word="w.word" :syllables="w.syllables" :size="19" :center="false" ink="" />
+									<view v-if="w.phonetic != null && w.phonetic != ''" class="cv-wipa"><cl-ipa :phonetic="w.phonetic" mode="line" :size="14" :center="false" /></view>
+								</view>
+								<text v-if="w.meaning != '' || w.pos != ''" class="cv-wmean"><text v-if="w.pos != ''" class="cv-wpos">{{ w.pos + ' ' }}</text><text class="cv-wmean">{{ w.meaning }}</text></text>
+								<text v-else-if="!sameAsWord(w)" class="cv-wmean">{{ w.correctAnswer }}</text>
+								<text class="cv-yours"><text class="cv-yours">{{ w.userAnswer != '' ? answerVerb(w) : '这题没答' }}</text><text v-if="w.userAnswer != ''" class="cv-yours cv-strike">{{ w.userAnswer }}</text></text>
 							</view>
 						</view>
 						<view v-if="wrong.length > WRONG_PREVIEW" class="cv-more" hover-class="eh-press" @click="showAll = !showAll"><text class="cv-more-t">{{ showAll ? '收起' : ('看全部 ' + wrong.length + ' 个') }}</text></view>
@@ -481,6 +493,14 @@
 	const shownWrong = computed((): ExamWrong[] => (showAll.value ? props.wrong : props.wrong.slice(0, WRONG_PREVIEW)))
 	function sameAsWord(w: ExamWrong): boolean { return w.correctAnswer.trim().toLowerCase() == w.word.trim().toLowerCase() }
 	function say(word: string) { play(word, null, 1) }
+	/** 读错的那个词: 有 id 按 id 读(一词多音读对) */
+	function sayW(w: ExamWrong) { play(w.word, w.wordId > 0 ? w.wordId : null, 1) }
+	/** 选择题写「你选了」,拼写 / 听写写「你写的」 */
+	function answerVerb(w: ExamWrong): string {
+		if (w.qtype == 'en_to_cn' || w.qtype == 'cn_to_en') return '你选了 '
+		if (w.qtype != '') return '你写的 '
+		return sameAsWord(w) ? '你写的 ' : '你答 '
+	}
 
 	// ---- 按钮(出现后 700ms 内的点击不算) ----
 	const mountedAt = Date.now()
@@ -663,6 +683,10 @@
 	.cv-wl { padding: 10px 14px; }
 	.cv-wl-line { border-top-width: 1px; border-top-style: solid; border-top-color: $line; }
 	.cv-wltext { margin-left: 12px; }
+	.cv-wtop { align-items: center; }
+	.cv-wipa { margin-left: 10px; }
+	.cv-wmean { font-size: 15px; line-height: 20px; font-weight: 700; color: $ink; margin-top: 3px; }
+	.cv-wpos { font-size: 15px; line-height: 20px; font-weight: 700; color: $ink3; }
 	.cv-yours { font-size: 13px; color: $ink2; margin-top: 2px; }
 	.cv-yours-ok { color: $green-deep; font-weight: 700; }
 	.cv-strike { text-decoration-line: line-through; }

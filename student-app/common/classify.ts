@@ -127,7 +127,9 @@ export type ExamQuestion = {
 }
 
 /** 过关检测做错的一题(成绩页列出来) */
-export type ExamWrong = { id: number; word: string; syllables: string | null; correctAnswer: string; userAnswer: string }
+/** 过关检测错的一题。pos / meaning / phonetic / qtype / wordId: 成绩页「这几个再看一眼」把英文、音标、中文一起摆出来(网页 12-08 同一改动) */
+export type ExamWrong = { id: number; word: string; syllables: string | null; correctAnswer: string; userAnswer: string;
+	pos: string; meaning: string; phonetic: string | null; qtype: string; wordId: number }
 /** 过关检测交卷结果(网页 GroupExamPhase 算分那段: 分数 = 对的题 ÷ 总题数,四舍五入) */
 export type ExamResult = { score: number; correct: number; total: number; seconds: number; wrong: ExamWrong[] }
 

@@ -1,0 +1,726 @@
+<template>
+	<!-- 分类记忆「连连看」(网页 components/classify/MatchPhase.tsx + styles/pages/classify-match.css,2026-12-09 搬进 App)。
+	     每组 分类 → 连连看 → 听写。左边英文、右边中文,点一个英文再点它的中文(或按住拖过去)连一根线。
+	     规则(分版、怎么算连对、几次连错给提示、为什么不记分)在 common/matchModel.ts(网页版的副本)文件头。
+	     App 上没有 SVG: 线是一条转了角度的细条;没有 @keyframes: 进场 / 抖一下 / 跳一下都用 transition + 定时改样式。
+	     不记分、不写学习记录;用时只和自己上次比(存在本机),切出 App / 发呆提醒盖着时停表。 -->
+	<view class="mm-root" @touchstart="emit('touch')">
+		<!-- ===== 全部连完: 小结 ===== -->
+		<template v-if="done">
+			<scroll-view class="mm-scroll" direction="vertical" :show-scrollbar="false">
+				<view class="mm-inner" :style="{ width: colW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px' }">
+					<view class="mm-rcard">
+						<image class="mm-rart" :src="asset(great ? '/eh/art/result-great.webp' : '/eh/art/result-good.webp')" mode="aspectFit" />
+						<text class="eh-h1 eh-text-center">{{ great ? '一次都没连错!' : (total + ' 对全连上了') }}</text>
+						<text class="mm-rsub">英文和中文认得了,下一步去听写,把它们拼出来。</text>
+						<view class="eh-row mm-stats">
+							<view class="mm-stat"><text class="mm-stat-v">{{ formatClock(finalSec) }}</text><text class="mm-stat-k">用时</text></view>
+							<view class="mm-stat mm-ml8"><text class="mm-stat-v mm-c-green">{{ cleanCount + '/' + total }}</text><text class="mm-stat-k">一次就对</text></view>
+							<view class="mm-stat mm-ml8"><text class="mm-stat-v mm-c-orange">{{ bestCombo }}</text><text class="mm-stat-k">最多连对</text></view>
+						</view>
+						<view v-if="bestText != ''" class="mm-best"><text class="mm-best-t">{{ bestText }}</text></view>
+						<view v-if="confused.length > 0" class="mm-review">
+							<text class="eh-h3">刚才连错过的,听写前再看一眼</text>
+							<view v-for="w in confusedShown" :key="'rv' + w.id" class="eh-row mm-revrow">
+								<cl-speak :size="36" :disabled="false" :ring="false" @tap="sayWord(w.id)" />
+								<text class="mm-revword">{{ w.word }}</text>
+								<text class="mm-revcn eh-grow"><text v-if="mean(w).pos != ''" class="mm-revpos">{{ mean(w).pos + ' ' }}</text><text class="mm-revcn">{{ mean(w).text }}</text></text>
+							</view>
+							<text v-if="confused.length > 8" class="mm-more">还有 {{ confused.length - 8 }} 个,听写里都会再见到</text>
+						</view>
+					</view>
+				</view>
+			</scroll-view>
+			<view class="mm-dock" :style="{ width: colW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px', paddingBottom: (14 + bottomInset) + 'px' }">
+				<view class="eh-btn eh-btn-primary mm-lg" hover-class="eh-btn-down" @click="goNext"><text class="eh-btn-t">去听写</text></view>
+				<view class="mm-textbtn" hover-class="eh-press" @click="restart"><text class="mm-textbtn-t">再连一次,比比用时</text></view>
+			</view>
+		</template>
+
+		<!-- ===== 连的时候 ===== -->
+		<view v-else-if="board != null" class="mm-play" :style="{ width: colW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px' }">
+			<view class="eh-row mm-head">
+				<view class="eh-chip eh-chip-orange"><text class="eh-chip-t-orange">{{ boards.length > 1 ? ('连连看 · 第 ' + (boardIdx + 1) + '/' + boards.length + ' 版') : '连连看' }}</text></view>
+				<view class="eh-grow eh-row mm-combo">
+					<view v-if="combo >= 2" class="eh-chip eh-chip-green"><text class="eh-chip-t-green">连对 ×{{ combo }}</text></view>
+				</view>
+				<text class="mm-clock">{{ formatClock(elapsedSec) }}</text>
+			</view>
+			<text class="mm-tip">点一个英文,再点它的中文;按住拖过去也行</text>
+
+			<view id="mm-board" class="mm-board" :style="{ width: boardW + 'px', height: boardH + 'px' }">
+				<text class="mm-colhead" :style="{ left: '4px', top: '0px' }">英文</text>
+				<text class="mm-colhead mm-colhead-r" :style="{ left: (cardW + gapW) + 'px', top: '0px', width: (cardW - 4) + 'px' }">中文</text>
+
+				<!-- 英文 -->
+				<view v-for="(w, i) in board!.left" :key="'L' + gen + '-' + boardIdx + '-' + w.id"
+					:class="tileCls('L', w.id)" :style="tileStyle('L', w.id, i)"
+					@touchstart="onPress($event, 'L', w.id)" @touchmove="onMove($event)" @touchend="onRelease($event)" @touchcancel="onCancel"
+					@click="onTap('L', w.id)">
+					<text :class="enCls(w)" :style="{ textAlign: wideCards ? 'center' : 'left' }">{{ w.word }}</text>
+					<view v-if="isSel('L', w.id) || flashIs('ok', 'L', w.id)" :class="flashIs('ok', 'L', w.id) ? 'mm-sound mm-sound-ok' : 'mm-sound'">
+						<image class="mm-sound-ico" src="/static/icons/speaker-white.png" mode="aspectFit" />
+					</view>
+					<view :class="pinCls('L', w.id)" :style="{ right: '-8px' }" />
+					<view v-if="isDone('L', w.id)" class="mm-check" :style="{ right: '12px' }"><text class="mm-check-t">✓</text></view>
+					<text v-if="isHint('L', w.id)" class="mm-hand" :style="{ right: '14px' }">👆</text>
+				</view>
+
+				<!-- 中文 -->
+				<view v-for="(w, i) in board!.right" :key="'R' + gen + '-' + boardIdx + '-' + w.id"
+					:class="tileCls('R', w.id)" :style="tileStyle('R', w.id, i)"
+					@touchstart="onPress($event, 'R', w.id)" @touchmove="onMove($event)" @touchend="onRelease($event)" @touchcancel="onCancel"
+					@click="onTap('R', w.id)">
+					<view :class="pinCls('R', w.id)" :style="{ left: '-8px' }" />
+					<text :class="cnCls('R', w.id)" :style="{ textAlign: wideCards ? 'center' : 'right' }"><text v-if="mean(w).pos != ''" :class="posCls('R', w.id)">{{ mean(w).pos + ' ' }}</text><text :class="cnCls('R', w.id)">{{ mean(w).text != '' ? mean(w).text : mean(w).pos }}</text></text>
+					<view v-if="isDone('R', w.id)" class="mm-check" :style="{ left: '14px' }"><text class="mm-check-t">✓</text></view>
+					<text v-if="isHint('R', w.id)" class="mm-hand" :style="{ left: '18px' }">👆</text>
+				</view>
+
+				<!-- 连上 / 连错的线(从英文卡的钉子到中文卡的钉子) -->
+				<view v-for="l in lines" :key="'ln' + l.key" :class="l.kind == 'ok' ? 'mm-line mm-line-ok' : 'mm-line mm-line-bad'" :style="lineStyle(l)" />
+				<view v-for="l in lines" :key="'d1' + l.key" :class="l.kind == 'ok' ? 'mm-dot mm-dot-ok' : 'mm-dot mm-dot-bad'" :style="dotStyle(l.x1, l.y1, l.fade)" />
+				<view v-for="l in lines" :key="'d2' + l.key" :class="l.kind == 'ok' ? 'mm-dot mm-dot-ok' : 'mm-dot mm-dot-bad'" :style="dotStyle(l.x2, l.y2, l.fade)" />
+				<!-- 按住拖着的那根线(位置在手指动的时候直接改元素样式,不走响应式) -->
+				<view v-if="dragOn" id="mm-live" :class="dragOver != '' ? 'mm-line mm-line-live mm-line-snap' : 'mm-line mm-line-live'" :style="liveInit" />
+
+				<!-- 一版连完: 盖一个章 -->
+				<view v-if="clearing" class="mm-clearwrap" :style="{ width: boardW + 'px', height: boardH + 'px' }">
+					<view class="mm-clear" :style="{ opacity: clearIn ? 1 : 0, transform: clearIn ? 'rotate(-2deg) scale(1)' : 'rotate(-4deg) scale(0.86)' }">
+						<text class="mm-clear-t">{{ boardIdx + 1 < boards.length ? ('第 ' + (boardIdx + 1) + ' 版连完了') : '全部连完了!' }}</text>
+						<text v-if="boardIdx + 1 < boards.length" class="mm-clear-s">下一版来了</text>
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { type Word } from '@/common/classify'
+	import { posMeaningParts } from '@/common/wordMeaning'
+	import { HINT_AFTER, bestLine, buildBoards, confusedIds, formatClock, judgePair, partnerOf, type MatchBoard } from '@/common/matchModel'
+	import { asset } from '@/common/env'
+	import { play } from '@/common/audio'
+
+	const props = defineProps<{
+		words: Word[]
+		/** 个人最快用时存在本机哪个键(按人 + 单元 + 组);空串 = 不记 */
+		bestKey: string
+		/** 发呆提醒盖着时 true: 停表 */
+		paused: boolean
+		/** 切出 App 时 true: 停表 */
+		hidden: boolean
+		areaW: number
+		areaH: number
+		bottomInset: number
+	}>()
+	const emit = defineEmits(['complete', 'report', 'touch'])
+
+	type Line = { key: number; kind: string; x1: number; y1: number; x2: number; y2: number; fade: boolean }
+	type Flash = { kind: string; l: number; r: number; key: number }
+
+	const OK_HOLD = 620      // 连对后两张绿着停多久
+	const BAD_HOLD = 460     // 连错红着停多久
+	const CLEAR_HOLD = 950   // 「这一版连完了」停多久
+	const COLHEAD_H = 24     // 列名那一行(英文 / 中文)
+
+	// ---- 排版 ----
+	const colW = computed((): number => Math.min(props.areaW, 760))
+	const padX = computed((): number => 16)
+	const boardW = computed((): number => colW.value - padX.value * 2)
+	const gapW = computed((): number => (boardW.value >= 700 ? 84 : (boardW.value >= 520 ? 56 : 34)))
+	const rowGap = computed((): number => (boardW.value >= 700 ? 12 : (boardW.value >= 520 ? 10 : 8)))
+	const cardW = computed((): number => Math.floor((boardW.value - gapW.value) / 2))
+	const wideCards = computed((): boolean => boardW.value >= 700)
+	const rows = computed((): number => (board.value != null ? board.value!.left.length : 1))
+	/** 卡片跟着屏幕长高(手机上一屏放下、平板上别在下面空一大块): 54–82 */
+	const rowH = computed((): number => {
+		const avail = props.areaH - 6 - 36 - 26 - COLHEAD_H - (14 + props.bottomInset)
+		const h = Math.floor((avail - rowGap.value * (rows.value - 1)) / Math.max(1, rows.value))
+		return Math.max(50, Math.min(82, h))
+	})
+	const boardH = computed((): number => COLHEAD_H + rows.value * rowH.value + (rows.value - 1) * rowGap.value + 8)
+	function cardTop(i: number): number { return COLHEAD_H + i * (rowH.value + rowGap.value) }
+	function cardLeft(side: string): number { return side == 'L' ? 0 : cardW.value + gapW.value }
+
+	// ---- 状态 ----
+	const boards = ref<MatchBoard<Word>[]>(buildBoards(props.words))
+	const total = props.words.length
+	const boardIdx = ref(0)
+	const board = computed((): MatchBoard<Word> | null => (boardIdx.value < boards.value.length ? boards.value[boardIdx.value] : null))
+	const matchedL = ref<number[]>([])
+	const matchedR = ref<number[]>([])
+	const doneBefore = ref(0)
+	const selSide = ref('')
+	const selId = ref(0)
+	const flash = ref<Flash | null>(null)
+	const lines = ref<Line[]>([])
+	const wrongBy = ref<Map<string, number>>(new Map<string, number>())
+	const wrongPairs = ref<number[][]>([])
+	const combo = ref(0)
+	const bestCombo = ref(0)
+	const clearing = ref(false)
+	const clearIn = ref(false)
+	const done = ref(false)
+	const gen = ref(0)
+	/** 新一版进场: 英文从左、中文从右滑进来(先摆在旁边,过 120ms 再放回原位,transition 走过去) */
+	const entering = ref(true)
+	/** 连错抖一下: 哪两张、往哪边挪几 px */
+	const shakeL = ref(0)
+	const shakeR = ref(0)
+	const shakeX = ref(0)
+	/** 连对跳一下 */
+	const popOn = ref(false)
+
+	const elapsedSec = ref(0)
+	const finalSec = ref(0)
+	const bestText = ref('')
+	let elapsedMs = 0
+	let lastTick = 0
+	let keySeq = 0
+	let shownAt = Date.now()
+	let completed = false
+	let timers: number[] = []
+	let tickTimer = 0
+
+	function later(fn: () => void, ms: number) {
+		const id = setTimeout(() => { fn() }, ms)
+		timers.push(id)
+	}
+	function clearTimers() {
+		for (const id of timers) clearTimeout(id)
+		timers = []
+	}
+	/** 换版 / 出小结 350ms 内的点击不算(上一版最后那一下会点穿) */
+	function accidental(): boolean { return Date.now() - shownAt < 350 }
+	function markShown() { shownAt = Date.now() }
+
+	function startEnter() {
+		entering.value = true
+		later(() => { entering.value = false }, 120)
+	}
+
+	const wordById = computed((): Map<number, Word> => {
+		const m = new Map<number, Word>()
+		for (const w of props.words) m.set(w.id, w)
+		return m
+	})
+	function mean(w: Word): { pos: string; text: string } { return posMeaningParts(w) }
+	function sayWord(id: number) {
+		const w = wordById.value.get(id)
+		if (w != null) play(w.word, w.id, 1)
+	}
+
+	function isMatched(side: string, id: number): boolean {
+		return side == 'L' ? matchedL.value.indexOf(id) >= 0 : matchedR.value.indexOf(id) >= 0
+	}
+	function setL(): Set<number> { return new Set<number>(matchedL.value) }
+	function setR(): Set<number> { return new Set<number>(matchedR.value) }
+	function isSel(side: string, id: number): boolean { return selSide.value == side && selId.value == id }
+	function flashIs(kind: string, side: string, id: number): boolean {
+		const f = flash.value
+		if (f == null || f.kind != kind) return false
+		return side == 'L' ? f.l == id : f.r == id
+	}
+	function isDone(side: string, id: number): boolean { return isMatched(side, id) && !flashIs('ok', side, id) }
+
+	// 选中的这张连错满 HINT_AFTER 次: 把能配的那张指给他看
+	const hintSide = computed((): string => {
+		const b = board.value
+		if (b == null || selSide.value == '') return ''
+		if ((wrongBy.value.get(selSide.value + selId.value) ?? 0) < HINT_AFTER) return ''
+		const p = partnerOf(b!, setL(), setR(), selSide.value == 'L' ? 'L' : 'R', selId.value)
+		return p == null ? '' : ((selSide.value == 'L' ? 'R' : 'L') + ':' + p)
+	})
+	function isHint(side: string, id: number): boolean { return hintSide.value == (side + ':' + id) && !isMatched(side, id) }
+
+	const matchedHere = computed((): number => matchedL.value.length)
+	const matchedTotal = computed((): number => doneBefore.value + matchedHere.value)
+	const great = computed((): boolean => wrongPairs.value.length == 0)
+	const confusedIdList = computed((): number[] => {
+		const pairs: Array<[number, number]> = []
+		for (const p of wrongPairs.value) pairs.push([p[0], p[1]])
+		return confusedIds(pairs)
+	})
+	const confused = computed((): Word[] => {
+		const out: Word[] = []
+		for (const id of confusedIdList.value) {
+			const w = wordById.value.get(id)
+			if (w != null) out.push(w)
+		}
+		return out
+	})
+	const confusedShown = computed((): Word[] => confused.value.slice(0, 8))
+	const cleanCount = computed((): number => Math.max(0, total - confusedIdList.value.length))
+
+	// ---- 样式 ----
+	function tileCls(side: string, id: number): string {
+		let c = 'mm-tile'
+		if (flashIs('ok', side, id)) c += ' mm-tile-ok'
+		else if (flashIs('bad', side, id)) c += ' mm-tile-bad'
+		else if (isMatched(side, id)) c += ' mm-tile-done'
+		else if (isSel(side, id)) c += ' mm-tile-sel'
+		else if (dragOver.value == side + ':' + id) c += ' mm-tile-over'
+		else if (isHint(side, id)) c += ' mm-tile-hint'
+		return c
+	}
+	function tileStyle(side: string, id: number, i: number): any {
+		let tx = 0
+		let ty = 0
+		let sc = 1
+		if (entering.value) tx = side == 'L' ? -18 : 18
+		const f = flash.value
+		if (f != null && f.kind == 'bad' && ((side == 'L' && shakeL.value == id) || (side == 'R' && shakeR.value == id))) tx = shakeX.value
+		if (popOn.value && flashIs('ok', side, id)) sc = 1.05
+		if (isSel(side, id) && !flashIs('ok', side, id) && !flashIs('bad', side, id)) ty = -2
+		return {
+			left: cardLeft(side) + 'px', top: cardTop(i) + 'px', width: cardW.value + 'px', height: rowH.value + 'px',
+			paddingLeft: (side == 'R' ? 16 : (wideCards.value ? 18 : 14)) + 'px', paddingRight: (wideCards.value ? 18 : 14) + 'px',
+			justifyContent: wideCards.value ? 'center' : (side == 'R' ? 'flex-end' : 'flex-start'),
+			opacity: entering.value ? 0 : (clearing.value ? 0.55 : 1),
+			transform: 'translate(' + tx + 'px,' + ty + 'px) scale(' + sc + ')',
+			transitionDelay: entering.value ? '0ms' : ((side == 'L' ? i * 40 : i * 40 + 20) + 'ms'),
+		}
+	}
+	function enCls(w: Word): string {
+		const n = w.word.length
+		let c = 'mm-en'
+		if (n > 16) c += ' mm-en-xlong'
+		else if (n > 10) c += ' mm-en-long'
+		if (wideCards.value) c += ' mm-en-wide'
+		if (flashIs('ok', 'L', w.id)) c += ' mm-t-ok'
+		else if (flashIs('bad', 'L', w.id)) c += ' mm-t-bad'
+		else if (isMatched('L', w.id)) c += ' mm-t-done'
+		return c
+	}
+	function cnCls(side: string, id: number): string {
+		let c = wideCards.value ? 'mm-cn mm-cn-wide' : 'mm-cn'
+		if (flashIs('ok', side, id)) c += ' mm-t-ok'
+		else if (flashIs('bad', side, id)) c += ' mm-t-bad'
+		else if (isMatched(side, id)) c += ' mm-t-done'
+		return c
+	}
+	function posCls(side: string, id: number): string {
+		return flashIs('ok', side, id) ? 'mm-pos mm-pos-ok' : 'mm-pos'
+	}
+	function pinCls(side: string, id: number): string {
+		if (flashIs('ok', side, id)) return 'mm-pin mm-pin-ok'
+		if (flashIs('bad', side, id)) return 'mm-pin mm-pin-bad'
+		if (isMatched(side, id)) return 'mm-pin mm-pin-done'
+		if (isSel(side, id) || dragOver.value == side + ':' + id) return 'mm-pin mm-pin-sel'
+		return 'mm-pin'
+	}
+	function geom(x1: number, y1: number, x2: number, y2: number): any {
+		const dx = x2 - x1
+		const dy = y2 - y1
+		const len = Math.max(1, Math.sqrt(dx * dx + dy * dy))
+		const deg = Math.atan2(dy, dx) * 180 / Math.PI
+		return { left: ((x1 + x2) / 2 - len / 2) + 'px', top: ((y1 + y2) / 2 - 2) + 'px', width: len + 'px', transform: 'rotate(' + deg + 'deg)' }
+	}
+	function lineStyle(l: Line): any {
+		const g = geom(l.x1, l.y1, l.x2, l.y2)
+		g['opacity'] = l.fade ? 0 : 1
+		return g
+	}
+	function dotStyle(x: number, y: number, fade: boolean): any {
+		return { left: (x - 6) + 'px', top: (y - 6) + 'px', opacity: fade ? 0 : 1 }
+	}
+	/** 卡片上挂线的钉子(英文卡右边、中文卡左边),相对棋盘 */
+	function pinOf(side: string, id: number): number[] {
+		const b = board.value
+		if (b == null) return [0, 0]
+		const list = side == 'L' ? b!.left : b!.right
+		let i = 0
+		for (let k = 0; k < list.length; k++) if (list[k].id == id) i = k
+		const y = cardTop(i) + rowH.value / 2
+		return [side == 'L' ? cardW.value : cardW.value + gapW.value, y]
+	}
+
+	// ---- 进度报给外壳(顶栏右上角的 n/m 和步骤条) ----
+	function report() {
+		emit('report', { count: matchedTotal.value + '/' + total, progress: total > 0 ? matchedTotal.value / total : 0 })
+	}
+
+	// ---- 用时: 只数在前台、没被发呆提醒盖住的时间 ----
+	function tick() {
+		const now = Date.now()
+		if (done.value || props.paused || props.hidden) { lastTick = 0; return }
+		if (lastTick > 0) {
+			elapsedMs += Math.min(1000, now - lastTick)
+			const s = Math.floor(elapsedMs / 1000)
+			if (s != elapsedSec.value) elapsedSec.value = s
+		}
+		lastTick = now
+	}
+
+	function readBest(): number {
+		if (props.bestKey == '') return 0
+		const v = uni.getStorageSync(props.bestKey)
+		const n = typeof v === 'number' ? v : Number(v)
+		return isNaN(n) || n <= 0 ? 0 : n
+	}
+	function finish() {
+		const sec = Math.max(1, Math.round(elapsedMs / 1000))
+		const prev = readBest()
+		if (props.bestKey != '' && (prev <= 0 || sec < prev)) uni.setStorageSync(props.bestKey, sec)
+		bestText.value = bestLine(prev > 0 ? prev : null, sec)
+		finalSec.value = sec
+		done.value = true
+		markShown()
+		emit('report', { count: total + '/' + total, progress: 1 })
+	}
+
+	// ---- 连一对 ----
+	function attempt(leftId: number, rightId: number, anchorSide: string, anchorId: number) {
+		const b = board.value
+		if (b == null) return
+		const a = pinOf('L', leftId)
+		const c = pinOf('R', rightId)
+		keySeq += 1
+		const key = keySeq
+		const ok = judgePair(b!, setL(), setR(), leftId, rightId)
+		lines.value = [...lines.value, { key: key, kind: ok ? 'ok' : 'bad', x1: a[0], y1: a[1], x2: c[0], y2: c[1], fade: false } as Line]
+		later(() => { lines.value = lines.value.map((l: Line): Line => (l.key == key ? ({ key: l.key, kind: l.kind, x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, fade: true } as Line) : l)) }, ok ? OK_HOLD : BAD_HOLD - 120)
+		later(() => { lines.value = lines.value.filter((l: Line): boolean => l.key != key) }, ok ? OK_HOLD + 320 : BAD_HOLD + 200)
+		flash.value = { kind: ok ? 'ok' : 'bad', l: leftId, r: rightId, key: key } as Flash
+		later(() => { if (flash.value != null && flash.value!.key == key) flash.value = null }, ok ? OK_HOLD : BAD_HOLD)
+		if (ok) {
+			popOn.value = true
+			later(() => { popOn.value = false }, 170)
+			matchedL.value = [...matchedL.value, leftId]
+			matchedR.value = [...matchedR.value, rightId]
+			selSide.value = ''
+			selId.value = 0
+			combo.value = combo.value + 1
+			if (combo.value > bestCombo.value) bestCombo.value = combo.value
+			report()
+			if (matchedL.value.length >= b!.left.length) {
+				// 这一版连完: 等绿线亮完,盖一个章,再换下一版 / 出小结
+				later(() => { clearing.value = true; clearIn.value = false; later(() => { clearIn.value = true }, 100) }, OK_HOLD - 120)
+				later(() => {
+					clearing.value = false
+					clearIn.value = false
+					if (boardIdx.value + 1 < boards.value.length) {
+						doneBefore.value = doneBefore.value + b!.left.length
+						matchedL.value = []
+						matchedR.value = []
+						selSide.value = ''
+						selId.value = 0
+						boardIdx.value = boardIdx.value + 1
+						markShown()
+						startEnter()
+						report()
+					} else {
+						finish()
+					}
+				}, OK_HOLD - 120 + CLEAR_HOLD)
+			}
+		} else {
+			combo.value = 0
+			wrongPairs.value = [...wrongPairs.value, [leftId, rightId]]
+			const m = new Map<string, number>(wrongBy.value)
+			m.set('L' + leftId, (m.get('L' + leftId) ?? 0) + 1)
+			m.set('R' + rightId, (m.get('R' + rightId) ?? 0) + 1)
+			wrongBy.value = m
+			// 先点的那张还选着,接着找
+			selSide.value = anchorSide
+			selId.value = anchorId
+			// 抖一下
+			shakeL.value = leftId
+			shakeR.value = rightId
+			const steps = [-6, 6, -4, 3, 0]
+			for (let k = 0; k < steps.length; k++) {
+				const x = steps[k]
+				later(() => { shakeX.value = x }, k * 70)
+			}
+		}
+	}
+
+	/** 点了一张卡 */
+	function pick(side: string, id: number) {
+		if (board.value == null || done.value || clearing.value || isMatched(side, id)) return
+		if (selSide.value == '' || selSide.value == side) {
+			if (selSide.value == side && selId.value == id) { selSide.value = ''; selId.value = 0; return }
+			selSide.value = side
+			selId.value = id
+			if (side == 'L') sayWord(id)
+			return
+		}
+		if (side == 'L') sayWord(id)
+		const leftId = side == 'L' ? id : selId.value
+		const rightId = side == 'R' ? id : selId.value
+		attempt(leftId, rightId, selSide.value, selId.value)
+	}
+
+	// ---- 按住拖过去 ----
+	const dragOn = ref(false)
+	const dragOver = ref('')
+	const liveInit = ref<any>({})
+	let pressSide = ''
+	let pressId = 0
+	let pressX = 0
+	let pressY = 0
+	let dragging = false
+	let boardLeft = 0
+	let boardTop = 0
+	let boardKnown = false
+	let suppressAt = 0
+
+	function touchXY(e: UniTouchEvent, end: boolean): number[] {
+		const list = end ? e.changedTouches : e.touches
+		if (list.length == 0) return [0, 0]
+		return [list[0].clientX, list[0].clientY]
+	}
+	async function measureBoard() {
+		const el = uni.getElementById('mm-board')
+		if (el == null) return
+		try {
+			const r = await el.getBoundingClientRectAsync()
+			boardLeft = r.left
+			boardTop = r.top
+			boardKnown = true
+		} catch (e) { /* 量不到就只能点 */ }
+	}
+	/** 手指下面是对面哪一张还没连的卡(相对棋盘的坐标) */
+	function cardAt(side: string, x: number, y: number): number {
+		const b = board.value
+		if (b == null) return 0
+		const left = cardLeft(side)
+		if (x < left - 6 || x > left + cardW.value + 6) return 0
+		const list = side == 'L' ? b!.left : b!.right
+		for (let i = 0; i < list.length; i++) {
+			const t = cardTop(i)
+			if (y >= t - rowGap.value / 2 && y <= t + rowH.value + rowGap.value / 2) {
+				const id = list[i].id
+				return isMatched(side, id) ? 0 : id
+			}
+		}
+		return 0
+	}
+	function onPress(e: UniTouchEvent, side: string, id: number) {
+		if (done.value || clearing.value || isMatched(side, id)) return
+		const p = touchXY(e, false)
+		pressSide = side
+		pressId = id
+		pressX = p[0]
+		pressY = p[1]
+		dragging = false
+		measureBoard()
+	}
+	function onMove(e: UniTouchEvent) {
+		if (pressSide == '') return
+		const p = touchXY(e, false)
+		const dx = p[0] - pressX
+		const dy = p[1] - pressY
+		if (!dragging) {
+			if (dx * dx + dy * dy < 100) return
+			if (accidental() || !boardKnown) { pressSide = ''; return }
+			dragging = true
+			if (!isSel(pressSide, pressId)) {
+				selSide.value = pressSide
+				selId.value = pressId
+				if (pressSide == 'L') sayWord(pressId)
+			}
+			const from = pinOf(pressSide, pressId)
+			liveInit.value = geom(from[0], from[1], from[0] + 1, from[1])
+			dragOn.value = true
+		}
+		e.preventDefault()
+		e.stopPropagation()
+		const from = pinOf(pressSide, pressId)
+		const rx = p[0] - boardLeft
+		const ry = p[1] - boardTop
+		const other = pressSide == 'L' ? 'R' : 'L'
+		const hit = cardAt(other, rx, ry)
+		const ov = hit > 0 ? (other + ':' + hit) : ''
+		if (ov != dragOver.value) dragOver.value = ov
+		// 停在一张能连的卡上时,线头吸到那张卡的钉子上
+		let to = [rx, ry]
+		if (hit > 0) to = pinOf(other, hit)
+		const g = pressSide == 'L' ? geom(from[0], from[1], to[0], to[1]) : geom(to[0], to[1], from[0], from[1])
+		const el = uni.getElementById('mm-live')
+		if (el != null) {
+			el.style.setProperty('left', g['left'] as string)
+			el.style.setProperty('top', g['top'] as string)
+			el.style.setProperty('width', g['width'] as string)
+			el.style.setProperty('transform', g['transform'] as string)
+		}
+	}
+	function onRelease(e: UniTouchEvent) {
+		const side = pressSide
+		const id = pressId
+		pressSide = ''
+		if (!dragging) return
+		dragging = false
+		suppressAt = Date.now()
+		dragOn.value = false
+		const ov = dragOver.value
+		dragOver.value = ''
+		if (ov == '' || board.value == null || done.value || clearing.value) return
+		const otherId = Number(ov.substring(2))
+		const leftId = side == 'L' ? id : otherId
+		const rightId = side == 'R' ? id : otherId
+		// 从中文拖到英文: 读落下去的那个英文(从英文拖的,开拖时读过了)
+		if (side == 'R') sayWord(otherId)
+		attempt(leftId, rightId, side, id)
+	}
+	function onCancel() {
+		pressSide = ''
+		if (dragging) { dragging = false; dragOn.value = false; dragOver.value = '' }
+	}
+	function onTap(side: string, id: number) {
+		if (Date.now() - suppressAt < 400) return   // 刚拖完,这一下是拖的尾巴
+		if (accidental()) return
+		pick(side, id)
+	}
+
+	function goNext() {
+		if (completed || accidental()) return
+		completed = true
+		emit('complete')
+	}
+
+	function restart() {
+		if (accidental()) return
+		clearTimers()
+		boards.value = buildBoards(props.words)
+		gen.value = gen.value + 1
+		boardIdx.value = 0
+		matchedL.value = []
+		matchedR.value = []
+		doneBefore.value = 0
+		selSide.value = ''
+		selId.value = 0
+		flash.value = null
+		lines.value = []
+		dragOn.value = false
+		dragOver.value = ''
+		wrongBy.value = new Map<string, number>()
+		wrongPairs.value = []
+		combo.value = 0
+		bestCombo.value = 0
+		clearing.value = false
+		done.value = false
+		bestText.value = ''
+		elapsedMs = 0
+		lastTick = 0
+		elapsedSec.value = 0
+		markShown()
+		startEnter()
+		report()
+	}
+
+	onMounted(() => {
+		// 一组词不够玩(外面已经判过,这里兜一下): 直接过
+		if (boards.value.length == 0) { completed = true; emit('complete'); return }
+		markShown()
+		startEnter()
+		report()
+		tickTimer = setInterval(() => { tick() }, 250)
+		later(() => { measureBoard() }, 400)
+	})
+	onUnmounted(() => {
+		clearTimers()
+		if (tickTimer != 0) clearInterval(tickTimer)
+	})
+	watch(() => props.areaW, () => { later(() => { measureBoard() }, 300) })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.mm-root { flex: 1; align-items: center; }
+	.mm-scroll { flex: 1; width: 100%; }
+	.mm-inner { align-self: center; padding-top: 10px; padding-bottom: 12px; }
+	.mm-play { flex: 1; padding-top: 6px; }
+	.mm-head { height: 36px; align-items: center; }
+	.mm-combo { justify-content: center; }
+	.mm-clock { font-family: 'HQNum'; font-size: 16px; font-weight: 700; color: $ink2; width: 56px; text-align: right; }
+	.mm-tip { font-size: 13px; line-height: 20px; font-weight: 700; color: $ink2; text-align: center; margin-bottom: 6px; }
+
+	.mm-board { position: relative; overflow: visible; }
+	.mm-colhead { position: absolute; font-size: 12px; line-height: 18px; font-weight: 700; color: $ink3; letter-spacing: 1px; }
+	.mm-colhead-r { text-align: right; }
+
+	/* 一张卡: 卡纸 + 底边 */
+	.mm-tile { position: absolute; flex-direction: row; align-items: center; overflow: visible;
+		border-radius: 16px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line;
+		box-shadow: 0 3px 0 $edge;
+		transition-property: transform, opacity, background-color, border-color; transition-duration: 220ms; transition-timing-function: ease-out; }
+	.mm-tile-sel { border-color: $orange; background-color: #FFF5EF; box-shadow: 0 5px 0 #F7C3A8; }
+	.mm-tile-over { border-color: $orange; background-color: #FFF8F3; }
+	.mm-tile-ok { border-color: $green-btn; background-color: $green-soft; box-shadow: 0 3px 0 #BFE8C6; }
+	.mm-tile-bad { border-color: $coral; background-color: $coral-soft; box-shadow: 0 3px 0 #F6C2C2; transition-duration: 70ms; }
+	.mm-tile-done { background-color: $paper2; border-style: dashed; border-color: #E7D3BE; box-shadow: 0 0 0 rgba(0,0,0,0); }
+	.mm-tile-hint { border-color: $sky; border-style: dashed; background-color: $sky-soft; }
+
+	.mm-en { flex: 1; font-family: 'BoardWord'; font-weight: 700; font-size: 20px; line-height: 23px; color: $ink; lines: 2; text-overflow: ellipsis; }
+	.mm-en-long { font-size: 17px; line-height: 20px; }
+	.mm-en-xlong { font-size: 15px; line-height: 18px; }
+	.mm-en-wide { font-size: 24px; line-height: 28px; }
+	.mm-cn { flex: 1; font-size: 15px; line-height: 20px; font-weight: 700; color: $ink; lines: 2; text-overflow: ellipsis; }
+	.mm-cn-wide { font-size: 17px; line-height: 22px; }
+	.mm-pos { font-size: 11px; font-weight: 700; color: $ink3; }
+	.mm-pos-ok { color: $green-deep; }
+	.mm-t-ok { color: $green-deep; }
+	.mm-t-bad { color: $coral-deep; }
+	.mm-t-done { color: $ink3; opacity: 0.62; }
+
+	/* 选中英文时右上角亮一个小喇叭: 刚才读的是这个 */
+	.mm-sound { position: absolute; top: -10px; right: 10px; width: 24px; height: 24px; border-radius: 12px; background-color: $sky; box-shadow: 0 2px 0 $sky-edge; align-items: center; justify-content: center; }
+	.mm-sound-ok { background-color: $green-btn; box-shadow: 0 2px 0 $green-edge; }
+	.mm-sound-ico { width: 14px; height: 14px; }
+
+	/* 钉子: 线挂在这里,一半露在两列中间那条缝里 */
+	.mm-pin { position: absolute; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 6px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $edge; }
+	.mm-pin-sel { background-color: $orange; border-color: $orange-edge; }
+	.mm-pin-ok { background-color: $green-btn; border-color: $green-edge; }
+	.mm-pin-bad { background-color: $coral; border-color: $coral-deep; }
+	.mm-pin-done { background-color: $green-btn; border-color: $green-edge; opacity: 0.5; }
+
+	.mm-check { position: absolute; top: 50%; width: 22px; height: 22px; margin-top: -11px; border-radius: 11px; background-color: $green-btn; box-shadow: 0 2px 0 $green-edge; align-items: center; justify-content: center; }
+	.mm-check-t { font-size: 13px; line-height: 16px; font-weight: 700; color: #FFFFFF; }
+	.mm-hand { position: absolute; bottom: -12px; font-size: 20px; line-height: 22px; }
+
+	/* 线 */
+	.mm-line { position: absolute; height: 4px; border-radius: 2px; transition-property: opacity; transition-duration: 260ms; }
+	.mm-line-ok { background-color: $green-btn; }
+	.mm-line-bad { background-color: $coral; }
+	.mm-line-live { background-color: $orange; opacity: 0.7; transition-duration: 0ms; }
+	.mm-line-snap { opacity: 1; }
+	.mm-dot { position: absolute; width: 12px; height: 12px; border-radius: 6px; border-width: 2px; border-style: solid; border-color: #FFFFFF; transition-property: opacity; transition-duration: 260ms; }
+	.mm-dot-ok { background-color: $green-btn; }
+	.mm-dot-bad { background-color: $coral; }
+
+	/* 一版连完: 一枚斜着盖下去的章 */
+	.mm-clearwrap { position: absolute; left: 0; top: 0; align-items: center; justify-content: center; }
+	.mm-clear { align-items: center; padding: 14px 26px; border-radius: 18px; background-color: $paper; border-width: 3px; border-style: solid; border-color: $green-btn; box-shadow: 0 4px 0 $green-edge;
+		transition-property: transform, opacity; transition-duration: 260ms; transition-timing-function: ease-out; }
+	.mm-clear-t { font-size: 22px; line-height: 28px; font-weight: 700; color: $green-deep; }
+	.mm-clear-s { font-size: 13px; line-height: 18px; font-weight: 700; color: $ink2; margin-top: 2px; }
+
+	/* 小结 */
+	.mm-rcard { align-items: center; background-color: $paper; border-radius: 22px; border-width: 1px; border-style: solid; border-color: $line; padding: 20px 18px; box-shadow: 0 3px 0 $edge; }
+	.mm-rart { width: 128px; height: 128px; margin-bottom: 8px; }
+	.mm-rsub { font-size: 14px; line-height: 20px; color: $ink2; text-align: center; margin-top: 4px; }
+	.mm-stats { width: 100%; margin-top: 14px; }
+	.mm-stat { flex: 1; align-items: center; padding: 10px 4px; border-radius: 14px; background-color: $paper2; }
+	.mm-ml8 { margin-left: 8px; }
+	.mm-stat-v { font-family: 'HQNum'; font-size: 24px; line-height: 28px; font-weight: 700; color: $ink; }
+	.mm-stat-k { font-size: 12px; line-height: 16px; color: $ink2; margin-top: 2px; }
+	.mm-c-green { color: $green-deep; }
+	.mm-c-orange { color: $orange-deep; }
+	.mm-best { margin-top: 12px; padding: 5px 14px; border-radius: 14px; background-color: $orange-soft; }
+	.mm-best-t { font-size: 13px; line-height: 18px; font-weight: 700; color: $orange-deep; }
+	.mm-review { width: 100%; margin-top: 14px; padding: 12px 14px; border-radius: 16px; background-color: $paper2; }
+	.mm-revrow { align-items: center; min-height: 40px; margin-top: 6px; }
+	.mm-revword { font-family: 'BoardWord'; font-size: 18px; font-weight: 700; color: $ink; margin-left: 10px; }
+	.mm-revcn { font-size: 14px; font-weight: 700; color: $ink2; margin-left: 10px; lines: 1; text-overflow: ellipsis; }
+	.mm-revpos { font-size: 11px; font-weight: 700; color: $ink3; }
+	.mm-more { font-size: 13px; color: $ink3; margin-top: 6px; }
+	.mm-dock { align-self: center; padding-top: 10px; background-color: $ground; }
+	.mm-lg { height: 56px; border-radius: 18px; }
+	.mm-textbtn { height: 44px; align-items: center; justify-content: center; margin-top: 4px; }
+	.mm-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
+</style>

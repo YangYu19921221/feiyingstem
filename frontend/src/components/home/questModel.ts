@@ -22,7 +22,7 @@ export type Tone = 'orange' | 'sky' | 'green' | 'navy' | 'yellow' | 'coral' | 'g
 
 export type QuestAction =
   | { type: 'checkin' }
-  | { type: 'homework'; assignmentId: number }
+  | { type: 'homework'; assignmentId: number; mode?: string }
   | { type: 'content'; route: string; state?: Record<string, unknown> }
   | { type: 'review' }
   | { type: 'route'; route: string }
@@ -192,7 +192,7 @@ export function buildQuest(input: QuestInput): QuestView {
       chips,
       tone: mode.tone,
       done: false,
-      action: { type: 'homework', assignmentId: h.id },
+      action: { type: 'homework', assignmentId: h.id, mode: h.learning_mode },
       bookName: h.book_name,
     };
     if (apExtraIds.has(h.id)) {

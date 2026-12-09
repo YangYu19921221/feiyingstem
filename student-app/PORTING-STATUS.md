@@ -99,7 +99,7 @@
   安卓 splash/android/xhdpi、xxhdpi.9.png(点九图,上下左右空白处拉伸,图标那块不变形);安卓 12 以上走系统启动界面: splash/android12/icon-*(圆形里的图标)+ brand-*(底部的名字);
   iOS splash/ios/LaunchScreen.zip(DCloud 的 CustomStoryboard 模板: 改了背景色、换了中间的图、去掉底部文字)。字体: 站酷快乐体(OFL)+ Baloo 2(OFL),没用苹果系统字体
 - **界面图打进安装包**(scripts/sync-app-art.mjs,check-shared.mjs 会一起核对): 小鹰插画、入口小图标、书封、登录页一周场景、过关背景、对战场地、闯关地图、
-  音标键的声音、工具卡片图、徽章、技能 / 粒子特效图等 304 个文件 17.8MB,抄进 static/app/web(App 专用目录,小程序不带);
+  音标键的声音、工具卡片图、徽章、技能 / 粒子特效图等 321 个文件 19.1MB(12-09 补了学习页 5 张入口大图 hub-*.jpg 和书封 fy/ 子目录),抄进 static/app/web(App 专用目录,小程序不带);
   common/appArt.ts 是生成的清单,asset() 在 App 上只对清单里的地址读本机,别的照旧去线上(宠物立绘 38MB、单词配图 1.3GB、app-version.json)。
   **网页那边换了 / 加了图,跑一遍 `node student-app/scripts/sync-app-art.mjs` 再打包**(不跑的话新图从线上取,不会裂)。
   音标键的声音在包里时直接放,不再先下载(phSound)。iPhone 模拟器上首页小鹰和闯关地图从包里读出来了;安卓整份编译通过
@@ -110,7 +110,10 @@
   每条下载限 600KB/s(12M 出口,不限的话一个人下载就把正在上课的孩子卡住),50MB 约 90 秒。改前的 vhost 备份 *.conf.bak_download_20261209。
   **发新版**: manifest 的 versionName / versionCode 加一 → `cli pack --project <student-app 绝对路径> --platform android --android.packagename com.feiyingsteam.english --android.androidpacktype 3 --safemode true --async true --json true`
   → `cli pack artifact --ticket …` 拿下载地址 → 下载后 rsync 到上面那个目录(两个名字都换)、改 download/index.html 的版本号 → frontend/public/app-version.json 的 latest / notes 改了,把这个文件单独 rsync 进 dist(装着旧版的 App 首页就会提示更新)。
-  打包前先跑 sync-app-art.mjs / check-shared.mjs。⚠️ 12-09 这版 whatsNewData.ts 没重新生成: 网页新加的「连连看」公告 App 里没有这个功能,同步会让 App 弹一条用不了的公告
+  打包前先跑 sync-app-art.mjs / check-shared.mjs / sync-whatsnew.mjs(1.0.2 起 App 也有连连看,公告已同步)。
+- **1.0.2**(12-09 晚): 分类记忆加「连连看」(components/cl-match,规则 common/matchModel.ts = 网页 matchModel 的副本,check-shared 核对)、
+  过关检测成绩页错词英文 + 音标 + 中文一起显示(cl-victory)、分类 / 听写卡片先把后面两个词的配图取回来(nextArts,看不见的 image 放进图片缓存,
+  iPhone 模拟器上看过: 停在第 N 个词时第 N+1、N+2 张已经取回来,翻到时不再现取)。iPhone 模拟器上连连看整版连完到结束页;**没在真安卓手机上试**
   安卓包名用 com.feiyingsteam.english、DCloud 云端证书(androidpacktype 3);iOS 要苹果开发者账号和证书
 
 ## 后端要跟着 App 一起上线的改动(12-07 14:13 已部署生产,提交 d01a1aa)

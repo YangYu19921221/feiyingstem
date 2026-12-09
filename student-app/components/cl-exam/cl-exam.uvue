@@ -398,7 +398,11 @@
 			// 拼写 / 听写严格相等(区分大小写、保留空格),选择题本来就是原样的字
 			const ok = normalizeAnswer(ua) == normalizeAnswer(one.correctAnswer)
 			if (ok) right++
-			else wrong.push({ id: one.id, word: one.word.word, syllables: one.word.syllables, correctAnswer: one.correctAnswer, userAnswer: ua })
+			else {
+				const mp = meaningParts(one.word)
+				wrong.push({ id: one.id, word: one.word.word, syllables: one.word.syllables, correctAnswer: one.correctAnswer, userAnswer: ua,
+					pos: mp.pos, meaning: mp.text, phonetic: one.word.phonetic, qtype: one.type, wordId: one.word.id } as ExamWrong)
+			}
 		}
 		const n = questions.value.length
 		const score = n > 0 ? Math.round((right / n) * 100) : 0

@@ -21,9 +21,11 @@ const PAIRS = [
   ['frontend/src/utils/blankSentence.ts', 'student-app/common/blankSentence.ts', 3],
   ['frontend/src/utils/ipaPhonemes.ts', 'student-app/common/ipaPhonemes.ts', 3],
   ['frontend/src/data/dictationArtUnsafe.ts', 'student-app/common/dictationArtUnsafe.ts', 3],
+  ['frontend/src/components/classify/matchModel.ts', 'student-app/common/matchModel.ts', 4],
 ];
 
-const stripWebImports = (s) => s.split('\n').filter((l) => !/^import type .* from '\.\.\/\.\.\/api\//.test(l)).join('\n');
+// 网页版开头引的 api 类型、utils/wordMeaning 在 App 里路径不一样,App 副本的说明行里自己 import
+const stripWebImports = (s) => s.split('\n').filter((l) => !/^import type .* from '\.\.\/\.\.\/api\//.test(l) && !/^import \{ [\w, ]+ \} from '\.\.\/\.\.\/utils\/wordMeaning';$/.test(l)).join('\n');
 
 let bad = 0;
 for (const [webRel, appRel, headLines] of PAIRS) {
