@@ -1,7 +1,7 @@
 {
-  "latest": "1.0.1",
+  "latest": "1.0.2",
   "min": "1.0.0",
-  "notes": "新图标和启动画面;界面图片装进了安装包,打开更快、没网也有图",
+  "notes": "分类记忆加了「连连看」;过关后错的词英文、音标、中文一起显示;单词配图提前取好,翻卡片不用等",
   "ios_url": "",
   "android_url": "https://es.feiyingsteam.com/download/feiying-english.apk"
 }

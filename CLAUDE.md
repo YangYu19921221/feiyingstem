@@ -332,6 +332,10 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
+- ✅ 分类记忆大屏电脑放宽(2026-12-09 **已部署生产**,提交 842ee38,纯前端;用户「大屏幕 pc 端好像适配不是很好 周边有点空」):
+  classify.css / classify-steps.css / classify-match.css 加三档(≥1440×860 / ≥1800×1000 / ≥2200×1250): 卡片列 860 / 980 / 1180、右栏 340 / 380 / 420,
+  连连看格子间距和字号跟着放大;1366×768 以下不变。浏览器量过 1366×768 / 1440×900 / 1920×1080 / 2560×1440 无横向溢出。
+  干净 worktree 构建 mxg57iuq 整推(上一版 mxer79wi),备份 frontend/dist_bak_20261209_bigscreen。**回滚**: 把它换回 dist
 - ✅ 学生端安卓 App 放在自己服务器上下载(2026-12-09,用户「安卓打个包放在我服务器上下载 国内的」): 1.0.1(versionCode 101)云打包,
   下载页 **https://es.feiyingsteam.com/download/**,文件在生产 /www/wwwroot/english-helper/download/(不在 dist 里,整推前端删不到),
   nginx eh/download.inc(两个入口都 include,每条下载限 600KB/s),app-version.json 的 latest 改成 1.0.1、android_url 指过去。

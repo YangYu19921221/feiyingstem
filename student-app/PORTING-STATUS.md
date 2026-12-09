@@ -114,6 +114,8 @@
 - **1.0.2**(12-09 晚): 分类记忆加「连连看」(components/cl-match,规则 common/matchModel.ts = 网页 matchModel 的副本,check-shared 核对)、
   过关检测成绩页错词英文 + 音标 + 中文一起显示(cl-victory)、分类 / 听写卡片先把后面两个词的配图取回来(nextArts,看不见的 image 放进图片缓存,
   iPhone 模拟器上看过: 停在第 N 个词时第 N+1、N+2 张已经取回来,翻到时不再现取)。iPhone 模拟器上连连看整版连完到结束页;**没在真安卓手机上试**
+  **12-09 22:06 已放到下载页**(云打包,排队约 1 小时;签名 SHA-1 7e96c41e… 和 1.0.1 一样,能直接覆盖装),download/ 下 feiying-english.apk 和 feiying-english-1.0.2.apk 两份,
+  1.0.1 那份留着;app-version.json 的 latest 改成 1.0.2(装着 1.0.1 的手机首页会提示更新)
   安卓包名用 com.feiyingsteam.english、DCloud 云端证书(androidpacktype 3);iOS 要苹果开发者账号和证书
 
 ## 后端要跟着 App 一起上线的改动(12-07 14:13 已部署生产,提交 d01a1aa)
