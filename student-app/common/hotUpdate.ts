@@ -154,7 +154,7 @@ function download(manual: boolean) {
 		},
 		fail: (_) => { failed(w, false) },
 	})
-	task.onProgressUpdate((p) => { hot.percent = p.progress })
+	task.onProgressUpdate((p) => { hot.percent = Math.round(p.progress) })
 	// #endif
 }
 

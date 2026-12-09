@@ -3,5 +3,13 @@
   "min": "1.0.0",
   "notes": "分类记忆加了「连连看」;过关后错的词英文、音标、中文一起显示;单词配图提前取好,翻卡片不用等",
   "ios_url": "",
-  "android_url": "https://es.feiyingsteam.com/download/feiying-english.apk"
+  "android_url": "https://es.feiyingsteam.com/download/feiying-english.apk",
+  "wgt": {
+    "version": "1.0.4",
+    "url": "https://es.feiyingsteam.com/download/wgt/feiying-english-1.0.4.wgt",
+    "size": 25089587,
+    "sha256": "0b9de77b1250285917fb1cbeeb8414171ab89593adc449362d065188d55e8908",
+    "native_min": "1.0.3",
+    "notes": "「我的」最下面显示版本号"
+  }
 }
