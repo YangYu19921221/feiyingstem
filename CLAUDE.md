@@ -332,6 +332,16 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
+- ✅ 学生端 App 本地打包 + 热更新(2026-12-10,用户「你本地打不了包?」→「你帮我操作」→「现在支持热更新吗」→「现在就做」):
+  ①**本地打包** `bash student-app/scripts/build-android.sh`(配置 student-app/android-local 进 git;原生 SDK 5.39 / Gradle 在 ~/feiying-android-build;
+  签名用 DCloud 云端证书,SHA-1 7e96c41e… 和云打包同一个,能直接覆盖装;证书 / 密码 / 离线打包 AppKey 在 ~/.feiying-android/,不进 git,换电脑要拷)。
+  第一次约 35 分钟,之后几分钟。细节和坑(电脑代理、腾讯云镜像 Gradle 校验和对不上、minSdk 23)写在 student-app/PORTING-STATUS.md「本地打包」
+  ②**热更新**(安卓,1.0.3 起的安装包): 规则真源 student-app/common/hotUpdate.ts 文件头;发热更新 `bash student-app/scripts/publish-wgt.sh "一句话"`
+  (要先把 manifest versionName 加一并提交;它拿 student-app/native-base.json 核对原生部分,动了原生模块 / 原生插件 / HBuilderX 升级就拦下要发整包)。
+  热更新包约 24MB,放在生产 download/wgt/,app-version.json 多一段 wgt。「我的」最下面显示版本(热更新后写「1.0.4(安装包 1.0.3)」)。
+  **生产**: 12-10 04:4x 下载页换成本地打的 **1.0.5**(latest 1.0.5,1.0.1 / 1.0.2 两份留着);发过一个热更新 1.0.4(只有 1.0.3 安装包收得到 = 只有测试模拟器)。
+  安卓模拟器上验过: 1.0.3 登录 → 收到 1.0.4 → 用手机流量时首页先问 → 点了下载 24MB、核对 sha256、installWgt → 提示重启 → 重启后「我的」显示 1.0.4(安装包 1.0.3);
+  1.0.5 覆盖装上能用。⚠️ **本地打的包还没在真手机上装过**;⚠️ nginx 还没限热更新同时下载的人数(现在只有每条 600KB/s,人多同时下会占满 12M 出口)
 - ✅ 分类记忆大屏电脑放宽(2026-12-09 **已部署生产**,提交 842ee38,纯前端;用户「大屏幕 pc 端好像适配不是很好 周边有点空」):
   classify.css / classify-steps.css / classify-match.css 加三档(≥1440×860 / ≥1800×1000 / ≥2200×1250): 卡片列 860 / 980 / 1180、右栏 340 / 380 / 420,
   连连看格子间距和字号跟着放大;1366×768 以下不变。浏览器量过 1366×768 / 1440×900 / 1920×1080 / 2560×1440 无横向溢出。

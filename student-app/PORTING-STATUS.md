@@ -130,6 +130,8 @@
   核对大小和 sha256 → uni.installWgt → 下次打开就是新的,首页提示「点一下重启就用上了」。装不上的版本记下不再试,网络失败一天最多 3 次。
   **动了原生部分的改动不能热更新**(新的内置模块、改了 uni_modules 下的原生插件、HBuilderX 升级了): publish-wgt.sh 拿 native-base.json
   (build-android.sh 打整包时写的)核对,不一样就拦下,要发整包。热更新包约 25MB(图片占大头),放在服务器 download/wgt/。
+  **12-10 已上线**: 下载页是本地打的 1.0.5(能收热更新);发过热更新 1.0.4(只有 1.0.3 安装包收得到,测试用)。安卓模拟器上整条走通过,真手机没装过。
+  ⚠️ 这台电脑上的安卓模拟器(swiftshader)点屏幕的坐标和画面对不上(大约差 1.27 倍),测试时按 uiautomator 给的位置点;登录框要点它真实的位置
   安卓包名用 com.feiyingsteam.english、DCloud 云端证书(androidpacktype 3);iOS 要苹果开发者账号和证书
 
 ## 后端要跟着 App 一起上线的改动(12-07 14:13 已部署生产,提交 d01a1aa)

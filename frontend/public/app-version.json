@@ -1,7 +1,7 @@
 {
-  "latest": "1.0.2",
+  "latest": "1.0.5",
   "min": "1.0.0",
-  "notes": "分类记忆加了「连连看」;过关后错的词英文、音标、中文一起显示;单词配图提前取好,翻卡片不用等",
+  "notes": "以后小的改动不用重新装 App,打开就自动更新;分类记忆有「连连看」,过关后错的词中英文一起显示",
   "ios_url": "",
   "android_url": "https://es.feiyingsteam.com/download/feiying-english.apk",
   "wgt": {
