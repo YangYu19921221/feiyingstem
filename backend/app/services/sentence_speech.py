@@ -1,7 +1,7 @@
 """开口背后台转写(2026-10-11)。
 
 为什么后台: 生产 4 核但 uvicorn 单 worker 只用 1 核。实测 base 4 路并行 40 句要 24s、small 要 70s,
-让孩子当场等结果不可行 → 孩子说完照常往下走,录音排队,由**独立进程池**吃掉空闲的核慢慢转。
+录音排队,由独立进程池转写。开口背在客户端按录音 id 等结果,不占用上传请求。
 主进程只做调度,PK / 交卷不受影响。
 
 准确率优先(用户 10-11 要求「准确率高一点」):
@@ -9,7 +9,7 @@
 - **不给 initial_prompt 喂原句**: 喂了 Whisper 会照着原句「脑补」,背错的也转成对的 —— 那就判不出来了
 - 逐词比对按顺序对齐(difflib),单词允许轻微拼写差(Whisper 把 apples 写成 apple 不该算漏)
 
-结果只给老师参考,不进掌握度、不拦学生。音频转完即删(孩子的声音,不留档)。
+开口背核对通过后才能继续,不进掌握度。音频转完即删。
 """
 from __future__ import annotations
 
@@ -29,7 +29,8 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-PASS_RATIO = 0.7          # 只给老师端展示用的参考线;过不过看 judge(): 实词一个不能漏
+PASS_RATIO = 0.7          # 必要条件,不能代替逐词核对
+_OPTIONAL = frozenset("a an the am is are was were".split())
 WORKERS = int(os.environ.get("SENTENCE_SPEECH_WORKERS", "2"))   # 留 2 核给主服务和系统
 MODEL_SIZE = os.environ.get("SENTENCE_SPEECH_MODEL", "small")
 POLL_SEC = 3.0
@@ -60,16 +61,19 @@ def tokenize(text: str) -> list[str]:
 def _close(a: str, b: str) -> bool:
     if a == b:
         return True
-    if min(len(a), len(b)) <= 2:          # 短词(a/is/in)必须完全一致,否则 is/it 互相放水
-        return False
-    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
+    # 容忍识别吞掉词尾 s,但相似度 0.8 会把 house / mouse 等不同词判成同一个。
+    short, long = sorted((a, b), key=len)
+    return len(short) >= 3 and long in (short + "s", short + "es")
 
 
 def compare(target: str, transcript: str) -> tuple[float, list[str]]:
     """按顺序对齐,返回 (命中比例, 漏说/说错的原句词)。顺序对齐防「把原句的词乱序念一遍」也全中"""
-    tw, hw = tokenize(target), tokenize(transcript)
+    return _compare_words(tokenize(target), tokenize(transcript))
+
+
+def _compare_words(tw: list[str], hw: list[str]) -> tuple[float, list[str]]:
     if not tw:
-        return 1.0, []
+        return 0.0, []
     # 先用精确匹配找对齐骨架,再在没对上的片段里做模糊配对
     hit = [False] * len(tw)
     sm = difflib.SequenceMatcher(None, tw, hw, autojunk=False)
@@ -91,12 +95,14 @@ def compare(target: str, transcript: str) -> tuple[float, list[str]]:
 
 
 def judge(target: str, transcript: str) -> tuple[float, list[str], bool]:
-    """背出来 = **实词全中**,只许漏/错虚词(a/is/the…,这类 Whisper 本身也常吞)。
-    不用比例阈值: 实测七成阈值会放过「My mother is a banana」(只换一个关键词还有 80%)"""
-    from app.services.sentence_learning import _STOPWORDS
-    ratio, missed = compare(target, transcript)
-    content_missed = [w for w in missed if w not in _STOPWORDS and len(w) >= 3]
-    return ratio, missed, not content_missed
+    """只容忍少量漏读的冠词和 be 动词。挖空题的停用词包含 Yes、No、Hi,不适合判背诵。"""
+    target_words, heard = tokenize(target), tokenize(transcript)
+    ratio, missed = _compare_words(target_words, heard)
+    # 所有听到的词均须对齐,否则 "I do NOT like apples" 也能命中原句的每一个词。
+    matched = len(target_words) - len(missed)
+    passed = (ratio >= PASS_RATIO and len(heard) == matched
+              and all(w in _OPTIONAL for w in missed))
+    return ratio, missed, passed
 
 
 # ---------- 子进程: 每个进程加载一次模型 ----------

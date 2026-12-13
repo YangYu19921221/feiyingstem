@@ -1,6 +1,6 @@
 /**
  * 教师端学生详情:「开口背」后台转写结果(10-11)。
- * 机器转写只供参考 —— 孩子那边不判对错、不拦人;这里让老师看出谁在糊弄、哪句老漏词。
+ * 学生看本次是否背出,老师可以查看转写和漏词。
  */
 import { useEffect, useState } from 'react';
 import { Mic } from 'lucide-react';
@@ -38,7 +38,7 @@ export default function SentenceSpeechPanel({ studentId }: { studentId: number }
           </p>
         )}
       </div>
-      <p className="mb-3 text-xs text-slate-400">机器转写,仅供参考;学生端不显示对错。漏了关键词才算没背出,漏 a / is 这类小词不算。</p>
+      <p className="mb-3 text-xs text-slate-400">系统按录音逐词核对，允许少量漏读 a、is 等小词。机器识别可能有误，结果仅供参考。</p>
       {error ? (
         <div className="py-4 text-center text-sm text-slate-500">{error}</div>
       ) : (

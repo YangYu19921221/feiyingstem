@@ -1,6 +1,6 @@
 // 句子背诵 + 阅读理解的接口(网页 frontend/src/api/sentences.ts 学生端那几个 + frontend/src/api/reading.ts 学生端那几个的 App 版)。
 // 网页用 axios,App 用 common/http.ts(出错统一变成中文 ApiError);首答 / 过关走 submitReliably(断网自动补交,和网页同一个办法)。
-// 开口背的录音上传用 uni.uploadFile,失败静默(和网页一样: 只给老师参考,不影响孩子往下走)。
+// 开口背先上传 wav,再按本次录音 id 等待核对结果。
 import { get, post } from './http'
 import { submitReliably } from './submitQueue'
 import { apiBase } from './env'
@@ -85,27 +85,52 @@ export function submitSentenceGroupPass(unitId: number, groupIndex: number, scor
 	return submitReliably<any>('/student/sentences/units/' + unitId + '/group-pass', { group_index: groupIndex, score: score })
 }
 
-/**
- * 开口背的录音进后台转写队列。孩子不等结果,失败静默(只给老师参考,不影响学习)。永远 resolve,true = 传上去了。
- * ⚠️ 后端 sentences/speech 现在只认 audio/webm|mp4|ogg|mpeg 四种 Content-Type,App 录的是 wav —— 要后端放行(见汇报)。
- */
-export function uploadSentenceSpeech(unitId: number, sentenceId: number, path: string): Promise<boolean> {
-	return new Promise<boolean>((resolve) => {
+const speechUrl = '/student/sentences/speech'
+
+function uploadSentenceSpeech(unitId: number, sentenceId: number, path: string): Promise<number> {
+	return new Promise<number>((resolve) => {
 		try {
 			uni.uploadFile({
-				url: apiBase() + '/student/sentences/speech',
+				url: apiBase() + speechUrl,
 				filePath: path,
 				name: 'audio',
 				formData: { unit_id: String(unitId), sentence_id: String(sentenceId) },
 				header: { Authorization: 'Bearer ' + getToken() },
 				timeout: 20000,
-				success: (res: any) => { resolve(res.statusCode >= 200 && res.statusCode < 300) },
-				fail: (_: any) => { resolve(false) },
+				success: (res: UploadFileSuccess) => {
+					if (res.statusCode != 200) { resolve(0); return }
+					try {
+						const body: any = JSON.parse(res.data as string)
+						const id = body['id']
+						resolve(typeof id == 'number' && id > 0 ? id as number : 0)
+					} catch (e) { resolve(0) }
+				},
+				fail: (_: UploadFileFail) => { resolve(0) },
 			})
 		} catch (e) {
-			resolve(false)
+			resolve(0)
 		}
 	})
+}
+
+type SpeechResult = { id: number; unit_id: number; sentence_id: number; status: string; passed: boolean | null }
+
+/** null = 没拿到有效判定,和背错区别显示。离开页面即停止查结果。 */
+export async function checkSentenceSpeech(unitId: number, sentenceId: number, path: string, active: () => boolean): Promise<boolean | null> {
+	const id = await uploadSentenceSpeech(unitId, sentenceId, path)
+	if (id <= 0) return null
+	const deadline = Date.now() + 45000
+	while (active() && Date.now() < deadline) {
+		await new Promise<void>((resolve) => { setTimeout(() => resolve(), 1000) })
+		if (!active()) return null
+		try {
+			const r = await get<SpeechResult>(speechUrl + '/' + id, { timeout: 5000 })
+			if (r.id !== id || r.unit_id !== unitId || r.sentence_id !== sentenceId) return null
+			if (r.status == 'done' && (r.passed === true || r.passed === false)) return r.passed
+			if (r.status != 'pending') return null
+		} catch (e) { return null }
+	}
+	return null
 }
 
 // ===================== 阅读理解 =====================

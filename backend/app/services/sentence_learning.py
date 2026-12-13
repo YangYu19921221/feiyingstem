@@ -137,7 +137,7 @@ def book_visible_clause(user: User):
 
 
 # ---------- 记一次作答 ----------
-# 计入掌握度的阶段。开口背不判对错(不用语音识别),不进这里
+# 开口背的核对结果只用于当前练习,不计入掌握度
 SCORED_STAGES = ("arrange", "dictation", "exam")
 
 

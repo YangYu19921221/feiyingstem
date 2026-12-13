@@ -1,7 +1,7 @@
 """开口背录音的后台转写结果(2026-10-11)。
 
-学生说完照常往下走,录音进这张表排队;后台转写 + 逐词比对后**删掉音频文件**,只留文字结果给老师看。
-status: pending(排队)/ done / failed。结果只给老师参考,不进掌握度、不拦学生。
+录音进这张表排队;后台逐词比对后删掉音频,文字只给老师看。
+status: pending(排队)/ done / failed。学生按本次 id 查看是否背出,不进掌握度。
 """
 from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.sql import func
@@ -22,6 +22,6 @@ class SentenceSpeech(Base):
     transcript = Column(Text, nullable=True)
     missed_words = Column(Text, nullable=True)           # 逗号分隔的漏说/说错的词
     hit_ratio = Column(Float, nullable=True)             # 原句词命中比例 0~1
-    passed = Column(Boolean, nullable=True)              # hit_ratio >= 阈值
+    passed = Column(Boolean, nullable=True)              # 仅 done 时有判定,见 sentence_speech.judge
     created_at = Column(DateTime, server_default=func.now())
     processed_at = Column(DateTime, nullable=True)

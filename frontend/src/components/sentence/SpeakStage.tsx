@@ -1,14 +1,11 @@
 /**
  * 第 3 步 开口背: 看中文,凭记忆把英文说出来。
  *
- * 不用语音识别、不自评(用户 10-11 定): 只判「真的开口了、说够了长度」(useSpeechRecorder 的 VAD),
- * 说完播一遍原声给孩子对照,然后下一句。不打分、不上报掌握度 —— 记对错的是后面的默写和过关检测。
+ * VAD 只拦静音和明显过短的录音,用本次后台转写的核对结果决定是否继续。不计入掌握度。
  * 对话行: 系统先说上一句(问句),孩子说这一句(答句)。
- * 录不了音(没麦克风/权限被拒/http 打开)时不卡人: 写明原因,改成「心里默念一遍」后继续。
- * 说够长度的录音顺手传给后台转写(10-11): 孩子不等结果、上传失败静默,转写结果只在老师端学生详情里看。
  */
-import { useEffect, useMemo, useState } from 'react';
-import { uploadSentenceSpeech, type LearnSentence } from '../../api/sentences';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { checkSentenceSpeech, type LearnSentence } from '../../api/sentences';
 import { useAudio } from '../../hooks/useAudio';
 import { getRecorderBlocker, useSpeechRecorder } from '../../hooks/useSpeechRecorder';
 import useAccidentalTapGuard from '../../hooks/useAccidentalTapGuard';
@@ -17,7 +14,7 @@ import EhIcon from '../eh/EhIcon';
 import { PrimaryButton, SecondaryButton, StageDock, StageLead, StageMeter } from './ui';
 import MarkedText from './MarkedText';
 
-type Phase = 'ready' | 'recording' | 'tooShort' | 'heard';
+type Phase = 'ready' | 'recording' | 'tooShort' | 'checking' | 'missed' | 'failed' | 'passed';
 
 /** 音量条: 几根高低不一的竖条跟着音量涨落(只是看着在听,不判对错) */
 const BARS = [0.35, 0.7, 1, 0.55, 0.85, 0.4, 0.65];
@@ -31,7 +28,7 @@ export default function SpeakStage({ items, unitId, onDone }: { items: LearnSent
   const rec = useSpeechRecorder(cur ? Math.max(5000, minSpeechMs(cur.english) * 3) : 5000);
   const [phase, setPhase] = useState<Phase>('ready');
   const blocker = useMemo(() => getRecorderBlocker(), []);
-  const micBroken = !!blocker || !!rec.error;
+  const attempt = useRef<AbortController | null>(null);
 
   const prev = useMemo(() => {
     if (!cur?.is_dialogue) return null;
@@ -49,33 +46,53 @@ export default function SpeakStage({ items, unitId, onDone }: { items: LearnSent
   // 只在离开这一步时停录音。⚠️ 依赖不能写 rec(整个对象每次渲染都是新的):那样一开录、
   // 音量条一刷新就触发清理 → 立刻 stop → 每次都判「没听清」(浏览器实测复现过)
   const stopRec = rec.stop;
-  useEffect(() => () => { stopRec(); stopAudio(); }, [stopRec, stopAudio]);
+  useEffect(() => () => {
+    attempt.current?.abort();
+    stopRec();
+    stopAudio();
+  }, [stopRec, stopAudio]);
+
+  useEffect(() => {
+    if (phase !== 'passed' || !cur) return;
+    const timer = setTimeout(() => playAudio(cur.tts_text || stripDialogueDash(cur.english)), 200);
+    return () => clearTimeout(timer);
+  }, [phase, cur, playAudio]);
   if (!cur) return null;
 
   const playOriginal = () => playAudio(cur.tts_text || stripDialogueDash(cur.english));
 
+  const canSpeak = !blocker && ['ready', 'tooShort', 'missed', 'failed'].includes(phase);
   const start = async () => {
-    if (isAccidentalTap()) return;
+    if (!canSpeak || attempt.current || isAccidentalTap()) return;
+    const controller = new AbortController();
+    attempt.current = controller;
     stopAudio();   // 先掐掉正在放的问句,不然麦克风把它收进去
     setPhase('recording');
-    const r = await rec.record();
-    if (!r) { setPhase('ready'); return; }               // 录音失败,rec.error 会显示原因
-    if (r.hadSpeech && r.speechMs >= minSpeechMs(cur.english)) {
-      setPhase('heard');
-      uploadSentenceSpeech(unitId, cur.id, r.blob).catch(() => {});
-      setTimeout(playOriginal, 200);                     // 说完放原声对照
-    } else {
-      setPhase('tooShort');
+    try {
+      const r = await rec.record();
+      if (controller.signal.aborted) return;
+      if (!r) { setPhase('ready'); return; }
+      if (!r.hadSpeech || r.speechMs < minSpeechMs(cur.english, 250)) {
+        setPhase('tooShort');
+        return;
+      }
+      setPhase('checking');
+      const passed = await checkSentenceSpeech(unitId, cur.id, r.blob, controller.signal);
+      if (controller.signal.aborted) return;
+      setPhase(passed === true ? 'passed' : passed === false ? 'missed' : 'failed');
+    } catch {
+      if (!controller.signal.aborted) setPhase('failed');
+    } finally {
+      attempt.current = null;
     }
   };
 
   const next = () => {
-    if (isAccidentalTap()) return;
+    if (phase !== 'passed' || isAccidentalTap()) return;
     stopAudio();
     if (idx + 1 >= items.length) onDone(); else { setPhase('ready'); setIdx(idx + 1); }
   };
 
-  const canSpeak = !micBroken && (phase === 'ready' || phase === 'tooShort');
   const words = stripDialogueDash(cur.english).split(/\s+/).filter(Boolean);
 
   return (
@@ -84,17 +101,17 @@ export default function SpeakStage({ items, unitId, onDone }: { items: LearnSent
       <section key={cur.id} className="eh-qcard eh-sn-card eh-sn-center eh-fade">
         <StageLead hint={prev ? '听老师问,你来回答' : '看中文,把英文大声说出来'} />
         {prev && (
-          <button type="button" className="eh-sn-prev eh-mt-12" onClick={() => playAudio(prev.tts_text || stripDialogueDash(prev.english))}>
+          <button type="button" className="eh-sn-prev eh-mt-12" disabled={phase === 'recording' || phase === 'checking'}
+            onClick={() => playAudio(prev.tts_text || stripDialogueDash(prev.english))}>
             <EhIcon name="speaker" />
             <span className="eh-word">{stripDialogueDash(prev.english)}</span>
           </button>
         )}
         <div className="eh-sn-zh eh-sn-big eh-mt-12">{cur.chinese}</div>
 
-        {phase === 'heard' ? (
-          <div className="eh-sn-heard eh-fade">
-            <span className="eh-chip eh-green">说完了</span>
-            <div className="eh-t-sm eh-muted eh-mt-8">原句,听听和你说的一样吗</div>
+        {phase === 'passed' ? (
+          <div className="eh-sn-heard eh-fade" role="status">
+            <span className="eh-chip eh-green">背对了</span>
             <p className="eh-sn-en" style={{ margin: '4px 0 0' }}><MarkedText text={cur.english} marked={cur.marked} /></p>
           </div>
         ) : (
@@ -121,32 +138,35 @@ export default function SpeakStage({ items, unitId, onDone }: { items: LearnSent
           </button>
         )}
         {phase === 'recording' && <div className="eh-b eh-mt-12" role="status">在听你说… 说完点一下</div>}
-        {phase === 'ready' && !micBroken && <div className="eh-t-sm eh-muted eh-mt-12">点话筒,开始说</div>}
+        {phase === 'ready' && !blocker && !rec.error && <div className="eh-t-sm eh-muted eh-mt-12">点话筒,开始说</div>}
+        {phase === 'checking' && <div className="eh-b eh-mt-12" role="status">正在核对这句话…</div>}
+        {phase === 'missed' && <div className="eh-warnline eh-sn-warn" role="status">和原句没对上，听一遍再背吧</div>}
+        {phase === 'failed' && <div className="eh-warnline eh-sn-warn" role="status">这次没能核对，请稍后再试</div>}
         {phase === 'tooShort' && <div className="eh-warnline eh-sn-warn" role="status">没听清,声音大一点,把整句说完</div>}
-        {micBroken && (
+        {(blocker || rec.error) && (
           <div className="eh-warnline eh-sn-warn eh-row eh-gap-8" role="status">
             <img className="eh-permart" src="/eh/art/perm-mic.webp" alt="" />
-            <span>{blocker || rec.error}。这一步先在心里默念一遍,再往下。</span>
+            <span>{blocker || rec.error}</span>
           </div>
         )}
       </section>
       <StageDock>
-        {phase === 'heard' || micBroken ? (
+        {phase === 'passed' ? (
           <>
-            {micBroken && phase !== 'heard' && <SecondaryButton onClick={playOriginal} dataKey="r">听原句</SecondaryButton>}
-            {phase === 'heard' && (
-              <button type="button" className="eh-btn eh-btn-ghost eh-block" data-key="r" onClick={playOriginal}>
-                <EhIcon name="speaker" />再听一遍原句
-              </button>
-            )}
+            <SecondaryButton onClick={playOriginal} dataKey="r"><EhIcon name="speaker" />再听一遍原句</SecondaryButton>
             <PrimaryButton onClick={next}>{idx + 1 >= items.length ? '这一步完成' : '下一句'}</PrimaryButton>
           </>
         ) : phase === 'recording' ? (
           <SecondaryButton onClick={() => rec.stop()} dataKey="enter">说完了</SecondaryButton>
+        ) : phase === 'checking' ? (
+          <SecondaryButton onClick={stopAudio} disabled>核对中…</SecondaryButton>
         ) : (
-          <PrimaryButton onClick={start}>
-            <EhIcon name="mic" />{phase === 'tooShort' ? '再说一次' : '按一下,开始说'}
-          </PrimaryButton>
+          <>
+            {(phase === 'missed' || blocker) && <SecondaryButton onClick={playOriginal} dataKey="r">听原句</SecondaryButton>}
+            {canSpeak && <PrimaryButton onClick={start}>
+              <EhIcon name="mic" />{phase === 'ready' && !rec.error ? '按一下,开始说' : '再说一次'}
+            </PrimaryButton>}
+          </>
         )}
       </StageDock>
     </>

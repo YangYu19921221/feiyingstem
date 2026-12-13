@@ -121,14 +121,34 @@ export const submitSentenceGroupPass = (unitId: number, groupIndex: number, scor
   );
 
 
-/** 开口背录音进后台转写队列。孩子不等结果、失败静默(只给老师参考,不影响学习) */
-export const uploadSentenceSpeech = (unitId: number, sentenceId: number, blob: Blob) => {
+interface SpeechResult {
+  id: number;
+  unit_id: number;
+  sentence_id: number;
+  status: 'pending' | 'done' | 'failed';
+  passed: boolean | null;
+}
+
+/** 上传只代表入队。按本次 id 顺序查询,不能复用同一句上一次的通过结果。 */
+export async function checkSentenceSpeech(unitId: number, sentenceId: number, blob: Blob, signal: AbortSignal) {
+  const url = '/student/sentences/speech';
   const fd = new FormData();
   fd.append('audio', blob, 'speech');
   fd.append('unit_id', String(unitId));
   fd.append('sentence_id', String(sentenceId));
-  return client.post('/student/sentences/speech', fd);
-};
+  const { id } = await client.post<{ id: number }>(url, fd, { signal, timeout: 20000 });
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const deadline = Date.now() + 45000;
+  while (!signal.aborted && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (signal.aborted) return null;
+    const r = await client.get<SpeechResult>(url + '/' + id, { signal, timeout: 5000 });
+    if (r.id !== id || r.unit_id !== unitId || r.sentence_id !== sentenceId) return null;
+    if (r.status === 'done' && typeof r.passed === 'boolean') return r.passed;
+    if (r.status !== 'pending') return null;
+  }
+  return null;
+}
 
 export interface SentenceSpeechItem {
   id: number;

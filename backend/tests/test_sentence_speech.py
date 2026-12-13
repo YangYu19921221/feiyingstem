@@ -48,6 +48,27 @@ def test_compare_gibberish_fails():
     assert ss.compare("We go to school by bus.", "hello hello")[0] < ss.PASS_RATIO
 
 
+@pytest.mark.parametrize("target, heard", [
+    ("Hi!", "banana"), ("Yes.", "No."), ("How are you?", ""),
+    ("How are you?", "how is she"), ("Go!", "No"), ("...", "hello"),
+    ("I like apples.", "I do not like apples"), ("I can't swim.", "I can swim."),
+    ("I like apples.", "hello I like apples goodbye"), ("I like apples.", "apples"),
+    ("I like apples.", "apples like I"), ("This is a house.", "This is a mouse."),
+    ("My mother is a teacher.", "My mother is a banana."),
+])
+def test_wrong_recitation_never_passes(target, heard):
+    assert ss.judge(target, heard)[2] is False
+
+
+@pytest.mark.parametrize("target, heard", [
+    ("— Hi!", "hi"), ("How are you?", "how are you"), ("Yes!", "yes"),
+    ("It's a cat.", "it is a cat"), ("There are 3 apples.", "there are three apples"),
+    ("I like apples.", "I like apple"), ("My mother is a teacher.", "my mother a teacher"),
+])
+def test_recitation_accepts_real_matches(target, heard):
+    assert ss.judge(target, heard)[2] is True
+
+
 # ---------- 端点 ----------
 
 async def _setup(db):
@@ -71,6 +92,7 @@ async def _setup(db):
 @pytest.fixture
 def speech_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "SENTENCE_SPEECH_DIR", str(tmp_path))
+    monkeypatch.setattr(ss, "is_available", lambda: True)
     return tmp_path
 
 
@@ -91,6 +113,48 @@ async def test_upload_queues_and_rejects_foreign_sentence(client, db_session, sp
     # 别的单元的句子塞进本单元 → 400
     assert (await _upload(client, tok, s2.id, u.id)).status_code == 400
     assert (await _upload(client, tok, s.id, u.id, b"x" * 10)).status_code == 400
+
+
+async def test_speech_result_is_private_and_attempt_specific(client, db_session, speech_dir):
+    stu, _, _, u, s, _ = await _setup(db_session)
+    other = User(username="otherstu", email="another@x.com", hashed_password="x",
+                 role="student", is_active=True, org_id=stu.org_id)
+    db_session.add(other)
+    await db_session.commit()
+    token = _make_token(stu.id)
+    first, second = [(await _upload(client, token, s.id, u.id)).json()["id"] for _ in range(2)]
+    assert first != second
+
+    async def result(rid, who=token):
+        return await client.get(f"/api/v1/student/sentences/speech/{rid}",
+                                headers={"Authorization": f"Bearer {who}"})
+
+    assert (await result(first, _make_token(other.id))).status_code == 404
+    assert (await result(second + 1)).status_code == 404
+    row = await db_session.get(SentenceSpeech, first)
+    row.status, row.passed, row.transcript = "done", True, "I like apples"
+    await db_session.commit()
+    assert (await result(first)).json() == {
+        "id": first, "sentence_id": s.id, "unit_id": u.id, "status": "done", "passed": True,
+    }
+    row = await db_session.get(SentenceSpeech, second)
+    for state, passed, expected in [("pending", None, None), ("failed", None, None),
+                                    ("done", False, False)]:
+        row.status, row.passed = state, passed
+        await db_session.commit()
+        reply = await result(second)
+        assert reply.status_code == 200
+        assert reply.json()["passed"] is expected and reply.json()["status"] == state
+        assert "no-store" in reply.headers["cache-control"]
+
+
+async def test_no_asr_does_not_store_or_accept_audio(client, db_session, speech_dir, monkeypatch):
+    stu, _, _, u, s, _ = await _setup(db_session)
+    monkeypatch.setattr(ss, "is_available", lambda: False)
+    r = await _upload(client, _make_token(stu.id), s.id, u.id)
+    assert r.status_code == 503
+    assert not list(speech_dir.iterdir())
+    assert (await db_session.execute(select(SentenceSpeech))).scalars().all() == []
 
 
 async def test_teacher_sees_only_own_class_student(client, db_session, speech_dir):

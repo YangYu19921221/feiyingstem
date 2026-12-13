@@ -157,14 +157,15 @@ async def group_pass(
             "unit_completed": unit_done}
 
 
-# ---------- 开口背录音(后台转写,只给老师参考) ----------
+# ---------- 开口背录音: 排队转写,学生按本次录音 id 取核对结果 ----------
 import os as _os
 import secrets as _secrets
-from fastapi import File, Form, UploadFile
+from fastapi import File, Form, Response, UploadFile
 from app.core.config import settings
 from app.core.tenancy import current_org_id
 from app.models.sentence_speech import SentenceSpeech
 
+from app.services import sentence_speech
 from app.services.audio_format import audio_ext, main_type
 
 
@@ -176,7 +177,7 @@ async def upload_speech(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_student),
 ):
-    """存一条开口背录音进转写队列。孩子不等结果;失败也不影响学习流程(前端静默)"""
+    """上传成功只表示排队成功,不代表背对。"""
     await check_rate(str(current_user.id), "sentence_speech", [(60.0, 40)])
     await sl.visible_unit(db, unit_id, current_user)
     ok = (await db.execute(select(Sentence.id).where(
@@ -192,11 +193,41 @@ async def upload_speech(
         raise HTTPException(413, "录音太长")
     if len(data) < 2000:
         raise HTTPException(400, "录音是空的")
+    if not sentence_speech.is_available():
+        raise HTTPException(503, "语音识别暂不可用,请稍后重试")
     _os.makedirs(settings.SENTENCE_SPEECH_DIR, exist_ok=True)
     name = f"{current_user.id}_{sentence_id}_{_secrets.token_hex(8)}{ext}"
-    with open(_os.path.join(settings.SENTENCE_SPEECH_DIR, name), "wb") as f:
-        f.write(data)
-    db.add(SentenceSpeech(user_id=current_user.id, sentence_id=sentence_id, unit_id=unit_id,
-                          org_id=current_org_id.get(), file_path=name, status="pending"))
-    await db.commit()
-    return {"success": True}
+    path = sentence_speech.audio_path(name)
+    row = SentenceSpeech(user_id=current_user.id, sentence_id=sentence_id, unit_id=unit_id,
+                         org_id=current_org_id.get(), file_path=name, status="pending")
+    try:
+        with open(path, "wb") as f:
+            f.write(data)
+        db.add(row)
+        await db.flush()
+        speech_id = row.id
+        await db.commit()
+    except Exception:
+        if _os.path.exists(path):
+            _os.remove(path)
+        raise
+    return {"success": True, "id": speech_id}
+
+
+@router.get("/sentences/speech/{speech_id}")
+async def speech_result(
+    speech_id: int,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_student),
+):
+    """只返回本人的这一次核对结果,不下发录音位置或转写原文。"""
+    await check_rate(str(current_user.id), "sentence_speech_result", [(60.0, 120)])
+    row = (await db.execute(select(SentenceSpeech).where(
+        SentenceSpeech.id == speech_id, SentenceSpeech.user_id == current_user.id,
+    ))).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "没有这条录音")
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": row.id, "unit_id": row.unit_id, "sentence_id": row.sentence_id,
+            "status": row.status, "passed": row.passed if row.status == "done" else None}
