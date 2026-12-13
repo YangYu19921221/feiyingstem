@@ -5,11 +5,11 @@
   "ios_url": "",
   "android_url": "https://es.feiyingsteam.com/download/feiying-english.apk",
   "wgt": {
-    "version": "1.0.4",
-    "url": "https://es.feiyingsteam.com/download/wgt/feiying-english-1.0.4.wgt",
-    "size": 25089587,
-    "sha256": "0b9de77b1250285917fb1cbeeb8414171ab89593adc449362d065188d55e8908",
+    "version": "1.0.6",
+    "url": "https://es.feiyingsteam.com/download/wgt/feiying-english-1.0.6.wgt",
+    "size": 25088739,
+    "sha256": "018f249e9df2e6f1b6740b7c8a70fa1d17f1d7c6e47d69142743ea7420a5597d",
     "native_min": "1.0.3",
-    "notes": "「我的」最下面显示版本号"
+    "notes": "句子背诵的「开口背」会核对说的内容，没对上可以听原句再背。"
   }
 }
