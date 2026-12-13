@@ -4,8 +4,8 @@
 	     下面是分类学习里没拿下的词(陌生 / 夹生 / 差一点),可切「全部(含已攻克)」,一页 20 个。
 	     本校开了小鹰老师才有「问小鹰老师怎么记」「看记忆图」。 -->
 	<view class="eh-screen" :style="{ height: screen.height + 'px' }" @touchstart="petPoke++">
-		<scroll-view direction="vertical" class="eh-grow" :scroll-top="scrollTop" :scroll-with-animation="true" @scroll="onScroll">
-			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: (screen.topInset + 4) + 'px', paddingBottom: (28 + screen.bottomInset) + 'px' }">
+		<scroll-view direction="vertical" class="eh-grow" :style="{ marginTop: screen.topInset + 'px', marginBottom: screen.bottomInset + 'px' }" :scroll-into-view="listAnchor" :scroll-with-animation="true">
+			<view :style="{ width: innerW + 'px', alignSelf: 'center', paddingLeft: pad + 'px', paddingRight: pad + 'px', paddingTop: '4px', paddingBottom: '28px' }">
 				<!-- 页头 -->
 				<view class="eh-row mk-head">
 					<view class="mk-back" hover-class="eh-press" @click="back"><image class="mk-back-ico" src="/static/icons/back-ink.png" mode="aspectFit" /></view>
@@ -31,10 +31,9 @@
 										<text class="mk-big-u">个待攻克</text>
 									</view>
 									<view class="mk-factline mk-mt8">
-										<text class="eh-t-sm">一共错过 </text><text class="mk-n">{{ totalMistakes }}</text>
-										<text class="eh-t-sm"> 个 · 已经攻克 </text><text class="mk-n mk-c-green">{{ resolvedMistakes }}</text>
-										<text class="eh-t-sm"> 个 · 今天练了 </text><text class="mk-n">{{ todayCount }}</text>
-										<text class="eh-t-sm"> 个</text>
+										<view class="eh-row mk-stat"><text class="eh-t-sm">一共错过 </text><text class="mk-n">{{ totalMistakes }}</text><text class="eh-t-sm"> 个</text></view>
+										<view class="eh-row mk-stat"><text class="eh-t-sm">已经攻克 </text><text class="mk-n mk-c-green">{{ resolvedMistakes }}</text><text class="eh-t-sm"> 个</text></view>
+										<view class="eh-row mk-stat"><text class="eh-t-sm">今天练了 </text><text class="mk-n">{{ todayCount }}</text><text class="eh-t-sm"> 个</text></view>
 									</view>
 								</template>
 								<template v-else>
@@ -42,7 +41,7 @@
 									<text class="eh-t-sm mk-p">{{ totalMistakes > 0 ? ('一共错过 ' + totalMistakes + ' 个,已经攻克 ' + resolvedMistakes + ' 个。保持下去,多做练习就好。') : '开始学习后,答错的单词会自动收录在这里。' }}</text>
 								</template>
 							</view>
-							<image v-if="!wide" class="mk-art" :src="asset('/eh/art/mistakes.webp')" mode="widthFix" />
+							<image v-if="!wide" :style="{ width: (screen.width < 375 ? 74 : 104) + 'px', marginLeft: '12px' }" :src="asset('/eh/art/mistakes.webp')" mode="widthFix" />
 						</view>
 						<view v-if="reviewDueCount > 0" class="eh-row mk-due" hover-class="eh-press" @click="goChallenge">
 							<text class="mk-due-ico">⏰</text>
@@ -54,18 +53,19 @@
 						<view :class="canPractice && !starting ? 'eh-btn eh-btn-primary' : 'eh-btn eh-btn-off'" :hover-class="canPractice && !starting ? 'eh-btn-down' : 'none'" @click="startPractice">
 							<text :class="canPractice && !starting ? 'eh-btn-t' : 'eh-btn-t-off'">{{ starting ? '正在准备…' : (canPractice ? ('先攻克 ' + Math.min(50, toConquer) + ' 个') : '没有要攻克的词') }}</text>
 						</view>
-						<view v-if="totalLevels > 0" class="eh-btn eh-btn-ghost mk-mt10" hover-class="eh-press" @click="goChallenge">
-							<text class="eh-btn-t-ink">{{ '错题闯关 · ' + totalUnresolved + ' 词 / ' + totalLevels + ' 关' }}</text>
+						<view v-if="totalLevels > 0" class="eh-btn eh-btn-ghost mk-mt10 mk-challenge" hover-class="eh-press" @click="goChallenge">
+							<text class="eh-btn-t-ink">错题闯关</text>
+							<text class="eh-t-sm mk-summary">{{ totalUnresolved + ' 词 / ' + totalLevels + ' 关' }}</text>
 						</view>
 					</view>
 				</view>
 
 				<!-- 错题列表 -->
-				<view class="eh-section">
+				<view id="mistake-list" class="eh-section">
 					<view class="eh-row eh-wrap mk-tabs-row">
 						<view class="eh-row mk-tabs" :style="{ width: tabsW + 'px' }">
 							<view :class="!showResolved ? 'mk-tab mk-tab-on' : 'mk-tab'" @click="setFilter(false)"><text :class="!showResolved ? 'mk-tab-t mk-tab-t-on' : 'mk-tab-t'">待攻克</text></view>
-							<view :class="showResolved ? 'mk-tab mk-tab-on' : 'mk-tab'" @click="setFilter(true)"><text :class="showResolved ? 'mk-tab-t mk-tab-t-on' : 'mk-tab-t'">全部(含已攻克)</text></view>
+							<view :class="showResolved ? 'mk-tab mk-tab-all mk-tab-on' : 'mk-tab mk-tab-all'" @click="setFilter(true)"><text :class="showResolved ? 'mk-tab-t mk-tab-t-on' : 'mk-tab-t'">全部(含已攻克)</text></view>
 						</view>
 						<view v-if="!loading && loadError == '' && totalCount > 0" class="eh-row mk-count">
 							<text class="eh-t-xs">共 </text><text class="mk-n mk-n-xs">{{ totalCount }}</text><text class="eh-t-xs"> 个</text>
@@ -104,13 +104,15 @@
 					<template v-else>
 						<view class="mk-words">
 							<view v-for="(w, i) in words" :key="w['word_id']" class="eh-card mk-wc" :style="cardStyle(i)">
-								<view class="eh-row-top">
+								<view class="eh-row">
+									<view class="mk-word">
+										<cl-word :word="strOf(w['word'])" :syllables="strOrNull(w['syllables'])" :size="26" :center="false" ink="" />
+									</view>
+									<view class="mk-speak"><cl-speak :size="40" :disabled="false" :ring="false" @tap="speak(w)" /></view>
+								</view>
+								<view class="eh-row mk-mt4">
 									<view class="eh-grow">
-										<view class="eh-row eh-wrap">
-											<cl-word :word="strOf(w['word'])" :syllables="strOrNull(w['syllables'])" :size="26" :center="false" ink="" />
-											<view class="mk-speak"><cl-speak :size="36" :disabled="false" :ring="false" @tap="speak(w)" /></view>
-										</view>
-										<view v-if="strOf(w['phonetic']) != ''" class="mk-mt4"><cl-ipa :phonetic="strOf(w['phonetic'])" mode="line" :size="15" :center="false" /></view>
+										<cl-ipa v-if="strOf(w['phonetic']) != ''" :phonetic="strOf(w['phonetic'])" mode="line" :size="15" :center="false" />
 									</view>
 									<view :class="'eh-chip mk-chip mk-chip-' + catTone(w)"><text :class="'mk-chip-t mk-chip-t-' + catTone(w)">{{ catLabel(w) }}</text></view>
 								</view>
@@ -126,8 +128,8 @@
 									<view class="eh-row mk-fact"><text class="mk-fact-t">答对 </text><text class="mk-n mk-n-xs">{{ rateOf(w) + '%' }}</text></view>
 									<view v-if="shortDate(w['last_mistake_at']) != ''" class="mk-fact"><text class="mk-fact-t">{{ '最近 ' + shortDate(w['last_mistake_at']) }}</text></view>
 								</view>
-								<view v-if="tutorOn || pictureOn" class="eh-row eh-wrap mk-wacts">
-									<view v-if="tutorOn" class="eh-btn eh-btn-sm eh-btn-ghost mk-act" hover-class="eh-press" @click="askTutor(w)">
+								<view v-if="tutorOn || pictureOn" :class="stackActions ? 'mk-wacts' : 'eh-row mk-wacts'">
+									<view v-if="tutorOn" class="eh-btn eh-btn-sm eh-btn-ghost mk-act" :style="{ marginRight: pictureOn && !stackActions ? '8px' : '0px' }" hover-class="eh-press" @click="askTutor(w)">
 										<image class="mk-tav" :src="asset('/tutor-avatar.jpg')" mode="aspectFill" />
 										<text class="mk-act-t">问小鹰老师怎么记</text>
 									</view>
@@ -185,8 +187,7 @@
 	const starting = ref(false)
 	const tutorOn = ref(false)
 	const pictureOn = ref(false)
-	const scrollTop = ref(0)
-	let curScroll = 0
+	const listAnchor = ref('')
 	let firstShown = false
 	let listSeq = 0
 
@@ -197,8 +198,9 @@
 	const contentW = computed((): number => innerW.value - pad.value * 2)
 	const colW = computed((): number => wide.value ? Math.floor((contentW.value - 14) / 2) : contentW.value)
 	const skelRows = [0, 1, 2, 3]
-	/** 网页 flex 1 1 230px、最宽 340: 右边「共 N 个」要放得下(约 70) */
-	const tabsW = computed((): number => Math.max(230, Math.min(340, contentW.value - 82)))
+	// 总数留 82px；第二项文字较长，分配比「待攻克」更宽的点击区。
+	const tabsW = computed((): number => Math.min(340, contentW.value - 82))
+	const stackActions = computed((): boolean => colW.value - 30 < 316)
 	/** 电脑 / 平板两列(网页 grid 1fr 1fr gap 14),手机一列 gap 12 */
 	function cardStyle(i: number): any {
 		if (!wide.value) return { width: colW.value + 'px', marginTop: i > 0 ? '12px' : '0px' }
@@ -301,13 +303,12 @@
 		loadWords(1)
 	}
 
-	function onScroll(e: UniScrollEvent) { curScroll = e.detail.scrollTop }
 	function changePage(p: number) {
-		if (p < 1 || p > totalPages.value || p == currentPage.value) return
+		if (p < 1 || p > totalPages.value || p == currentPage.value || loading.value) return
 		loadWords(p)
-		// 翻页后回到列表开头(上面那张大卡不用再看一遍): 大卡 + 页头大约这么高
-		const listTop = wide.value ? 300 : 330
-		if (curScroll > listTop) { scrollTop.value = curScroll; setTimeout(() => { scrollTop.value = listTop }, 30) }
+		// 统计卡高度随复习提示、数字位数和横竖屏变化。清空后重设，连续翻页也会定位。
+		listAnchor.value = ''
+		setTimeout(() => { listAnchor.value = 'mistake-list' }, 60)
 	}
 
 	// ---- 动作 ----
@@ -380,13 +381,13 @@
 	/* 上面那张卡 */
 	.mk-top { padding: 16px; }
 	.mk-top-w { flex-direction: row; align-items: center; padding: 20px 24px; }
-	.mk-art { width: 104px; margin-left: 12px; }
 	.mk-art-w { width: 150px; }
 	.mk-top-mid-w { flex: 1; margin-left: 24px; margin-right: 24px; }
-	.mk-bigrow { flex-direction: row; align-items: flex-end; }
+	.mk-bigrow { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
 	.mk-big { font-family: 'HQNum'; font-size: 44px; line-height: 50px; color: $coral-deep; }
 	.mk-big-u { font-size: 16px; line-height: 22px; font-weight: 700; color: $ink2; margin-left: 4px; margin-bottom: 6px; }
 	.mk-factline { flex-direction: row; flex-wrap: wrap; align-items: center; }
+	.mk-stat { margin-right: 8px; margin-bottom: 2px; }
 	.mk-n { font-family: 'HQNum'; font-size: 14px; line-height: 19px; color: $ink; }
 	.mk-n-xs { font-size: 12px; line-height: 16px; }
 	.mk-n-sm { font-size: 13px; line-height: 18px; }
@@ -399,11 +400,14 @@
 	.mk-due-chev { width: 18px; height: 18px; opacity: 0.6; margin-left: 8px; }
 	.mk-acts { margin-top: 12px; width: 100%; }
 	.mk-acts-w { width: 252px; }
+	.mk-challenge { padding: 0 8px; flex-wrap: wrap; }
+	.mk-summary { margin-left: 8px; }
 
 	/* 筛选 */
 	.mk-tabs-row { justify-content: space-between; align-items: center; }
 	.mk-tabs { padding: 4px; background-color: $paper2; border-radius: 14px; }
-	.mk-tab { flex: 1; height: 38px; padding: 0 10px; border-radius: 11px; align-items: center; justify-content: center; }
+	.mk-tab { flex: 2; min-height: 38px; border-radius: 11px; align-items: center; justify-content: center; }
+	.mk-tab-all { flex: 3; }
 	.mk-tab-on { background-color: $paper; box-shadow: 0 2px 0 $edge; }
 	.mk-tab-t { font-size: 14px; font-weight: 700; color: $ink2; }
 	.mk-tab-t-on { color: $ink; }
@@ -412,6 +416,7 @@
 	/* 词卡 */
 	.mk-words { flex-direction: row; flex-wrap: wrap; margin-top: 12px; }
 	.mk-wc { padding: 14px; }
+	.mk-word { flex-shrink: 1; }
 	.mk-speak { margin-left: 8px; }
 	.mk-chip { margin-right: 0; margin-bottom: 0; margin-left: 8px; }
 	.mk-chip-coral { background-color: $coral-soft; }
@@ -425,7 +430,7 @@
 	.mk-chip-t-sky { color: $sky-deep; }
 	.mk-mean { flex-direction: row; flex-wrap: wrap; align-items: flex-end; margin-top: 10px; }
 	.mk-pos { font-size: 13px; line-height: 21px; font-weight: 700; color: $ink3; margin-right: 6px; }
-	.mk-mean-t { font-size: 15px; line-height: 21px; font-weight: 700; color: $ink; }
+	.mk-mean-t { max-width: 100%; font-size: 15px; line-height: 21px; font-weight: 700; color: $ink; }
 	.mk-facts { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 4px; }
 	.mk-fact { align-items: center; margin-right: 12px; margin-top: 6px; }
 	.mk-fact-t { font-size: 12px; line-height: 16px; color: $ink2; }
@@ -433,7 +438,7 @@
 	.mk-meter-i { width: 14px; height: 6px; border-radius: 3px; background-color: $line; margin-right: 3px; }
 	.mk-meter-on { background-color: $green-btn; }
 	.mk-wacts { margin-top: 2px; }
-	.mk-act { flex: 1; min-width: 150px; margin-top: 8px; margin-right: 8px; padding: 0 12px; }
+	.mk-act { flex-grow: 1; min-width: 176px; height: 44px; margin-top: 8px; padding: 0 8px; }
 	.mk-tav { width: 24px; height: 24px; border-radius: 12px; margin-right: 6px; }
 	.mk-act-t { font-size: 14px; font-weight: 700; color: $ink; }
 

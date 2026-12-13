@@ -457,7 +457,6 @@
 .eh-result > .eh-result-hero { grid-column: 1; grid-row: 1 / span 2; margin: 20px; border-radius: 34px; padding: 34px 28px 40px;
     position: sticky; top: 20px; height: calc(100dvh - 40px); align-self: start; box-sizing: border-box;
     display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.eh-result > .eh-result-hero:not() { display: none !important; }
 .eh-result > .eh-result-hero .eh-topline { position: absolute; left: 24px; right: 24px; top: 22px; }
 .eh-result > .eh-result-hero .eh-art { width: 230px; height: 230px; }
 .eh-result > .eh-result-hero .eh-score { font-size: 88px; }

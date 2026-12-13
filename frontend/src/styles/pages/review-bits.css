@@ -1,5 +1,5 @@
 /* 复习 / 错题本 / 错题闯关 / 错题练习共用的小件(components/review/ReviewBits.tsx)。类名 eh-rvb- 开头 */
-.eh-rvb-ipa { white-space: nowrap; }
+.eh-rvb-ipa { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .eh-rvb-ipa .eh-rvb-v { color: var(--orange-deep); }
 .eh-rvb-ipa .eh-rvb-c { color: var(--sky-deep); }
 

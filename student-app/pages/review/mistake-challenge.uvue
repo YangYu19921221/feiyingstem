@@ -72,16 +72,16 @@
 									<view :class="'mg-node mg-node-' + lv.status">
 										<text v-if="lv.status == 'cleared'" class="mg-node-t mg-node-t-cleared">✓</text>
 										<text v-else-if="lv.status == 'locked'" class="mg-node-lock">🔒</text>
-										<text v-else :class="'mg-node-t mg-node-t-' + lv.status">{{ lv.level }}</text>
+										<text v-else :class="'mg-node-t mg-node-t-' + lv.status" :style="{ fontSize: (lv.level >= 1000 ? 16 : 24) + 'px' }">{{ lv.level }}</text>
 									</view>
 									<view :class="lv.status == 'locked' ? 'eh-grow mg-card mg-card-lock' : 'eh-grow mg-card'">
-										<view class="eh-row">
-											<view class="eh-row eh-grow">
+										<view class="eh-row eh-wrap mg-level-head">
+											<view class="eh-row eh-wrap mg-level-title">
 												<text :class="lv.status == 'locked' ? 'eh-h3 mg-h3-lock' : 'eh-h3'">{{ '第 ' + lv.level + ' 关' }}</text>
 												<view v-if="lv.status == 'review'" class="mg-chip mg-chip-yellow"><text class="mg-chip-t mg-chip-t-yellow">该复习了</text></view>
 											</view>
 											<view v-if="lv.status == 'cleared'" class="mg-chip mg-chip-green"><text class="mg-chip-t mg-chip-t-green">通关了</text></view>
-											<text v-else-if="lv.status == 'locked'" class="eh-t-xs">{{ '过了第 ' + (lv.level - 1) + ' 关就开' }}</text>
+											<text v-else-if="lv.status == 'locked'" class="eh-t-xs mg-unlock">{{ '过了第 ' + (lv.level - 1) + ' 关就开' }}</text>
 											<view v-else class="eh-btn eh-btn-sm eh-btn-ghost mg-go"><text class="eh-btn-t-ink">{{ lv.status == 'review' ? '复习' : '挑战' }}</text></view>
 										</view>
 										<view class="eh-row eh-wrap mg-zh">
@@ -674,7 +674,10 @@
 	.mg-card { padding: 10px 12px; border-radius: 22px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $edge; }
 	.mg-card-lock { background-color: $paper2; box-shadow: none; }
 	.mg-h3-lock { color: $ink2; }
-	.mg-go { height: 34px; padding: 0 12px; }
+	.mg-level-head { justify-content: space-between; }
+	.mg-level-title { flex-grow: 1; flex-shrink: 1; min-width: 94px; }
+	.mg-unlock { margin-top: 4px; }
+	.mg-go { height: 40px; padding: 0 12px; }
 	.mg-chip { flex-direction: row; align-items: center; height: 24px; padding: 0 9px; border-radius: 12px; margin-left: 6px; }
 	.mg-chip-yellow { background-color: $yellow-soft; }
 	.mg-chip-green { background-color: $green-soft; }

@@ -11,9 +11,9 @@
 	<eh-sheet v-if="open && pic != null" :title="word + ' 的记忆图'" @close="open = false">
 		<view v-if="status == 'ready' && picUrl != ''">
 			<image class="wp-pic" :style="{ width: picW + 'px', height: Math.round(picW * 1.25) + 'px' }" :src="picUrl" mode="aspectFit" @longpress="savePic" />
-			<view class="eh-btn eh-btn-ghost wp-say" hover-class="eh-press" @click="say">
+			<view class="eh-btn-ghost wp-say" hover-class="eh-press" @click="say">
 				<image class="wp-say-ico" src="/static/icons/speaker-ink.png" mode="aspectFit" />
-				<text class="eh-btn-t-ink">{{ '听 ' + word }}</text>
+				<text class="eh-btn-t-ink wp-say-t">{{ '听 ' + word }}</text>
 			</view>
 			<text class="eh-t-xs wp-note">这张图画好了,以后再看不扣次数。长按可以存到相册。</text>
 		</view>
@@ -155,13 +155,14 @@
 
 <style lang="scss">
 	@import '@/common/eh.scss';
-	.wp-root { flex: 1; min-width: 130px; margin-top: 8px; }
-	.wp-btn { padding: 0 12px; }
+	.wp-root { flex-grow: 1; min-width: 130px; margin-top: 8px; }
+	.wp-btn { padding: 0 8px; height: 44px; }
 	.wp-busy { opacity: 0.6; }
-	.wp-btn-t { font-size: 14px; font-weight: 700; color: $ink; text-align: center; }
+	.wp-btn-t { flex-shrink: 1; font-size: 14px; font-weight: 700; color: $ink; text-align: center; }
 	.wp-nopic { justify-content: center; padding: 0 4px; height: 40px; }
 	.wp-pic { align-self: center; border-radius: 22px; background-color: $paper2; margin-top: 6px; }
-	.wp-say { margin-top: 12px; }
+	.wp-say { flex-direction: row; align-items: center; justify-content: center; min-height: 52px; margin-top: 12px; padding: 8px 14px; border-radius: 16px; }
+	.wp-say-t { flex-shrink: 1; text-align: center; }
 	.wp-say-ico { width: 20px; height: 20px; margin-right: 6px; }
 	.wp-note { text-align: center; margin-top: 8px; }
 	.wp-wait { align-self: center; border-radius: 22px; background-color: $paper2; align-items: center; justify-content: center; padding: 18px; margin-top: 6px; }

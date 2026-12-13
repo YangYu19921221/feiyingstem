@@ -44,7 +44,7 @@ function PictureBody({ pic, word, wordId, secs }: {
           src={pic.url}
           alt={`${word} 的记忆图`}
         />
-        <button type="button" className="eh-btn eh-btn-ghost eh-block eh-mt-12" onClick={say} data-autofocus>
+        <button type="button" className="eh-btn eh-btn-ghost eh-block eh-mk-pic-say eh-mt-12" onClick={say}>
           <EhIcon name="speaker" className={speaking ? 'eh-mk-speaking' : ''} /> 听 <span className="eh-word">{word}</span>
         </button>
         <p className="eh-t-xs eh-muted eh-center eh-mk-pic-note">这张图画好了,以后再看不扣次数。长按可以存到相册。</p>
@@ -155,7 +155,8 @@ function WordPictureButton({ wordId, word }: { wordId: number; word: string }) {
   return (
     <>
       {button}
-      <EhSheet open={open && !!pic} onClose={close} title={<><span className="eh-word">{word}</span> 的记忆图</>} label={`${word} 的记忆图`}>
+      <EhSheet open={open && !!pic} onClose={close} label={`${word} 的记忆图`}
+        title={<span data-autofocus tabIndex={-1}><span className="eh-word eh-mk-pic-word">{word}</span> 的记忆图</span>}>
         {pic && <PictureBody pic={pic} word={word} wordId={wordId} secs={secs} />}
       </EhSheet>
     </>

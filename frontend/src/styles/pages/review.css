@@ -5,13 +5,13 @@
 
 /* 上面那块绿卡纸 */
 .eh-rv-slab { min-height: 200px; }
-.eh-rv-slab .eh-rv-mascot { width: 132px; right: -8px; top: 6px; bottom: auto; }
+.eh-rv-slab .eh-rv-mascot { width: 36%; max-width: 132px; right: -8px; top: 6px; bottom: auto; }
 .eh-rv-title { max-width: 62%; font-size: 24px; }
 .eh-rv-narrow { max-width: 62%; }
 .eh-rv-share { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-top: 10px; max-width: 64%; }
 .eh-rv-big { font-size: 48px; line-height: 1; }
-.eh-rv-of { font-size: 15px; font-weight: 700; opacity: .92; }
-.eh-rv-go { min-width: 236px; }
+.eh-rv-of { font-size: 15px; font-weight: 700; text-wrap: balance; opacity: .92; }
+.eh-rv-go { min-width: 236px; max-width: 100%; white-space: normal; }
 .eh-rv-go .eh-rv-kbd { background: var(--paper-2); border-color: var(--edge); color: var(--ink-2); }
 @media (max-width: 420px) { .eh-rv-go { width: 100%; min-width: 0; } }
 
@@ -21,7 +21,9 @@
 
 /* 词表 */
 .eh-rv-wl .eh-li { min-height: 60px; padding: 10px 14px; }
-.eh-rv-w { font-size: 18px; line-height: 1.2; }
+.eh-rv-w { min-width: 0; font-size: 18px; line-height: 1.2; overflow-wrap: anywhere; }
+.eh-rv-all-li .eh-meta { overflow-wrap: anywhere; }
+.eh-rv-wl .eh-chip, .eh-rv-all-li .eh-chip { flex: none; }
 .eh-rv-more { width: 100%; text-align: left; min-height: 50px; }
 .eh-rv-chev { color: var(--ink-3); transform: rotate(90deg); transition: transform .2s var(--ease); }
 .eh-rv-chev-up { transform: rotate(-90deg); }
@@ -79,7 +81,7 @@
   .eh-rv { max-width: 1140px; }
   .eh-rv-head { padding-top: 0; }
   .eh-rv-slab { min-height: 248px; }
-  .eh-rv-slab .eh-rv-mascot { width: 196px; top: 0; right: 0; }
+  .eh-rv-slab .eh-rv-mascot { max-width: 196px; top: 0; right: 0; }
   .eh-rv-title { font-size: 30px; }
   .eh-rv-big { font-size: 56px; }
 }

@@ -8,42 +8,53 @@
 .eh-mk-head .eh-icon-btn { margin-left: -8px; }
 .eh-mk-who { max-width: 46%; }
 
-.eh-mk-top { display: grid; grid-template-columns: 1fr 104px; gap: 12px; padding: 16px; align-items: center; }
+.eh-mk-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 16px; align-items: center; }
 .eh-mk-top-art { width: 104px; height: auto; }
-.eh-mk-big { line-height: 1; }
+.eh-mk-big { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; line-height: 1; }
+.eh-mk-stats { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+@media (max-width: 374px) {
+  .eh-mk-top-art { width: 74px; }
+  .eh-mk-top .eh-mk-big .eh-num { font-size: 36px; }
+}
 .eh-mk-big .eh-num { font-size: 44px; color: var(--coral-deep); }
 .eh-mk-big-u { font-size: 16px; font-weight: 700; color: var(--ink-2); }
 .eh-mk-p { margin: 6px 0 0; }
 .eh-mk-due { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; width: 100%; text-align: left;
   background: var(--yellow-soft); color: var(--yellow-deep); border-radius: var(--r-md); padding: 10px 12px; min-height: 44px;
-  font-size: 13px; font-weight: 700; transition: transform .12s var(--ease); }
+  font-size: 13px; font-weight: 700; text-wrap: balance; transition: transform .12s var(--ease); }
 .eh-mk-due:active { transform: translateY(1px); }
 .eh-mk-due-chev { width: 18px; height: 18px; }
-.eh-mk-acts { grid-column: 1 / -1; display: grid; gap: 10px; }
+.eh-mk-acts { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.eh-mk-acts .eh-btn { min-width: 0; white-space: normal; padding: 6px 12px; }
+.eh-mk-challenge { flex-wrap: wrap; row-gap: 0; }
+.eh-mk-challenge .eh-t-sm { color: var(--ink-2); }
 
-.eh-mk-tabs-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.eh-mk-tabs { flex: 1 1 230px; max-width: 340px; }
+.eh-mk-tabs-row { display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; flex-wrap: wrap; }
+.eh-mk-tabs { flex: 1 1 auto; max-width: 340px; }
+@media (max-width: 374px) { .eh-mk-tabs button { padding: 0 8px; } }
 .eh-mk-tabs-row > .eh-t-xs { white-space: nowrap; }
 .eh-mk-wc .eh-rvb-ipa { font-size: 15px; }
-.eh-mk-words { display: grid; gap: 12px; margin-top: 12px; }
-.eh-mk-wc { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.eh-mk-words { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+.eh-mk-wc { min-width: 0; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.eh-mk-wc .eh-chip { flex: none; }
+.eh-mk-wc .eh-speak.eh-sm { width: 40px; height: 40px; }
 .eh-mk-wc-done { background: var(--paper); }
 .eh-mk-wc-done .eh-mk-w { opacity: .85; }
-.eh-mk-w { font-size: 26px; line-height: 1.15; word-break: break-word; }
+.eh-mk-w { min-width: 0; font-size: 26px; line-height: 1.2; overflow-wrap: anywhere; text-wrap: balance; }
 /* ColoredWord 自带的 Tailwind 颜色换成 eh.css 的四个音节色(不用淡紫) */
 .eh-mk .text-orange-500, .eh-mk .text-rose-500 { color: #E2541A; }
 .eh-mk .text-sky-500 { color: #1585C2; }
 .eh-mk .text-emerald-500 { color: #23934A; }
 .eh-mk .text-violet-500, .eh-mk .text-amber-500 { color: #B8860B; }
-.eh-mk-mean { font-size: 15px; font-weight: 700; }
+.eh-mk-mean { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
 .eh-mk-pos { color: var(--ink-3); font-size: 13px; margin-right: 6px; font-weight: 700; }
 .eh-mk-facts { display: flex; align-items: center; gap: 6px 12px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; }
 .eh-mk-meter { display: inline-flex; gap: 3px; }
 .eh-mk-meter i { width: 14px; height: 6px; border-radius: 3px; background: var(--line); }
 .eh-mk-meter i.eh-on { background: var(--green-btn); }
-.eh-mk-wacts { display: flex; gap: 8px; flex-wrap: wrap; }
-.eh-mk-wacts > * { flex: 1 1 auto; }
-.eh-mk-act { white-space: normal; text-align: center; line-height: 1.25; }
+.eh-mk-wacts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+.eh-mk-wacts > * { flex: 1 1 auto; min-width: 0; }
+.eh-mk-wacts .eh-mk-act { white-space: normal; text-align: center; line-height: 1.25; padding: 6px 10px; min-height: 44px; }
 .eh-mk-tav { width: 24px; height: 24px; }
 .eh-mk-nopic { align-self: center; padding: 0 4px; }
 
@@ -57,8 +68,12 @@
 .eh-mk-state-btn { min-width: 200px; }
 
 /* 记忆图(弹层里) */
+.eh-mk-pic-word, .eh-mk-pic-wait { overflow-wrap: anywhere; }
+.eh-mk-pic-say { white-space: normal; padding: 8px 14px; }
+.eh-mk-pic-say .eh-word { min-width: 0; overflow-wrap: anywhere; }
 .eh-mk-pic { display: block; width: 100%; max-width: 340px; aspect-ratio: 4 / 5; object-fit: contain; border-radius: var(--r-lg);
   margin: 6px auto 0; background: var(--paper-2); }
+img.eh-mk-pic { max-width: min(340px, max(200px, 38dvh)); }
 .eh-mk-pic-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 18px; position: relative; }
 .eh-mk-pic-brush { font-size: 34px; width: 64px; height: 64px; border-radius: 50%; background: var(--paper); display: grid; place-items: center;
   animation: eh-mk-scribble 1.2s ease-in-out infinite; }
@@ -71,12 +86,12 @@
 
 @media (min-width: 900px) {
   .eh-mk-head { padding-top: 0; }
-  .eh-mk-top { grid-template-columns: 150px 1fr 252px; grid-template-rows: auto auto; padding: 20px 24px; gap: 14px 24px; }
+  .eh-mk-top { grid-template-columns: 150px minmax(0, 1fr) 252px; grid-template-rows: auto auto; padding: 20px 24px; gap: 14px 24px; }
   .eh-mk-top-art { width: 150px; grid-column: 1; grid-row: 1 / 3; }
   .eh-mk-top-txt { grid-column: 2; grid-row: 1; align-self: end; }
   .eh-mk-due { grid-column: 2; grid-row: 2; align-self: start; }
   .eh-mk-acts { grid-column: 3; grid-row: 1 / 3; align-self: center; }
-  .eh-mk-words { grid-template-columns: 1fr 1fr; gap: 14px; }
+  .eh-mk-words { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .eh-mk-tabs-row { margin-top: 4px; }
 }
 
@@ -148,6 +163,7 @@ body.student-interface .eh-root input.eh-field.eh-mk-in.eh-mk-no, .eh-root input
 .eh-mk-res .eh-body { padding: 16px; max-width: 720px; width: 100%; margin: -18px auto 0; position: relative; }
 .eh-mk-rv .eh-li { min-height: 54px; padding: 8px 14px; }
 .eh-mk-rv .eh-word { font-size: 17px; }
+.eh-mk-rv .eh-grow, .eh-mk-fbline, .eh-mk-pq { overflow-wrap: anywhere; }
 .eh-mk-rv-fix { font-size: 13px; margin-top: 2px; }
 .eh-mk-check-no { background: var(--coral); border: 0; color: #fff; }
 .eh-mk-res-dock { margin-top: auto; }

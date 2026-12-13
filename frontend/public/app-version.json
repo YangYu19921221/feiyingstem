@@ -5,11 +5,11 @@
   "ios_url": "",
   "android_url": "https://es.feiyingsteam.com/download/feiying-english.apk",
   "wgt": {
-    "version": "1.0.7",
-    "url": "https://es.feiyingsteam.com/download/wgt/feiying-english-1.0.7.wgt",
-    "size": 25098326,
-    "sha256": "c44f2dc76345095f3e4f54dca60cc13e343fd4ff3810497056d58a742e89d0f1",
+    "version": "1.0.8",
+    "url": "https://es.feiyingsteam.com/download/wgt/feiying-english-1.0.8.wgt",
+    "size": 25097656,
+    "sha256": "ff82bb2cb7fedfbe2c3265cf2e5b8e5fff52f105ba2f0c6432bc9a2182c8b3bf",
     "native_min": "1.0.3",
-    "notes": "学习里新增绘本：看图听故事、逐词高亮、显示译文，自动翻页可关闭。"
+    "notes": "错题本长词和音标自动换行，翻页回到词卡开头；优化复习、闯关和记忆图在手机和平板上的显示。"
   }
 }

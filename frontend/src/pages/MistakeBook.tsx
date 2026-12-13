@@ -98,21 +98,26 @@ const MistakeBook = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showResolved]);
 
+  // 切换筛选或翻页时，晚到的旧请求不能再替换列表或结束新请求的加载态。
+  const listSeq = useRef(0);
   const loadWords = async (page: number) => {
+    const seq = ++listSeq.current;
     try {
       setLoading(true);
       setLoadError('');
       // 词列表改为展示分类学习中的夹生/陌生词
       const data = await getMistakeWords(!showResolved, undefined, page, PAGE_SIZE, 'classify');
+      if (seq !== listSeq.current) return;
       setMistakeWords(data.items || []);
       setTotalPages(data.total_pages);
       setTotalCount(data.total);
       setCurrentPage(data.page);
     } catch (error) {
+      if (seq !== listSeq.current) return;
       console.error('加载错题集失败:', error);
       setLoadError('错题列表暂时没有加载出来，请检查网络后重试。');
     } finally {
-      setLoading(false);
+      if (seq === listSeq.current) setLoading(false);
     }
   };
 
@@ -218,8 +223,10 @@ const MistakeBook = () => {
             ) : toConquer > 0 ? (
               <>
                 <div className="eh-mk-big"><span className="eh-num">{toConquer}</span><span className="eh-mk-big-u"> 个待攻克</span></div>
-                <div className="eh-t-sm eh-muted eh-mt-8">
-                  一共错过 <b className="eh-num">{stats.total_mistakes}</b> 个 · 已经攻克 <b className="eh-num eh-c-green">{stats.resolved_mistakes}</b> 个 · 今天练了 <b className="eh-num">{stats.today_practice_count}</b> 个
+                <div className="eh-mk-stats eh-t-sm eh-muted eh-mt-8">
+                  <span>一共错过 <b className="eh-num">{stats.total_mistakes}</b> 个</span>
+                  <span>已经攻克 <b className="eh-num eh-c-green">{stats.resolved_mistakes}</b> 个</span>
+                  <span>今天练了 <b className="eh-num">{stats.today_practice_count}</b> 个</span>
                 </div>
               </>
             ) : (
@@ -253,8 +260,9 @@ const MistakeBook = () => {
             </button>
             {/* 闯关模式 */}
             {challengeSummary && challengeSummary.totalLevels > 0 && (
-              <button type="button" className="eh-btn eh-btn-ghost eh-block" onClick={() => navigate('/student/mistake-challenge')}>
-                错题闯关 · {challengeSummary.totalUnresolved} 词 / {challengeSummary.totalLevels} 关
+              <button type="button" className="eh-btn eh-btn-ghost eh-block eh-mk-challenge" onClick={() => navigate('/student/mistake-challenge')}>
+                <span>错题闯关</span>
+                <span className="eh-t-sm">{challengeSummary.totalUnresolved} 词 / {challengeSummary.totalLevels} 关</span>
               </button>
             )}
           </div>
@@ -317,16 +325,14 @@ const MistakeBook = () => {
                   const rate = tries > 0 ? Math.round((word.correct_count / tries) * 100) : 0;
                   return (
                     <article key={word.word_id} className={`eh-card eh-mk-wc eh-fade ${word.is_resolved ? 'eh-mk-wc-done' : ''}`}>
-                      <div className="eh-row-top eh-between">
-                        <div className="eh-grow">
-                          <div className="eh-row eh-gap-8">
-                            <ColoredWord word={word.word} syllables={word.syllables} className="eh-word eh-mk-w" />
-                            <button type="button" className="eh-speak eh-sm" onClick={() => { void playAudio(word.word, 1, word.word_id); }} aria-label={`听 ${word.word}`}>
-                              <EhIcon name="speaker" />
-                            </button>
-                          </div>
-                          {word.phonetic && <div className="eh-mt-4"><EhIpaText ipa={word.phonetic} className="eh-t-sm" /></div>}
-                        </div>
+                      <div className="eh-row eh-gap-8">
+                        <ColoredWord word={word.word} syllables={word.syllables} className="eh-word eh-mk-w" />
+                        <button type="button" className="eh-speak eh-sm" onClick={() => { void playAudio(word.word, 1, word.word_id); }} aria-label={`听 ${word.word}`}>
+                          <EhIcon name="speaker" />
+                        </button>
+                      </div>
+                      <div className="eh-row eh-between eh-gap-8">
+                        <div className="eh-grow">{word.phonetic && <EhIpaText ipa={word.phonetic} className="eh-t-sm" />}</div>
                         <span className={`eh-chip ${cat.cls}`}>{cat.label}</span>
                       </div>
                       <div className="eh-mk-mean">

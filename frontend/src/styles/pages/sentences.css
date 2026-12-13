@@ -9,6 +9,7 @@
 .eh-sn-books { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .eh-sn-bk { display: flex; gap: 12px; align-items: center; padding: 12px; width: 100%; text-align: left; }
 .eh-sn-bk .eh-jacket { width: 64px; flex: none; }
+.eh-sn-bk .eh-grow { overflow-wrap: anywhere; }
 .eh-sn-bk-t { font-weight: 800; font-size: 15px; line-height: 1.3; }
 .eh-sn-bk-m { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
 .eh-sn-bk-d { font-size: 12px; color: var(--ink-3); margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

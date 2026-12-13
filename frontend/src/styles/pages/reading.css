@@ -3,11 +3,13 @@
 
 /* ---------- 选文章 · 筛选 ---------- */
 .eh-rd-filterwrap { margin-top: 14px; }
-.eh-rd-filters { display: flex; gap: 8px; align-items: center; overflow-x: auto; scrollbar-width: none; padding: 2px 0 4px; }
-.eh-rd-filters::-webkit-scrollbar { display: none; }
+.eh-rd-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 2px 0 4px; }
+@media (max-width: 390px) {
+  .eh-rd-filters .eh-rd-fbtn { flex: 1 0 auto; justify-content: center; padding: 0 6px; gap: 3px; }
+}
 .eh-rd-fbtn { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 12px; border-radius: 14px; background: var(--paper);
   border: 1.5px solid var(--edge); font-size: 14px; font-weight: 700; color: var(--ink-2); cursor: pointer; transition: background-color .15s, border-color .15s; }
-.eh-rd-fbtn b { color: var(--ink); font-weight: 800; }
+.eh-rd-fbtn b { overflow-wrap: anywhere; color: var(--ink); font-weight: 800; }
 .eh-rd-fbtn .eh-ico { width: 14px; height: 14px; transform: rotate(90deg); transition: transform .18s var(--ease); }
 .eh-rd-fbtn .eh-ico.eh-rd-up { transform: rotate(-90deg); }
 .eh-rd-fbtn.eh-rd-on { background: var(--orange-soft); border-color: var(--orange-soft); color: var(--orange-deep); }
