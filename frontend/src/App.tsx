@@ -44,6 +44,9 @@ const AdminDashboard = lazyWithRetry(() => import('./pages/AdminDashboard'));
 const UnitSelector = lazyWithRetry(() => import('./pages/UnitSelector'));
 const TeacherBooks = lazyWithRetry(() => import('./pages/TeacherBooks'));
 const TeacherUnitManagement = lazyWithRetry(() => import('./pages/TeacherUnitManagement'));
+const PictureBookReader = lazyWithRetry(() => import('./pages/PictureBookReader'));
+const PictureBookHome = lazyWithRetry(() => import('./pages/PictureBookHome'));
+const TeacherPictureBooks = lazyWithRetry(() => import('./pages/TeacherPictureBooks'));
 const TeacherStudents = lazyWithRetry(() => import('./pages/TeacherStudents'));
 const TeacherClassManagement = lazyWithRetry(() => import('./pages/TeacherClassManagement'));
 const TeacherCoins = lazyWithRetry(() => import('./pages/TeacherCoins'));
@@ -578,6 +581,48 @@ function App() {
           element={
             <ProtectedRoute allowedRoles={['student']}>
               <SentenceFillPractice />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* 绘本(2026-12-10): 老师写句子或小故事,每页一张图,读到哪里哪里亮 */}
+        <Route
+          path="/student/picture-book"
+          element={
+            <ProtectedRoute allowedRoles={['student']}>
+              <PictureBookHome />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/student/picture-books/:bookId"
+          element={
+            <ProtectedRoute allowedRoles={['student']}>
+              <PictureBookReader />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/teacher/picture-books/:bookId/read"
+          element={
+            <ProtectedRoute allowedRoles={['teacher', 'org_admin', 'admin']}>
+              <PictureBookReader asTeacher />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/teacher/picture-books"
+          element={
+            <ProtectedRoute allowedRoles={['teacher', 'org_admin', 'admin']}>
+              <TeacherPictureBooks />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/teacher/picture-books/:bookId"
+          element={
+            <ProtectedRoute allowedRoles={['teacher', 'org_admin', 'admin']}>
+              <TeacherPictureBooks />
             </ProtectedRoute>
           }
         />

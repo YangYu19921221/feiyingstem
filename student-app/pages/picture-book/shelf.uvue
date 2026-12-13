@@ -1,0 +1,83 @@
+<template>
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top title="绘本" />
+		<scroll-view direction="vertical" class="eh-grow">
+			<view :style="{ width: inner + 'px', alignSelf: 'center', paddingBottom: (screen.bottomInset + 24) + 'px' }">
+				<text v-if="loading" class="eh-t-sm pb-wait">正在打开书架…</text>
+				<eh-state v-else-if="error != ''" kind="error" title="书架没打开" :desc="error">
+					<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="load"><text class="eh-btn-t">再试一次</text></view>
+				</eh-state>
+				<eh-state v-else-if="books.length == 0" kind="empty" title="书架还是空的" desc="老师发布的绘本会出现在这里。">
+					<view class="eh-btn eh-btn-ghost" hover-class="eh-btn-down" @click="back"><text class="eh-btn-t-ink">回到学习</text></view>
+				</eh-state>
+				<view v-else>
+					<view class="eh-section-head pb-heading">
+						<text class="eh-h2">选一本书</text>
+						<text class="eh-t-xs">{{ '共 ' + books.length + ' 本' }}</text>
+					</view>
+					<view class="eh-row-top eh-wrap">
+						<view v-for="(b, i) in books" :key="b.id" class="eh-card pb-cover" hover-class="eh-press"
+							:style="{ width: card + 'px', marginRight: (i % cols == cols - 1 ? 0 : 12) + 'px' }"
+							@click="go('/student/picture-books/' + b.id)">
+							<image class="pb-image" :src="b.cover ? pictureUrl(b.cover) : asset('/eh/art/em-reading.webp')"
+								:mode="b.cover ? 'aspectFill' : 'aspectFit'" :style="{ width: (card - 2) + 'px', height: Math.round((card - 2) * 9 / 16) + 'px' }" />
+							<view class="pb-caption">
+								<text class="pb-name">{{ b.title }}</text>
+								<text class="pb-meta">{{ meta(b) }}</text>
+							</view>
+						</view>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { get, errText } from '@/common/http'
+	import { go, back } from '@/common/nav'
+	import { asset } from '@/common/env'
+	import { pictureUrl, positionOf } from '@/common/pictureBook'
+	import type { PictureSummary } from '@/common/pictureBook'
+
+	const loading = ref(true)
+	const books = ref<PictureSummary[]>([])
+	const error = ref('')
+	const inner = computed((): number => Math.min(1140, screen.width - pagePad() * 2))
+	const cols = computed((): number => inner.value >= 950 ? 4 : (inner.value >= 700 ? 3 : (inner.value >= 440 ? 2 : 1)))
+	const card = computed((): number => Math.floor((inner.value - (cols.value - 1) * 12) / cols.value))
+	let seq = 0
+	function meta(b: PictureSummary): string {
+		const pos = positionOf(b.id, b.pages)
+		return b.pages + ' 页' + (pos > 0 ? ' · 读到第 ' + (pos + 1) + ' 页' : '') + (b.drawing > 0 ? ' · 插图绘制中' : '')
+	}
+	async function load() {
+		const mine = ++seq
+		error.value = ''
+		loading.value = true
+		try {
+			const data = await get<{ items: PictureSummary[] }>('/student/picture-books')
+			if (seq == mine) books.value = data.items
+		} catch (e) {
+			if (seq == mine) error.value = errText(e, '绘本列表没取到')
+		} finally {
+			if (seq == mine) loading.value = false
+		}
+	}
+	onShow(() => { refreshScreen(); load() })
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+	onHide(() => { seq++ })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pb-wait { text-align: center; margin-top: 48px; }
+	.pb-heading { margin-top: 12px; margin-bottom: 14px; }
+	.pb-cover { margin-bottom: 16px; overflow: hidden; padding: 0; }
+	.pb-image { background-color: $yellow-soft; }
+	.pb-caption { padding: 12px 14px 16px; }
+	.pb-name { font-size: 18px; font-weight: 700; color: $ink; lines: 2; text-overflow: ellipsis; }
+	.pb-meta { font-size: 13px; color: $ink2; margin-top: 6px; }
+</style>

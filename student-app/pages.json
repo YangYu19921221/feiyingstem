@@ -31,6 +31,8 @@
 		{ "path": "pages/sentences/books", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/sentences/units", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/sentences/learn", "style": { "navigationStyle": "custom", "disableSwipeBack": true } },
+		{ "path": "pages/picture-book/shelf", "style": { "navigationStyle": "custom" } },
+		{ "path": "pages/picture-book/reader", "style": { "navigationStyle": "custom", "disableSwipeBack": true } },
 		{ "path": "pages/reading/list", "style": { "navigationStyle": "custom" } },
 		{ "path": "pages/reading/practice", "style": { "navigationStyle": "custom", "disableSwipeBack": true } },
 		{ "path": "pages/me/leaderboard", "style": { "navigationStyle": "custom" } },

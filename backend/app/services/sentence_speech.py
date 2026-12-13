@@ -195,6 +195,9 @@ async def speech_loop() -> None:
         cos_video.start_background_sync(settings.PHONETIC_VIDEO_DIR)
     except Exception as e:  # noqa: BLE001
         logger.warning("COS 视频同步没启动: %s", e)
+    # 绘本插图(services/picture_book,2026-12-10): 自己一个后台循环,同样不为它改 main.py
+    from app.services import picture_book
+    picture_book.start_background()
     if not is_available():
         # 不转写也得按时删跟读录音: 14 天保留是答应过的,不能因为没装 whisper 就一直留着孩子的声音
         logger.warning("faster-whisper 未安装,开口背/跟读后台转写不启用(跟读录音照常 14 天后删)")

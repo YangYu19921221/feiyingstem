@@ -271,6 +271,26 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
 ## 项目状态
 
 **在做(只对老师 / 管理员上线了)**:
+- 绘本（2026-12-13 发布版，含网页与安卓 1.0.7）。
+  →「绘本这个是单独的模块,image2.6 根据短语单词现场生图」→「如果是句子呢,可能一个模块有多张图」→ 选了「老师传句子或小故事」「老师自己分页」;
+  「老师传词后分类卡自动配图」用户说**不要**,已删掉没留;录音跟读打分「后面考虑」没做):
+  规则真源 services/picture_book.py 文件头。老师写: 英文一行一句,中文写下一行或同一行 | 后面,**空一行 = 下一页**(parse_text / to_text 互逆,前端 TeacherPictureBooks.previewPages 同一规则只做预览),
+  一页最多 6 句、一本最多 40 页;「书里的角色」每页画图都带上。表 picture_books + picture_book_pages(lines JSON,models/__init__ 已导入)。
+  ①**每页一张图**: gpt-image-2.6-sunburst 低画质横图(管理端可改模型,Key 用 image_tutor 那一行),**图里不让写字**,1280×720;
+  **第 1 页先画,后面的页拿第 1 页当参考图走 /v1/images/edits**，失败退回普通出图。12-13 在隔离副本上实测两张 1280×720 图，首图 generations、次图 edits。
+  ②改了字只重画改了的页(按英文对上原来的行,只改中文不重画);改了角色或第 1 页要重画 = 整本重画
+  ③花钱: 按「今天请求了几次」限(默认 200 ≈ 6 美元)、钱包低于 30 美元不画、401/402/403 停 30 分钟、502 换成只给中文大意、三轮不成记 failed;敏感内容那页不画
+  ④谁看: 草稿只老师看;「发给学生」后本机构学生看得到;平台管理员建的(org_id NULL)所有机构看得到、机构只读。PictureBook 不是租户锚点,机构过滤显式写
+  ⑤**读到哪里哪里亮**: GET /pronunciation/read-along 一次给一句话的声音(base64)和每个词的时间(Edge TTS WordBoundary,edge_tts_service.generate_with_marks,
+  和全站同一个声音,另一份缓存);前端 components/picturebook/useReadAlong（时间接口失败用原句音频，等 ended 才推进，自动播放被拦或播放失败时停住）。
+  一句一句读,正在读的那句整块黄、读到的词深黄、读过的词绿;点哪句从哪句读;「读完这一页自动翻下一页」默认开(按账号记)
+  ⑥后台画图循环在主进程(sentence_speech.speech_loop 开头 picture_book.start_background,**main.py 没动**);路由挂在 tutor.py 的三个 router 上
+  入口: 学生「学习」→「练读和写」→「绘本」(pages/PictureBookHome)→ 阅读页 /student/picture-books/:id(pages/PictureBookReader);
+  老师工作台「内容准备 → 绘本」/ 顶部「更多 → 绘本」(pages/TeacherPictureBooks: 列表 / 写一本 / 改 / 发给学生 / 收回 / 删 / 每页重画 /「像学生一样读一遍」= /teacher/picture-books/:id/read);
+  管理端首页「绘本 · 插图」(components/admin/PictureBookAdminCard)。公告学生 / 教职工各一条。
+  测试 tests/test_picture_book.py；含封面重画、失效任务、暂停、撤回、管理员指定不配图。
+  本机(库副本 + 假出图)390 / 1366 走过: 老师建 4 页 → 1 张 generations + 3 张 edits → 发给学生 → 学生书架 → 逐词高亮、两句一页先读第一句再读第二句、自动翻页;无横向溢出。
+  安卓 student-app/pages/picture-book/{shelf,reader}.uvue，common/pictureBook.ts。网页和 App 都按账号记页码；进页 400ms 的延迟朗读须检查当前轮次，翻页前重读开关。
 - 🚧 语法小课「句子积木」样课(2026-11-15 写,**11-15 14:03 已部署生产,但只有老师 / 机构管理员 / 平台管理员点得开**(用户「部署」,要在自己手机上试);
   分支 worktree-grammar-sample-lesson(提交 db95af2 … 8d62e71)**11-25 已合进 main**(35c4509,和试卷库一起从 main 构建上线);规划 docs/语法带学规划.md。
   部署: 后端 10 个文件 —— 8 个新文件 + api/v1/tutor.py、models/__init__.py(这两个生产 == main 无 drift,整推),main.py / database.py 没动;

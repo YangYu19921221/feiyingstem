@@ -89,6 +89,59 @@ async def generate_pronunciation(word: str) -> bytes:
         raise RuntimeError(f"发音生成失败: {e}")
 
 
+def _marks_paths(text: str) -> tuple[Path, Path]:
+    key = hashlib.md5(f"{text.strip()}:{VOICE}:marks:v1".encode()).hexdigest()
+    return CACHE_DIR / f"{key}.mp3", CACHE_DIR / f"{key}.json"
+
+
+async def generate_with_marks(text: str) -> tuple[bytes, list[dict]]:
+    """合成一段话 + 每个词从第几秒读到第几秒(2026-12-10 绘本「读到哪个词哪个词亮」)。
+
+    和 generate_pronunciation 同一个声音、同一套补句末标点;多要了微软的 WordBoundary 事件。
+    返回 (mp3, [{"t": 开始秒, "d": 持续秒, "w": 这个词}]),两样一起缓存(大小写分开,句子不能 lower)。
+    """
+    import json as _json
+
+    mp3, js = _marks_paths(text)
+    if mp3.exists() and js.exists() and mp3.stat().st_size > 0:
+        try:
+            return mp3.read_bytes(), _json.loads(js.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    import edge_tts
+
+    say = text.strip()
+    if not say.endswith(('.', '!', '?')):
+        say += '.'
+    last_err: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            audio = bytearray()
+            marks: list[dict] = []
+            c = edge_tts.Communicate(say, VOICE, boundary="WordBoundary")
+            async for ch in c.stream():
+                if ch.get("type") == "audio":
+                    audio.extend(ch["data"])
+                elif ch.get("type") == "WordBoundary":
+                    marks.append({"t": round(ch["offset"] / 1e7, 3), "d": round(ch["duration"] / 1e7, 3),
+                                  "w": ch.get("text", "")})
+            if not audio:
+                raise RuntimeError("Edge TTS 返回空音频")
+            pid = os.getpid()
+            tmp_a, tmp_j = mp3.with_suffix(f".{pid}.mp3.tmp"), js.with_suffix(f".{pid}.json.tmp")
+            tmp_a.write_bytes(bytes(audio))
+            tmp_j.write_text(_json.dumps(marks, ensure_ascii=False), encoding="utf-8")
+            tmp_j.replace(js)
+            tmp_a.replace(mp3)
+            return bytes(audio), marks
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+            if attempt < 3:
+                await asyncio.sleep(0.4 * attempt)
+    logger.error(f"Edge TTS(带词时间)生成失败: {text[:60]} - {last_err}")
+    raise RuntimeError(f"发音生成失败: {last_err}")
+
+
 async def batch_generate(words: list[str]) -> dict[str, bool]:
     """批量预生成发音缓存"""
     results = {}

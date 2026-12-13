@@ -1,0 +1,69 @@
+/* 绘本(2026-12-10)pages/PictureBookReader.tsx + PictureBookHome.tsx,类名 eh-pb- 开头 */
+
+.eh-pb-page { display: flex; flex-direction: column; gap: 12px; padding: 12px 12px 16px; touch-action: pan-y; }
+@media (min-width: 700px) { .eh-pb-page { padding: 16px 18px 20px; } }
+
+/* 图: 16:9,高度跟着屏幕走(1366×768 笔记本一屏放下,不用滚) */
+.eh-pb-art { position: relative; width: min(100%, calc((100dvh - 430px) * 16 / 9)); min-width: min(100%, 280px);
+  aspect-ratio: 16 / 9; margin: 0 auto; border-radius: 18px; overflow: hidden; background: var(--paper-2); }
+.eh-pb-art img { width: 100%; height: 100%; object-fit: cover; display: block; -webkit-user-drag: none; user-select: none; }
+.eh-pb-art-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 12px; text-align: center;
+  background: repeating-linear-gradient(-45deg, var(--paper-2) 0 14px, #FBF3EA 14px 28px); }
+.eh-pb-brush { font-size: 34px; animation: eh-pb-brush 1.6s var(--ease) infinite; }
+.eh-pb-wait-t { font-weight: 800; color: var(--ink-2); }
+@keyframes eh-pb-brush { 0%, 100% { transform: rotate(-12deg) translateX(-6px); } 50% { transform: rotate(12deg) translateX(6px); } }
+
+/* 读到哪个词哪个词亮: 正在读的黄底,读过的变绿(像点读绘本);只换颜色不动位置 */
+.eh-pb-en span { border-radius: 6px; transition: background-color .12s linear, color .12s linear; }
+.eh-pb-now { background: #FFC93C; color: var(--ink); box-shadow: 0 0 0 3px #FFC93C; }
+.eh-pb-said { color: var(--green-deep); }
+
+
+.eh-pb-cn-on { background: var(--sky-soft); border-color: var(--sky); color: var(--sky-deep); }
+
+.eh-pb-dots { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; padding: 0 8px; }
+.eh-pb-dots i { width: 8px; height: 8px; border-radius: 9px; background: #EADCCB; display: block; transition: width .2s var(--ease); }
+.eh-pb-dots i.eh-seen { background: #F3C9A6; }
+.eh-pb-dots i.eh-on { width: 22px; background: var(--orange); }
+
+.eh-pb-dock { display: grid; grid-template-columns: 64px 1fr 64px; gap: 10px; align-items: center; }
+@media (min-width: 700px) { .eh-pb-dock { grid-template-columns: 150px 1fr 150px; } }
+.eh-pb-nav { padding: 0 10px; min-height: 58px; }
+.eh-pb-arrow { display: inline-grid; }
+.eh-pb-arrow svg { width: 22px; height: 22px; }
+.eh-pb-arrow-l { transform: rotate(180deg); }
+.eh-pb-listen svg { width: 22px; height: 22px; }
+.eh-pb-playing svg { animation: eh-pb-pulse .9s var(--ease) infinite; }
+@keyframes eh-pb-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.18); } }
+
+.eh-pb-done { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.eh-pb-done img { width: 140px; height: 140px; object-fit: contain; }
+.eh-pb-done-words { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 6px; }
+.eh-pb-done-w { cursor: pointer; }
+
+/* 一页几句: 每句一块,点了从这句读;正在读的那句整块亮 */
+.eh-pb-lines { display: flex; flex-direction: column; gap: 4px; }
+.eh-pb-line { display: block; width: 100%; text-align: left; padding: 6px 12px; border-radius: 14px;
+  transition: background-color .15s linear, box-shadow .15s linear; }
+.eh-pb-line:hover { background: var(--paper-2); }
+.eh-pb-line-on, .eh-pb-line-on:hover { background: #FFF4D6; box-shadow: inset 0 0 0 2px #F5D77A; }
+.eh-pb-en { display: block; font-size: clamp(19px, 4.8vw, 26px); line-height: 1.4; color: var(--ink); }
+.eh-pb-zh { display: block; font-size: 14px; color: var(--ink-2); margin-top: 2px; }
+.eh-pb-lines:has(.eh-pb-line:only-child) .eh-pb-line { text-align: center; }
+.eh-pb-textonly .eh-pb-en { font-size: clamp(22px, 5.4vw, 30px); }
+.eh-pb-auto { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.eh-pb-auto input { width: 16px; height: 16px; accent-color: var(--orange-btn); }
+
+/* 书架(PictureBookHome) */
+.eh-pb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; margin-top: 8px; }
+@media (min-width: 700px) { .eh-pb-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); } }
+.eh-pb-cover { display: flex; flex-direction: column; overflow: hidden; text-align: left; }
+.eh-pb-cover-img { display: grid; place-items: center; aspect-ratio: 16 / 9; background: var(--yellow-soft); font-size: 34px; }
+.eh-pb-cover-img img { width: 100%; height: 100%; object-fit: cover; }
+.eh-pb-cover-t { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px 12px; }
+.eh-pb-cover-t b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .eh-pb-brush, .eh-pb-playing svg { animation: none; }
+  .eh-pb-dots i, .eh-pb-en span, .eh-pb-line { transition: none; }
+}

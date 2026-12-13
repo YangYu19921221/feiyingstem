@@ -49,6 +49,31 @@ async def _synthesize(text: str) -> Response:
     )
 
 
+@router.get("/read-along")
+async def read_along(
+    text: str = Query(..., min_length=1, max_length=300),
+    _user: User = Depends(get_current_user),
+):
+    """一句话的音频 + 每个词从第几秒读到第几秒(绘本「读到哪个词哪个词亮」,2026-12-10)。
+
+    和 /edge-tts 同一个声音。要登录(这个接口新,不像 /edge-tts 那样留着公开)。
+    音频用 base64 放在同一份里: 一句话 20–40KB,一次请求拿齐,时间和声音一定对得上。
+    """
+    import base64
+
+    if not edge_tts_service.is_available():
+        raise HTTPException(503, detail={"code": "tts_unavailable", "message": "发音服务暂时用不了"})
+    try:
+        audio, marks = await edge_tts_service.generate_with_marks(text)
+    except RuntimeError:
+        raise HTTPException(503, detail={"code": "tts_failed", "message": "这一句的声音没合成出来,再点一次试试"})
+    return Response(
+        content=__import__("json").dumps({"audio": base64.b64encode(audio).decode(), "marks": marks}),
+        media_type="application/json",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
 MAX_AUDIO_SIZE = 5 * 1024 * 1024  # 5MB
 
 

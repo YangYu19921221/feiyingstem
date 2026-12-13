@@ -1,0 +1,246 @@
+<template>
+	<view class="eh-screen" :style="{ height: screen.height + 'px' }">
+		<eh-top :title="title" :sub="counter">
+			<template #right>
+				<view v-if="page != null && !done" class="pr-cn" hover-class="eh-press" @click="toggleCn">
+					<text class="pr-toggle">{{ showCn ? '藏起译文' : '显示译文' }}</text>
+				</view>
+			</template>
+		</eh-top>
+		<eh-state v-if="error != ''" kind="error" title="绘本没打开" :desc="error">
+			<view class="eh-btn eh-btn-primary" hover-class="eh-btn-down" @click="reload"><text class="eh-btn-t">再试一次</text></view>
+		</eh-state>
+		<text v-else-if="page == null" class="eh-t-sm pr-loading">正在打开绘本…</text>
+		<scroll-view v-else-if="done" direction="vertical" class="eh-grow">
+			<view class="pr-done" :style="{ width: bodyW + 'px' }">
+				<image class="pr-result" :src="asset('/eh/art/result-great.webp')" mode="aspectFit" />
+				<text class="eh-h1">这本绘本读完了!</text>
+				<view class="eh-btn eh-btn-primary pr-restart" hover-class="eh-btn-down" @click="turn(0)"><text class="eh-btn-t">从头再读一遍</text></view>
+				<view class="pr-cn" hover-class="eh-press" @click="back"><text class="pr-toggle">回书架</text></view>
+				<view v-for="(p, i) in pages" :key="p.id" class="pr-index" hover-class="eh-press" @click="turn(i)">
+					<text class="pr-zh">{{ '第 ' + (i + 1) + ' 页' }}</text>
+					<text class="pr-en">{{ p.lines[0].en }}</text>
+				</view>
+			</view>
+		</scroll-view>
+		<view v-else class="eh-grow">
+			<scroll-view :key="page.id" direction="vertical" class="eh-grow" :scroll-into-view="anchor">
+				<view class="pr-page" :style="{ width: bodyW + 'px' }" @touchstart="swipeStart" @touchend="swipeEnd">
+					<image v-if="page.image_url && failedImage != page.image_url" class="pr-art"
+						:style="{ width: artW + 'px', height: Math.floor(artW * 9 / 16) + 'px' }" :src="pictureUrl(page.image_url)"
+						mode="aspectFit" @error="imageFailed" />
+					<text v-else-if="page.art_state == 'drawing'" class="pr-loading eh-t-sm">插图正在画，先听故事吧。</text>
+					<view v-for="(ln, i) in page.lines" :key="i" :id="'line' + i"
+						:class="i == active ? 'pr-line pr-lit' : 'pr-line'" hover-class="eh-press" @click="read(i, false)">
+						<text v-if="i == active && parts.length > 0" class="pr-en"><text v-for="(part, k) in parts" :key="k" :class="part.at >= 0 && word == part.at ? 'pr-en pr-word' : 'pr-en'">{{ part.text }}</text></text>
+						<text v-else class="pr-en">{{ ln.en }}</text>
+						<text v-if="showCn && ln.zh != ''" class="pr-zh">{{ ln.zh }}</text>
+					</view>
+				</view>
+			</scroll-view>
+			<view class="pr-foot" :style="{ paddingBottom: (screen.bottomInset + 10) + 'px', width: bodyW + 'px' }">
+				<text v-if="audioError" class="pr-error">这句没放出来，点句子再试一次。</text>
+				<view class="eh-row">
+					<view :class="idx > 0 ? 'eh-btn eh-btn-ghost pr-side' : 'eh-btn eh-btn-off pr-side'" @click="prev">
+						<image class="pr-icon" src="/static/icons/back-ink.png" mode="aspectFit" />
+						<text v-if="bodyW >= 420" class="eh-btn-t-ink">上一页</text>
+					</view>
+					<view class="eh-btn eh-btn-sky pr-listen" hover-class="eh-btn-down" @click="toggleRead">
+						<image class="pr-icon" src="/static/icons/speaker-white.png" mode="aspectFit" />
+						<text class="eh-btn-t pr-action">{{ active >= 0 ? '停一下' : '听这一页' }}</text>
+					</view>
+					<view class="eh-btn eh-btn-primary pr-side" hover-class="eh-btn-down" @click="turn(idx + 1)">
+						<text class="eh-btn-t-sm">{{ idx == pages.length - 1 ? '读完了' : '下一页' }}</text>
+						<image v-if="bodyW >= 340" class="pr-icon" src="/static/icons/chevron-white.png" mode="aspectFit" />
+					</view>
+				</view>
+				<view class="pr-auto">
+					<switch :checked="auto" color="#137FB3" @change="toggleAuto" />
+					<text class="pr-auto-t">读完这一页自动翻下一页</text>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen, refreshScreen, pagePad } from '@/common/screen'
+	import { get, errText, errStatus } from '@/common/http'
+	import { getUser } from '@/common/auth'
+	import { asset } from '@/common/env'
+	import { back } from '@/common/nav'
+	import { pictureUrl, positionOf, positionKey, picturePlayer } from '@/common/pictureBook'
+	import type { PictureBook, PicturePage, Piece } from '@/common/pictureBook'
+
+	const title = ref('绘本')
+	const pages = ref<PicturePage[]>([])
+	const idx = ref(0)
+	const page = computed((): PicturePage | null => pages.value[idx.value] ?? null)
+	const counter = computed((): string => pages.value.length == 0 || done.value ? '' : (idx.value + 1) + ' / ' + pages.value.length)
+	const bodyW = computed((): number => Math.min(860, screen.width - pagePad() * 2))
+	const artW = computed((): number => Math.min(bodyW.value, Math.max(260, Math.floor((screen.height - 235) * 1.15))))
+	const autoKey = 'eh_picbook_auto_' + (getUser()?.id ?? 0)
+	const auto = ref(uni.getStorageSync(autoKey) !== '0')
+	const showCn = ref(uni.getStorageSync('eh_picbook_cn') === '1')
+	const audioError = ref(false)
+	const done = ref(false)
+	const error = ref('')
+	const failedImage = ref('')
+	const active = ref(-1)
+	const parts = ref<Piece[]>([])
+	const word = ref(-1)
+	const anchor = ref('')
+	const speaker = picturePlayer()
+	let id = 0
+	let visible = false
+	let loadId = 0
+	let run = 0
+	let delay = 0
+	let poll = 0
+	let x = 0
+	let y = 0
+
+	function stop() {
+		run++
+		clearTimeout(delay)
+		speaker.stop()
+		active.value = -1
+		parts.value = []
+		word.value = -1
+		audioError.value = false
+	}
+	function turn(to: number) {
+		if (to < 0 || !visible) return
+		stop()
+		done.value = to >= pages.value.length
+		if (done.value) return
+		idx.value = to
+		anchor.value = ''
+		uni.setStorageSync(positionKey(id), String(to))
+		const mine = run
+		delay = setTimeout(() => {
+			if (mine == run && visible) read(0, true)
+		}, 400)
+	}
+	function prev() { if (idx.value > 0) turn(idx.value - 1) }
+	async function read(from: number, whole: boolean) {
+		const p = page.value
+		if (!visible || p == null || done.value) return
+		stop()
+		const mine = run
+		for (let i = from; i < p.lines.length; i++) {
+			if (run != mine) return
+			active.value = i
+			word.value = -1
+			parts.value = []
+			if (i > 1) anchor.value = 'line' + i
+			const ok = await speaker.play(p.lines[i].en, (pieces: Piece[]) => {
+				if (run == mine) parts.value = pieces
+			}, (n: number) => { if (run == mine) word.value = n })
+			if (run != mine) return
+			if (!ok) {
+				active.value = -1
+				audioError.value = true
+				return
+			}
+		}
+		active.value = -1
+		if (!whole || !auto.value) return
+		delay = setTimeout(() => {
+			if (mine == run && visible && auto.value) turn(idx.value + 1)
+		}, 700)
+	}
+	function toggleRead() {
+		if (active.value >= 0) stop()
+		else read(0, true)
+	}
+	function toggleCn() {
+		showCn.value = !showCn.value
+		uni.setStorageSync('eh_picbook_cn', showCn.value ? '1' : '0')
+	}
+	function toggleAuto(e: UniSwitchChangeEvent) {
+		auto.value = e.detail.value
+		uni.setStorageSync(autoKey, auto.value ? '1' : '0')
+	}
+	function imageFailed() { failedImage.value = page.value?.image_url ?? '' }
+	function swipeStart(e: UniTouchEvent) {
+		x = e.touches[0].clientX
+		y = e.touches[0].clientY
+	}
+	function swipeEnd(e: UniTouchEvent) {
+		const dx = e.changedTouches[0].clientX - x
+		if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(e.changedTouches[0].clientY - y) * 1.5) turn(idx.value + (dx < 0 ? 1 : -1))
+	}
+	function refreshLater() {
+		clearTimeout(poll)
+		if (visible && !done.value) poll = setTimeout(() => load(true), 8000)
+	}
+	async function load(quiet: boolean) {
+		const mine = ++loadId
+		clearTimeout(poll)
+		try {
+			const b = await get<PictureBook>('/student/picture-books/' + id)
+			if (loadId != mine || !visible) return
+			if (b.pages.length == 0) {
+				stop()
+				error.value = '这本绘本还没有页。'
+				return
+			}
+			const before = page.value?.id
+			title.value = b.title
+			error.value = ''
+			pages.value = b.pages
+			if (!quiet) turn(positionOf(id, b.pages.length))
+			else if (before != page.value?.id) {
+				stop()
+				idx.value = Math.min(idx.value, b.pages.length - 1)
+			}
+			if (b.drawing > 0) refreshLater()
+		} catch (e) {
+			if (mine != loadId || !visible) return
+			if (quiet && (errStatus(e) == 0 || errStatus(e) >= 500)) { refreshLater(); return }
+			stop()
+			pages.value = []
+			error.value = errText(e, '绘本没取到')
+		}
+	}
+	function reload() { error.value = ''; load(false) }
+	function leave() { visible = false; loadId++; clearTimeout(poll); stop() }
+	onLoad((q) => { id = parseInt(String(q['bookId'])) })
+	onShow(() => {
+		refreshScreen()
+		visible = true
+		if (!(id > 0)) { error.value = '没有找到这本绘本。'; return }
+		load(pages.value.length > 0)
+	})
+	onReady(() => { refreshScreen() })
+	onResize(() => { refreshScreen() })
+	onHide(leave)
+	onUnload(leave)
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+	.pr-cn { align-items: center; justify-content: center; min-height: 44px; padding: 0 6px; }
+	.pr-toggle { font-weight: 700; font-size: 15px; color: $sky-deep; }
+	.pr-loading { text-align: center; margin: 24px 0; }
+	.pr-page { align-self: center; padding: 4px 0 12px; }
+	.pr-art { align-self: center; border-radius: 20px; background-color: $yellow-soft; margin-bottom: 8px; }
+	.pr-line { padding: 10px 12px; border-radius: 16px; margin: 3px 0; background-color: $paper; }
+	.pr-lit { background-color: $sky-soft; }
+	.pr-en { color: $ink; font-weight: 700; font-size: 22px; line-height: 32px; text-align: center; }
+	.pr-word { background-color: $yellow; color: $orange-deep; }
+	.pr-zh { color: $ink2; font-size: 15px; text-align: center; margin-top: 4px; }
+	.pr-foot { align-self: center; padding-top: 8px; }
+	.pr-error { color: $orange-deep; font-size: 14px; text-align: center; margin-bottom: 8px; }
+	.pr-icon { width: 20px; height: 20px; }
+	.pr-side { min-width: 60px; padding: 0 10px; }
+	.pr-listen { flex: 1; margin: 0 10px; padding: 0 6px; }
+	.pr-action { margin-left: 4px; }
+	.pr-auto { flex-direction: row; align-items: center; justify-content: center; margin-top: 12px; min-height: 40px; }
+	.pr-auto-t { font-size: 14px; color: $ink2; margin-left: 8px; }
+	.pr-done { align-self: center; align-items: center; padding: 16px 0 28px; }
+	.pr-restart { margin-top: 18px; margin-bottom: 8px; }
+	.pr-result { width: 168px; height: 128px; margin-bottom: 12px; }
+	.pr-index { align-self: stretch; padding: 8px; margin-top: 6px; border-radius: 16px; background-color: $sky-soft; }
+</style>

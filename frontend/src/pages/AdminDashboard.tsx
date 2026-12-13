@@ -34,6 +34,7 @@ import VideoCdnSwitch from '../components/admin/VideoCdnSwitch';
 import PhoneticShareCard from '../components/admin/PhoneticShareCard';
 import TutorAdminCard from '../components/admin/TutorAdminCard';
 import AutopilotAdminCard from '../components/admin/AutopilotAdminCard';
+import PictureBookAdminCard from '../components/admin/PictureBookAdminCard';
 import PaperBankAdminCard from '../components/admin/PaperBankAdminCard';
 import BattleTicketCard from '../components/admin/BattleTicketCard';
 import GrammarTrialCard from '../components/grammar/GrammarTrialCard';
@@ -225,6 +226,9 @@ export default function AdminDashboard() {
         <PhoneticShareCard />
 
         <TutorAdminCard />
+
+        {/* 绘本插图: 开关、每天上限、出图模型(2026-12-10) */}
+        <PictureBookAdminCard />
 
         <AutopilotAdminCard />
 

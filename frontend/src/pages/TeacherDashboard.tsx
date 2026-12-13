@@ -34,6 +34,7 @@ import {
   MessageCircle,
   School,
   FileStack,
+  BookImage,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { API_BASE_URL } from '../config/env';
@@ -70,6 +71,7 @@ const toolGroups: Array<{ title: string; description: string; items: ActionItem[
       { title: '试卷库', description: '传高频真题卷,拆成一道道题进题库', route: '/teacher/paper-bank', icon: FileStack, tone: 'orange' },
       { title: '阅读理解', description: '文章和题目', route: '/teacher/reading', icon: LibraryBig, tone: 'blue' },
       { title: '句子背诵', description: '句子集和导入', route: '/teacher/sentences', icon: PencilLine, tone: 'green' },
+      { title: '绘本', description: '写句子或小故事,系统每页画图,学生看图听读', route: '/teacher/picture-books', icon: BookImage, tone: 'orange' },
       { title: '句子积木(语法小课 · 试课)', description: '小鹰老师讲语法,10 节可以点开试', route: GRAMMAR_HOME, icon: Puzzle, tone: 'orange' },
       { title: '音标视频', description: '上传与管理音标课', route: '/teacher/phonetics', icon: Volume2, tone: 'teal' },
       { title: '音标教材', description: 'Excel 上传拼读题', route: '/teacher/phonetic-books', icon: Volume2, tone: 'teal' },

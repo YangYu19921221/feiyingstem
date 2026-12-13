@@ -74,6 +74,8 @@ from app.models.school_exam import (  # noqa: F401
 )
 # 填句「提示之后改对了没有」(2026-11-29)。同上
 from app.models.sentencefill import SentenceFillRetry  # noqa: F401
+# 绘本插图(2026-12-10)。同上
+from app.models.picture_book import PictureBook, PictureBookPage  # noqa: F401
 from app.models.promo import (  # 地推体验卡 + 销售跟单
     PromoSalesProfile, PromoChannel, PromoLead, PromoOrgSettings, PromoFollowUp, PromoCardDesign,
 )

@@ -99,6 +99,7 @@ export default function StudentLearnHub() {
       title: '练读和写',
       mods: [
         { key: 'reading', title: '阅读理解', desc: '读一篇小短文,答几道题', route: '/student/reading', thumb: '/eh/art/hub-reading.jpg' },
+        { key: 'picbook', title: '绘本', desc: '看图听故事,读到哪里哪里亮', route: '/student/picture-book', thumb: '/eh/art/em-reading.webp', contain: true, tone: 'var(--yellow-soft)' },
         { key: 'handwriting', title: '纸笔听写', desc: '纸上写、拍照,小鹰老师来批', route: '/student/handwriting', thumb: '/eh/art/exam.webp', contain: true, tone: 'var(--amber-soft)' },
       ],
     },

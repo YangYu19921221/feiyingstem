@@ -1652,3 +1652,10 @@ teacher_router.include_router(_homework_check_api.teacher_router)
 from app.api.v1 import grammar as _grammar_api  # noqa: E402
 
 student_router.include_router(_grammar_api.student_router)
+
+# 绘本(api/v1/picture_book.py,2026-12-10): 和画记忆图用同一个出图 Key,同样挂在这里、不为它改 main.py
+from app.api.v1 import picture_book as _picture_book_api  # noqa: E402
+
+student_router.include_router(_picture_book_api.student_router)
+teacher_router.include_router(_picture_book_api.teacher_router)
+admin_router.include_router(_picture_book_api.admin_router)
