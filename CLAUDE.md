@@ -362,7 +362,11 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   网页 pages/MistakeChallenge.tsx(规则写在文件头)+ App student-app/pages/review/mistake-challenge.uvue(底栏是一直在的一个按钮只换字,
   pr-layout 多一个可选 countOverride 写「还剩 N」)。测试 tests/test_mistake_challenge_per_word.py(3 例;改回「全对才攻克」/ 去掉同词去重 各让对应用例失败,回归锁验证过);
   本机浏览器(vite + 假接口)320 / 390 / 1366 走过整条: 写错 → 排到最后 → 交一次成绩 → 改错页 → 改错又错再排 → 改对 → 结算 → 接着闯关开重排后的关,无横向溢出。
-  ⚠️ App 只过了 HBuilderX 编译,**没在模拟器上跑**: 12-18 这台 Mac 上 Android Studio 和 ~/Library/Android/sdk 都没了(本地整包 build-android.sh 也用不了)。公告学生一条
+  ⚠️ App 只过了 HBuilderX 编译,**没在模拟器上跑**: 12-18 这台 Mac 上 Android Studio 和 ~/Library/Android/sdk 都没了(本地整包 build-android.sh 也用不了)。公告学生一条。
+  **12-18 已上线**: 后端只推 mistake_book.py(生产 == 上一版无 drift,备份 /root/mistake_book_before_fixatend_20261218.py),两个服务都重启;
+  前端干净 worktree 构建 mxsqlgb9(上一版 mxlmrkkv),这次**没删旧 assets**(开着页面的孩子懒加载不 404),备份 frontend/dist_bak_20261218_fixatend;
+  安卓热更新 1.0.9(用户选「不测直接发」,native_min 1.0.3)。**回滚**: 后端放回备份文件、重启两个服务;前端把 dist_bak_20261218_fixatend 换回 dist;
+  App 要再发一个更高版本的热更新才能改回去
 - ✅ 学生端 App 本地打包 + 热更新(2026-12-10,用户「你本地打不了包?」→「你帮我操作」→「现在支持热更新吗」→「现在就做」):
   ①**本地打包** `bash student-app/scripts/build-android.sh`(配置 student-app/android-local 进 git;原生 SDK 5.39 / Gradle 在 ~/feiying-android-build;
   签名用 DCloud 云端证书,SHA-1 7e96c41e… 和云打包同一个,能直接覆盖装;证书 / 密码 / 离线打包 AppKey 在 ~/.feiying-android/,不进 git,换电脑要拷)。
