@@ -1,7 +1,9 @@
 <template>
 	<!-- 错题闯关(网页 pages/MistakeChallenge.tsx + styles/pages/mistakes.css 地图 / 答题 / 结算那几段)。
-	     逻辑和网页一样: 关卡后端按 10 个词一关排好(该复习的关排最前、必须先打),看中文拼单词,答完当场给对错,
-	     一关打完整关交给后端判(10 个全对才算通关)。当场判是「和单词一模一样」(大小写也算)。
+	     逻辑和网页一样: 关卡后端按 10 个词一关排好(该复习的关排最前、必须先打),看中文拼单词,答完当场给对错。
+	     当场判是「和单词一模一样」(大小写也算)。
+	     2026-12-18 起错的留在最后集中改(和网页同一套,规则写在网页文件头): 写错的排到这一关最后;第一遍写完先把
+	     每个词第一次写的交给后端(写对的当场攻克),再集中改错,一个词最多再写 MAX_FIX_ROUNDS 遍,改错不交给后端。
 	     退出先问一句;答完主按钮原地换成「下一题」,换出来 350ms 内的点击不算(防点穿)。
 	     加载失败、交卷失败单独写原因 + 再试一次。满分先放一段全屏庆祝(rv-victory)再出结算页。
 	     没有的: 键盘快捷键(App 没键盘);输入框左右抖一下换成震一下手机。 -->
@@ -122,14 +124,24 @@
 		</template>
 
 		<!-- ============ 答题 ============ -->
-		<pr-layout v-else-if="phase == 'playing' && level != null" :where="playWhere" :sub="''" :total="level!.words.length" :results="results" :current-index="wordIndex"
+		<pr-layout v-else-if="phase == 'playing' && level != null" :where="playWhere" :sub="''" :total="level!.words.length" :results="results" :current-index="fixIntro ? -1 : wordIndex" :count-override="countOverride"
 			:wrongs="answeredSide" wrongs-title="答过的词" :side-note="'答了 ' + history.length + ' 个'" :exit-text="exitText" :asking="asking" :loading="false"
 			@ask="asking = true" @stay="asking = false" @exit="backToMap" @touch="onTouch" @speak="onSpeakSide">
 			<view v-if="submitError != ''" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w' : 'pr-qcard'">
 				<eh-state kind="error" title="成绩没交上去" :desc="submitError + '\n你答的都还在,点「再交一次」就行。'" />
 			</view>
+			<view v-else-if="fixIntro" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w mg-fixin' : 'pr-qcard mg-fixin'">
+				<image class="mg-fixin-art" :src="asset('/eh/art/result-review-good.webp')" mode="aspectFit" />
+				<text class="eh-h2 mg-center">{{ level!.words.length + ' 个写完了,一次写对 ' + rightFirst + ' 个' }}</text>
+				<text class="eh-t-sm mg-center mg-mt8">{{ (rightFirst > 0 ? '写对的已经攻克,不用再写。' : '') + '写错的 ' + wrongFirst.length + ' 个放在最后,现在集中再写一遍:' }}</text>
+				<view class="eh-row eh-wrap mg-fixin-zh">
+					<view v-for="f in wrongFirst" :key="'fx' + f.w.word_id" class="mg-zhchip mg-fixin-chip">
+						<text class="mg-zhchip-t mg-fixin-chip-t" :style="{ maxWidth: (mainW - 80) + 'px' }">{{ f.w.text }}</text>
+					</view>
+				</view>
+			</view>
 			<template v-else-if="word != null">
-				<view :key="'q' + wordIndex" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w mg-ask' : 'pr-qcard mg-ask'">
+				<view :key="'q' + turnPos" :class="screen.width >= 900 ? 'pr-qcard pr-qcard-w mg-ask' : 'pr-qcard mg-ask'">
 					<!-- 词性跟着中文一行排(网页是行内的): 嵌套 text,长释义换行时词性不会单独占一行 -->
 					<text class="mg-zhbig" :style="{ fontSize: zhSize + 'px', lineHeight: Math.round(zhSize * 1.25) + 'px' }"><text v-if="prompt.pos != ''" class="mg-pos" :style="{ fontSize: (screen.width >= 900 ? 16 : 13) + 'px' }">{{ prompt.pos + ' ' }}</text><text class="mg-zhbig" :style="{ fontSize: zhSize + 'px' }">{{ prompt.text }}</text></text>
 					<view class="eh-row eh-wrap mg-say">
@@ -144,7 +156,7 @@
 
 				<!-- 对了 / 差一点 -->
 				<view v-if="fb != null" :class="fb!.ok ? 'mg-fb mg-fb-ok' : 'mg-fb mg-fb-no'">
-					<text :class="fb!.ok ? 'mg-fb-title mg-fb-title-ok' : 'mg-fb-title mg-fb-title-no'">{{ fb!.ok ? '对了!' : '差一点' }}</text>
+					<text :class="fb!.ok ? 'mg-fb-title mg-fb-title-ok' : 'mg-fb-title mg-fb-title-no'">{{ fb!.ok ? (fixing ? '改对了!' : '对了!') : '差一点' }}</text>
 					<view v-if="!fb!.ok" class="eh-row eh-wrap mg-mt4">
 						<text class="eh-t-sm">你写的 </text>
 						<text class="mg-strike">{{ fb!.answer }}</text>
@@ -158,6 +170,7 @@
 						</view>
 						<cl-speak :size="40" :disabled="false" :ring="false" @tap="say" />
 					</view>
+					<text v-if="!fb!.ok" class="eh-t-sm mg-fbnext">{{ willRetry ? (fixing ? '记一下,等会儿再写一遍。' : '记一下,这个词放到这一关最后再写一遍。') : '先记下来,它还在错题本里,下次闯关再考。' }}</text>
 				</view>
 			</template>
 
@@ -168,12 +181,10 @@
 					</view>
 					<view class="mg-textbtn" hover-class="eh-press" @click="backToMap"><text class="mg-textbtn-t">先回地图(这次不算)</text></view>
 				</view>
-				<view v-else-if="submitting" class="eh-btn eh-btn-off pr-lg"><text class="eh-btn-t-off">正在交成绩…</text></view>
-				<view v-else-if="fb != null" class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="goNext">
-					<text class="eh-btn-t">{{ isLast ? '看成绩' : '下一题' }}</text>
-				</view>
-				<view v-else class="eh-btn eh-btn-primary pr-lg" hover-class="eh-btn-down" @click="check">
-					<text class="eh-btn-t">确认</text>
+				<!-- 确认 / 下一题 / 正在交成绩 / 开始改错 是同一个位置: 一直是这一个按钮,只换字和动作
+				     (拆成几个 v-if 按钮,安卓上换出来的那个第一下点击会被吞掉) -->
+				<view v-else :class="submitting ? 'eh-btn eh-btn-off pr-lg' : 'eh-btn eh-btn-primary pr-lg'" hover-class="eh-btn-down" @click="onDock">
+					<text :class="submitting ? 'eh-btn-t-off' : 'eh-btn-t'">{{ dockLabel }}</text>
 				</view>
 			</template>
 		</pr-layout>
@@ -192,6 +203,7 @@
 <script setup lang="ts">
 	import { screen, refreshScreen, pagePad } from '@/common/screen'
 	import { go } from '@/common/nav'
+	import { asset } from '@/common/env'
 	import { get, post, errText } from '@/common/http'
 	import { play, stop } from '@/common/audio'
 	import { posMeaningParts } from '@/common/wordMeaning'
@@ -209,14 +221,19 @@
 	type Level = { level: number; status: string; words: LvWord[]; word_count: number; preview: string[] }
 	type Feedback = { w: LvWord; answer: string; ok: boolean }
 	type Result = { passed: boolean; correct: number; total: number }
+	/** 答题队列里的一项: idx = 这一关第几个词,round 0 = 第一遍,1.. = 集中改错第几遍 */
+	type Turn = { idx: number; round: number }
+	/** 集中改错时一个词最多再写几遍,还不对就先放下(留在错题本,下次闯关再考) */
+	const MAX_FIX_ROUNDS = 3
 	type Diff = { pre: string; mid: string; post: string }
 
 	const skelRows: number[] = [0, 1, 2, 3]
 	const howTo: string[] = [
 		'看中文拼单词,不会读就点喇叭听一遍',
 		'要和单词一模一样,大小写也算(Monday 要大写 M)',
-		'一关全对才算通关;通关的关过几天会跳出来,再打一遍才记得牢',
-		'中途退出这次不算,错题都还在',
+		'写错了不用从头来: 先往下写,错的排到这一关最后,集中再写一遍',
+		'第一次就写对的词当场攻克;写错又改对的留在错题本,下次闯关再考一次',
+		'攻克的词过几天会跳出来再考一次,再对一遍才记得牢',
 	]
 
 	const phase = ref('map')
@@ -226,7 +243,13 @@
 	const loadError = ref('')
 	const showAll = ref(false)
 	const level = ref<Level | null>(null)
-	const wordIndex = ref(0)
+	const turns = ref<Turn[]>([])
+	const turnPos = ref(0)
+	const fixIntro = ref(false)
+	/** 第一遍写错的词改得怎样: 'fixed' 改对了 / 'missed' 改了几遍还不对;没有 = 还没改完 */
+	const fixMarks = ref<Map<number, string>>(new Map<number, string>())
+	/** 结算页出来那一刻定下: 还有没有下一关(主按钮写「接着闯关」还是「回地图」) */
+	const resMore = ref(false)
 	const answers = ref<Map<number, string>>(new Map<number, string>())
 	const userInput = ref('')
 	const typed = ref('')
@@ -238,8 +261,6 @@
 	const asking = ref(false)
 	const result = ref<Result | null>(null)
 	const victory = ref(false)
-	/** 满分时结算页的「下一关」(见 submitLevel: 通关了要刷新关卡,所以实际只在没算通关的满分时才有) */
-	const nextLevel = ref<Level | null>(null)
 	const guard = createTapGuard(350)
 	let loadSeq = 0
 	let slowTimer = 0
@@ -286,22 +307,63 @@
 	const hiddenCount = computed((): number => levels.value.length - shownLevels.value.length)
 
 	// ---- 答题 ----
-	const word = computed((): LvWord | null => (level.value != null && wordIndex.value < level.value!.words.length ? level.value!.words[wordIndex.value] : null))
+	const turn = computed((): Turn | null => (turnPos.value < turns.value.length ? turns.value[turnPos.value] : null))
+	const wordIndex = computed((): number => (turn.value != null ? turn.value!.idx : 0))
+	const fixing = computed((): boolean => turn.value != null && turn.value!.round > 0)
+	const word = computed((): LvWord | null => (level.value != null && turn.value != null && wordIndex.value < level.value!.words.length ? level.value!.words[wordIndex.value] : null))
 	const prompt = computed((): LvWord => (word.value != null ? word.value! : { word_id: 0, word: '', meaning: '', phonetic: '', pos: '', text: '' }))
-	const isLast = computed((): boolean => level.value != null && wordIndex.value >= level.value!.words.length - 1)
-	const playWhere = computed((): string => (level.value != null ? ('错题闯关 · 第 ' + level.value!.level + ' 关' + (level.value!.status == 'review' ? '(复习)' : '')) : '错题闯关'))
-	const exitText = computed((): string => (level.value != null ? ('第 ' + level.value!.level + ' 关打到第 ' + (wordIndex.value + 1) + ' 题,退出这次不算。错题都还在,下次从这关重新打。') : ''))
+	/** 改错还剩几个词(同一个词写错又排到后面,只算一个) */
+	const fixLeft = computed((): number => {
+		const seen = new Set<number>()
+		for (let i = turnPos.value; i < turns.value.length; i++) seen.add(turns.value[i].idx)
+		return seen.size
+	})
+	const wrongFirst = computed((): Feedback[] => history.value.filter((h: Feedback): boolean => !h.ok))
+	const rightFirst = computed((): number => (result.value != null ? result.value!.correct : history.value.length - wrongFirst.value.length))
+	const countOverride = computed((): string => (fixing.value || fixIntro.value ? ('还剩 ' + fixLeft.value) : ''))
+	/** 写错了且这个词还会再排到后面(第一遍写错一定会;改错时没到最多遍数也会) */
+	const willRetry = computed((): boolean => {
+		const f = fb.value
+		const t = turn.value
+		if (f == null || f.ok || t == null) return false
+		for (let i = turnPos.value + 1; i < turns.value.length; i++) if (turns.value[i].idx == t.idx) return true
+		return false
+	})
+	const nextLabel = computed((): string => {
+		const lv = level.value
+		if (lv == null) return '下一题'
+		const n = lv.words.length
+		if (!fixing.value && turnPos.value >= n - 1) return turns.value.length > n ? '交成绩,去改错' : '看成绩'
+		return turnPos.value >= turns.value.length - 1 ? '看成绩' : '下一题'
+	})
+	const dockLabel = computed((): string => (submitting.value ? '正在交成绩…' : (fixIntro.value ? '开始改错' : (fb.value != null ? nextLabel.value : '确认'))))
+	const playWhere = computed((): string => (level.value != null ? ('错题闯关 · 第 ' + level.value!.level + ' 关' + (level.value!.status == 'review' ? '(复习)' : '') + (fixing.value || fixIntro.value ? ' · 集中改错' : '')) : '错题闯关'))
+	const exitText = computed((): string => {
+		const lv = level.value
+		if (lv == null) return ''
+		if (result.value != null) return '第一遍写对的已经攻克了。改错还剩 ' + fixLeft.value + ' 个,退出也不要紧,写错的词都还在错题本,下次闯关再考。'
+		return '第 ' + lv.level + ' 关写到第 ' + (wordIndex.value + 1) + ' 个,退出这一遍不算。错题都还在,下次再打。'
+	})
 	const results = computed((): any[] => {
 		const out: any[] = []
 		const n = level.value != null ? level.value!.words.length : 0
-		for (let i = 0; i < n; i++) out.push(i < history.value.length ? history.value[i].ok : null)
+		for (let i = 0; i < n; i++) {
+			if (i >= history.value.length) { out.push(null); continue }
+			const h = history.value[i]
+			if (h.ok || fixMarks.value.get(h.w.word_id) == 'fixed') { out.push(true); continue }
+			// 正在改的那个词画成「现在」
+			out.push(fixing.value && !fixIntro.value && i == wordIndex.value ? null : false)
+		}
 		return out
 	})
 	const answeredSide = computed((): PrSideWord[] => {
 		const out: PrSideWord[] = []
 		for (let i = history.value.length - 1; i >= 0; i--) {
 			const h = history.value[i]
-			out.push({ key: 'h' + h.w.word_id, word: h.w.word, line: (h.ok ? '✓ ' : '✗ ') + h.w.text + (h.ok ? '' : (' · 你写成 ' + h.answer)), wordId: h.w.word_id, speakText: h.w.word })
+			// 写错、还要在最后再写一遍的词: 这里不露拼写(不然改错时照着旁边抄)
+			const pending = !h.ok && !fixMarks.value.has(h.w.word_id)
+			const fixed = fixMarks.value.get(h.w.word_id) == 'fixed'
+			out.push({ key: 'h' + h.w.word_id, word: pending ? '最后再写一遍' : h.w.word, line: (h.ok ? '✓ ' : '✗ ') + h.w.text + (fixed ? ' · 改对了' : ''), wordId: h.w.word_id, speakText: h.w.word })
 		}
 		return out
 	})
@@ -328,25 +390,29 @@
 	const resScore = computed((): number => (result.value != null && result.value!.total > 0 ? Math.round((result.value!.correct / result.value!.total) * 100) : 0))
 	const isPerfect = computed((): boolean => resScore.value == 100)
 	const resTone = computed((): string => (isPerfect.value ? 'great' : (resScore.value >= 80 ? 'good' : 'retry')))
+	const fixedCount = computed((): number => wrongFirst.value.filter((h: Feedback): boolean => fixMarks.value.get(h.w.word_id) == 'fixed').length)
 	const resTitle = computed((): string => {
 		const lv = level.value
 		const r = result.value
 		if (lv == null || r == null) return ''
 		if (isPerfect.value) return lv.status == 'review' ? ('第 ' + lv.level + ' 关全对,复习过了') : ('第 ' + lv.level + ' 关全对,通关了!')
-		if (resScore.value >= 80) return '差一点就通关了'
-		return '拼对了 ' + r.correct + ' 个,再来一次'
+		if (r.correct > 0) return '一次写对 ' + r.correct + ' 个,已经攻克'
+		return '这一关的词还要多练练'
 	})
 	const resLine = computed((): string => {
 		const r = result.value
 		if (r == null) return ''
-		return isPerfect.value ? '这一关的词过几天会再考一次,再对一遍就记牢了' : ('还有 ' + (r.total - r.correct) + ' 个没拼对,一关全对才算通关')
+		if (isPerfect.value) return '这一关的词过几天会再考一次,再对一遍就记牢了'
+		const wrong = r.total - r.correct
+		if (fixedCount.value == wrong) return '写错的 ' + wrong + ' 个最后都改对了,先留在错题本,下次闯关一次写对就攻克'
+		return '写错的 ' + wrong + ' 个改对了 ' + fixedCount.value + ' 个,都留在错题本,下次闯关再考'
 	})
 	const resFacts = computed((): PrFact[] => {
 		const r = result.value
 		if (r == null) return []
 		return [
-			{ v: '' + r.correct, k: '拼对', tone: 'green', small: '' },
-			{ v: '' + (r.total - r.correct), k: '拼错', tone: '', small: '' },
+			{ v: '' + r.correct, k: '一次写对', tone: 'green', small: '' },
+			{ v: '' + (isPerfect.value ? 0 : fixedCount.value), k: '最后改对', tone: '', small: '' },
 			{ v: '' + resScore.value, k: '得分', tone: '', small: '' },
 		]
 	})
@@ -365,16 +431,13 @@
 		sentence: false,
 		line: (h.ok ? '✓ ' : '✗ ') + h.w.text + (h.ok ? '' : ' · 你写成 '),
 		strike: h.ok ? '' : h.answer,
-		suffix: '',
+		suffix: h.ok ? '' : (fixMarks.value.get(h.w.word_id) == 'fixed' ? ' · 最后改对了' : ' · 还要多练'),
 		canSpeak: true,
 	})))
 	const resActions = computed((): PrAction[] => {
-		if (isPerfect.value) {
-			const n = nextLevel.value
-			if (n != null) return [{ label: (n.status == 'review' ? '复习第 ' : '挑战第 ') + n.level + ' 关', kind: 'green' }, { label: '回地图', kind: 'text' }]
-			return [{ label: '回地图', kind: 'green' }]
-		}
-		return [{ label: '再挑战一次', kind: 'primary' }, { label: '回地图', kind: 'text' }]
+		const kind = isPerfect.value ? 'green' : 'primary'
+		if (resMore.value) return [{ label: '接着闯关', kind: kind }, { label: '回地图', kind: 'text' }]
+		return [{ label: '回地图', kind: kind }]
 	})
 	const featureWord = computed((): string => {
 		for (let i = history.value.length - 1; i >= 0; i--) if (history.value[i].ok) return history.value[i].w.word
@@ -432,7 +495,13 @@
 	function startLevel(lv: Level) {
 		if (lv.status == 'locked') return
 		level.value = lv
-		wordIndex.value = 0
+		const ts: Turn[] = []
+		for (let i = 0; i < lv.words.length; i++) ts.push({ idx: i, round: 0 })
+		turns.value = ts
+		turnPos.value = 0
+		fixIntro.value = false
+		fixMarks.value = new Map<number, string>()
+		resMore.value = false
 		answers.value = new Map<number, string>()
 		userInput.value = ''
 		typed.value = ''
@@ -470,7 +539,7 @@
 		// #endif
 	}
 	function focusNow() {
-		if (fb.value != null || submitting.value) return
+		if (fb.value != null || submitting.value || fixIntro.value) return
 		focusOn.value = false
 		setTimeout(() => { guardInput(); focusOn.value = true }, 30)
 	}
@@ -492,39 +561,84 @@
 
 	// ---- 判一题 / 换题 / 交卷 ----
 	function check() {
-		if (submitting.value || fb.value != null) return
+		if (submitting.value || fb.value != null || fixIntro.value) return
 		if (userInput.value.trim() == '') { vibrateWrong(); focusNow(); return }
 		if (guard.accidental()) return
 		const w = word.value
-		if (w == null) return
+		const t = turn.value
+		if (w == null || t == null) return
 		const answer = userInput.value
 		const ok = answer == w.word
-		const m = new Map<number, string>()
-		answers.value.forEach((v: string, k: number) => { m.set(k, v) })
-		m.set(w.word_id, answer)
-		answers.value = m
 		const f: Feedback = { w: w, answer: answer, ok: ok }
 		fb.value = f
-		history.value = history.value.concat([f])
+		if (t.round == 0) {
+			// 只有第一遍写的交给后端、进「这一关的词」那张表
+			const m = new Map<number, string>()
+			answers.value.forEach((v: string, k: number) => { m.set(k, v) })
+			m.set(w.word_id, answer)
+			answers.value = m
+			history.value = history.value.concat([f])
+			if (!ok) turns.value = turns.value.concat([{ idx: t.idx, round: 1 } as Turn])
+		} else if (ok) {
+			markFix(w.word_id, 'fixed')
+		} else if (t.round < MAX_FIX_ROUNDS) {
+			turns.value = turns.value.concat([{ idx: t.idx, round: t.round + 1 } as Turn])
+		} else {
+			markFix(w.word_id, 'missed')
+		}
 		focusOn.value = false
 		if (!ok) vibrateWrong()
 		guard.mark()
+	}
+	function markFix(id: number, v: string) {
+		const m = new Map<number, string>()
+		fixMarks.value.forEach((x: string, k: number) => { m.set(k, x) })
+		m.set(id, v)
+		fixMarks.value = m
 	}
 	function goNext() {
 		// 判完 350ms 内的那一下是「确认」那一下点穿过来的
 		if (guard.accidental()) return
 		const lv = level.value
-		if (lv == null) return
+		const t = turn.value
+		if (lv == null || t == null) return
+		const next = turnPos.value + 1
+		// 第一遍写完(下一项是改错,或者一个都没写错): 先把第一遍的成绩交了
+		if (t.round == 0 && (next >= turns.value.length || turns.value[next].round > 0)) {
+			submitLevel()
+			return
+		}
 		fb.value = null
 		userInput.value = ''
 		typed.value = ''
-		if (wordIndex.value < lv.words.length - 1) {
-			wordIndex.value = wordIndex.value + 1
+		if (next < turns.value.length) {
+			turnPos.value = next
 			guard.mark()
 			armFocus()
 		} else {
-			submitLevel()
+			showResult(false)
 		}
+	}
+	function startFix() {
+		if (guard.accidental()) return
+		fixIntro.value = false
+		guard.mark()
+		armFocus()
+	}
+	function onDock() {
+		if (submitting.value) return
+		if (fixIntro.value) startFix()
+		else if (fb.value != null) goNext()
+		else check()
+	}
+	/** 进结算页;那一刻定下有没有下一关(关卡在交成绩时就开始重排了) */
+	function showResult(perfect: boolean) {
+		resMore.value = loading.value || loadError.value != '' || pickTarget(levels.value, -1) != null
+		victory.value = perfect
+		phase.value = 'result'
+		focusOn.value = false
+		guard.mark()
+		flushTime()
 	}
 	async function submitLevel() {
 		const lv = level.value
@@ -540,15 +654,22 @@
 			const r = await post<any>('/student/mistake-book/challenge-submit', { level: lv.level, answers: list } as UTSJSONObject)
 			const res: Result = { passed: r['passed'] == true, correct: Number(r['correct_count'] ?? 0), total: Number(r['total_count'] ?? lv.words.length) }
 			result.value = res
-			const perfect = res.total > 0 && res.correct == res.total
-			// 下一关只在结算页出来那一刻定下来,关卡还在刷新就不给(网页同一条)。通关了一定会刷新关卡
-			// (后端会把剩下的关重新编号: 第 2 关变成第 1 关),所以通关后只有「回地图」,不拿刷新前的关号去开下一关
-			nextLevel.value = perfect && !res.passed ? pickTarget(levels.value, lv.level) : null
-			victory.value = perfect
-			phase.value = 'result'
-			guard.mark()
-			flushTime()
-			if (res.passed) loadLevels()
+			fb.value = null
+			userInput.value = ''
+			typed.value = ''
+			// 第一次写对的词后端已经按词攻克了,关卡要重排(写对的从关里拿掉)
+			loadLevels()
+			const n = lv.words.length
+			if (turns.value.length > n) {
+				// 有写错的: 进集中改错
+				turnPos.value = n
+				fixIntro.value = true
+				focusOn.value = false
+				guard.mark()
+				flushTime()
+			} else {
+				showResult(res.total > 0 && res.correct == res.total)
+			}
 		} catch (e: any) {
 			submitError.value = errText(e, '成绩没交上去,检查一下网络')
 		} finally {
@@ -559,12 +680,16 @@
 		if (submitting.value) return
 		submitLevel()
 	}
-	function retryLevel() {
-		if (level.value != null) startLevel(level.value!)
+	/** 接着闯关: 关卡排好了就直接开(用重排后的关号),没排好 / 没排出来就回地图 */
+	function continueNext() {
+		const t = !loading.value && loadError.value == '' ? pickTarget(levels.value, -1) : null
+		if (t != null) startLevel(t!)
+		else backToMap()
 	}
 	function backToMap() {
 		asking.value = false
 		phase.value = 'map'
+		fixIntro.value = false
 		level.value = null
 		result.value = null
 		victory.value = false
@@ -578,13 +703,7 @@
 		guard.mark()
 	}
 	function onResAction(i: number) {
-		if (isPerfect.value) {
-			const n = nextLevel.value
-			if (n != null && i == 0) { startLevel(n); return }
-			backToMap()
-			return
-		}
-		if (i == 0) retryLevel()
+		if (resMore.value && i == 0) continueNext()
 		else backToMap()
 	}
 	function goBook() { go('/student/mistake-book') }
@@ -723,4 +842,12 @@
 	.mg-ansrow { margin-right: 8px; }
 	.mg-ans { font-family: 'BoardWord'; font-weight: 700; font-size: 24px; line-height: 32px; color: $ink; }
 	.mg-ans-mid { color: $coral-deep; }
+	/* 写错了: 告诉孩子这个词排到最后再写(不是从头来) */
+	.mg-fbnext { margin-top: 8px; font-weight: 700; color: $ink2; }
+	/* 第一遍写完、进集中改错之前那一张 */
+	.mg-fixin { align-items: center; padding-top: 22px; padding-bottom: 22px; }
+	.mg-fixin-art { width: 120px; height: 120px; margin-bottom: 8px; }
+	.mg-fixin-zh { justify-content: center; margin-top: 12px; }
+	.mg-fixin-chip { padding: 4px 10px; margin-left: 2px; margin-right: 2px; }
+	.mg-fixin-chip-t { font-size: 14px; line-height: 20px; }
 </style>

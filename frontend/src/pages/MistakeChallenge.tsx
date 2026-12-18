@@ -1,9 +1,15 @@
 /**
  * 错题闯关 /student/mistake-challenge(2026-12 学生端新设计「折纸课桌」,原型 screens/learn/mistake-challenge.html)。
  *
- * 只换了样子和交互,逻辑照旧: 关卡由后端按 10 个词一关排好(该复习的关排最前、必须先打),
- * 看中文拼单词,答完当场给对错,一关打完整关交给后端判(10 个全对才算通关)。
- * 判分口径没改: 前端当场判是「和单词一模一样」(大小写也算),后端交卷时去掉首尾空格再比。
+ * 关卡由后端按 10 个词一关排好(该复习的关排最前、必须先打),看中文拼单词,答完当场给对错。
+ * 判分口径: 前端当场判是「和单词一模一样」(大小写也算),后端交卷时去掉首尾空格再比。
+ *
+ * 2026-12-18 起「错的留在最后集中改」(用户: 错一个就要从头来,错的要留在最后集中处理):
+ * - 一关先按顺序每个词写一遍;写错的当场给答案,排到这一关最后
+ * - 第一遍写完就把每个词第一次写的交给后端: 第一次写对的当场攻克,写错的留在错题本(后端按词算,不再一关全对才算)
+ * - 然后集中改错: 写错的词再写一遍,还错就再排到最后,一个词最多再写 MAX_FIX_ROUNDS 遍;
+ *   这几遍是看过答案之后写的,只在页面上练,不交给后端、不算攻克
+ * - 改错中途退出不丢东西: 第一遍的成绩已经交了
  *
  * 新加的只是交互: 退出先问一句;答完主按钮原地换成「下一题」,换出来 350ms 内的点击 / 回车不算(防点穿);
  * 按住回车不连跳、输入法组字的回车不算;加载失败、交卷失败单独写原因 + 重试(原来失败了只在控制台打一行)。
@@ -33,6 +39,11 @@ import {
 import '../styles/pages/mistakes.css';
 
 type Phase = 'map' | 'playing' | 'result';
+/** 答题队列里的一项: idx = 这一关第几个词,round 0 = 第一遍,1.. = 集中改错第几遍 */
+type Turn = { idx: number; round: number };
+/** 集中改错时一个词最多再写几遍,还不对就先放下(留在错题本,下次闯关再考),免得孩子卡死在一个词上 */
+const MAX_FIX_ROUNDS = 3;
+type FixMark = 'fixed' | 'missed';
 type KeyState = { primary: (() => void) | null; escape: (() => void) | null };
 
 interface ResultData {
@@ -75,7 +86,10 @@ const MistakeChallenge = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('map');
   const [currentLevel, setCurrentLevel] = useState<ChallengeLevel | null>(null);
-  const [currentWordIndex, setCurrentWordIndex] = useState(0);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [turnPos, setTurnPos] = useState(0);
+  const [fixIntro, setFixIntro] = useState(false);
+  const [fixMarks, setFixMarks] = useState<Record<number, FixMark>>({});
   const [userAnswers, setUserAnswers] = useState<Record<number, string>>({});
   const [inputValue, setInputValue] = useState('');
   const [resultData, setResultData] = useState<ResultData | null>(null);
@@ -129,7 +143,11 @@ const MistakeChallenge = () => {
   const startLevel = (level: ChallengeLevel) => {
     if (level.status === 'locked') return;
     setCurrentLevel(level);
-    setCurrentWordIndex(0);
+    setTurns(level.words.map((_, i) => ({ idx: i, round: 0 })));
+    setTurnPos(0);
+    setFixIntro(false);
+    setFixMarks({});
+    setResultData(null);
     setUserAnswers({});
     setInputValue('');
     setShowFeedback(false);
@@ -142,39 +160,65 @@ const MistakeChallenge = () => {
     setTimeout(() => inputRef.current?.focus(), 100);
   };
 
+  const turn: Turn | undefined = turns[turnPos];
+  const currentWordIndex = turn?.idx ?? 0;
+
   const handleCheckWord = () => {
-    if (!currentLevel || !inputValue.trim() || showFeedback) return;
-    const word = currentLevel.words[currentWordIndex];
+    if (!currentLevel || !turn || !inputValue.trim() || showFeedback) return;
+    const word = currentLevel.words[turn.idx];
     const answer = inputValue;
     const isCorrect = answer === word.word;
 
-    const newAnswers = { ...userAnswers, [word.word_id]: answer };
-    setUserAnswers(newAnswers);
-
     const feedback: WordFeedback = { word, userAnswer: answer, isCorrect };
     setCurrentFeedback(feedback);
-    setFeedbackHistory(prev => [...prev, feedback]);
+    if (turn.round === 0) {
+      // 只有第一遍写的交给后端、进「这一关的词」那张表
+      setUserAnswers(prev => ({ ...prev, [word.word_id]: answer }));
+      setFeedbackHistory(prev => [...prev, feedback]);
+      if (!isCorrect) setTurns(prev => [...prev, { idx: turn.idx, round: 1 }]);
+    } else if (isCorrect) {
+      setFixMarks(prev => ({ ...prev, [word.word_id]: 'fixed' }));
+    } else if (turn.round < MAX_FIX_ROUNDS) {
+      setTurns(prev => [...prev, { idx: turn.idx, round: turn.round + 1 }]);
+    } else {
+      setFixMarks(prev => ({ ...prev, [word.word_id]: 'missed' }));
+    }
     setShowFeedback(true);
     markShown();
   };
 
+  const focusSoon = () => { setTimeout(() => inputRef.current?.focus(), 50); };
+
   const handleNextWord = () => {
-    if (!currentLevel) return;
+    if (!currentLevel || !turn) return;
+    const next = turnPos + 1;
+    // 第一遍写完(下一项是改错,或者一个都没写错): 先把第一遍的成绩交了
+    if (turn.round === 0 && (next >= turns.length || turns[next].round > 0)) {
+      void submitLevel();
+      return;
+    }
     setShowFeedback(false);
     setCurrentFeedback(null);
     setInputValue('');
-
-    if (currentWordIndex < currentLevel.words.length - 1) {
-      setCurrentWordIndex(currentWordIndex + 1);
+    if (next < turns.length) {
+      setTurnPos(next);
       markShown();
-      setTimeout(() => inputRef.current?.focus(), 50);
+      focusSoon();
     } else {
-      submitLevel();
+      setPhase('result');
+      markShown();
     }
   };
 
+  const startFix = () => {
+    setFixIntro(false);
+    markShown();
+    focusSoon();
+  };
+
   const submitLevel = async () => {
-    if (!currentLevel) return;
+    if (!currentLevel || submitting) return;
+    const n = currentLevel.words.length;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -184,19 +228,25 @@ const MistakeChallenge = () => {
       }));
       const result = await submitChallengeLevel(currentLevel.level, answerList);
       setResultData(result);
-      setPhase('result');
+      setShowFeedback(false);
+      setCurrentFeedback(null);
+      setInputValue('');
+      if (turns.length > n) {
+        // 有写错的: 进集中改错
+        setTurnPos(n);
+        setFixIntro(true);
+      } else {
+        setPhase('result');
+      }
       markShown();
-      if (result.passed) loadLevels();
+      // 第一次写对的词后端已经按词攻克了,关卡要重排(写对的从关里拿掉)
+      loadLevels();
     } catch (error) {
       console.error('提交失败:', error);
       setSubmitError(getErrorMessage(error, '成绩没交上去,检查一下网络'));
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const retryLevel = () => {
-    if (currentLevel) startLevel(currentLevel);
   };
 
   const backToMap = () => {
@@ -231,7 +281,9 @@ const MistakeChallenge = () => {
     ? { primary: !loading && !loadError && target ? () => startLevel(target) : null, escape: null }
     : phase === 'playing' && currentLevel
       ? {
-        primary: submitting ? null : submitError ? () => { void submitLevel(); } : showFeedback ? goNext : check,
+        primary: submitting ? null : submitError ? () => { void submitLevel(); }
+          : fixIntro ? () => { if (!isAccidentalTap()) startFix(); }
+          : showFeedback ? goNext : check,
         escape: () => setExitOpen(true),
       }
       : { primary: null, escape: null };
@@ -328,26 +380,38 @@ const MistakeChallenge = () => {
 
   // ===================== 结算 =====================
   if (phase === 'result' && resultData && currentLevel) {
+    // 关卡在交成绩那一刻已经开始重排;排好了就直接开下一关(用重排后的关号),没排好 / 没排出来就回地图
+    const fresh = !loading && !loadError ? pickTarget(levels) : null;
+    const hasMore = loading || !!loadError || !!fresh;
     return (
       <ResultPhase
         level={currentLevel}
         result={resultData}
         feedbackHistory={feedbackHistory}
-        nextLevel={loading ? null : pickTarget(levels, currentLevel.level)}
-        onRetry={retryLevel}
+        fixMarks={fixMarks}
+        hasMore={hasMore}
+        onContinue={() => { if (fresh) startLevel(fresh); else backToMap(); }}
         onBack={backToMap}
-        onNext={startLevel}
         guard={{ markShown, isAccidentalTap }}
       />
     );
   }
 
   // ===================== 答题 =====================
-  if (!currentLevel) return null;
+  if (!currentLevel || !turn) return null;
   const word = currentLevel.words[currentWordIndex];
   const total = currentLevel.words.length;
   const isReview = currentLevel.status === 'review';
-  const isLast = currentWordIndex >= total - 1;
+  const fixing = turn.round > 0;
+  // 改错还剩几个词(同一个词写错又排到后面,只算一个)
+  const fixLeft = new Set(turns.slice(turnPos).map(t => t.idx)).size;
+  const firstPassEnd = !fixing && turnPos >= total - 1;
+  // 写错了且这个词还会再排到后面(第一遍写错一定会;改错时没到最多遍数也会)
+  const willRetry = !!currentFeedback && !currentFeedback.isCorrect && turns.slice(turnPos + 1).some(t => t.idx === turn.idx);
+  const nextLabel = firstPassEnd
+    ? (turns.length > total ? '交成绩,去改错' : '看成绩')
+    : turnPos >= turns.length - 1 ? '看成绩' : '下一题';
+  const wrongFirst = feedbackHistory.filter(f => !f.isCorrect);
 
   return (
     <div className="eh-root">
@@ -357,11 +421,19 @@ const MistakeChallenge = () => {
         currentIndex={currentWordIndex}
         total={total}
         isReview={isReview}
-        isLast={isLast}
         inputValue={inputValue}
         setInputValue={setInputValue}
         onCheck={check}
         onNext={goNext}
+        fixing={fixing}
+        fixLeft={fixLeft}
+        fixIntro={fixIntro}
+        onStartFix={() => { if (!isAccidentalTap()) startFix(); }}
+        rightFirst={resultData?.correct_count ?? feedbackHistory.length - wrongFirst.length}
+        wrongFirst={wrongFirst}
+        willRetry={willRetry}
+        nextLabel={nextLabel}
+        fixMarks={fixMarks}
         onExit={() => setExitOpen(true)}
         onResubmit={() => { void submitLevel(); }}
         onLeave={backToMap}
@@ -376,10 +448,12 @@ const MistakeChallenge = () => {
         <div className="eh-mk-exit">
           <img src="/eh/art/result-retry.webp" alt="" />
           <p className="eh-t-sm eh-muted">
-            第 {currentLevel.level} 关打到第 {currentWordIndex + 1} 题,退出这次不算。错题都还在,下次从这关重新打。
+            {resultData
+              ? <>第一遍写对的已经攻克了。改错还剩 {fixLeft} 个,退出也不要紧,写错的词都还在错题本,下次闯关再考。</>
+              : <>第 {currentLevel.level} 关写到第 {currentWordIndex + 1} 个,退出这一遍不算。错题都还在,下次再打。</>}
           </p>
         </div>
-        <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" data-autofocus onClick={() => setExitOpen(false)}>接着打</button>
+        <button type="button" className="eh-btn eh-btn-primary eh-block eh-mt-16" data-autofocus onClick={() => setExitOpen(false)}>{resultData ? '接着改' : '接着打'}</button>
         <button type="button" className="eh-btn-text eh-block" onClick={backToMap}>先退出</button>
       </EhSheet>
     </div>
@@ -507,8 +581,9 @@ function MapPhase({ levels, target, refreshing, refreshError, onRetryLoad, onSta
           <ul className="eh-mk-how eh-t-sm">
             <li>看中文拼单词,不会读就点喇叭听一遍</li>
             <li>要和单词一模一样,大小写也算(Monday 要大写 M)</li>
-            <li>一关全对才算通关;通关的关过几天会跳出来,再打一遍才记得牢</li>
-            <li>中途退出这次不算,错题都还在</li>
+            <li>写错了不用从头来: 先往下写,错的排到这一关最后,集中再写一遍</li>
+            <li>第一次就写对的词当场攻克;写错又改对的留在错题本,下次闯关再考一次</li>
+            <li>攻克的词过几天会跳出来再考一次,再对一遍才记得牢</li>
           </ul>
         </section>
       </aside>
@@ -518,15 +593,24 @@ function MapPhase({ levels, target, refreshing, refreshError, onRetryLoad, onSta
 
 // ===== 答题阶段（即时反馈）=====
 function PlayingPhase({
-  level, word, currentIndex, total, isReview, isLast, inputValue, setInputValue, onCheck, onNext, onExit, onResubmit, onLeave,
+  level, word, currentIndex, total, isReview, inputValue, setInputValue, onCheck, onNext, onExit, onResubmit, onLeave,
   showFeedback, feedback, feedbackHistory, submitting, submitError, inputRef,
+  fixing, fixLeft, fixIntro, onStartFix, rightFirst, wrongFirst, willRetry, nextLabel, fixMarks,
 }: {
   level: ChallengeLevel;
   word: ChallengeLevelWord;
   currentIndex: number;
   total: number;
   isReview: boolean;
-  isLast: boolean;
+  fixing: boolean;
+  fixLeft: number;
+  fixIntro: boolean;
+  onStartFix: () => void;
+  rightFirst: number;
+  wrongFirst: WordFeedback[];
+  willRetry: boolean;
+  nextLabel: string;
+  fixMarks: Record<number, FixMark>;
   inputValue: string;
   setInputValue: (v: string) => void;
   onCheck: () => void;
@@ -555,13 +639,15 @@ function PlayingPhase({
       <header className="eh-stage-top">
         <div className="eh-line1">
           <button type="button" className="eh-icon-btn" aria-label="先退出" onClick={onExit}><EhIcon name="close" /></button>
-          <div className="eh-where">错题闯关 · 第 {level.level} 关{isReview ? '(复习)' : ''}</div>
-          <div className="eh-count eh-num">{Math.min(currentIndex + 1, total)}/{total}</div>
+          <div className="eh-where">错题闯关 · 第 {level.level} 关{isReview ? '(复习)' : ''}{fixing || fixIntro ? ' · 集中改错' : ''}</div>
+          <div className="eh-count eh-num">{fixing || fixIntro ? `还剩 ${fixLeft}` : `${Math.min(currentIndex + 1, total)}/${total}`}</div>
         </div>
-        <div className="eh-steps" role="img" aria-label={`第 ${currentIndex + 1} 题,前面答对 ${right} 个`}>
+        <div className="eh-steps" role="img" aria-label={fixing || fixIntro ? `集中改错,还剩 ${fixLeft} 个` : `第 ${currentIndex + 1} 题,前面答对 ${right} 个`}>
           {level.words.map((w, i) => {
             const h = feedbackHistory[i];
-            const cls = h ? (h.isCorrect ? 'eh-done' : 'eh-mk-bad') : i === currentIndex ? 'eh-now' : '';
+            const mark = fixMarks[w.word_id];
+            const cls = !fixIntro && i === currentIndex && !(showFeedback && !fixing && h) ? 'eh-now'
+              : h ? (h.isCorrect || mark === 'fixed' ? 'eh-done' : 'eh-mk-bad') : '';
             return <div key={w.word_id} className={`eh-s ${cls}`}><i><b /></i></div>;
           })}
         </div>
@@ -575,6 +661,17 @@ function PlayingPhase({
               title="成绩没交上去"
               desc={<>{submitError}<br />你答的都还在,点「再交一次」就行。</>}
             />
+          </section>
+        ) : fixIntro ? (
+          <section className="eh-qcard eh-mk-fixin eh-fade">
+            <img src="/eh/art/result-review-good.webp" alt="" className="eh-mk-fixin-art" />
+            <h2 className="eh-h2">{total} 个写完了,一次写对 {rightFirst} 个</h2>
+            <p className="eh-t-sm eh-muted">
+              {rightFirst > 0 ? '写对的已经攻克,不用再写。' : ''}写错的 {wrongFirst.length} 个放在最后,现在集中再写一遍:
+            </p>
+            <div className="eh-mk-lv-zh eh-mk-fixin-zh">
+              {wrongFirst.map(f => <span key={f.word.word_id}>{posMeaningParts(f.word).text || f.word.meaning}</span>)}
+            </div>
           </section>
         ) : (
           <>
@@ -609,7 +706,7 @@ function PlayingPhase({
 
             {fb && (fb.isCorrect ? (
               <div className="eh-fb eh-ok" role="status">
-                <div className="eh-title">对了!</div>
+                <div className="eh-title">{fixing ? '改对了!' : '对了!'}</div>
                 <div className="eh-mk-fbline">
                   <span className="eh-mk-ans">{word.word}</span>
                   <button type="button" className="eh-speak eh-sm" aria-label={`听 ${word.word}`} onClick={() => say(word)}><EhIcon name="speaker" /></button>
@@ -625,6 +722,11 @@ function PlayingPhase({
                 <div className="eh-mk-fbline">
                   <span className="eh-mk-ans">{pre}{mid && <b style={{ color: 'var(--coral-deep)' }}>{mid}</b>}{post}</span>
                   <button type="button" className="eh-speak eh-sm" aria-label={`听 ${word.word}`} onClick={() => say(word)}><EhIcon name="speaker" /></button>
+                </div>
+                <div className="eh-t-sm eh-mk-fbnext">
+                  {willRetry
+                    ? (fixing ? '记一下,等会儿再写一遍。' : '记一下,这个词放到这一关最后再写一遍。')
+                    : '先记下来,它还在错题本里,下次闯关再考。'}
                 </div>
               </div>
             ))}
@@ -642,9 +744,13 @@ function PlayingPhase({
           </>
         ) : submitting ? (
           <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" disabled>正在交成绩…</button>
+        ) : fixIntro ? (
+          <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={onStartFix}>
+            开始改错 <span className="eh-kbd eh-mk-fine">↵</span>
+          </button>
         ) : fb ? (
           <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={onNext}>
-            {isLast ? '看成绩' : '下一题'} <span className="eh-kbd eh-mk-fine">↵</span>
+            {nextLabel} <span className="eh-kbd eh-mk-fine">↵</span>
           </button>
         ) : (
           <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={onCheck}>
@@ -659,7 +765,9 @@ function PlayingPhase({
           <div className="eh-wordmap">
             {level.words.map((w, i) => {
               const h = feedbackHistory[i];
-              const cls = h ? (h.isCorrect ? 'eh-ok' : 'eh-no') : i === currentIndex ? 'eh-cur' : '';
+              const mark = fixMarks[w.word_id];
+              const cls = !fixIntro && i === currentIndex && !(showFeedback && !fixing && h) ? 'eh-cur'
+                : h ? (h.isCorrect || mark === 'fixed' ? 'eh-ok' : 'eh-no') : '';
               return <span key={w.word_id} className={cls}>{i + 1}</span>;
             })}
           </div>
@@ -675,19 +783,23 @@ function PlayingPhase({
             <p className="eh-t-sm eh-muted" style={{ margin: 0 }}>答过的词会出现在这里。</p>
           ) : (
             <div className="eh-side-words">
-              {[...feedbackHistory].reverse().map((h) => (
-                <div className="eh-sw" key={h.word.word_id}>
-                  <button type="button" className="eh-speak eh-sm" aria-label={`听 ${h.word.word}`} onClick={() => say(h.word)}><EhIcon name="speaker" /></button>
-                  <div className="eh-grow">
-                    <div className="eh-word">{h.word.word}</div>
-                    <div className="eh-m">
-                      {h.isCorrect ? <span className="eh-mk-side-ok">✓</span> : <span className="eh-mk-side-no">✗</span>}{' '}
-                      {posMeaningParts(h.word).text || h.word.meaning}
-                      {!h.isCorrect && <> · 你写成 <span className="eh-strike">{h.userAnswer}</span></>}
+              {[...feedbackHistory].reverse().map((h) => {
+                // 写错、还要在最后再写一遍的词: 这里不露拼写(不然改错时照着旁边抄)
+                const pending = !h.isCorrect && !fixMarks[h.word.word_id];
+                return (
+                  <div className="eh-sw" key={h.word.word_id}>
+                    <button type="button" className="eh-speak eh-sm" aria-label={pending ? '听这个词' : `听 ${h.word.word}`} onClick={() => say(h.word)}><EhIcon name="speaker" /></button>
+                    <div className="eh-grow">
+                      <div className="eh-word">{pending ? '最后再写一遍' : h.word.word}</div>
+                      <div className="eh-m">
+                        {h.isCorrect ? <span className="eh-mk-side-ok">✓</span> : <span className="eh-mk-side-no">✗</span>}{' '}
+                        {posMeaningParts(h.word).text || h.word.meaning}
+                        {!h.isCorrect && fixMarks[h.word.word_id] === 'fixed' && <> · 改对了</>}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -705,15 +817,15 @@ function PlayingPhase({
 
 // ===== 结果阶段（评分+彩蛋）=====
 function ResultPhase({
-  level, result, feedbackHistory, nextLevel, onRetry, onBack, onNext, guard,
+  level, result, feedbackHistory, fixMarks, hasMore, onContinue, onBack, guard,
 }: {
   level: ChallengeLevel;
   result: ResultData;
   feedbackHistory: WordFeedback[];
-  nextLevel: ChallengeLevel | null;
-  onRetry: () => void;
+  fixMarks: Record<number, FixMark>;
+  hasMore: boolean;
+  onContinue: () => void;
   onBack: () => void;
-  onNext: (l: ChallengeLevel) => void;
   guard: { markShown: () => void; isAccidentalTap: () => boolean };
 }) {
   const score = result.total_count > 0 ? Math.round(result.correct_count / result.total_count * 100) : 0;
@@ -738,47 +850,50 @@ function ResultPhase({
       score={score}
       isPerfect={isPerfect}
       feedbackHistory={feedbackHistory}
-      nextLevel={nextLevel}
-      onRetry={onRetry}
+      fixMarks={fixMarks}
+      hasMore={hasMore}
+      onContinue={onContinue}
       onBack={onBack}
-      onNext={onNext}
       guard={guard}
     />
   );
 }
 
 function ResultPanel({
-  level, result, score, isPerfect, feedbackHistory, nextLevel, onRetry, onBack, onNext, guard,
+  level, result, score, isPerfect, feedbackHistory, fixMarks, hasMore, onContinue, onBack, guard,
 }: {
   level: ChallengeLevel;
   result: ResultData;
   score: number;
   isPerfect: boolean;
   feedbackHistory: WordFeedback[];
-  nextLevel: ChallengeLevel | null;
-  onRetry: () => void;
+  fixMarks: Record<number, FixMark>;
+  hasMore: boolean;
+  onContinue: () => void;
   onBack: () => void;
-  onNext: (l: ChallengeLevel) => void;
   guard: { markShown: () => void; isAccidentalTap: () => boolean };
 }) {
   const { playAudio } = useAudio();
-  // 下一关只在结算页出来那一刻定下来(关卡还在刷新就不给),免得按钮的字在手指底下变
-  const [next] = useState<ChallengeLevel | null>(() => (isPerfect ? nextLevel : null));
+  // 「接着闯关」还是「回地图」只在结算页出来那一刻定下来,免得按钮的字在手指底下变
+  const [more] = useState(hasMore);
   const wrongCount = result.total_count - result.correct_count;
+  const fixedCount = feedbackHistory.filter(f => !f.isCorrect && fixMarks[f.word.word_id] === 'fixed').length;
   const tone = isPerfect ? 'eh-great' : score >= 80 ? 'eh-good' : 'eh-retry';
   const art = isPerfect ? '/eh/art/result-review-great.webp' : score >= 80 ? '/eh/art/result-review-good.webp' : '/eh/art/result-review-retry.webp';
   const isReview = level.status === 'review';
   const title = isPerfect
     ? (isReview ? `第 ${level.level} 关全对,复习过了` : `第 ${level.level} 关全对,通关了!`)
-    : score >= 80 ? '差一点就通关了'
-    : `拼对了 ${result.correct_count} 个,再来一次`;
+    : result.correct_count > 0 ? `一次写对 ${result.correct_count} 个,已经攻克`
+    : '这一关的词还要多练练';
   const line = isPerfect
     ? '这一关的词过几天会再考一次,再对一遍就记牢了'
-    : `还有 ${wrongCount} 个没拼对,一关全对才算通关`;
+    : fixedCount === wrongCount
+      ? `写错的 ${wrongCount} 个最后都改对了,先留在错题本,下次闯关一次写对就攻克`
+      : `写错的 ${wrongCount} 个改对了 ${fixedCount} 个,都留在错题本,下次闯关再考`;
   // 没全对时写错的排前面(先看要再练的)
   const list = isPerfect ? feedbackHistory : [...feedbackHistory].sort((a, b) => Number(a.isCorrect) - Number(b.isCorrect));
 
-  const primary = isPerfect ? (next ? () => onNext(next) : onBack) : onRetry;
+  const primary = more ? onContinue : onBack;
   const tap = (fn: () => void) => () => { if (guard.isAccidentalTap()) return; fn(); };
   const act = useRef<KeyState>({ primary: null, escape: null });
   useEffect(() => { act.current = { primary: tap(primary), escape: onBack }; });
@@ -816,8 +931,8 @@ function ResultPanel({
         </section>
         <div className="eh-body">
           <div className="eh-stat3">
-            <div className="eh-stat"><div className="eh-v eh-c-green">{result.correct_count}</div><div className="eh-k">拼对</div></div>
-            <div className="eh-stat"><div className="eh-v">{wrongCount}</div><div className="eh-k">拼错</div></div>
+            <div className="eh-stat"><div className="eh-v eh-c-green">{result.correct_count}</div><div className="eh-k">一次写对</div></div>
+            <div className="eh-stat"><div className="eh-v">{isPerfect ? 0 : fixedCount}</div><div className="eh-k">最后改对</div></div>
             <div className="eh-stat"><div className="eh-v">{score}</div><div className="eh-k">得分</div></div>
           </div>
           {list.length > 0 && (
@@ -833,7 +948,10 @@ function ResultPanel({
                       <span className="eh-word">{fb.word.word}</span>{' '}
                       <span className="eh-t-sm eh-muted">{posMeaningParts(fb.word).text || fb.word.meaning}</span>
                       {!fb.isCorrect && (
-                        <div className="eh-mk-rv-fix eh-muted">你写成 <span className="eh-strike">{fb.userAnswer}</span></div>
+                        <div className="eh-mk-rv-fix eh-muted">
+                          你写成 <span className="eh-strike">{fb.userAnswer}</span>
+                          {fixMarks[fb.word.word_id] === 'fixed' ? ' · 最后改对了' : ' · 还要多练'}
+                        </div>
                       )}
                     </div>
                     <button type="button" className="eh-speak eh-sm" aria-label={`听 ${fb.word.word}`}
@@ -847,26 +965,17 @@ function ResultPanel({
           )}
         </div>
         <div className="eh-stage-dock eh-mk-res-dock">
-          {isPerfect ? (
-            next ? (
-              <>
-                <button type="button" className="eh-btn eh-btn-green eh-block eh-lg" onClick={tap(() => onNext(next))}>
-                  {next.status === 'review' ? `复习第 ${next.level} 关` : `挑战第 ${next.level} 关`} <span className="eh-kbd eh-mk-fine">↵</span>
-                </button>
-                <button type="button" className="eh-btn-text eh-block" onClick={onBack}>回地图</button>
-              </>
-            ) : (
-              <button type="button" className="eh-btn eh-btn-green eh-block eh-lg" onClick={tap(onBack)}>
-                回地图 <span className="eh-kbd eh-mk-fine">↵</span>
-              </button>
-            )
-          ) : (
+          {more ? (
             <>
-              <button type="button" className="eh-btn eh-btn-primary eh-block eh-lg" onClick={tap(onRetry)}>
-                再挑战一次 <span className="eh-kbd eh-mk-fine">↵</span>
+              <button type="button" className={`eh-btn ${isPerfect ? 'eh-btn-green' : 'eh-btn-primary'} eh-block eh-lg`} onClick={tap(onContinue)}>
+                接着闯关 <span className="eh-kbd eh-mk-fine">↵</span>
               </button>
               <button type="button" className="eh-btn-text eh-block" onClick={onBack}>回地图</button>
             </>
+          ) : (
+            <button type="button" className={`eh-btn ${isPerfect ? 'eh-btn-green' : 'eh-btn-primary'} eh-block eh-lg`} onClick={tap(onBack)}>
+              回地图 <span className="eh-kbd eh-mk-fine">↵</span>
+            </button>
           )}
         </div>
       </div>

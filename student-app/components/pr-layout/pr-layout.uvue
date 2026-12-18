@@ -44,7 +44,9 @@
 		fromHomework?: boolean
 		/** 按组布置的作业是第几组(从 1 数),0 = 整单元 */
 		group?: number
-	}>(), { sub: '', wrongsTitle: '刚才错的', sideNote: '', exitText: '', asking: false, loading: false, loadingText: '正在准备题目…', fromHomework: false, group: 0 })
+		/** 顶栏右边那格不写「第几题/共几题」时填(错题闯关集中改错写「还剩 2」);空 = 照旧 */
+		countOverride?: string
+	}>(), { sub: '', wrongsTitle: '刚才错的', sideNote: '', exitText: '', asking: false, loading: false, loadingText: '正在准备题目…', fromHomework: false, group: 0, countOverride: '' })
 	// ask / stay / exit: 退出确认三件事(见 pr-stage);speak: 侧栏点了第几个错词的喇叭(第几个从 0 数);touch: 点了屏幕(发呆计时用)
 	const emit = defineEmits(['ask', 'stay', 'exit', 'touch', 'speak'])
 
@@ -66,7 +68,7 @@
 		for (const r of props.results) if (r === false) n++
 		return n
 	})
-	const countText = computed((): string => (props.total > 0 ? Math.min(props.currentIndex + 1, props.total) + '/' + props.total : ''))
+	const countText = computed((): string => (props.countOverride != '' ? props.countOverride : (props.total > 0 ? Math.min(props.currentIndex + 1, props.total) + '/' + props.total : '')))
 	const taskText = computed((): string => {
 		if (!props.fromHomework) return ''
 		return '老师布置的作业' + (props.group > 0 ? (' · 第 ' + props.group + ' 组') : '') + ' · 做完这 ' + props.total + ' 题就自动交卷'

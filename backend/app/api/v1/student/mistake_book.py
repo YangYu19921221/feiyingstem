@@ -602,17 +602,27 @@ async def submit_challenge_level(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    提交闯关答题结果
-    全部答对: 标记单词 mastery_level = max(current, 4)
-    有错: 记录学习记录但不标记解决
+    提交闯关答题结果(answers 只放每个词第一次写的)。
+
+    2026-12-18 起按词算,不再「一关全对才算」(用户: 错一个就要从头来,错的要留在最后集中处理):
+    - 第一次就写对的词: 当场攻克(mastery_level 抬到 4 + 记闯关复习),不用陪着写错的词重打
+    - 第一次写错的词: 照常记一次错,留在错题本,下次闯关再考
+    - 写错后页面上让孩子在这一关最后集中再写一遍,那几遍是看过答案之后写的,不交上来、不算攻克
+    passed 仍是「这一关第一次就全对」,只给结算页放庆祝用
     """
     user_id = current_user.id
     now = datetime.utcnow()
 
     correct_count = 0
     wrong_words = []
+    right_ids: list[int] = []
+    seen: set[int] = set()
 
     for answer in request.answers:
+        # 同一个词只认第一条(老页面 / 重放不会把一个词记两遍)
+        if answer.word_id in seen:
+            continue
+        seen.add(answer.word_id)
         # 查询正确答案
         word_result = await db.execute(
             select(Word).where(Word.id == answer.word_id)
@@ -641,6 +651,7 @@ async def submit_challenge_level(
 
         if is_correct:
             correct_count += 1
+            right_ids.append(answer.word_id)
         else:
             # 获取释义用于返回
             def_result = await db.execute(
@@ -657,27 +668,29 @@ async def submit_challenge_level(
                 part_of_speech=definition.part_of_speech if definition else None,
             ))
 
-    total_count = len(request.answers)
-    passed = correct_count == total_count
+    total_count = correct_count + len(wrong_words)
+    passed = total_count > 0 and correct_count == total_count
 
-    # 全部答对: 该关单词直接认定"已解决"(错题集判定线 >=4)。
-    # 这是业务上的额外奖励(闯关全对即出错题集),不是再记一次答题,
+    # 第一次就写对的词逐个认定"已解决"(错题集判定线 >=4),不看同一关别的词对没对。
+    # 这是业务上的额外奖励(闯关写对即出错题集),不是再记一次答题,
     # 所以只抬等级不动计数器 —— 计数已在上面的 apply_answer 里记过。
-    if passed:
-        for answer in request.answers:
-            mastery = await get_or_create(db, user_id, answer.word_id)
-            if (mastery.mastery_level or 0) < 4:
-                mastery.mastery_level = 4
-                mastery.last_practiced_at = now
-            # 写入闯关复习记录
-            await _upsert_challenge_review(db, user_id, answer.word_id)
+    for word_id in right_ids:
+        mastery = await get_or_create(db, user_id, word_id)
+        if (mastery.mastery_level or 0) < 4:
+            mastery.mastery_level = 4
+            mastery.last_practiced_at = now
+        # 写入闯关复习记录
+        await _upsert_challenge_review(db, user_id, word_id)
 
     await db.commit()
 
     if passed:
         message = f"🎉 全部答对！第 {request.level} 关通关成功！"
+    elif correct_count > 0:
+        message = (f"一次写对 {correct_count} 个,已经攻克；"
+                   f"还有 {total_count - correct_count} 个留在错题本,下次闯关再考")
     else:
-        message = f"答对 {correct_count}/{total_count}，还有 {total_count - correct_count} 个需要再练练"
+        message = f"这 {total_count} 个都留在错题本,下次闯关再考"
 
     return ChallengeSubmitResult(
         passed=passed,

@@ -352,6 +352,17 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
+- ✅ 错题闯关写错不用整关重来(2026-12-18,用户「个人页的错题本错一个就要从头来 需要错的留在最后集中处理」):
+  以前一关 10 个词第一次全对才算通关,错一个「再挑战一次」整关重打,写对的 9 个也陪着重写。现在:
+  ①一关先按顺序每个词写一遍,写错当场给答案、排到这一关最后 ②第一遍写完就把**每个词第一次写的**交给后端
+  (challenge-submit 改成按词算: 第一次写对的当场攻克 mastery≥4 + 闯关复习;写错的照常记错、留在错题本;同一个 word_id 只认第一条;
+  passed 仍是「第一次全对」,只管放庆祝)③然后「集中改错」: 写错的再写一遍,还错再排到最后,一个词最多再写 MAX_FIX_ROUNDS(3)遍;
+  这几遍看过答案,**只在页面上练、不交后端、不算攻克** ④改错中途退出不丢东西(第一遍已经交了)⑤结算页「一次写对 / 最后改对 / 得分」,
+  「接着闯关」用重排后的关卡直接开下一关(关卡在交成绩时就开始重排,没排好就回地图);「再挑战一次」去掉了 ⑥改错时旁边「答过的词」不露还要再写的词的拼写。
+  网页 pages/MistakeChallenge.tsx(规则写在文件头)+ App student-app/pages/review/mistake-challenge.uvue(底栏是一直在的一个按钮只换字,
+  pr-layout 多一个可选 countOverride 写「还剩 N」)。测试 tests/test_mistake_challenge_per_word.py(3 例;改回「全对才攻克」/ 去掉同词去重 各让对应用例失败,回归锁验证过);
+  本机浏览器(vite + 假接口)320 / 390 / 1366 走过整条: 写错 → 排到最后 → 交一次成绩 → 改错页 → 改错又错再排 → 改对 → 结算 → 接着闯关开重排后的关,无横向溢出。
+  ⚠️ App 只过了 HBuilderX 编译,**没在模拟器上跑**: 12-18 这台 Mac 上 Android Studio 和 ~/Library/Android/sdk 都没了(本地整包 build-android.sh 也用不了)。公告学生一条
 - ✅ 学生端 App 本地打包 + 热更新(2026-12-10,用户「你本地打不了包?」→「你帮我操作」→「现在支持热更新吗」→「现在就做」):
   ①**本地打包** `bash student-app/scripts/build-android.sh`(配置 student-app/android-local 进 git;原生 SDK 5.39 / Gradle 在 ~/feiying-android-build;
   签名用 DCloud 云端证书,SHA-1 7e96c41e… 和云打包同一个,能直接覆盖装;证书 / 密码 / 离线打包 AppKey 在 ~/.feiying-android/,不进 git,换电脑要拷)。

@@ -27,6 +27,16 @@ export interface WhatsNewEntry {
 
 /** 新到旧排列 */
 export const WHATS_NEW: WhatsNewEntry[] = [
+  // 错题闯关: 写错的不用从头来(2026-12-18)
+  {
+    id: 'mistake-challenge-fix-at-end-2026-12',
+    date: '2026-12-18',
+    title: '⚔️ 错题闯关: 写错一个不用整关重来了',
+    desc: '以前一关 10 个词错一个就要从头再打。现在写错了先往下写,错的那几个排到这一关最后,集中再写一遍。第一次就写对的词当场攻克、从错题本里拿掉;写错又改对的先留在错题本,下次闯关一次写对就攻克。',
+    where: '底部「我的」→「错题本」→「错题闯关」',
+    roles: ['student'],
+    route: '/student/mistake-challenge',
+  },
   // 绘本(2026-12-10)
   {
     id: 'picture-book-student-2026-12',
