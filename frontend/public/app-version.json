@@ -5,11 +5,11 @@
   "ios_url": "",
   "android_url": "https://es.feiyingsteam.com/download/feiying-english.apk",
   "wgt": {
-    "version": "1.0.9",
-    "url": "https://es.feiyingsteam.com/download/wgt/feiying-english-1.0.9.wgt",
-    "size": 25095365,
-    "sha256": "7028861516e52471e4769b7d2574ca7f9b8c882146435eba883a74e5f42f8c61",
+    "version": "1.0.10",
+    "url": "https://es.feiyingsteam.com/download/wgt/feiying-english-1.0.10.wgt",
+    "size": 25110260,
+    "sha256": "24b963cec1f56c9d7b6c89629a193053880fdde05115b959661d73a14e1b0ce2",
     "native_min": "1.0.3",
-    "notes": "错题闯关写错一个不用整关重来:错的排到最后集中再写一遍"
+    "notes": "分类记忆写单词换成页面里的键盘,换词不再弹收、画面不跳"
   }
 }
