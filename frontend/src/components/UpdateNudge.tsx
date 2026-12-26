@@ -58,7 +58,7 @@ export default function UpdateNudge() {
             try { sessionStorage.setItem('nudge_reloaded_for', serverV); } catch { /* 隐私模式忽略 */ }
             window.location.reload();
           }}
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] flex items-center gap-2 px-5 py-2.5 rounded-full bg-gray-900/90 text-white text-sm font-medium shadow-xl backdrop-blur hover:bg-gray-900"
+          className="eh-update-nudge fixed bottom-4 left-1/2 -translate-x-1/2 z-[70] flex items-center gap-2 px-5 py-2.5 rounded-full bg-gray-900/90 text-white text-sm font-medium shadow-xl backdrop-blur hover:bg-gray-900"
         >
           ✨ 系统更新啦 · 点一下用新版
         </motion.button>

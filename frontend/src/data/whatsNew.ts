@@ -27,6 +27,15 @@ export interface WhatsNewEntry {
 
 /** 新到旧排列 */
 export const WHATS_NEW: WhatsNewEntry[] = [
+  // 分类记忆手机上写单词换成页面里的键盘(2026-12-26)
+  {
+    id: 'classify-letter-pad-2026-12',
+    date: '2026-12-26',
+    title: '⌨️ 手机上写单词,键盘不再跳了',
+    desc: '分类记忆里的听写、照着写、过关检测的拼写题,现在用页面下面自带的字母键盘: 换下一个词它不收起来,画面不再上下抖,也没有单词联想。大写点一下 ⇧,数字和标点点「符」。电脑上照旧用实体键盘。',
+    where: '进任意单元 →「分类」,做到听写这一步就能看到',
+    roles: ['student'],
+  },
   // 错题闯关: 写错的不用从头来(2026-12-18)
   {
     id: 'mistake-challenge-fix-at-end-2026-12',

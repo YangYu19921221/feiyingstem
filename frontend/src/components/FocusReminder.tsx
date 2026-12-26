@@ -115,7 +115,7 @@ export default function FocusReminder({ nudge, block }: Props) {
             initial={{ opacity: 0, y: 40 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 40 }}
-            className="fixed bottom-6 left-0 right-0 z-40 flex justify-center pointer-events-none"
+            className="eh-idle-nudge fixed bottom-6 left-0 right-0 z-40 flex justify-center pointer-events-none"
           >
             <motion.div
               animate={{ rotate: [0, -3, 3, -3, 3, 0] }}

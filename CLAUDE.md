@@ -352,6 +352,17 @@ CORS_ORIGINS=http://localhost:3000,http://localhost:5173
   管理端开关;老师审内容。上线时按「新功能必须同步公告」补公告和显眼入口。
 
 **已完成(截至 2026-07)**:
+- ✅ 分类记忆手机上用页面内字母键盘(2026-12-26,用户「手机端分类填单词的时候键盘会抖动PC端不用改」→ 选「页面内字母键盘」):
+  原因: 听写 / 过关每个词是一张新卡,输入框跟着卸载重挂,系统键盘收起又弹出,配图高度按 dvh 算又跟着缩放。
+  网页 components/classify/LetterPad(规矩写在文件头: 排法固定不按单词增减键、⇧ 一下一个大写两下锁住、「符」里是数字标点)+ letterPadHooks
+  (只认 `(hover: none) and (pointer: coarse)`,带鼠标的电脑原样)+ styles/pages/classify-pad.css(.is-pad: 顶栏以下正好一屏,键盘钉底)。
+  接在 DictationPhase(含听写练习页)和 GroupExamPhase 的两种拼写题;手机上主按钮在键盘右下角,过关的「题号」挪到题卡右上角。
+  **不在范围**: PK 的 DictationSingle、拼写练习等别的页面。顺带: 词库里的弯撇号 ’、不换行连字符、连写 ﬁ 按普通字符判对
+  (utils/normalizeAnswer.foldTypography)——系统键盘也打不出它们。摄像头小窗 / 发呆提醒 / 版本更新条在键盘出现时让开。
+  App(student-app)同一套: components/cl-keys + cl-dict / cl-exam(不再有 input / 焦点 / noSuggest);键盘和原按钮行用 v-show 换着显示。
+  本机没有安卓模拟器时的验法: HBuilderX `cli publish web`(在副本里给 eh-face / eh-no-suggest 补 utssdk/web 空实现,原生插件只有 app 端)
+  编成网页版,浏览器里拦 es.feiyingsteam.com 假接口点一遍。**这不等于真机**,触摸手感和原生渲染没验。
+  测试账号下网页版 320–820 宽走过听写 / 照抄 / 短语 / 弯撇号 / 过关拼写题,电脑端仍是输入框。热更新 1.0.10。
 - ✅ 错题闯关写错不用整关重来(2026-12-18,用户「个人页的错题本错一个就要从头来 需要错的留在最后集中处理」):
   以前一关 10 个词第一次全对才算通关,错一个「再挑战一次」整关重打,写对的 9 个也陪着重写。现在:
   ①一关先按顺序每个词写一遍,写错当场给答案、排到这一关最后 ②第一遍写完就把**每个词第一次写的**交给后端

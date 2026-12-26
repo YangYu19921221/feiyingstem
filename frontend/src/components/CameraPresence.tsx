@@ -144,7 +144,7 @@ export default function CameraPresence() {
     <>
       {/* 左下角: 小画面 + 摄像头开着(孩子一直看得到它开着) */}
       <div
-        className="fixed left-3 bottom-3 z-[60] flex items-center gap-2 rounded-full bg-white/95 py-1 pl-1 pr-1 sm:pr-3 shadow-md border border-gray-200"
+        className="eh-cam-badge fixed left-3 bottom-3 z-[60] flex items-center gap-2 rounded-full bg-white/95 py-1 pl-1 pr-1 sm:pr-3 shadow-md border border-gray-200"
         title="家长同意了用摄像头看你在不在。画面只在这台设备上,不上传、不保存"
       >
         <span className="relative block h-10 w-10 overflow-hidden rounded-full bg-gray-200">

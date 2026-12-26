@@ -7,9 +7,19 @@
  *
  * 用途：词库导入或复制粘贴常带入隐形字符，渲染相同但严格 === 会判错。
  * 短语内部空格、大小写、标点符号仍严格校验（如 "How about ...?" 必须原样输入）。
+ * 词库里的弯引号、长短横线、连写 ﬁ 键盘上打不出来,两边都按普通字符比(foldTypography)。
  */
-export function normalizeAnswer(s: string): string {
+export function foldTypography(s: string): string {
   return s
+    .replace(/[\u2018\u2019\u02BC\u2032]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/\uFB01/g, 'fi')
+    .replace(/\uFB02/g, 'fl');
+}
+
+export function normalizeAnswer(s: string): string {
+  return foldTypography(s)
     .normalize('NFC')
     .replace(/[​-‍﻿]/g, '')
     .replace(/[ 　]/g, ' ')

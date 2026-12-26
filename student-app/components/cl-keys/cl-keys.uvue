@@ -1,0 +1,154 @@
+<template>
+	<!-- 分类记忆写单词用的字母键盘(网页 components/classify/LetterPad.tsx + styles/pages/classify-pad.css .eh-lp)。
+	     系统键盘每换一个词就收起再弹出,页面跟着跳;这个键盘钉在屏幕下面。
+	     排法固定,不按当前单词增减键(多出一个「.」就是在提示答案);⇧ 按一下 = 下一个字母大写,两下 = 锁住;
+	     词库里少见的符号和数字在「符」那一页;主按钮在右下角,交过卷以后字母键按不动,键盘还在原地。
+	     按键用 touchstart(手指按下就算),⌫ 按住连着删。 -->
+	<view class="ck-root">
+		<view class="ck-row">
+			<view v-for="(k, i) in rowTop" :key="'t' + i" :class="keyCls('', 'k' + rowTop[i])" :style="{ height: keyH + 'px', marginLeft: i == 0 ? '0px' : '5px' }" @touchstart="down('k' + k, k)" @touchend="up" @touchcancel="up">
+				<text class="ck-t">{{ shown(k) }}</text>
+			</view>
+		</view>
+		<view class="ck-row" :style="{ paddingLeft: midPad + 'px', paddingRight: midPad + 'px' }">
+			<view v-for="(k, i) in rowMid" :key="'m' + i" :class="keyCls('', 'k' + rowMid[i])" :style="{ height: keyH + 'px', marginLeft: i == 0 ? '0px' : '5px' }" @touchstart="down('k' + k, k)" @touchend="up" @touchcancel="up">
+				<text class="ck-t">{{ shown(k) }}</text>
+			</view>
+		</view>
+		<view class="ck-row">
+			<view v-if="!symbols" :class="keyCls('ck-fn ck-wide' + (shift > 0 ? ' ck-on' : ''), 'shift')" :style="{ height: keyH + 'px', marginRight: '5px' }" @touchstart="tapShift" @touchend="up" @touchcancel="up">
+				<text class="ck-t ck-t-fn">{{ shift == 2 ? '⇪' : '⇧' }}</text>
+			</view>
+			<view v-for="(k, i) in rowLow" :key="'l' + i" :class="keyCls('', 'k' + rowLow[i])" :style="{ height: keyH + 'px', marginLeft: i == 0 ? '0px' : '5px' }" @touchstart="down('k' + k, k)" @touchend="up" @touchcancel="up">
+				<text class="ck-t">{{ shown(k) }}</text>
+			</view>
+			<view :class="keyCls('ck-fn ck-wide', 'del')" :style="{ height: keyH + 'px', marginLeft: '5px' }" @touchstart="delDown" @touchend="up" @touchcancel="up">
+				<text class="ck-t ck-t-fn">⌫</text>
+			</view>
+		</view>
+		<view class="ck-row">
+			<view :class="keyCls('ck-fn ck-toggle', 'sym')" :style="{ height: keyH + 'px' }" @touchstart="tapSymbols" @touchend="up" @touchcancel="up">
+				<text class="ck-t ck-t-fn">{{ symbols ? 'abc' : '符' }}</text>
+			</view>
+			<view :class="keyCls('', 'apos')" :style="{ height: keyH + 'px', marginLeft: '5px' }" @touchstart="down('apos', APOS)" @touchend="up" @touchcancel="up">
+				<text class="ck-t">{{ APOS }}</text>
+			</view>
+			<view :class="keyCls('', 'dash')" :style="{ height: keyH + 'px', marginLeft: '5px' }" @touchstart="down('dash', '-')" @touchend="up" @touchcancel="up">
+				<text class="ck-t">-</text>
+			</view>
+			<view :class="keyCls('ck-space', 'space')" :style="{ height: keyH + 'px', marginLeft: '5px' }" @touchstart="down('space', ' ')" @touchend="up" @touchcancel="up">
+				<text class="ck-t ck-t-space">空格</text>
+			</view>
+			<view :class="goCls" :style="{ height: keyH + 'px', marginLeft: '5px' }" hover-class="eh-btn-down" @click="tapGo">
+				<text :class="actionOff ? 'ck-go-t ck-go-t-off' : 'ck-go-t'">{{ actionLabel }}</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="ts">
+	import { screen } from '@/common/screen'
+
+	const props = withDefaults(defineProps<{
+		actionLabel: string
+		actionOff?: boolean
+		/** primary / green */
+		tone?: string
+		/** false = 现在不能打字(交过卷了) */
+		typing?: boolean
+		/** 换题时回到小写字母页 */
+		resetKey?: string
+	}>(), { actionOff: false, tone: 'primary', typing: true, resetKey: '' })
+	const emit = defineEmits(['type', 'del', 'action'])
+
+	const APOS = "'"
+	const TOP = ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p']
+	const MID = ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l']
+	const LOW = ['z', 'x', 'c', 'v', 'b', 'n', 'm']
+	const SYM_TOP = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']
+	const SYM_MID = ['.', ',', '?', '!', ':', ';', '"', '(', ')']
+	const SYM_LOW = ['/', '…', 'é', 'ç']
+
+	const shift = ref(0)
+	const symbols = ref(false)
+	const pressed = ref('')
+	let delWait = 0
+	let delTimer = 0
+
+	const rowTop = computed((): string[] => (symbols.value ? SYM_TOP : TOP))
+	const rowMid = computed((): string[] => (symbols.value ? SYM_MID : MID))
+	const rowLow = computed((): string[] => (symbols.value ? SYM_LOW : LOW))
+	const keyH = computed((): number => (screen.height <= 640 ? 40 : 46))
+	const midPad = computed((): number => Math.round(Math.min(screen.width, 640) * 0.045))
+	const goCls = computed((): string => (props.actionOff ? 'ck-go ck-go-off' : (props.tone == 'green' ? 'ck-go ck-go-green' : 'ck-go ck-go-primary')))
+
+	function shown(k: string): string { return shift.value > 0 && !symbols.value ? k.toUpperCase() : k }
+	function keyCls(extra: string, id: string): string {
+		let c = 'ck-key'
+		if (extra != '') c += ' ' + extra
+		if (!props.typing) c += ' ck-dis'
+		else if (pressed.value == id) c += ' ck-down'
+		return c
+	}
+	function down(id: string, ch: string) {
+		if (!props.typing) return
+		pressed.value = id
+		const out = shown(ch)
+		if (shift.value == 1 && id.startsWith('k') && !symbols.value) shift.value = 0
+		emit('type', out)
+	}
+	function tapShift() {
+		if (!props.typing) return
+		pressed.value = 'shift'
+		shift.value = (shift.value + 1) % 3
+	}
+	function tapSymbols() {
+		if (!props.typing) return
+		pressed.value = 'sym'
+		symbols.value = !symbols.value
+	}
+	function stopRepeat() {
+		if (delWait != 0) { clearTimeout(delWait); delWait = 0 }
+		if (delTimer != 0) { clearInterval(delTimer); delTimer = 0 }
+	}
+	function delDown() {
+		if (!props.typing) return
+		pressed.value = 'del'
+		stopRepeat()
+		emit('del')
+		delWait = setTimeout(() => {
+			delWait = 0
+			delTimer = setInterval(() => { emit('del') }, 90)
+		}, 450)
+	}
+	function up() { pressed.value = ''; stopRepeat() }
+	function tapGo() { if (!props.actionOff) emit('action') }
+
+	watch((): string => props.resetKey, () => { shift.value = 0; symbols.value = false; up() })
+	watch((): boolean => props.typing, (t: boolean) => { if (!t) up() })
+	onUnmounted(() => { stopRepeat() })
+</script>
+
+<style lang="scss">
+	@import '@/common/eh.scss';
+
+	.ck-root { width: 100%; }
+	.ck-row { flex-direction: row; justify-content: center; margin-top: 7px; }
+	.ck-key { flex: 1; align-items: center; justify-content: center; border-radius: 9px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $edge; box-shadow: 0 2px 0 $edge; }
+	.ck-t { font-family: 'BoardWord'; font-size: 21px; line-height: 26px; font-weight: 700; color: $ink; text-align: center; }
+	.ck-fn { background-color: $paper2; }
+	.ck-t-fn { font-size: 17px; }
+	.ck-wide { flex: 1.5; }
+	.ck-toggle { flex: 1.3; }
+	.ck-on { background-color: $orange-soft; border-color: $orange; }
+	.ck-space { flex: 3; }
+	.ck-t-space { font-size: 14px; color: $ink2; }
+	.ck-down { transform: translateY(2px); box-shadow: 0 0 0 $edge; background-color: $orange-soft; }
+	.ck-dis { opacity: 0.4; }
+	.ck-go { flex: 3.4; align-items: center; justify-content: center; border-radius: 9px; }
+	.ck-go-primary { background-color: $orange-btn; box-shadow: 0 3px 0 $orange-edge; }
+	.ck-go-green { background-color: $green-btn; box-shadow: 0 3px 0 $green-edge; }
+	.ck-go-off { background-color: #EFE6DC; box-shadow: 0 3px 0 #E0D3C5; }
+	.ck-go-t { font-size: 16px; font-weight: 700; color: #FFFFFF; }
+	.ck-go-t-off { color: #9C8B7B; }
+</style>

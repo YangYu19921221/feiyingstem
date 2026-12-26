@@ -8,12 +8,14 @@ import { posMeaning, posMeaningParts } from '../../utils/wordMeaning';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import type { WordData } from '../../api/progress';
 import VictoryScreen, { type WrongAnswer } from './VictoryScreen';
-import { normalizeAnswer } from '../../utils/normalizeAnswer';
+import { foldTypography, normalizeAnswer } from '../../utils/normalizeAnswer';
 import { useAudio } from '../../hooks/useAudio';
 import { imeSafeInputProps } from '../../utils/noSuggestInput';
 import EhSheet from '../eh/EhSheet';
 import SpeakerButton from './SpeakerButton';
 import { EhIpaLine, EhMeaning, StageBridge } from './DictationPhase';
+import LetterPad from './LetterPad';
+import { useHardwareKeys, usePadFit, useTouchKeyboard } from './letterPadHooks';
 import { useClassifyStage } from './stageContext';
 import '../../styles/pages/classify-steps.css';
 
@@ -192,6 +194,14 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
   const currentQ = questions[currentIndex];
   const totalQuestions = questions.length;
 
+  // 手机 / 平板上写单词的题用页面里的键盘(系统键盘换题收起又弹出,页面上下跳)
+  const touch = useTouchKeyboard();
+  const padOn = touch && phase === 'testing' && !!currentQ && (currentQ.type === 'listening' || currentQ.type === 'spelling');
+  const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
+  usePadFit(padOn, gridEl);
+  const typeChar = (ch: string) => setInputValue(v => (v + ch).slice(0, 120));
+  const deleteChar = () => setInputValue(v => v.slice(0, -1));
+
   // 倒计时(切出页面时暂停:否则孩子被叫走/切屏,考试在后台被烧完自动交白卷)
   useEffect(() => {
     if (phase !== 'testing') return;
@@ -238,6 +248,9 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
     saveInput();
     if (currentIndex < totalQuestions - 1) setCurrentIndex(currentIndex + 1);
   };
+
+  // 平板接实体键盘: 页面里没有输入框了,按键自己接(回车和原来输入框里一样 = 下一题)
+  useHardwareKeys(padOn && !sheetOpen, { onType: typeChar, onDelete: deleteChar, onEnter: handleInputNext });
 
   // PC 物理键盘作答:选择题按 1-4 或 A-D 直接选中(输入题里回车已另行处理)。
   // 走 ref 拿最新 handleSelect,避免 effect 每渲染重挂监听
@@ -378,6 +391,13 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
   const playsLeft = Math.max(MAX_PLAYS - playCount, 0);
   const chip = TYPE_CHIPS[currentQ.type];
   const keepFocus = (e: React.MouseEvent) => e.preventDefault();
+  const typedBox = (placeholder: string) => (
+    <div className="eh-cs-typed" role="status" aria-label={inputValue ? `已经写了 ${inputValue}` : placeholder}>
+      {inputValue && <span className="eh-cs-typed-text">{inputValue}</span>}
+      <span className="eh-cs-typed-caret" aria-hidden="true" />
+      {!inputValue && <span className="eh-cs-typed-ph">{placeholder}</span>}
+    </div>
+  );
 
   // 选择题回车 = 下一题(和点「下一题」同一个动作);最后一题回车不交卷,交卷要自己点
   goNextRef.current = () => { if (currentIndex < totalQuestions - 1) jumpTo(currentIndex + 1); };
@@ -411,8 +431,8 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
     <MotionConfig reducedMotion="user">
     <ChoiceEnter active={phase === 'testing' && isChoice && !isLast} sheetOpenRef={sheetOpenRef} goNextRef={goNextRef} />
     <div className="eh-root eh-cs eh-cs-exam">
-      <StageBridge count={`${currentIndex + 1}/${totalQuestions}`} progress={doneCount / totalQuestions} onSide={setSideShown} />
-      <div className="eh-cs-grid">
+      <StageBridge count={`${currentIndex + 1}/${totalQuestions}`} progress={doneCount / totalQuestions} onSide={padOn ? undefined : setSideShown} />
+      <div ref={setGridEl} className={`eh-cs-grid${padOn ? ' is-pad' : ''}`}>
         <div className="eh-cs-main">
           {/* 进度: 做了几题。在分类学习里顶栏和步骤条已经写着,这里不再写一遍 */}
           {!inStage && (
@@ -441,6 +461,17 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
             >
               <div className="eh-cs-qhead">
                 <span className={`eh-chip ${chip.tone}`}>{chip.label}</span>
+                {padOn && (
+                  <button
+                    type="button"
+                    data-cs-sheet-btn=""
+                    onClick={() => setSheetOpen(true)}
+                    aria-label={`题号: 做了 ${doneCount} 题,共 ${totalQuestions} 题`}
+                    className="eh-cs-qnum"
+                  >
+                    题号 <span className="eh-num">{doneCount}/{totalQuestions}</span>
+                  </button>
+                )}
                 <span className={`eh-cs-clock${low ? ' is-low' : ''}`} role="timer" aria-label={`还剩 ${formatTime(timeLeft)}`}>
                   <ClockGlyph />{formatTime(timeLeft)}
                 </span>
@@ -498,16 +529,18 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
                       {playsLeft > 0 ? <>还能听 <b className="eh-num">{playsLeft}</b> 次</> : `${MAX_PLAYS} 次都听完了,凭记忆写`}
                     </div>
                   </div>
-                  <input
-                    {...imeSafeInputProps()}
-                    ref={inputRef}
-                    value={inputValue}
-                    onChange={e => setInputValue(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && !e.nativeEvent.isComposing && handleInputNext()}
-                    placeholder="写下听到的单词"
-                    aria-label="写下听到的单词"
-                    className="eh-field eh-cs-answer"
-                  />
+                  {padOn ? typedBox('写下听到的单词') : (
+                    <input
+                      {...imeSafeInputProps()}
+                      ref={inputRef}
+                      value={inputValue}
+                      onChange={e => setInputValue(e.target.value)}
+                      onKeyDown={e => e.key === 'Enter' && !e.nativeEvent.isComposing && handleInputNext()}
+                      placeholder="写下听到的单词"
+                      aria-label="写下听到的单词"
+                      className="eh-field eh-cs-answer"
+                    />
+                  )}
                 </>
               )}
 
@@ -518,16 +551,18 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
                     <EhMeaning word={currentQ.word} className="eh-cs-prompt-cn" />
                     <SpellHint word={currentQ.word.word} />
                   </div>
-                  <input
-                    {...imeSafeInputProps()}
-                    ref={inputRef}
-                    value={inputValue}
-                    onChange={e => setInputValue(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && !e.nativeEvent.isComposing && handleInputNext()}
-                    placeholder="在这里写"
-                    aria-label="写出这个单词"
-                    className="eh-field eh-cs-answer"
-                  />
+                  {padOn ? typedBox('在这里写') : (
+                    <input
+                      {...imeSafeInputProps()}
+                      ref={inputRef}
+                      value={inputValue}
+                      onChange={e => setInputValue(e.target.value)}
+                      onKeyDown={e => e.key === 'Enter' && !e.nativeEvent.isComposing && handleInputNext()}
+                      placeholder="在这里写"
+                      aria-label="写出这个单词"
+                      className="eh-field eh-cs-answer"
+                    />
+                  )}
                 </>
               )}
             </motion.article>
@@ -546,6 +581,16 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
               )}
             </div>
           )}
+          {padOn ? (
+            <LetterPad
+              onType={typeChar}
+              onDelete={deleteChar}
+              resetKey={currentQ.id}
+              action={isLast
+                ? { label: '交卷', tone: 'green', onPress: submitNow }
+                : { label: '下一题', onPress: handleInputNext }}
+            />
+          ) : (
           <div className="eh-row eh-gap-8">
             <button
               type="button"
@@ -575,6 +620,7 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
               </button>
             )}
           </div>
+          )}
           {isChoice && <div className="eh-cs-dock-hint eh-cs-fine eh-cs-block">按 1–4 或 A–D 直接选</div>}
         </div>
 
@@ -629,7 +675,8 @@ export default function GroupExamPhase({ words, onPass, onRetry, onRelearn, pass
 }
 
 /** 看中文写单词的提示: 「s 开头 · 7 个字母」(短语写几个词) */
-function SpellHint({ word }: { word: string }) {
+function SpellHint({ word: raw }: { word: string }) {
+  const word = foldTypography(raw);
   const parts = word.trim().split(/\s+/);
   const letters = word.replace(/\s+/g, '').length;
   return (

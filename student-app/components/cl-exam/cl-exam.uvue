@@ -2,7 +2,8 @@
 	<!-- 分类记忆第三步「过关检测」(网页 components/classify/GroupExamPhase.tsx + styles/pages/classify-steps.css 过关检测那段)。
 	     一组每个词一道题: 英译中 3 成、中译英 3 成、听音写 2 成、看中文写 2 成(出题在 common/classify.ts generateQuestions);
 	     每题 15 秒、整卷一起倒计时,切出 App 时不走表,到 0 自己交卷;听音题最多听 3 次(真出声了才算一次);
-	     当场不说对错,交了卷一起看(成绩页是外壳里的 cl-victory)。换题 / 键盘弹出收起 350ms 内的点击不算。 -->
+	     当场不说对错,交了卷一起看(成绩页是外壳里的 cl-victory)。换题 350ms 内的点击不算。
+	     写单词的题用页面里的键盘 cl-keys(2026-12-26),不弹系统键盘;这时主按钮在键盘右下角、「题号」在题卡右上角。 -->
 	<view class="ce-root" :style="{ flexDirection: sideOn ? 'row' : 'column', justifyContent: sideOn ? 'center' : 'flex-start' }" @touchstart="emit('touch')">
 		<view class="ce-col" :style="{ width: colW + 'px', flex: sideOn ? 'none' : '1' }">
 			<scroll-view class="ce-scroll" :style="{ width: colW + 'px', flex: sideOn ? '0 1 auto' : '1' }" direction="vertical" :show-scrollbar="false">
@@ -11,6 +12,7 @@
 						<view class="eh-row ce-qhead">
 							<view :class="'ce-chip ce-chip-' + chipTone"><text :class="'ce-chip-t ce-chip-t-' + chipTone">{{ chipLabel }}</text></view>
 							<view class="eh-grow" />
+							<view v-if="isTyped && !sideOn" class="ce-qnum" hover-class="eh-press" @click="openSheet"><text class="ce-qnum-t">题号 {{ doneCount }}/{{ total }}</text></view>
 							<view :class="low ? 'eh-row ce-clock ce-clock-low' : 'eh-row ce-clock'">
 								<view class="ce-clk" :style="{ borderColor: low ? '#C62828' : '#2B2118' }">
 									<view class="ce-clk-h" :style="{ backgroundColor: low ? '#C62828' : '#2B2118' }" />
@@ -46,10 +48,10 @@
 								<text v-if="playsLeft > 0" class="ce-plays ce-mt8"><text class="ce-plays">还能听 </text><text class="ce-plays ce-plays-b">{{ playsLeft }}</text><text class="ce-plays"> 次</text></text>
 								<text v-else class="ce-plays ce-mt8">{{ MAX_PLAYS }} 次都听完了,凭记忆写</text>
 							</view>
-							<view :class="inputOn ? 'ce-ansbox ce-ansbox-on' : 'ce-ansbox'">
-								<input :id="'ce-in-' + q.id" :key="'in-' + q.id" class="ce-answer" type="text" :value="inputValue" :focus="focusOn" confirm-type="next"
-									placeholder="写下听到的单词" placeholder-style="font-size: 16px; color: #7A6655; font-weight: 600; text-align: center;" :adjust-position="true" :hold-keyboard="true"
-									@input="onInput" @confirm="tapInputNext" @focus="onFocus" @blur="onBlur" />
+							<view class="ce-ansbox ce-ansbox-on">
+								<text v-if="inputValue != ''" class="ce-answer">{{ inputValue }}</text>
+								<view class="ce-caret" />
+								<text v-if="inputValue == ''" class="ce-ph">写下听到的单词</text>
 							</view>
 						</template>
 
@@ -59,10 +61,10 @@
 								<text class="ce-cn eh-text-center" :style="{ fontSize: cnSize + 'px', lineHeight: Math.round(cnSize * 1.3) + 'px' }"><text v-if="qMean.pos != ''" class="ce-cnpos" :style="{ fontSize: Math.round(cnSize * 0.62) + 'px' }">{{ qMean.pos + ' ' }}</text><text class="ce-cn" :style="{ fontSize: cnSize + 'px', lineHeight: Math.round(cnSize * 1.3) + 'px' }">{{ qMean.text }}</text></text>
 								<text class="ce-hint ce-mt4"><text class="ce-hint-w">{{ q.word.word.charAt(0) }}</text><text class="ce-hint"> 开头 · {{ hintRest }}</text></text>
 							</view>
-							<view :class="inputOn ? 'ce-ansbox ce-ansbox-on' : 'ce-ansbox'">
-								<input :id="'ce-in-' + q.id" :key="'in-' + q.id" class="ce-answer" type="text" :value="inputValue" :focus="focusOn" confirm-type="next"
-									placeholder="在这里写" placeholder-style="font-size: 16px; color: #7A6655; font-weight: 600; text-align: center;" :adjust-position="true" :hold-keyboard="true"
-									@input="onInput" @confirm="tapInputNext" @focus="onFocus" @blur="onBlur" />
+							<view class="ce-ansbox ce-ansbox-on">
+								<text v-if="inputValue != ''" class="ce-answer">{{ inputValue }}</text>
+								<view class="ce-caret" />
+								<text v-if="inputValue == ''" class="ce-ph">在这里写</text>
 							</view>
 						</template>
 					</view>
@@ -70,20 +72,24 @@
 			</scroll-view>
 
 			<!-- 主按钮(手机上贴屏幕底,拇指够得着) -->
-			<view v-if="cur != null" class="ce-dock" :style="{ width: colW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px', paddingTop: (sideOn ? 14 : 10) + 'px', paddingBottom: (sideOn ? 32 : (14 + bottomInset)) + 'px' }">
+			<view v-if="cur != null" class="ce-dock" :style="{ width: colW + 'px', paddingLeft: (isTyped ? 4 : padX) + 'px', paddingRight: (isTyped ? 4 : padX) + 'px', paddingTop: (sideOn ? 14 : (isTyped ? 2 : 10)) + 'px', paddingBottom: (sideOn ? 24 : ((isTyped ? 6 : 14) + bottomInset)) + 'px' }">
 				<view v-if="isLast && remaining > 0" class="eh-row eh-wrap ce-dockline">
 					<text class="ce-dockline-t"><text class="ce-dockline-t">还有 </text><text class="ce-dockline-t ce-b">{{ remaining }}</text><text class="ce-dockline-t"> 题没做{{ firstTodo < 0 ? '(就是这一题)' : '' }}</text></text>
 					<view v-if="firstTodo >= 0" class="ce-gobtn" hover-class="eh-press" @click="jumpTo(firstTodo)"><text class="ce-gobtn-t">去第 {{ firstTodo + 1 }} 题</text></view>
 				</view>
-				<view class="eh-row">
+				<!-- 键盘和按钮用 v-show 换着显示,不拆元素(安卓上拆掉带 hover-class 的按钮,同一位置的新按钮会吞掉第一下点击) -->
+				<view v-show="isTyped">
+					<cl-keys :action-label="isLast ? '交卷' : '下一题'" :tone="isLast ? 'green' : 'primary'" :reset-key="'q' + q.id"
+						@type="onType" @del="onDel" @action="onKeysAction" />
+				</view>
+				<view v-show="!isTyped" class="eh-row">
 					<view v-if="!sideOn" class="eh-btn eh-btn-ghost ce-lg ce-sheetbtn" hover-class="eh-press" @click="openSheet">
 						<text class="ce-bt-ink">题号 </text><text class="ce-sheetbtn-n">{{ doneCount }}/{{ total }}</text>
 					</view>
 					<view v-if="isLast" class="eh-btn eh-btn-green ce-lg eh-grow" hover-class="eh-btn-down" @click="submitNow"><text class="eh-btn-t">交卷</text></view>
-					<view v-else-if="isChoice" :class="curAnswered ? 'eh-btn eh-btn-primary ce-lg eh-grow' : 'eh-btn eh-btn-ghost ce-lg eh-grow'" :hover-class="curAnswered ? 'eh-btn-down' : 'eh-press'" @click="jumpTo(index + 1)">
+					<view v-else :class="curAnswered ? 'eh-btn eh-btn-primary ce-lg eh-grow' : 'eh-btn eh-btn-ghost ce-lg eh-grow'" :hover-class="curAnswered ? 'eh-btn-down' : 'eh-press'" @click="jumpTo(index + 1)">
 						<text :class="curAnswered ? 'eh-btn-t' : 'ce-bt-ink'">{{ curAnswered ? '下一题' : '先跳过这题' }}</text>
 					</view>
-					<view v-else class="eh-btn eh-btn-primary ce-lg eh-grow" hover-class="eh-btn-down" @click="tapInputNext"><text class="eh-btn-t">下一题</text></view>
 				</view>
 			</view>
 		</view>
@@ -146,9 +152,6 @@
 	import { screen } from '@/common/screen'
 	import { isDevBuild } from '@/common/env'
 	import { playCounted, stop } from '@/common/audio'
-	// #ifdef APP
-	import { noSuggest } from '@/uni_modules/eh-no-suggest'
-	// #endif
 
 	const props = defineProps<{
 		words: Word[]
@@ -195,16 +198,12 @@
 	const timeLeft = ref(props.words.length * PER_QUESTION)
 	const playCount = ref(0)
 	const sheetOpen = ref(false)
-	const focusOn = ref(false)
-	const inputOn = ref(false)
 	const finished = ref(false)
 
 	let shownAt = Date.now()
-	let shiftAt = 0
 	let clockTimer = 0
 	let pickTimer = 0
 	let autoTimer = 0
-	let focusTimer = 0
 	/** 听音次数的真源(点的那一刻要读到最新值,连点两下不能双双放行) */
 	let plays = 0
 
@@ -290,20 +289,8 @@
 
 	// ---- 防误触 ----
 	function tooSoon(): boolean {
-		const now = Date.now()
-		return now - shownAt < 350 || now - shiftAt < 350
+		return Date.now() - shownAt < 350
 	}
-	/** 关掉输入法联想和自动大写(网页 imeSafeInputProps 同一个目的): 联想栏会直接给出答案,iOS 会把 nice 改成 Nice 判错 */
-	function guardInput() {
-		if (cur.value == null || isChoice.value) return
-		// #ifdef APP
-		noSuggest('ce-in-' + q.value.id)
-		// #endif
-	}
-	function onFocus() { inputOn.value = true; focusOn.value = true; shiftAt = Date.now(); guardInput() }
-	// 失焦不算「布局刚动过」: 失焦往往就是孩子点了「交卷 / 下一题」那一下引起的(iOS 先失焦再收到点击),
-	// 记成刚动过会把这一下吞掉,要点两次才有反应
-	function onBlur() { inputOn.value = false; focusOn.value = false }
 	function noop() {}
 
 	// ---- 上报给外壳(顶栏写第几题、步骤条走进度) ----
@@ -324,9 +311,21 @@
 		const v = inputValue.value.trim()
 		if (v != '') setAnswer(q.value.id, v)
 	}
-	function onInput(e: UniInputEvent) {
+	const isTyped = computed((): boolean => cur.value != null && !isChoice.value)
+	/** 键盘打进来的一个字符 / 删一个 */
+	function onType(ch: string) {
 		emit('touch')
-		inputValue.value = e.detail.value
+		if (inputValue.value.length < 120) inputValue.value = inputValue.value + ch
+	}
+	function onDel() {
+		emit('touch')
+		const v = inputValue.value
+		if (v.length > 0) inputValue.value = v.substring(0, v.length - 1)
+	}
+	function onKeysAction() {
+		emit('touch')
+		if (isLast.value) submitNow()
+		else tapInputNext()
 	}
 	/** 换到第 i 题。换题时刻和输入框里的字当场换掉,不等 watch:
 	 *  安卓键盘按一下「下一项」会连着来两个 confirm(间隔 1ms),等 watch 跑的话第二个会把上一题的字存进新题再跳一题 */
@@ -360,8 +359,6 @@
 		if (index.value < total.value - 1) goTo(index.value + 1)
 	}
 	function openSheet() {
-		focusOn.value = false
-		uni.hideKeyboard()
 		sheetOpen.value = true
 	}
 	function closeSheet() { sheetOpen.value = false }
@@ -386,8 +383,6 @@
 		saveInput()
 		finished.value = true
 		sheetOpen.value = false
-		focusOn.value = false
-		uni.hideKeyboard()
 		if (clockTimer != 0) { clearInterval(clockTimer); clockTimer = 0 }
 		cancelAuto()
 		stop()
@@ -420,19 +415,9 @@
 		plays = 0
 		playCount.value = 0
 		cancelAuto()
-		if (focusTimer != 0) { clearTimeout(focusTimer); focusTimer = 0 }
 		if (cur.value == null) return
 		inputValue.value = answers.value.get(q.value.id) ?? ''
 		const t = q.value.type
-		if (t == 'listening' || t == 'spelling') {
-			// 自动弹键盘(和网页一样);由此引起的布局位移误触由 tooSoon 挡
-			focusOn.value = false
-			focusTimer = setTimeout(() => { focusTimer = 0; guardInput(); if (!sheetOpen.value && !finished.value) focusOn.value = true }, 100)
-		} else {
-			// 选择题不用打字: 上一题弹出来的键盘收掉(不收的话题目被顶上去,点的位置和看到的对不上)
-			focusOn.value = false
-			uni.hideKeyboard()
-		}
 		if (t == 'listening' && !finished.value) {
 			const w = q.value.word
 			autoTimer = setTimeout(() => { autoTimer = 0; playCounted(w.word, w.id, 1, heard) }, 400)
@@ -465,7 +450,6 @@
 	onUnmounted(() => {
 		if (clockTimer != 0) clearInterval(clockTimer)
 		if (pickTimer != 0) clearTimeout(pickTimer)
-		if (focusTimer != 0) clearTimeout(focusTimer)
 		cancelAuto()
 		stop()
 	})
@@ -502,7 +486,7 @@
 	.ce-clk-h { position: absolute; width: 2px; height: 5px; left: 4.5px; top: 1.5px; border-radius: 1px; }
 	.ce-clk-m { position: absolute; width: 3.5px; height: 2px; left: 5px; top: 5px; border-radius: 1px; }
 
-	.ce-prompt { align-items: center; padding-top: 14px; padding-bottom: 10px; margin-top: 14px; }
+	.ce-prompt { align-items: center; padding-top: 8px; padding-bottom: 4px; margin-top: 6px; }
 	.ce-bigword { font-family: 'BoardWord'; font-weight: 700; color: $ink; text-align: center; }
 	.ce-cn { font-weight: 700; color: $ink; }
 	.ce-cnpos { font-weight: 700; color: $ink3; }
@@ -520,13 +504,17 @@
 	.ce-opt-pos { font-size: 13px; font-weight: 600; color: $ink3; }
 	.ce-opt-en { font-family: 'BoardWord'; font-size: 19px; line-height: 24px; font-weight: 700; color: $ink; }
 
-	.ce-listen { align-items: center; padding-top: 6px; margin-top: 14px; }
+	.ce-listen { align-items: center; padding-top: 4px; margin-top: 8px; }
 	.ce-plays { font-size: 13px; font-weight: 600; color: $ink2; }
 	.ce-plays-b { font-weight: 700; color: $ink; font-family: 'HQNum'; }
 	/* 边框画在外面这层: iOS 上输入框自己换 class(聚焦变橙)会把边框和字的样式弄丢,打的字只显示第一个 */
-	.ce-ansbox { height: 60px; margin-top: 14px; border-radius: 16px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper; }
+	.ce-ansbox { flex-direction: row; align-items: center; justify-content: center; padding: 0 12px; height: 56px; margin-top: 10px; border-radius: 16px; border-width: 2px; border-style: solid; border-color: $edge; background-color: $paper; }
 	.ce-ansbox-on { border-color: $orange; }
-	.ce-answer { flex: 1; text-align: center; font-family: 'BoardWord'; font-size: 24px; font-weight: 700; color: $ink; padding: 0 14px; }
+	.ce-answer { flex: 0 1 auto; text-align: center; font-family: 'BoardWord'; font-size: 24px; font-weight: 700; color: $ink; }
+	.ce-caret { width: 2px; height: 28px; border-radius: 1px; background-color: $orange; margin-left: 1px; }
+	.ce-ph { font-size: 16px; font-weight: 600; color: $ink3; margin-left: 6px; }
+	.ce-qnum { height: 30px; justify-content: center; padding: 0 10px; border-radius: 15px; border-width: 1px; border-style: solid; border-color: $edge; background-color: $paper; margin-right: 8px; }
+	.ce-qnum-t { font-size: 13px; font-weight: 700; color: $ink2; }
 
 	.ce-dock { flex-direction: column; }
 	.ce-lg { height: 58px; }

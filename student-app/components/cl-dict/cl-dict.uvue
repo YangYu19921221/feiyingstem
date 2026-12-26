@@ -2,11 +2,12 @@
 	<!-- 分类记忆第二步「听写」(网页 components/classify/DictationPhase.tsx + styles/pages/classify-steps.css)。
 	     听发音写单词,一个字母一格;第一次写错 → 看正确写法照着写 N 遍;一轮写完错的再来一轮,直到全对。
 	     只认每个词第一次写的结果;第一次写之前想了 40 秒、15 秒没打字 → 问「卡住了吗」(每个词只问一次,上报给老师)。
-	     配图只露上面 62%(图里下面画着单词,交卷后才滑上来);有几张单词画得太靠上的不用(common/dictationArtUnsafe)。 -->
+	     配图只露上面 62%(图里下面画着单词,交卷后才滑上来);有几张单词画得太靠上的不用(common/dictationArtUnsafe)。
+	     打字用页面里的键盘 cl-keys(2026-12-26): 系统键盘换一个词收一次弹一次,页面跟着跳。主按钮在键盘右下角。 -->
 	<view class="cd-root" :style="{ flexDirection: sideOn ? 'row' : 'column', justifyContent: sideOn ? 'center' : 'flex-start' }" @touchstart="emit('touch')">
 		<view class="cd-col" :style="{ width: colW + 'px', flex: sideOn ? 'none' : '1' }">
 			<scroll-view class="cd-scroll" :style="{ width: colW + 'px', flex: sideOn ? '0 1 auto' : '1' }" direction="vertical" :show-scrollbar="false">
-				<view class="cd-inner" :style="{ width: colW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px', paddingTop: (sideOn ? 18 : 6) + 'px' }">
+				<view class="cd-inner" :style="{ width: colW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px', paddingTop: (sideOn ? 12 : 4) + 'px' }">
 					<!-- 一轮写完 -->
 					<view v-if="showRoundSummary" class="cd-card cd-round" :style="{ width: Math.min(560, cardW) + 'px', alignSelf: 'center', marginTop: '14px' }">
 						<image class="cd-roundart" :src="asset('/eh/art/result-good.webp')" mode="aspectFit" />
@@ -23,7 +24,7 @@
 						<view v-if="round > 1 && !sideOn" class="cd-roundtag"><text class="cd-roundtag-t">第 {{ round }} 轮 · 刚才错的再写一遍</text></view>
 						<view :key="'w-' + round + '-' + card.id" class="cd-card" :style="{ padding: cardPad }">
 							<!-- 配图(只露上半截)+ 喇叭在右下角;没有图就是一个声音台 -->
-							<view v-if="artUrl != ''" class="cd-art" :style="{ width: artW + 'px', height: (artW * 0.62) + 'px', alignSelf: 'center' }">
+							<view v-if="artUrl != '' && !retryMode" class="cd-art" :style="{ width: artW + 'px', height: (artW * 0.62) + 'px', alignSelf: 'center' }">
 								<view class="cd-artwin" :style="{ width: artW + 'px', height: (artW * 0.62) + 'px' }">
 									<image class="cd-artimg" :src="artUrl" mode="aspectFill" :style="{ width: artW + 'px', height: artW + 'px', top: submitted ? (-(artW * 0.38) + 'px') : '0px' }" @error="artBroken" />
 								</view>
@@ -31,7 +32,7 @@
 									<cl-speak :size="56" :disabled="false" :ring="true" @tap="say" />
 								</view>
 							</view>
-							<view v-else class="cd-stage" :style="{ height: stageH + 'px' }">
+							<view v-else-if="!retryMode" class="cd-stage" :style="{ height: stageH + 'px' }">
 								<view v-for="r in RINGS" :key="r" class="cd-ring" :style="ringStyle(r)" />
 								<cl-speak :size="84" :disabled="false" :ring="true" @tap="say" />
 							</view>
@@ -44,12 +45,15 @@
 							<view v-if="retryMode" :class="retryPassed ? 'cd-fb cd-fb-ok' : 'cd-fb cd-fb-no'">
 								<text :class="retryPassed ? 'cd-fbt cd-fbt-ok' : 'cd-fbt cd-fbt-no'">{{ retryPassed ? ('写好 ' + copyRequired + ' 遍了,记住它') : (firstInput != '' ? ('差一点,' + copyTitle) : copyTitle) }}</text>
 								<text v-if="!retryPassed && firstInput != ''" class="cd-you"><text class="cd-you">你写的 </text><text class="cd-you cd-strike">{{ firstInput }}</text></text>
-								<view class="cd-mt6"><cl-word :word="card.word" :syllables="card.syllables" :size="bigWordSize" :center="true" ink="" /></view>
-								<view class="cd-mt6"><cl-ipa :phonetic="card.phonetic" mode="line" :size="17" :center="true" /></view>
+								<view class="eh-row cd-wordline">
+									<view class="cd-wordbox"><cl-word :word="card.word" :syllables="card.syllables" :size="bigWordSize" :center="true" ink="" /></view>
+									<view class="cd-ml10"><cl-speak :size="44" :disabled="false" :ring="false" @tap="say" /></view>
+								</view>
+								<view v-if="!tight" class="cd-mt6"><cl-ipa :phonetic="card.phonetic" mode="line" :size="17" :center="true" /></view>
 							</view>
 
-							<!-- 字母格: 透明输入框盖在上面,点哪里都能打字 -->
-							<view class="cd-type" @click="focusNow">
+							<!-- 字母格: 下面的键盘打一个亮一格 -->
+							<view class="cd-type">
 								<view class="eh-row eh-wrap cd-slots" :style="{ justifyContent: 'center' }">
 									<view v-for="g in groupsView" :key="'g' + g.index" class="eh-row cd-gwrap">
 										<view v-if="g.index > 0" class="cd-space" :style="{ width: (tile * 0.62) + 'px', height: (tile * 1.24) + 'px', paddingBottom: (tile * 1.24 * 0.16) + 'px' }">
@@ -62,24 +66,23 @@
 										</view>
 									</view>
 								</view>
-								<input v-if="typing" id="cd-in" class="cd-input" type="text" :value="typedValue" :maxlength="maxLen" :focus="focusOn" confirm-type="done"
-									:adjust-position="true" :hold-keyboard="true" @input="onInput" @confirm="onConfirm" @blur="focusOn = false" @focus="onInputFocus" />
 							</view>
 
-							<text v-if="!submitted" class="cd-hint eh-text-center">{{ letters }} 个字母{{ isPhraseWord ? ' · 词和词之间要打空格' : '' }}</text>
+							<view v-if="!submitted && !stuckShown" class="eh-row cd-hintrow">
+								<text class="cd-hint">{{ letters }} 个字母{{ isPhraseWord ? ' · 词之间要空格' : '' }}</text>
+								<view class="cd-giveup" hover-class="eh-press" @click="giveUp"><text class="cd-giveup-t">不会,看答案</text></view>
+							</view>
+							<!-- 卡住了吗: 就换在这一行,不另占地方 -->
+							<view v-if="stuckShown" class="eh-row cd-hintrow">
+								<text class="cd-hint cd-stuckq">卡住了吗?</text>
+								<view class="cd-mini cd-mini-sky" hover-class="eh-press" @click="relisten"><text class="cd-mini-t cd-mini-t-sky">再听一遍</text></view>
+								<view class="cd-mini" hover-class="eh-press" @click="giveUp"><text class="cd-mini-t">不会,看答案</text></view>
+							</view>
 							<view v-if="retryMode && !retryPassed" class="eh-row cd-copy">
 								<text class="cd-copy-t">照着写 {{ copyRequired }} 遍</text>
 								<view v-for="k in copyDots" :key="k" :class="k <= copyDone ? 'cd-dot cd-dot-on' : 'cd-dot'" />
 							</view>
 
-							<!-- 卡住了吗 -->
-							<view v-if="stuckShown" class="eh-row cd-stuck">
-								<image class="cd-stuckart" :src="asset('/eh/art/tutor.webp')" mode="aspectFit" />
-								<view class="eh-grow">
-									<text class="eh-h3">这个词想了好一会儿了,卡住了吗?</text>
-									<text class="eh-t-sm cd-mt2">再听一遍,或者看答案照着写,都比一直空着强。</text>
-								</view>
-							</view>
 
 							<view v-if="submitted && isCorrect" class="cd-fb cd-fb-ok">
 								<text class="cd-fbt cd-fbt-ok">拼对了!</text>
@@ -90,29 +93,10 @@
 				</view>
 			</scroll-view>
 
-			<!-- 主按钮: 写好了 → 写好第 N 遍 → 下一个,一直在这个位置(换状态后 350ms 内的点击不算) -->
-			<view v-if="!showRoundSummary && cur != null" class="cd-dock" :style="{ width: colW + 'px', paddingLeft: padX + 'px', paddingRight: padX + 'px', paddingTop: (sideOn ? 14 : 12) + 'px', paddingBottom: (sideOn ? 32 : (14 + bottomInset)) + 'px' }">
-				<template v-if="!submitted && !stuckShown">
-					<view :class="userInput.length == 0 ? 'eh-btn eh-btn-off cd-lg' : 'eh-btn eh-btn-primary cd-lg'" hover-class="eh-btn-down" @click="tapSubmit">
-						<text :class="userInput.length == 0 ? 'eh-btn-t-off' : 'eh-btn-t'">写好了</text>
-					</view>
-					<view class="cd-textbtn" hover-class="eh-press" @click="giveUp"><text class="cd-textbtn-t">不会,看答案(算没拼对)</text></view>
-				</template>
-				<view v-if="stuckShown" class="eh-row cd-two">
-					<view class="eh-btn eh-btn-sky cd-lg eh-grow" hover-class="eh-btn-down" @click="relisten">
-						<image class="cd-btnico" src="/static/icons/speaker-white.png" mode="aspectFit" />
-						<text class="eh-btn-t">再听一遍</text>
-					</view>
-					<view class="eh-btn eh-btn-ghost cd-lg eh-grow cd-ml10" hover-class="eh-press" @click="giveUp">
-						<text class="eh-btn-t-ink">不会,看答案</text>
-					</view>
-				</view>
-				<view v-if="retryMode && !retryPassed" :class="retryInput.length == 0 ? 'eh-btn eh-btn-off cd-lg' : 'eh-btn eh-btn-primary cd-lg'" hover-class="eh-btn-down" @click="tapRetry">
-					<text :class="retryInput.length == 0 ? 'eh-btn-t-off' : 'eh-btn-t'">写好第 {{ copyDone + 1 }} 遍</text>
-				</view>
-				<view v-if="retryPassed || (submitted && isCorrect)" class="eh-btn eh-btn-green cd-lg" hover-class="eh-btn-down" @click="tapNext">
-					<text class="eh-btn-t">下一个</text>
-				</view>
+			<!-- 键盘 + 主按钮: 写好了 → 写好第 N 遍 → 下一个,一直在右下角(换状态后 350ms 内的点击不算) -->
+			<view v-if="!showRoundSummary && cur != null" class="cd-dock" :style="{ width: colW + 'px', paddingLeft: '4px', paddingRight: '4px', paddingBottom: (sideOn ? 24 : (6 + bottomInset)) + 'px' }">
+				<cl-keys :action-label="actionLabel" :action-off="actionOff" :tone="actionTone" :typing="typing" :reset-key="'w-' + round + '-' + card.id"
+					@type="onType" @del="onDel" @action="onAction" />
 			</view>
 		</view>
 
@@ -155,14 +139,11 @@
 
 <script setup lang="ts">
 	import { type Word, type DictResult, EMPTY_WORD, meaningParts, type MeanParts, letterCount } from '@/common/classify'
-	import { normalizeAnswer } from '@/common/normalizeAnswer'
+	import { normalizeAnswer, foldTypography } from '@/common/normalizeAnswer'
 	import { isDictationArtSafe } from '@/common/dictationArtUnsafe'
 	import { asset, apiOrigin } from '@/common/env'
 	import { screen } from '@/common/screen'
 	import { play, stop } from '@/common/audio'
-	// #ifdef APP
-	import { noSuggest } from '@/uni_modules/eh-no-suggest'
-	// #endif
 
 	const props = defineProps<{
 		words: Word[]
@@ -193,10 +174,12 @@
 	const padX = computed((): number => (sideOn.value ? 0 : 16))
 	const cardW = computed((): number => colW.value - padX.value * 2)
 	const wideCard = computed((): boolean => cardW.value >= 640 - 32)
-	const cardPad = computed((): string => (contW.value >= 640 ? '26px 32px 28px' : '20px 18px'))
-	const cardInnerW = computed((): number => cardW.value - (contW.value >= 640 ? 64 : 36) - 2)
-	const stageH = computed((): number => (retryMode.value ? 112 : (contW.value >= 640 ? 170 : 148)))
-	const bigWordSize = computed((): number => (contW.value >= 640 ? 48 : 40))
+	const cardPad = computed((): string => (tight.value ? '10px 12px' : (contW.value >= 640 ? '18px 24px' : '14px 14px 12px')))
+	const cardInnerW = computed((): number => cardW.value - (tight.value ? 24 : (contW.value >= 640 ? 48 : 28)) - 2)
+	const stageH = computed((): number => Math.max(86, Math.min(148, props.areaH - 452)))
+	/** 矮屏(可用高度不到 600): 卡片收紧一点 */
+	const tight = computed((): boolean => props.areaH < 600)
+	const bigWordSize = computed((): number => (tight.value ? 28 : (contW.value >= 640 ? 44 : 32)))
 	const mapCellW = computed((): number => Math.floor((sideW.value - 34 - 24) / 5))  // 34 = 卡片左右内边距 16+16 + 边框 1+1
 
 	// ---- 状态 ----
@@ -216,7 +199,6 @@
 	const showRoundSummary = ref(false)
 	const roundCorrectCount = ref(0)
 	const stuckAsk = ref(false)
-	const focusOn = ref(false)
 	const broken = ref<string[]>([])
 	const autoPct = ref(0)
 
@@ -228,7 +210,6 @@
 	let stuckIds: number[] = []
 	let settledAt = 0
 	let playTimer = 0
-	let focusTimer = 0
 	let stuckTimer = 0
 	let roundTimer = 0
 	let autoTimer = 0
@@ -236,9 +217,11 @@
 
 	const cur = computed((): Word | null => (currentIndex.value < roundWords.value.length ? roundWords.value[currentIndex.value] : null))
 	const card = computed((): Word => cur.value ?? EMPTY_WORD)
-	const maxLen = computed((): number => card.value.word.length)
-	const letters = computed((): number => letterCount(card.value.word))
-	const isPhraseWord = computed((): boolean => card.value.word.indexOf(' ') >= 0)
+	/** 要打出来的样子: 弯引号、长横线、连写 ﬁ 换成键盘打得出的字符,格子数按它算 */
+	const target = computed((): string => foldTypography(card.value.word))
+	const maxLen = computed((): number => target.value.length)
+	const letters = computed((): number => letterCount(target.value))
+	const isPhraseWord = computed((): boolean => target.value.indexOf(' ') >= 0)
 	const meanParts = computed((): MeanParts => meaningParts(card.value))
 	const typing = computed((): boolean => !submitted.value || (retryMode.value && !retryPassed.value))
 	const typedValue = computed((): string => (retryMode.value ? retryInput.value : userInput.value))
@@ -300,14 +283,11 @@
 		}
 		return out
 	})
-	/** 图的大小跟着屏幕高度走(网页: 宽 = (屏高 - 470) × 1.613,最大 300;拼错要照着写时缩小给正确写法让地方) */
+	/** 图的大小跟着可用高度走: 下面常驻着键盘(≈220),剩下的给卡片(网页 classify-pad.css 同一个算法) */
 	const artW = computed((): number => {
-		const H = screen.height
-		const big = contW.value >= 860
-		let w = 0
-		if (retryMode.value) w = Math.min(cardInnerW.value, big ? 250 : 210, (H - (big ? 600 : 640)) * 1.613)
-		else w = Math.min(cardInnerW.value, big ? 390 : 300, (H - (big ? 500 : 470)) * 1.613)
-		return Math.round(Math.max(retryMode.value ? 120 : 150, w))
+		const max = contW.value >= 860 ? 390 : 340
+		const w = Math.min(cardInnerW.value, max, (props.areaH - 456) * 1.613)
+		return Math.round(Math.max(props.areaH <= 560 ? 104 : 128, w))
 	})
 
 	// ---- 声音台的同心圆(网页用 repeating-radial-gradient,App 没有,画几个圈) ----
@@ -318,7 +298,7 @@
 
 	// ---- 字母格 ----
 	const tile = computed((): number => {
-		const w = card.value.word
+		const w = target.value
 		const parts = w.split(' ')
 		let longest = 0
 		for (const g of parts) longest = Math.max(longest, g.length)
@@ -333,7 +313,7 @@
 	})
 
 	function charInfo(at: number): TileView {
-		const correct = card.value.word.charAt(at)
+		const correct = target.value.charAt(at)
 		const u = userInput.value
 		if (at >= u.length) return { at: at, ch: correct, state: 'missing', first: false }
 		const uc = u.charAt(at)
@@ -342,7 +322,7 @@
 	}
 
 	const groupsView = computed((): GroupView[] => {
-		const w = card.value.word
+		const w = target.value
 		const parts = w.split(' ')
 		const typed = typedValue.value
 		const nextAt = typed.length
@@ -453,19 +433,12 @@
 	// ---- 发音 / 光标 ----
 	function sayWord(w: Word) { play(w.word, w.id, 0.75) }
 	function say() { sayWord(card.value) }
-	function focusNow() {
-		if (!typing.value) return
-		focusOn.value = false
-		setTimeout(() => { guardInput(); focusOn.value = true }, 30)
-	}
 	function autoPlay() {
 		if (playTimer != 0) clearTimeout(playTimer)
-		if (focusTimer != 0) clearTimeout(focusTimer)
 		if (cur.value == null || showRoundSummary.value) return
 		if (retryMode.value && retryPassed.value) return
 		const w = card.value
 		playTimer = setTimeout(() => { playTimer = 0; sayWord(w) }, 500)
-		focusTimer = setTimeout(() => { focusTimer = 0; focusNow() }, 600)
 	}
 
 	// ---- 卡住了吗(只在第一次写这个词、还没交的时候看) ----
@@ -488,9 +461,9 @@
 	}
 
 	// ---- 作答 ----
-	function onInput(e: UniInputEvent) {
+	/** 键盘打进来的一个字符 / 删一个(和网页 typeChar / deleteChar 一样) */
+	function setTyped(v: string) {
 		emit('touch')
-		const v = e.detail.value
 		const cut = v.length > maxLen.value ? v.substring(0, maxLen.value) : v
 		if (retryMode.value) {
 			if (!retryPassed.value) retryInput.value = cut
@@ -500,6 +473,11 @@
 		lastTypeAt = Date.now()
 		stuckAsk.value = false
 		userInput.value = cut
+	}
+	function onType(ch: string) { setTyped(typedValue.value + ch) }
+	function onDel() {
+		const v = typedValue.value
+		if (v.length > 0) setTyped(v.substring(0, v.length - 1))
 	}
 
 	function handleSubmit() {
@@ -521,9 +499,6 @@
 		if (!ok) {
 			addErr(w)
 			retryMode.value = true
-			setTimeout(() => { focusNow() }, 100)
-		} else {
-			focusOn.value = false
 		}
 	}
 
@@ -547,7 +522,6 @@
 		}
 		roundCorrectCount.value = roundWords.value.length - roundErrorWords.value.length
 		showRoundSummary.value = true
-		focusOn.value = false
 		autoPct.value = 0
 		const started = Date.now()
 		if (autoTimer != 0) clearInterval(autoTimer)
@@ -597,14 +571,11 @@
 			copyDone.value = next
 			if (next >= props.copyRequired) {
 				retryPassed.value = true
-				focusOn.value = false
 			} else {
 				retryInput.value = ''
-				setTimeout(() => { focusNow() }, 50)
 			}
 		} else {
 			retryInput.value = ''
-			focusNow()
 			// 抄错了: 次数不变,再读一遍
 			setTimeout(() => { sayWord(w) }, 200)
 		}
@@ -622,31 +593,34 @@
 		retryMode.value = true
 		setFirst(w.id, false)
 		addErr(w)
-		setTimeout(() => { focusNow() }, 100)
 	}
 
 	function relisten() {
 		lastTypeAt = Date.now()
 		stuckAsk.value = false
 		say()
-		setTimeout(() => { focusNow() }, 50)
 	}
 
 	function tapSubmit() { if (!tooSoon()) handleSubmit() }
 	function tapRetry() { if (!tooSoon()) handleRetry() }
 	function tapNext() { if (!tooSoon()) handleNext() }
-	/** 键盘上的「完成」: 没交卷时交卷,抄写时交这一遍;下一个要点按钮(和网页输入框里的回车只管交卷一样) */
-	/** 关掉输入法联想和自动大写(网页 imeSafeInputProps 同一个目的): 联想栏会直接给出答案,iOS 会把 nice 改成 Nice 判错 */
-	function guardInput() {
-		// #ifdef APP
-		noSuggest('cd-in')
-		// #endif
-	}
-	function onInputFocus() { focusOn.value = true; guardInput() }
-	function onConfirm() {
-		if (tooSoon()) return
-		if (!submitted.value) { if (userInput.value.length > 0) handleSubmit(); return }
-		if (retryMode.value && !retryPassed.value) handleRetry()
+	// ---- 键盘右下角的主按钮 ----
+	const actionLabel = computed((): string => {
+		if (retryMode.value && !retryPassed.value) return '写好第 ' + (copyDone.value + 1) + ' 遍'
+		if (retryPassed.value || (submitted.value && isCorrect.value)) return '下一个'
+		return '写好了'
+	})
+	const actionOff = computed((): boolean => {
+		if (retryMode.value && !retryPassed.value) return retryInput.value.length == 0
+		if (retryPassed.value || (submitted.value && isCorrect.value)) return false
+		return userInput.value.length == 0
+	})
+	const actionTone = computed((): string => (retryPassed.value || (submitted.value && isCorrect.value && !retryMode.value) ? 'green' : 'primary'))
+	function onAction() {
+		emit('touch')
+		if (retryMode.value && !retryPassed.value) tapRetry()
+		else if (retryPassed.value || (submitted.value && isCorrect.value)) tapNext()
+		else tapSubmit()
 	}
 
 	// ---- 监听(函数要先定义) ----
@@ -664,7 +638,6 @@
 	onUnmounted(() => {
 		stopStuck()
 		if (playTimer != 0) clearTimeout(playTimer)
-		if (focusTimer != 0) clearTimeout(focusTimer)
 		if (roundTimer != 0) clearTimeout(roundTimer)
 		if (autoTimer != 0) clearInterval(autoTimer)
 		stop()
@@ -694,16 +667,16 @@
 	.cd-stage { border-radius: 20px; background-color: $paper2; border-width: 1px; border-style: solid; border-color: $line; overflow: hidden; align-items: center; justify-content: center; }
 	.cd-ring { position: absolute; border-width: 1.5px; border-style: solid; border-color: $line; }
 
-	.cd-art { }
+	.cd-art { overflow: visible; }
 	.cd-artwin { border-radius: 20px; background-color: $paper2; border-width: 1px; border-style: solid; border-color: $line; overflow: hidden; }
 	.cd-artimg { position: absolute; left: 0; }
 	.cd-artspeak { position: absolute; }
 
-	.cd-meanrow { justify-content: center; margin-top: 14px; }
+	.cd-meanrow { justify-content: center; margin-top: 8px; }
 	.cd-mean { font-size: 22px; line-height: 29px; font-weight: 700; color: $ink; }
 	.cd-pos { font-size: 14px; font-weight: 700; color: $ink3; }
 
-	.cd-fb { margin-top: 14px; border-radius: 22px; padding: 14px 16px; align-items: center; border-width: 2px; border-style: solid; }
+	.cd-fb { margin-top: 8px; border-radius: 18px; padding: 8px 12px; align-items: center; border-width: 2px; border-style: solid; }
 	.cd-fb-ok { background-color: $green-soft; border-color: #BFE8C6; }
 	.cd-fb-no { background-color: $coral-soft; border-color: #F6C2C2; }
 	.cd-fbt { font-size: 17px; font-weight: 700; text-align: center; }
@@ -712,7 +685,7 @@
 	.cd-you { font-size: 13px; color: $ink2; margin-top: 6px; }
 	.cd-strike { font-family: 'BoardWord'; font-size: 17px; font-weight: 700; text-decoration-line: line-through; }
 
-	.cd-type { margin-top: 14px; }
+	.cd-type { margin-top: 8px; }
 	.cd-slots { }
 	.cd-gwrap { margin-top: 5px; margin-bottom: 5px; }
 	.cd-tile { align-items: center; justify-content: center; background-color: $paper2; border-width: 2px; border-style: solid; border-color: $line; box-shadow: 0 2px 0 $line; }
@@ -729,23 +702,25 @@
 	.cd-space { align-items: center; justify-content: flex-end; }
 	.cd-space-ch { font-family: 'BoardWord'; font-weight: 700; color: $coral-deep; }
 	.cd-space-dot { height: 5px; border-radius: 9px; }
-	.cd-input { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; }
 
-	.cd-hint { margin-top: 12px; font-size: 13px; font-weight: 700; color: $ink2; }
+	.cd-hintrow { justify-content: center; flex-wrap: wrap; margin-top: 8px; }
+	.cd-hint { font-size: 13px; font-weight: 700; color: $ink2; }
+	.cd-giveup { height: 34px; justify-content: center; padding: 0 8px; margin-left: 8px; }
+	.cd-giveup-t { font-size: 14px; font-weight: 700; color: $ink2; text-decoration-line: underline; }
+	.cd-stuckq { color: $sky-deep; margin-right: 8px; }
+	.cd-mini { height: 36px; justify-content: center; padding: 0 12px; border-radius: 12px; background-color: $paper; border-width: 1px; border-style: solid; border-color: $edge; margin-left: 8px; }
+	.cd-mini-sky { background-color: $sky-soft; border-color: $sky-soft; }
+	.cd-mini-t { font-size: 14px; font-weight: 700; color: $ink; }
+	.cd-mini-t-sky { color: $sky-deep; }
+	.cd-wordline { justify-content: center; align-items: center; margin-top: 6px; }
+	.cd-wordbox { flex: none; }
 	.cd-copy { justify-content: center; margin-top: 12px; }
 	.cd-copy-t { font-size: 13px; font-weight: 700; color: $orange-deep; margin-right: 4px; }
 	.cd-dot { width: 10px; height: 10px; border-radius: 9px; background-color: $line; margin-left: 6px; }
 	.cd-dot-on { width: 22px; background-color: $green-btn; }
 
-	.cd-stuck { margin-top: 14px; padding: 12px 14px; border-radius: 16px; background-color: $sky-soft; }
-	.cd-stuckart { width: 56px; height: 56px; margin-right: 12px; }
 
 	.cd-dock { flex-direction: column; }
-	.cd-lg { height: 58px; }
-	.cd-two { align-items: stretch; }
-	.cd-btnico { width: 22px; height: 22px; margin-right: 8px; }
-	.cd-textbtn { height: 48px; align-items: center; justify-content: center; margin-top: 6px; }
-	.cd-textbtn-t { font-size: 15px; font-weight: 700; color: $ink2; }
 
 	.cd-round { align-items: center; padding-top: 26px; padding-bottom: 26px; }
 	.cd-roundart { width: 120px; height: 120px; margin-bottom: 10px; }

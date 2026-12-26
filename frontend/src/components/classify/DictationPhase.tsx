@@ -15,13 +15,18 @@
  * 样子(2026-12-04 按「折纸课桌」原型 learn/dictation.html): 进度一行 → 题目卡(配图 / 中文 / 字母格)→
  * 主按钮固定在下面同一个位置(写好了 → 写好第 N 遍 → 下一个);宽屏右边一栏放这一轮的进度、刚才抄过的词、快捷键。
  * 逻辑(计时、首次结果、抄 N 遍、卡住了吗、防误跳、回车只认一次)没有动。样式在 styles/pages/classify-steps.css。
+ *
+ * 手机 / 平板(2026-12-26): 不用系统键盘(换一个词收一次、弹一次,页面上下跳),用页面里的 LetterPad,
+ * 主按钮在键盘右下角。带鼠标的电脑还是透明输入框,和以前一样。
  */
 import { Fragment, useState, useEffect, useRef, useCallback } from 'react';
 import { posMeaning, posMeaningParts } from '../../utils/wordMeaning';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import type { WordData } from '../../api/progress';
 import ColoredWord from '../ColoredWord';
-import { normalizeAnswer } from '../../utils/normalizeAnswer';
+import { foldTypography, normalizeAnswer } from '../../utils/normalizeAnswer';
+import LetterPad, { type PadAction } from './LetterPad';
+import { useHardwareKeys, usePadFit, useTouchKeyboard } from './letterPadHooks';
 import { imeSafeInputProps } from '../../utils/noSuggestInput';
 import { segmentIpa } from '../../utils/ipaPhonemes';
 import EhIcon from '../eh/EhIcon';
@@ -156,6 +161,9 @@ export default function DictationPhase({
   const [sideShown, setSideShown] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const pad = useTouchKeyboard();
+  const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
+  usePadFit(pad, gridEl);
 
   // 这个词第一次作答的计时: 出现时刻、切出页面累计的时间、最近一次打字
   const shownAtRef = useRef(Date.now());
@@ -174,7 +182,9 @@ export default function DictationPhase({
   };
 
   const currentWord = roundWords[currentIndex];
-  const wordLengthWithSpaces = currentWord?.word.length || 0;
+  // 要打出来的样子: 弯引号、长横线、连写 ﬁ 换成键盘打得出的字符,格子数按它算
+  const typeTarget = foldTypography(currentWord?.word ?? '');
+  const wordLengthWithSpaces = typeTarget.length;
 
   // 配图: 只有分类模式下发(单独的听写练习拿不到)。图里画着单词的少数几张(单词画在了上半截)不用,
   // 名单见 data/dictationArtUnsafe;背景图没有 onError,先用 Image 试着取一下,取不到就不显示
@@ -421,6 +431,7 @@ export default function DictationPhase({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== ' ' || e.repeat || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (pad && (!submitted || (retryMode && !retryPassed))) return;  // 正在打字,空格是打空格
       const t = e.target as HTMLElement | null;
       if (t?.closest?.('input, textarea, select, button, a, [contenteditable="true"], [role="dialog"]')) return;
       if (!currentWord || showRoundSummary) return;
@@ -429,14 +440,38 @@ export default function DictationPhase({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [currentWord, showRoundSummary, playAudioSlow]);
+  }, [currentWord, showRoundSummary, playAudioSlow, pad, submitted, retryMode, retryPassed]);
+
+  // 页面内键盘(和实体键盘)打字,走的是和输入框同一套状态
+  const canType = !submitted || (retryMode && !retryPassed);
+  const markTyped = () => { lastTypeAtRef.current = new Date().getTime(); setStuckAsk(false); };
+  const typeChar = (ch: string) => {
+    if (!canType) return;
+    const add = (v: string) => (v + ch).slice(0, wordLengthWithSpaces);
+    if (retryMode) { setRetryInput(add); return; }
+    markTyped();
+    setUserInput(add);
+  };
+  const deleteChar = () => {
+    if (!canType) return;
+    const cut = (v: string) => v.slice(0, -1);
+    if (retryMode) { setRetryInput(cut); return; }
+    markTyped();
+    setUserInput(cut);
+  };
+  useHardwareKeys(pad && !showRoundSummary, {
+    onType: canType ? typeChar : undefined,
+    onDelete: canType ? deleteChar : undefined,
+    // 交卷以后的回车由上面 window 上那个处理,这里只管第一次
+    onEnter: !submitted && userInput.length > 0 ? () => { if (!tooSoon()) handleSubmit(); } : undefined,
+  });
 
   // 提交后逐字符直接对比
   const getCharInfo = (charIndex: number): { result: 'correct' | 'wrong' | 'missing'; displayChar: string } => {
-    const correctChar = currentWord.word[charIndex];
+    const correctChar = typeTarget[charIndex];
     const userChar = userInput[charIndex];
     if (!userChar) return { result: 'missing', displayChar: correctChar };
-    if (userChar === correctChar) return { result: 'correct', displayChar: userChar };
+    if (foldTypography(userChar) === correctChar) return { result: 'correct', displayChar: userChar };
     return { result: 'wrong', displayChar: userChar };
   };
 
@@ -480,9 +515,9 @@ export default function DictationPhase({
   if (!currentWord) return null;
 
   const word = currentWord.word;
-  const isPhrase = word.includes(' ');
-  const groups = word.split(' ');
-  const letters = word.replace(/\s+/g, '').length;
+  const isPhrase = typeTarget.includes(' ');
+  const groups = typeTarget.split(' ');
+  const letters = typeTarget.replace(/\s+/g, '').length;
   // 格子大小: 11 格以内整个放一行;再长按最长那个词算(一个词不拆行,词和词之间换行),手机上格子不至于太小
   const longest = Math.max(...groups.map(g => g.length));
   const total = letters + groups.length - 1;
@@ -563,6 +598,14 @@ export default function DictationPhase({
   const keepFocus = (e: React.MouseEvent) => e.preventDefault();
   const enterKey = <span className="eh-kbd eh-cs-fine" aria-hidden="true">↵</span>;
   const copyTitle = COPY_REQUIRED > 1 ? `照着写 ${COPY_REQUIRED} 遍就记住了` : '照着写一遍就记住了';
+  // 键盘右下角那个主按钮: 和电脑上底栏按钮同一套动作
+  const padAction: PadAction = retryMode && !retryPassed
+    ? { label: `写好第 ${copyDoneCount + 1} 遍`, disabled: retryInput.length === 0, onPress: () => { if (!tooSoon()) handleRetrySubmit(); } }
+    : retryPassed || (submitted && isCorrect)
+      ? { label: '下一个', tone: 'green', onPress: () => { if (!tooSoon()) handleNext(); } }
+      : { label: '写好了', disabled: userInput.length === 0, onPress: () => { if (!tooSoon()) handleSubmit(); } };
+  // 手机上照着写的时候收起配图,把地方让给正确写法和键盘
+  const hideArt = pad && retryMode;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -570,9 +613,9 @@ export default function DictationPhase({
       <StageBridge
         count={`${currentIndex + 1}/${roundWords.length}`}
         progress={words.length ? (words.length - roundWords.length + roundRight) / words.length : null}
-        onSide={setSideShown}
+        onSide={pad ? undefined : setSideShown}
       />
-      <div className="eh-cs-grid">
+      <div ref={setGridEl} className={`eh-cs-grid${pad ? ' is-pad' : ''}`}>
         <div className="eh-cs-main">
           {/* 进度: 这一轮第几个。在分类学习里顶栏和步骤条已经写着,这里不再写一遍(只留「第几轮」) */}
           {inStage ? (
@@ -606,7 +649,7 @@ export default function DictationPhase({
               className="eh-qcard eh-cs-card"
             >
               {/* 配图(只露上半截)+ 喇叭挂在右下角;没有图就是一个声音台 */}
-              {art ? (
+              {hideArt ? null : art ? (
                 <div className={`eh-cs-art${retryMode ? ' is-compact' : ''}${submitted ? ' is-revealed' : ''}`}>
                   <div
                     className={`dict-art-window${submitted ? ' is-revealed' : ''}`}
@@ -633,17 +676,23 @@ export default function DictationPhase({
                   {!retryPassed && firstWrongInput && (
                     <div className="eh-cs-you">你写的 <span className="eh-strike eh-word">{firstWrongInput}</span></div>
                   )}
-                  <div className="eh-cs-bigword eh-cs-syl">
-                    <ColoredWord word={word} syllables={currentWord.syllables} />
+                  <div className="eh-cs-wordline">
+                    <div className="eh-cs-bigword eh-cs-syl">
+                      <ColoredWord word={word} syllables={currentWord.syllables} />
+                    </div>
+                    {hideArt && <SpeakerButton keepFocus onClick={say} />}
                   </div>
                   <EhIpaLine phonetic={currentWord.phonetic} />
                 </div>
               )}
 
               {/* 字母格: 透明输入框盖在上面,点哪里都能打字;读屏读输入框 */}
-              <div className="eh-cs-type-area">
+              <div
+                className={`eh-cs-type-area${pad && typing ? ' is-live' : ''}`}
+                {...(pad ? { role: 'group', 'aria-label': `${letters} 个字母,已经写了 ${typedValue || '空'}` } : {})}
+              >
                 {typing ? renderSlots('type') : showResult ? renderSlots('result') : renderSlots('type')}
-                {typing && (
+                {typing && !pad && (
                   <input
                     {...imeSafeInputProps()}
                     ref={inputRef}
@@ -659,9 +708,23 @@ export default function DictationPhase({
               </div>
 
               {/* 格子下面的一行小字 */}
-              {!submitted && (
+              {!submitted && (pad ? (
+                stuckShown ? (
+                  // 手机上「卡住了吗」就换在这一行,不另占地方
+                  <div className="eh-cs-hintrow is-stuck" role="status">
+                    <span className="eh-cs-hint">卡住了吗?</span>
+                    <button type="button" onClick={relisten} className="eh-btn eh-btn-sky eh-sm">再听一遍</button>
+                    <button type="button" onClick={giveUp} className="eh-btn eh-btn-ghost eh-sm">不会,看答案</button>
+                  </div>
+                ) : (
+                  <div className="eh-cs-hintrow">
+                    <span className="eh-cs-hint">{letters} 个字母{isPhrase ? ' · 词之间要空格' : ''}</span>
+                    <button type="button" onClick={giveUp} className="eh-btn eh-btn-text">不会,看答案</button>
+                  </div>
+                )
+              ) : (
                 <p className="eh-cs-hint">{letters} 个字母{isPhrase ? ' · 词和词之间要打空格' : ''}</p>
-              )}
+              ))}
               {retryMode && !retryPassed && (
                 <div className="eh-cs-copy">
                   照着写 {COPY_REQUIRED} 遍
@@ -673,7 +736,7 @@ export default function DictationPhase({
 
               {/* 卡住了吗: 想了很久、最近也没打字。开始打字就收起;两个按钮在下面主按钮的位置 */}
               <AnimatePresence>
-                {stuckShown && (
+                {!pad && stuckShown && (
                   <motion.div
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -703,7 +766,7 @@ export default function DictationPhase({
 
         {/* 主按钮: 写好了 → 写好第 N 遍 → 下一个,一直在这个位置(换状态后 350ms 内的点击不算) */}
         <div className="eh-cs-dock">
-          {!submitted && !stuckShown && (
+          {!pad && !submitted && !stuckShown && (
             <>
               <button
                 type="button"
@@ -719,7 +782,7 @@ export default function DictationPhase({
               </button>
             </>
           )}
-          {stuckShown && (
+          {!pad && stuckShown && (
             <div className="eh-grid-2">
               <button type="button" onClick={relisten} className="eh-btn eh-btn-sky eh-lg">
                 <SpeakerGlyph className="eh-cs-btn-glyph" /> 再听一遍
@@ -729,7 +792,7 @@ export default function DictationPhase({
               </button>
             </div>
           )}
-          {retryMode && !retryPassed && (
+          {!pad && retryMode && !retryPassed && (
             <button
               type="button"
               onMouseDown={keepFocus}
@@ -740,7 +803,7 @@ export default function DictationPhase({
               写好第 {copyDoneCount + 1} 遍 {enterKey}
             </button>
           )}
-          {(retryPassed || (submitted && isCorrect)) && (
+          {!pad && (retryPassed || (submitted && isCorrect)) && (
             <button
               type="button"
               onClick={() => { if (!tooSoon()) handleNext(); }}
@@ -748,6 +811,15 @@ export default function DictationPhase({
             >
               下一个 {enterKey}
             </button>
+          )}
+          {pad && (
+            <LetterPad
+              onType={typeChar}
+              onDelete={deleteChar}
+              action={padAction}
+              typing={typing}
+              resetKey={`${round}-${currentWord.id}`}
+            />
           )}
         </div>
 
