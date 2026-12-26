@@ -2,7 +2,8 @@
 	<!-- 分类记忆「连连看」(网页 components/classify/MatchPhase.tsx + styles/pages/classify-match.css,2026-12-09 搬进 App)。
 	     每组 分类 → 连连看 → 听写。左边英文、右边中文,点一个英文再点它的中文(或按住拖过去)连一根线。
 	     规则(分版、怎么算连对、几次连错给提示、为什么不记分)在 common/matchModel.ts(网页版的副本)文件头。
-	     App 上没有 SVG: 线是一条转了角度的细条;没有 @keyframes: 进场 / 抖一下 / 跳一下都用 transition + 定时改样式。
+	     App 上没有 SVG: 线是一条转了角度的细条;没有 @keyframes: 抖一下 / 跳一下都用 transition + 定时改样式。
+	     换版时卡片按位置复用、只换字,不做「从透明淡入」: 安卓手机上第二版的卡片会看不见(2026-12-26)。
 	     不记分、不写学习记录;用时只和自己上次比(存在本机),切出 App / 发呆提醒盖着时停表。 -->
 	<view class="mm-root" @touchstart="emit('touch')">
 		<!-- ===== 全部连完: 小结 ===== -->
@@ -53,7 +54,7 @@
 				<text class="mm-colhead mm-colhead-r" :style="{ left: (cardW + gapW) + 'px', top: '0px', width: (cardW - 4) + 'px' }">中文</text>
 
 				<!-- 英文 -->
-				<view v-for="(w, i) in board!.left" :key="'L' + gen + '-' + boardIdx + '-' + w.id"
+				<view v-for="(w, i) in board!.left" :key="'L' + i"
 					:class="tileCls('L', w.id)" :style="tileStyle('L', w.id, i)"
 					@touchstart="onPress($event, 'L', w.id)" @touchmove="onMove($event)" @touchend="onRelease($event)" @touchcancel="onCancel"
 					@click="onTap('L', w.id)">
@@ -67,7 +68,7 @@
 				</view>
 
 				<!-- 中文 -->
-				<view v-for="(w, i) in board!.right" :key="'R' + gen + '-' + boardIdx + '-' + w.id"
+				<view v-for="(w, i) in board!.right" :key="'R' + i"
 					:class="tileCls('R', w.id)" :style="tileStyle('R', w.id, i)"
 					@touchstart="onPress($event, 'R', w.id)" @touchmove="onMove($event)" @touchend="onRelease($event)" @touchcancel="onCancel"
 					@click="onTap('R', w.id)">
@@ -163,9 +164,6 @@
 	const clearing = ref(false)
 	const clearIn = ref(false)
 	const done = ref(false)
-	const gen = ref(0)
-	/** 新一版进场: 英文从左、中文从右滑进来(先摆在旁边,过 120ms 再放回原位,transition 走过去) */
-	const entering = ref(true)
 	/** 连错抖一下: 哪两张、往哪边挪几 px */
 	const shakeL = ref(0)
 	const shakeR = ref(0)
@@ -195,11 +193,6 @@
 	/** 换版 / 出小结 350ms 内的点击不算(上一版最后那一下会点穿) */
 	function accidental(): boolean { return Date.now() - shownAt < 350 }
 	function markShown() { shownAt = Date.now() }
-
-	function startEnter() {
-		entering.value = true
-		later(() => { entering.value = false }, 120)
-	}
 
 	const wordById = computed((): Map<number, Word> => {
 		const m = new Map<number, Word>()
@@ -269,7 +262,6 @@
 		let tx = 0
 		let ty = 0
 		let sc = 1
-		if (entering.value) tx = side == 'L' ? -18 : 18
 		const f = flash.value
 		if (f != null && f.kind == 'bad' && ((side == 'L' && shakeL.value == id) || (side == 'R' && shakeR.value == id))) tx = shakeX.value
 		if (popOn.value && flashIs('ok', side, id)) sc = 1.05
@@ -278,9 +270,8 @@
 			left: cardLeft(side) + 'px', top: cardTop(i) + 'px', width: cardW.value + 'px', height: rowH.value + 'px',
 			paddingLeft: (side == 'R' ? 16 : (wideCards.value ? 18 : 14)) + 'px', paddingRight: (wideCards.value ? 18 : 14) + 'px',
 			justifyContent: wideCards.value ? 'center' : (side == 'R' ? 'flex-end' : 'flex-start'),
-			opacity: entering.value ? 0 : (clearing.value ? 0.55 : 1),
+			opacity: clearing.value ? 0.55 : 1,
 			transform: 'translate(' + tx + 'px,' + ty + 'px) scale(' + sc + ')',
-			transitionDelay: entering.value ? '0ms' : ((side == 'L' ? i * 40 : i * 40 + 20) + 'ms'),
 		}
 	}
 	function enCls(w: Word): string {
@@ -409,7 +400,6 @@
 						selId.value = 0
 						boardIdx.value = boardIdx.value + 1
 						markShown()
-						startEnter()
 						report()
 					} else {
 						finish()
@@ -585,7 +575,6 @@
 		if (accidental()) return
 		clearTimers()
 		boards.value = buildBoards(props.words)
-		gen.value = gen.value + 1
 		boardIdx.value = 0
 		matchedL.value = []
 		matchedR.value = []
@@ -607,7 +596,6 @@
 		lastTick = 0
 		elapsedSec.value = 0
 		markShown()
-		startEnter()
 		report()
 	}
 
@@ -615,7 +603,6 @@
 		// 一组词不够玩(外面已经判过,这里兜一下): 直接过
 		if (boards.value.length == 0) { completed = true; emit('complete'); return }
 		markShown()
-		startEnter()
 		report()
 		tickTimer = setInterval(() => { tick() }, 250)
 		later(() => { measureBoard() }, 400)
@@ -647,7 +634,7 @@
 	.mm-tile { position: absolute; flex-direction: row; align-items: center; overflow: visible;
 		border-radius: 16px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $line;
 		box-shadow: 0 3px 0 $edge;
-		transition-property: transform, opacity, background-color, border-color; transition-duration: 220ms; transition-timing-function: ease-out; }
+		transition-property: transform, background-color, border-color; transition-duration: 220ms; transition-timing-function: ease-out; }
 	.mm-tile-sel { border-color: $orange; background-color: #FFF5EF; box-shadow: 0 5px 0 #F7C3A8; }
 	.mm-tile-over { border-color: $orange; background-color: #FFF8F3; }
 	.mm-tile-ok { border-color: $green-btn; background-color: $green-soft; box-shadow: 0 3px 0 #BFE8C6; }
@@ -655,11 +642,11 @@
 	.mm-tile-done { background-color: $paper2; border-style: dashed; border-color: #E7D3BE; box-shadow: 0 0 0 rgba(0,0,0,0); }
 	.mm-tile-hint { border-color: $sky; border-style: dashed; background-color: $sky-soft; }
 
-	.mm-en { flex: 1; font-family: 'BoardWord'; font-weight: 700; font-size: 20px; line-height: 23px; color: $ink; lines: 2; text-overflow: ellipsis; }
+	.mm-en { opacity: 1; flex: 1; font-family: 'BoardWord'; font-weight: 700; font-size: 20px; line-height: 23px; color: $ink; lines: 2; text-overflow: ellipsis; }
 	.mm-en-long { font-size: 17px; line-height: 20px; }
 	.mm-en-xlong { font-size: 15px; line-height: 18px; }
 	.mm-en-wide { font-size: 24px; line-height: 28px; }
-	.mm-cn { flex: 1; font-size: 15px; line-height: 20px; font-weight: 700; color: $ink; lines: 2; text-overflow: ellipsis; }
+	.mm-cn { opacity: 1; flex: 1; font-size: 15px; line-height: 20px; font-weight: 700; color: $ink; lines: 2; text-overflow: ellipsis; }
 	.mm-cn-wide { font-size: 17px; line-height: 22px; }
 	.mm-pos { font-size: 11px; font-weight: 700; color: $ink3; }
 	.mm-pos-ok { color: $green-deep; }
@@ -673,7 +660,7 @@
 	.mm-sound-ico { width: 14px; height: 14px; }
 
 	/* 钉子: 线挂在这里,一半露在两列中间那条缝里 */
-	.mm-pin { position: absolute; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 6px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $edge; }
+	.mm-pin { opacity: 1; position: absolute; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 6px; background-color: $paper; border-width: 2px; border-style: solid; border-color: $edge; }
 	.mm-pin-sel { background-color: $orange; border-color: $orange-edge; }
 	.mm-pin-ok { background-color: $green-btn; border-color: $green-edge; }
 	.mm-pin-bad { background-color: $coral; border-color: $coral-deep; }
